@@ -2,6 +2,7 @@
 #ifndef _SYS_CPU_H_
 #define _SYS_CPU_H_
 
+#include <sys/queue.h>
 #include <sys/types.h>
 #include <machine/cpu.h>
 
@@ -13,6 +14,13 @@
 
 struct thread;
 
+/* Run queue: one FIFO per priority plus a bitmap of non-empty ones. */
+struct runq {
+	TAILQ_HEAD(, thread) rq_queues[32];
+	uint32_t rq_bitmap;
+	unsigned rq_count;
+};
+
 struct cpu {
 	/* The first fields are used from assembly; see CPU_* below. */
 	struct cpu *self;
@@ -21,6 +29,13 @@ struct cpu {
 
 	unsigned id;                /* logical CPU number, 0 = boot CPU */
 	bool online;
+
+	struct thread *ci_curthread; /* running thread */
+	struct thread *idle;        /* this CPU's idle thread */
+	struct runq runq;
+	bool want_resched;          /* switch at the next opportunity */
+	int slice;                  /* clock ticks left in the time slice */
+	struct thread *reap;        /* exited thread to free after switching */
 
 	struct arch_cpu arch;
 };

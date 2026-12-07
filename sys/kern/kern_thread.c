@@ -1,0 +1,139 @@
+/*
+ * Thread life cycle.
+ *
+ * Threads are named by a global thread id (tid) so that other objects,
+ * IPC reply tokens in particular, can refer to a thread without holding
+ * a pointer to it.  A tid is the index into thread_table plus a
+ * generation count in the upper bits, so a stale tid never matches a
+ * thread that later reuses the same slot.
+ */
+#include <sys/kmem.h>
+#include <sys/machdep.h>
+#include <sys/proc.h>
+#include <sys/sched.h>
+#include <sys/systm.h>
+#include <vm/pmap.h>
+#include <vm/vm.h>
+#include <vm/vm_phys.h>
+#include <machine/frame.h>
+#include <lib/libkern/libkern.h>
+
+#define TID_INDEX_BITS 16
+#define TID_INDEX(tid) ((tid) & ((1u << TID_INDEX_BITS) - 1))
+
+struct proc proc0 = { .p_pid = 0, .p_name = "kernel" };
+
+static struct thread *thread_table[CONFIG_MAX_THREADS];
+static uint16_t thread_gen[CONFIG_MAX_THREADS];
+static unsigned thread_hint;
+
+_Static_assert(CONFIG_MAX_THREADS <= (1 << TID_INDEX_BITS), "tid index too small");
+
+void thread_init(void)
+{
+	proc0.p_pmap = pmap_kernel();
+	LIST_INIT(&proc0.p_threads);
+}
+
+static bool tid_assign(struct thread *td)
+{
+	for (unsigned n = 0; n < CONFIG_MAX_THREADS; n++) {
+		unsigned i = (thread_hint + n) % CONFIG_MAX_THREADS;
+		if (i == 0 || thread_table[i])
+			continue;           /* tid 0 means "no thread" */
+		thread_table[i] = td;
+		td->td_tid = (uint32_t)++thread_gen[i] << TID_INDEX_BITS | i;
+		thread_hint = i + 1;
+		return true;
+	}
+	return false;
+}
+
+struct thread *thread_lookup(uint32_t tid)
+{
+	struct thread *td = thread_table[TID_INDEX(tid) % CONFIG_MAX_THREADS];
+	return td && td->td_tid == tid ? td : NULL;
+}
+
+/* Allocate a thread with a kernel stack; it is not runnable yet. */
+struct thread *thread_alloc(struct proc *p, const char *name, int prio)
+{
+	struct thread *td = kmem_zalloc(sizeof(*td));
+	if (!td)
+		return NULL;
+	paddr_t stack = vm_phys_alloc(KSTACK_ORDER);
+	if (!stack || !tid_assign(td)) {
+		if (stack)
+			vm_phys_free(stack, KSTACK_ORDER);
+		kmem_free(td, sizeof(*td));
+		return NULL;
+	}
+	td->td_kstack = phys_to_virt(stack);
+	td->td_frame = (struct trap_frame *)((char *)td->td_kstack + KSTACK_SIZE) - 1;
+	td->td_proc = p;
+	td->td_prio = prio;
+	td->td_state = TDS_BLOCKED;
+	strlcpy(td->td_name, name, sizeof(td->td_name));
+	cpu_thread_init(td);
+
+	LIST_INSERT_HEAD(&p->p_threads, td, td_plist);
+	p->p_nthreads++;
+	return td;
+}
+
+/* Free a thread that is not running anywhere. */
+void thread_free(struct thread *td)
+{
+	thread_table[TID_INDEX(td->td_tid)] = NULL;
+	LIST_REMOVE(td, td_plist);
+	td->td_proc->p_nthreads--;
+	vm_phys_free(virt_to_phys(td->td_kstack), KSTACK_ORDER);
+	kmem_free(td, sizeof(*td));
+}
+
+struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, int prio)
+{
+	struct thread *td = thread_alloc(&proc0, name, prio);
+	if (!td)
+		return NULL;
+	td->td_kfunc = fn;
+	td->td_karg = arg;
+	sched_add(td);
+	return td;
+}
+
+/*
+ * First code run by every new thread (called from the MD trampoline with
+ * the kernel lock held).  Kernel threads run their function here; user
+ * threads return and the trampoline drops into user mode.
+ */
+void thread_start(void)
+{
+	sched_switch_finish();
+	struct thread *td = curthread;
+	if (td->td_kfunc) {
+		td->td_kfunc(td->td_karg);
+		thread_exit();
+	}
+	userret();
+	kernel_unlock();
+}
+
+/* Terminate the current thread.  Its memory is freed after the switch. */
+void thread_exit(void)
+{
+	struct thread *td = curthread;
+	td->td_state = TDS_ZOMBIE;
+	this_cpu()->reap = td;
+	sched_switch();
+	panic("thread_exit: zombie %s was rescheduled", td->td_name);
+}
+
+/* Work to do before returning to user mode. */
+void userret(void)
+{
+	if (curthread->td_killed)
+		thread_exit();
+	if (this_cpu()->want_resched)
+		sched_switch();
+}

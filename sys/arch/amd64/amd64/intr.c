@@ -33,9 +33,16 @@ static void pic_disable(void)
 	outb(0x21, 0xff); outb(0xa1, 0xff);                 /* mask everything */
 }
 
+/* A reschedule IPI only needs to interrupt; the trap path does the rest. */
+static void resched_ipi(void *arg)
+{
+	this_cpu()->want_resched = true;
+}
+
 void intr_init(void)
 {
 	pic_disable();
+	intr_set_handler(VEC_IPI_RESCHED, resched_ipi, NULL);
 }
 
 /* Install a handler on a fixed vector (timer, IPIs). */

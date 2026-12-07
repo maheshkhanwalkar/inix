@@ -1,0 +1,252 @@
+/*
+ * The scheduler.
+ *
+ * Each CPU has a run queue with NPRIO FIFO lists and a bitmap of the
+ * non-empty ones, so picking the next thread is a find-first-set.
+ * Threads stay on the CPU they last ran on (cache affinity); a CPU that
+ * runs out of work steals from the others.  A thread runs for
+ * CONFIG_SCHED_SLICE clock ticks before others of equal priority get a
+ * turn; higher priority threads preempt as soon as they become runnable.
+ *
+ * Everything here runs under the kernel lock, which also serves as the
+ * scheduler lock.
+ */
+#include <sys/cpu.h>
+#include <sys/kernel.h>
+#include <sys/machdep.h>
+#include <sys/proc.h>
+#include <sys/sched.h>
+#include <sys/systm.h>
+#include <machine/cpufunc.h>
+
+static TAILQ_HEAD(, thread) sleepq = TAILQ_HEAD_INITIALIZER(sleepq);
+
+/* ----------------------------------------------------------- run queues */
+
+static void runq_init(struct runq *rq)
+{
+	for (int i = 0; i < NPRIO; i++)
+		TAILQ_INIT(&rq->rq_queues[i]);
+	rq->rq_bitmap = 0;
+	rq->rq_count = 0;
+}
+
+static void runq_add(struct runq *rq, struct thread *td)
+{
+	TAILQ_INSERT_TAIL(&rq->rq_queues[td->td_prio], td, td_runq);
+	rq->rq_bitmap |= 1u << td->td_prio;
+	rq->rq_count++;
+}
+
+static void runq_remove(struct runq *rq, struct thread *td)
+{
+	TAILQ_REMOVE(&rq->rq_queues[td->td_prio], td, td_runq);
+	if (TAILQ_EMPTY(&rq->rq_queues[td->td_prio]))
+		rq->rq_bitmap &= ~(1u << td->td_prio);
+	rq->rq_count--;
+}
+
+/* Highest priority runnable thread, or NULL. */
+static struct thread *runq_first(struct runq *rq)
+{
+	if (!rq->rq_bitmap)
+		return NULL;
+	return TAILQ_FIRST(&rq->rq_queues[__builtin_ctz(rq->rq_bitmap)]);
+}
+
+static int runq_best_prio(struct runq *rq)
+{
+	return rq->rq_bitmap ? __builtin_ctz(rq->rq_bitmap) : NPRIO;
+}
+
+/* ------------------------------------------------------------ choosing */
+
+static struct thread *choose(struct cpu *c)
+{
+	struct thread *td = runq_first(&c->runq);
+
+	if (!td) {
+		/* Steal the best thread from the busiest-looking other CPU. */
+		int best = NPRIO;
+		for (unsigned i = 0; i < cpu_count; i++) {
+			struct cpu *o = &cpus[i];
+			if (o != c && o->online && runq_best_prio(&o->runq) < best) {
+				best = runq_best_prio(&o->runq);
+				td = runq_first(&o->runq);
+			}
+		}
+	}
+	if (td)
+		runq_remove(&td->td_cpu->runq, td);
+	return td ? td : c->idle;
+}
+
+/* Pick a CPU for a thread that just became runnable. */
+static struct cpu *place(struct thread *td)
+{
+	struct cpu *last = td->td_cpu ? td->td_cpu : this_cpu();
+
+	if (last->ci_curthread == last->idle)
+		return last;
+	for (unsigned i = 0; i < cpu_count; i++)
+		if (cpus[i].online && cpus[i].ci_curthread == cpus[i].idle)
+			return &cpus[i];
+	return last;
+}
+
+void sched_add(struct thread *td)
+{
+	KDASSERT(kernel_locked());
+	struct cpu *c = place(td);
+
+	td->td_state = TDS_RUNNABLE;
+	td->td_cpu = c;
+	runq_add(&c->runq, td);
+
+	/* Preempt the target CPU if it is idle or running something less important. */
+	if (c->ci_curthread == c->idle || td->td_prio < c->ci_curthread->td_prio) {
+		if (c == this_cpu())
+			c->want_resched = true;
+		else
+			cpu_send_resched(c);
+	}
+}
+
+void sched_switch(void)
+{
+	KDASSERT(kernel_locked());
+	struct cpu *c = this_cpu();
+	struct thread *old = c->ci_curthread;
+
+	/* A preempted thread goes to the back of its queue. */
+	if (old->td_state == TDS_RUNNING && old != c->idle)
+		sched_add(old);
+
+	struct thread *new = choose(c);
+	c->want_resched = false;
+	c->slice = CONFIG_SCHED_SLICE;
+	if (new == old) {
+		old->td_state = TDS_RUNNING;
+		return;
+	}
+	new->td_state = TDS_RUNNING;
+	new->td_cpu = c;
+	c->ci_curthread = new;
+	cpu_switch(old, new);
+	/* We are 'old' again, possibly on a different CPU. */
+	sched_switch_finish();
+}
+
+/* Runs right after every switch, on the new thread's stack. */
+void sched_switch_finish(void)
+{
+	struct cpu *c = this_cpu();
+	if (c->reap) {
+		thread_free(c->reap);
+		c->reap = NULL;
+	}
+}
+
+void sched_yield(void)
+{
+	sched_switch();
+}
+
+void sched_block(void)
+{
+	curthread->td_state = TDS_BLOCKED;
+	sched_switch();
+}
+
+void sched_wakeup(struct thread *td)
+{
+	if (td->td_sleeping) {
+		TAILQ_REMOVE(&sleepq, td, td_sleepq);
+		td->td_sleeping = false;
+	}
+	if (td->td_state == TDS_BLOCKED)
+		sched_add(td);
+}
+
+void sched_sleep(uint64_t ns)
+{
+	struct thread *td = curthread, *t;
+
+	td->td_wakeup = nanouptime() + ns;
+	/* Keep the sleep queue sorted by wakeup time. */
+	TAILQ_FOREACH(t, &sleepq, td_sleepq)
+		if (t->td_wakeup > td->td_wakeup)
+			break;
+	if (t) {
+		td->td_sleepq.tqe_next = t;
+		td->td_sleepq.tqe_prev = t->td_sleepq.tqe_prev;
+		*t->td_sleepq.tqe_prev = td;
+		t->td_sleepq.tqe_prev = &td->td_sleepq.tqe_next;
+	} else {
+		TAILQ_INSERT_TAIL(&sleepq, td, td_sleepq);
+	}
+	td->td_sleeping = true;
+	sched_block();
+}
+
+void sched_clock(void)
+{
+	struct cpu *c = this_cpu();
+
+	if (c->id == 0) {
+		uint64_t now = nanouptime();
+		struct thread *td;
+		while ((td = TAILQ_FIRST(&sleepq)) && td->td_wakeup <= now)
+			sched_wakeup(td);
+	}
+	if (c->ci_curthread != c->idle && --c->slice <= 0)
+		c->want_resched = true;
+}
+
+/* ---------------------------------------------------------------- idle */
+
+static struct thread idle_threads[MAX_CPUS];
+
+static void init_idle(struct cpu *c, struct thread *td)
+{
+	runq_init(&c->runq);
+	snprintf(td->td_name, sizeof(td->td_name), "idle%u", c->id);
+	td->td_proc = &proc0;
+	td->td_prio = NPRIO - 1;
+	td->td_state = TDS_RUNNING;
+	td->td_cpu = c;
+	c->idle = td;
+	c->ci_curthread = td;
+	c->slice = CONFIG_SCHED_SLICE;
+}
+
+/*
+ * The boot CPU's current context becomes its idle thread.  Its kernel
+ * stack is the boot stack, which is never freed.
+ */
+void sched_init(void)
+{
+	init_idle(&cpus[0], &idle_threads[0]);
+	cpus[0].online = true;
+}
+
+void sched_init_cpu(struct cpu *c)
+{
+	init_idle(c, &idle_threads[c->id]);
+}
+
+/*
+ * The idle loop.  Interrupts arrive here with the kernel lock free; the
+ * trap code takes the lock and switches to any thread that became
+ * runnable.  When the idle thread is resumed later it returns through
+ * that trap path, back into this loop.
+ */
+void sched_idle(void)
+{
+	kernel_unlock();
+	for (;;) {
+		sti();
+		hlt();
+		cli();
+	}
+}

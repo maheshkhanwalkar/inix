@@ -7,6 +7,8 @@
 #include <sys/cons.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
+#include <sys/proc.h>
+#include <sys/sched.h>
 #include <sys/kernel.h>
 #include <machine/cpufunc.h>
 #include <vm/pmap.h>
@@ -48,6 +50,7 @@ void kmain(struct bootinfo *bi)
 {
 	save_bootinfo(bi);
 	arch_early_init();
+	kernel_lock();
 	printf("%s %s (%s) booting\n", INIX_NAME, INIX_VERSION, CONFIG_ARCH);
 	if (boot_info.fb.phys)
 		printf("framebuffer: %ux%u at %#lx\n", boot_info.fb.width,
@@ -75,12 +78,9 @@ void kmain(struct bootinfo *bi)
 
 	cpu_startup();
 
-	/* Temporary: let the clock tick for a second to prove interrupts work. */
-	uint64_t start = nanouptime();
-	sti();
-	while (ticks < hz)
-		hlt();
-	cli();
-	printf("clock: %lu ticks in %lu ms\n", ticks, (nanouptime() - start) / 1000000);
-	panic("nothing more to do yet");
+	thread_init();
+	sched_init();
+
+	/* The boot context becomes this CPU's idle thread. */
+	sched_idle();
 }

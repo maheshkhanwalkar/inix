@@ -21,6 +21,16 @@ config HZ
 	  How often the periodic timer interrupts each CPU.  This bounds
 	  scheduling latency between threads of equal priority.
 
+config SCHED_SLICE
+	int "Scheduler time slice in clock ticks"
+	range 1 100
+	default 5
+
+config MAX_THREADS
+	int "Maximum number of threads"
+	range 64 65535
+	default 4096
+
 config DIAGNOSTIC
 	bool "Kernel debugging checks"
 	default y

@@ -23,6 +23,7 @@
 struct trap_frame;
 void intr_dispatch(struct trap_frame *f);
 void intr_init(void);
+void intr_set_handler(int vec, void (*fn)(void *), void *arg);
 
 /* Local APIC (lapic.c). */
 extern paddr_t lapic_phys;

@@ -6,6 +6,8 @@
  */
 #include <sys/machdep.h>
 #include <sys/cpu.h>
+#include <sys/proc.h>
+#include <sys/sched.h>
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
 #include <machine/segments.h>
@@ -84,22 +86,54 @@ void dump_trap_frame(const struct trap_frame *f)
 	       f->r13, f->r14, f->r15, read_cr2());
 }
 
-static void exception(struct trap_frame *f)
+static const char *exception_name(uint64_t vec)
 {
-	const char *name = exception_names[f->vector];
-	printf("\n*** CPU %u: %s (vector %lu, error %#lx)\n",
-	       this_cpu()->id, name ? name : "unknown", f->vector, f->error);
-	dump_trap_frame(f);
-	panic("unhandled %s in %s mode", name ? name : "exception",
-	      trap_from_user(f) ? "user" : "kernel");
+	const char *name = vec < 32 ? exception_names[vec] : NULL;
+	return name ? name : "unknown exception";
 }
 
+/* An exception in the kernel is always a bug. */
+static void kernel_exception(struct trap_frame *f)
+{
+	printf("\n*** CPU %u: %s (vector %lu, error %#lx)\n",
+	       this_cpu()->id, exception_name(f->vector), f->vector, f->error);
+	dump_trap_frame(f);
+	panic("%s in kernel mode", exception_name(f->vector));
+}
+
+/* A user thread faulted: report it and terminate the thread. */
+static void user_exception(struct trap_frame *f)
+{
+	struct thread *td = curthread;
+	printf("%s[%d] thread %#x: %s at %#lx (error %#lx, address %#lx), killed\n",
+	       td->td_proc->p_name, td->td_proc->p_pid, td->td_tid,
+	       exception_name(f->vector), f->rip, f->error, read_cr2());
+	td->td_killed = true;
+}
+
+/*
+ * Common entry for exceptions and interrupts (from vector.S).  The kernel
+ * lock is taken here and released on the way out; with interrupts
+ * disabled throughout, only user mode and the idle loop can be interrupted.
+ */
 void trap_dispatch(struct trap_frame *f)
 {
+	bool user = trap_from_user(f);
+
+	if (!user && f->vector < VEC_IRQ_BASE)
+		kernel_exception(f);
+
+	kernel_lock();
 	if (f->vector < VEC_IRQ_BASE)
-		exception(f);
+		user_exception(f);
 	else
 		intr_dispatch(f);
+
+	if (user)
+		userret();
+	else if (this_cpu()->want_resched || this_cpu()->runq.rq_count)
+		sched_switch();     /* the idle loop was interrupted */
+	kernel_unlock();
 }
 
 void arch_backtrace(void)

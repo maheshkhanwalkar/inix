@@ -1,0 +1,84 @@
+/* amd64 thread setup and switching. */
+#include <sys/cpu.h>
+#include <sys/machdep.h>
+#include <sys/proc.h>
+#include <vm/pmap.h>
+#include <machine/cpufunc.h>
+#include <machine/frame.h>
+#include <machine/intr.h>
+#include <machine/segments.h>
+#include <lib/libkern/libkern.h>
+
+void cpu_switchto(uint64_t *old_rsp, uint64_t new_rsp);
+void thread_trampoline(void);
+
+/*
+ * Build the stack of a new thread so that the first cpu_switchto() to it
+ * "returns" into thread_trampoline with the stack pointer at td_frame.
+ */
+void cpu_thread_init(struct thread *td)
+{
+	uint64_t *sp = (uint64_t *)td->td_frame;
+
+	*--sp = (uint64_t)thread_trampoline;    /* return address */
+	for (int i = 0; i < 6; i++)
+		*--sp = 0;                       /* rbp rbx r12-r15 */
+	td->td_md.md_rsp = (uint64_t)sp;
+
+	/* Default FPU state: all exceptions masked (FCW 0x37f, MXCSR 0x1f80). */
+	memset(td->td_md.md_fpu, 0, sizeof(td->td_md.md_fpu));
+	*(uint16_t *)&td->td_md.md_fpu[0] = 0x37f;
+	*(uint32_t *)&td->td_md.md_fpu[24] = 0x1f80;
+}
+
+void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
+			 uintptr_t arg0, uintptr_t arg1)
+{
+	struct trap_frame *f = td->td_frame;
+
+	memset(f, 0, sizeof(*f));
+	f->rip = entry;
+	f->cs = GDT_USER_CODE | 3;
+	f->rflags = RFLAGS_IF | 0x2;
+	f->rsp = stack;
+	f->ss = GDT_USER_DATA | 3;
+	f->rdi = arg0;
+	f->rsi = arg1;
+}
+
+static inline bool is_user(struct thread *td)
+{
+	return td->td_proc != &proc0;
+}
+
+void cpu_switch(struct thread *old, struct thread *new)
+{
+	struct cpu *c = this_cpu();
+
+	/* User FPU/SSE state (the kernel itself never touches those registers). */
+	if (is_user(old)) {
+		__asm__ volatile("fxsave64 %0" : "=m"(old->td_md.md_fpu));
+		old->td_md.md_fsbase = rdmsr(MSR_FS_BASE);
+	}
+	if (is_user(new)) {
+		__asm__ volatile("fxrstor64 %0" : : "m"(new->td_md.md_fpu));
+		wrmsr(MSR_FS_BASE, new->td_md.md_fsbase);
+	}
+
+	/* Kernel entries from user mode land on the new thread's stack. */
+	uint64_t top = (uint64_t)new->td_kstack + KSTACK_SIZE;
+	c->kernel_stack = top;
+	c->arch.tss.rsp[0] = top;
+
+	pmap_activate(new->td_proc->p_pmap);
+	cpu_switchto(&old->td_md.md_rsp, new->td_md.md_rsp);
+}
+
+void cpu_send_resched(struct cpu *c)
+{
+	lapic_send_ipi(c->arch.apic_id, VEC_IPI_RESCHED);
+}
+
+void cpu_lock_spin_hook(void)
+{
+}

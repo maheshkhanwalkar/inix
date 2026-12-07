@@ -126,3 +126,17 @@ void panic(const char *fmt, ...)
 	arch_backtrace();
 	arch_halt();
 }
+
+int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
+{
+	return vsnformat(buf, size, fmt, ap);
+}
+
+int snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnformat(buf, size, fmt, ap);
+	va_end(ap);
+	return n;
+}

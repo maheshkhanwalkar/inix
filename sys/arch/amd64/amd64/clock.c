@@ -13,7 +13,6 @@
 #define PIT_HZ        1193182
 #define CALIBRATE_MS  20
 
-void intr_set_handler(int vec, void (*fn)(void *), void *arg);
 
 static uint64_t tsc_hz;
 static uint64_t tsc_boot;

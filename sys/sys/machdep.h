@@ -14,6 +14,21 @@ void arch_early_init(void);
 /* Discover CPUs and interrupt controllers, start the clock. */
 void cpu_startup(void);
 
+struct cpu;
+struct thread;
+
+/* Prepare a new thread's kernel stack (vm_machdep.c). */
+void cpu_thread_init(struct thread *td);
+/* Set the user mode registers a new thread starts with. */
+void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
+			 uintptr_t arg0, uintptr_t arg1);
+/* Switch from 'old' (the current thread) to 'new'. */
+void cpu_switch(struct thread *old, struct thread *new);
+/* Called while spinning for the kernel lock. */
+void cpu_lock_spin_hook(void);
+/* Ask another CPU to reschedule. */
+void cpu_send_resched(struct cpu *c);
+
 /* Stop this CPU for good (interrupts disabled). */
 void arch_halt(void) __dead;
 
