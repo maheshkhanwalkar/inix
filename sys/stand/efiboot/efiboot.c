@@ -279,6 +279,28 @@ static bool is_ram(uint32_t efi_type)
 #define DESC(map, i, dsz) ((EFI_MEMORY_DESCRIPTOR *)((uint8_t *)(map) + (i) * (dsz)))
 
 /*
+ * The time of day from the firmware's clock, as seconds since 1970 (UTC),
+ * or 0 if it has none.  A clock without a time zone is taken to be UTC.
+ */
+static int64_t boot_time(void)
+{
+	EFI_TIME t;
+	if (st->runtime_services->get_time(&t, NULL) != EFI_SUCCESS || t.year < 1970 ||
+	    t.month < 1 || t.month > 12 || t.day < 1 || t.day > 31)
+		return 0;
+
+	/* Days since 1970-01-01 (Hinnant's days_from_civil). */
+	int64_t y = t.year - (t.month <= 2);
+	int64_t era = y / 400, yoe = y - era * 400;
+	int64_t doy = (153 * (t.month > 2 ? t.month - 3 : t.month + 9) + 2) / 5 + t.day - 1;
+	int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+	int64_t secs = days * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+	if (t.time_zone != EFI_UNSPECIFIED_TIMEZONE)
+		secs += t.time_zone * 60;
+	return secs;
+}
+
+/*
  * Turn the firmware memory map into a sorted, merged bootinfo map.
  * Runs after ExitBootServices, so it must not call the firmware.
  */
@@ -352,6 +374,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
 	setup_framebuffer(&bi->fb);
 	bi->acpi_rsdp = find_rsdp();
+	bi->boot_time = boot_time();
 
 	/* Size the memory map, with room for the allocations made below. */
 	UINTN map_size = 0, key, dsz;

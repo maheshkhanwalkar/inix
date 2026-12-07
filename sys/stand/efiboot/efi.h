@@ -121,6 +121,24 @@ typedef struct {
 					     void **iface);
 } EFI_BOOT_SERVICES;
 
+/* --------------------------------------------------- runtime services */
+
+typedef struct {
+	uint16_t year;                  /* 1900 - 9999 */
+	uint8_t month, day, hour, minute, second, pad1;
+	uint32_t nanosecond;
+	int16_t time_zone;              /* minutes: local = UTC - time_zone; 2047: unknown */
+	uint8_t daylight, pad2;
+} EFI_TIME;
+
+#define EFI_UNSPECIFIED_TIMEZONE 2047
+
+/* Only the first service is used. */
+typedef struct {
+	EFI_TABLE_HEADER hdr;
+	EFI_STATUS (EFIAPI *get_time)(EFI_TIME *time, void *capabilities);
+} EFI_RUNTIME_SERVICES;
+
 /* ------------------------------------------------------- system table */
 
 typedef struct {
@@ -138,7 +156,7 @@ typedef struct {
 	EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *con_out;
 	EFI_HANDLE standard_error_handle;
 	EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *std_err;
-	void *runtime_services;
+	EFI_RUNTIME_SERVICES *runtime_services;
 	EFI_BOOT_SERVICES *boot_services;
 	UINTN number_of_table_entries;
 	EFI_CONFIGURATION_TABLE *configuration_table;

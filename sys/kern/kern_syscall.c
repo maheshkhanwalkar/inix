@@ -253,6 +253,7 @@ static long sys_sysinfo(struct trap_frame *f)
 
 	vm_phys_stats(&st);
 	si.uptime_ns = nanouptime();
+	si.boot_time = boot_info.boot_time;
 	si.mem_total = st.total_pages * PAGE_SIZE;
 	si.mem_free = st.free_pages * PAGE_SIZE;
 	for (unsigned i = 0; i < cpu_count; i++)

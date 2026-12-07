@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #define BOOTINFO_MAGIC   0x544f4f4258494e49ull   /* "INIXBOOT" */
-#define BOOTINFO_VERSION 1
+#define BOOTINFO_VERSION 2
 
 #if defined(__x86_64__)
 #define BOOT_HHDM_BASE   0xffff800000000000ull
@@ -67,6 +67,7 @@ struct bootinfo {
 
 	uint64_t acpi_rsdp;     /* 0 if the firmware provided none */
 	struct boot_framebuffer fb;
+	int64_t boot_time;      /* seconds since 1970 (UTC) when loaded, 0 if unknown */
 };
 
 #endif
