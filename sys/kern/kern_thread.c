@@ -22,6 +22,7 @@
 #define TID_INDEX(tid) ((tid) & ((1u << TID_INDEX_BITS) - 1))
 
 struct proc proc0 = { .p_pid = 0, .p_name = "kernel" };
+unsigned nthreads;
 
 static struct thread *thread_table[CONFIG_MAX_THREADS];
 static uint16_t thread_gen[CONFIG_MAX_THREADS];
@@ -32,7 +33,10 @@ _Static_assert(CONFIG_MAX_THREADS <= (1 << TID_INDEX_BITS), "tid index too small
 void thread_init(void)
 {
 	proc0.p_pmap = pmap_kernel();
+	proc0.p_kobj.ko_type = KOBJ_PROC;
+	proc0.p_kobj.ko_refs = 1;
 	LIST_INIT(&proc0.p_threads);
+	TAILQ_INIT(&proc0.p_waiters);
 }
 
 static bool tid_assign(struct thread *td)
@@ -78,17 +82,22 @@ struct thread *thread_alloc(struct proc *p, const char *name, int prio)
 
 	LIST_INSERT_HEAD(&p->p_threads, td, td_plist);
 	p->p_nthreads++;
+	nthreads++;
 	return td;
 }
 
 /* Free a thread that is not running anywhere. */
 void thread_free(struct thread *td)
 {
+	struct proc *p = td->td_proc;
+
 	thread_table[TID_INDEX(td->td_tid)] = NULL;
 	LIST_REMOVE(td, td_plist);
-	td->td_proc->p_nthreads--;
+	nthreads--;
 	vm_phys_free(virt_to_phys(td->td_kstack), KSTACK_ORDER);
 	kmem_free(td, sizeof(*td));
+	if (--p->p_nthreads == 0 && p != &proc0)
+		proc_zombie(p);
 }
 
 struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, int prio)
@@ -119,10 +128,17 @@ void thread_start(void)
 	kernel_unlock();
 }
 
-/* Terminate the current thread.  Its memory is freed after the switch. */
+/*
+ * Terminate the current thread.  Its memory is freed after the switch;
+ * if it was the last thread of its process, the process exits too.
+ */
 void thread_exit(void)
 {
 	struct thread *td = curthread;
+	struct proc *p = td->td_proc;
+
+	if (p != &proc0 && p->p_nthreads == 1)
+		proc_exit(p, p->p_status);
 	td->td_state = TDS_ZOMBIE;
 	this_cpu()->reap = td;
 	sched_switch();

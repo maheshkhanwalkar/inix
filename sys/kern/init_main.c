@@ -46,6 +46,57 @@ static const char *mem_type_name(uint32_t type)
 	return type < ARRAY_SIZE(names) && names[type] ? names[type] : "?";
 }
 
+/*
+ * Find a file in the initrd, a POSIX ustar archive: a sequence of 512
+ * byte headers, each followed by the file's data padded to 512 bytes.
+ */
+static bool initrd_lookup(const char *path, const void **data, size_t *size)
+{
+	const uint8_t *p = phys_to_virt(boot_info.initrd_phys);
+	const uint8_t *end = p + boot_info.initrd_size;
+
+	while (p + 512 <= end && p[0]) {
+		const char *name = (const char *)p;
+		size_t len = 0;
+		for (int i = 124; i < 135 && p[i] >= '0' && p[i] <= '7'; i++)
+			len = len * 8 + (p[i] - '0');
+		while (name[0] == '.' && name[1] == '/')
+			name += 2;
+		if (strncmp(name, path, 100) == 0 && (p[156] == '0' || p[156] == 0)) {
+			*data = p + 512;
+			*size = len;
+			return p + 512 + len <= end;
+		}
+		p += 512 + ALIGN_UP(len, 512);
+	}
+	return false;
+}
+
+/* Create the first user process from the initrd. */
+static void start_init(void)
+{
+	const void *image;
+	size_t size;
+	uintptr_t entry, sp;
+
+	if (!boot_info.initrd_size || !initrd_lookup(CONFIG_INIT_PATH, &image, &size))
+		panic("cannot find %s in the initrd", CONFIG_INIT_PATH);
+
+	struct proc *p = proc_create("init", P_DRIVER);
+	if (!p)
+		panic("cannot create init");
+	int err = exec_load(p, NULL, (uintptr_t)image, size, &entry);
+	if (!err)
+		err = exec_setup_stack(p, NULL, 0, 0, &sp);
+	if (err)
+		panic("cannot load %s: error %d", CONFIG_INIT_PATH, err);
+	struct thread *td = thread_alloc(p, "init", PRIO_DRIVER);
+	if (!td)
+		panic("cannot create init's thread");
+	cpu_thread_set_user(td, entry, sp, 0, 0);
+	sched_add(td);
+}
+
 void kmain(struct bootinfo *bi)
 {
 	save_bootinfo(bi);
@@ -83,6 +134,8 @@ void kmain(struct bootinfo *bi)
 #ifdef CONFIG_SMP
 	cpu_boot_secondary_processors();
 #endif
+
+	start_init();
 
 	/* The boot context becomes this CPU's idle thread. */
 	sched_idle();

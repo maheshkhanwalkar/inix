@@ -20,4 +20,8 @@
 #define KVA_SIZE       0x0000010000000000ul
 #define KERNEL_VBASE   0xffffffff80000000ul
 
+/* User address space layout. */
+#define USER_MMAP_BASE  0x0000100000000000ul  /* vm_alloc() and friends */
+#define USER_STACK_TOP  0x00007ffffffff000ul  /* main thread stack grows down */
+
 #endif

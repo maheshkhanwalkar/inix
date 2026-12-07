@@ -1,0 +1,256 @@
+/* User address space regions (see vm_map.h). */
+#include <sys/errno.h>
+#include <sys/kmem.h>
+#include <sys/proc.h>
+#include <sys/systm.h>
+#include <vm/pmap.h>
+#include <vm/vm.h>
+#include <vm/vm_map.h>
+#include <vm/vm_phys.h>
+#include <lib/libkern/libkern.h>
+
+struct vmspace *vmspace_create(void)
+{
+	struct vmspace *vs = kmem_zalloc(sizeof(*vs));
+	if (!vs)
+		return NULL;
+	vs->vs_pmap = pmap_create();
+	if (!vs->vs_pmap) {
+		kmem_free(vs, sizeof(*vs));
+		return NULL;
+	}
+	TAILQ_INIT(&vs->vs_regions);
+	return vs;
+}
+
+static bool range_ok(vaddr_t addr, size_t size)
+{
+	return size && IS_ALIGNED(addr, PAGE_SIZE) && IS_ALIGNED(size, PAGE_SIZE) &&
+	       addr >= USER_BASE && addr < USER_TOP && size <= USER_TOP - addr;
+}
+
+/*
+ * Reserve [*addr, *addr + size) in the region list, choosing the address
+ * first-fit from USER_MMAP_BASE if *addr is 0.  Returns the new region.
+ */
+static struct vm_region *region_insert(struct vmspace *vs, vaddr_t *addr, size_t size)
+{
+	struct vm_region *r, *after = NULL;
+
+	if (*addr == 0) {
+		vaddr_t cand = USER_MMAP_BASE;
+		TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+			if (r->r_end <= cand)
+				continue;
+			if (r->r_start >= cand + size)
+				break;
+			cand = r->r_end;
+		}
+		*addr = cand;
+	}
+	if (!range_ok(*addr, size))
+		return NULL;
+
+	/* Find the insertion point and check for overlaps. */
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start >= *addr + size)
+			break;
+		if (r->r_end > *addr)
+			return NULL;            /* overlap */
+		after = r;
+	}
+
+	struct vm_region *n = kmem_zalloc(sizeof(*n));
+	if (!n)
+		return NULL;
+	n->r_start = *addr;
+	n->r_end = *addr + size;
+	if (after)
+		TAILQ_INSERT_AFTER(&vs->vs_regions, after, n, r_link);
+	else
+		TAILQ_INSERT_HEAD(&vs->vs_regions, n, r_link);
+	return n;
+}
+
+/* Unmap all pages of a region and release what it owns. */
+static void region_release(struct vmspace *vs, struct vm_region *r)
+{
+	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
+		paddr_t pa = pmap_remove(vs->vs_pmap, va);
+		if (pa && r->r_type == VMR_ANON)
+			vm_phys_free(pa, 0);
+	}
+	pmap_update(vs->vs_pmap);
+	if (r->r_type == VMR_DMA)
+		vm_phys_free(r->r_phys, r->r_order);
+	if (r->r_type != VMR_PHYS)
+		vs->vs_size -= r->r_end - r->r_start;
+	TAILQ_REMOVE(&vs->vs_regions, r, r_link);
+	kmem_free(r, sizeof(*r));
+}
+
+int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	struct vm_region *r = region_insert(vs, addr, size);
+	if (!r)
+		return -EINVAL;
+	r->r_type = VMR_ANON;
+	r->r_prot = prot;
+	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
+		paddr_t pa = vm_phys_alloc_zeroed(0);
+		if (!pa || pmap_enter(vs->vs_pmap, va, pa, prot, 0)) {
+			if (pa)
+				vm_phys_free(pa, 0);
+			vs->vs_size += va - r->r_start;     /* what was mapped */
+			region_release(vs, r);
+			return -ENOMEM;
+		}
+	}
+	vs->vs_size += size;
+	return 0;
+}
+
+int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
+		int prot, int cache)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!IS_ALIGNED(pa, PAGE_SIZE))
+		return -EINVAL;
+	struct vm_region *r = region_insert(vs, addr, size);
+	if (!r)
+		return -EINVAL;
+	r->r_type = VMR_PHYS;
+	r->r_prot = prot;
+	r->r_phys = pa;
+	for (size_t off = 0; off < size; off += PAGE_SIZE) {
+		if (pmap_enter(vs->vs_pmap, r->r_start + off, pa + off, prot, cache)) {
+			region_release(vs, r);
+			return -ENOMEM;
+		}
+	}
+	return 0;
+}
+
+int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	unsigned order = vm_phys_order(size);
+	paddr_t phys = vm_phys_alloc_zeroed(order);
+	if (!phys)
+		return -ENOMEM;
+	struct vm_region *r = region_insert(vs, addr, size);
+	if (!r) {
+		vm_phys_free(phys, order);
+		return -EINVAL;
+	}
+	r->r_type = VMR_DMA;
+	r->r_prot = VM_PROT_READ | VM_PROT_WRITE;
+	r->r_phys = phys;
+	r->r_order = order;
+	vs->vs_size += size;
+	for (size_t off = 0; off < size; off += PAGE_SIZE) {
+		if (pmap_enter(vs->vs_pmap, r->r_start + off, phys + off, r->r_prot, 0)) {
+			region_release(vs, r);
+			return -ENOMEM;
+		}
+	}
+	*pa = phys;
+	return 0;
+}
+
+int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size)
+{
+	struct vm_region *r;
+	size = ALIGN_UP(size, PAGE_SIZE);
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start == addr && r->r_end - r->r_start == size) {
+			region_release(vs, r);
+			return 0;
+		}
+	}
+	return -EINVAL;
+}
+
+void vmspace_destroy(struct vmspace *vs)
+{
+	struct vm_region *r;
+	while ((r = TAILQ_FIRST(&vs->vs_regions)))
+		region_release(vs, r);
+	pmap_destroy(vs->vs_pmap);
+	kmem_free(vs, sizeof(*vs));
+}
+
+/* ---------------------------------------------------------------- copy */
+
+/*
+ * Translate a user address for access.  Returns a kernel (direct map)
+ * pointer and how many bytes are contiguous from there, or NULL.
+ */
+static void *translate(struct vmspace *vs, vaddr_t va, bool write, size_t *avail)
+{
+	paddr_t pa;
+	int prot;
+
+	if (va >= USER_TOP || !pmap_extract(vs->vs_pmap, va, &pa, &prot))
+		return NULL;
+	if (write && !(prot & VM_PROT_WRITE))
+		return NULL;
+	*avail = PAGE_SIZE - (va & (PAGE_SIZE - 1));
+	return phys_to_virt(pa);
+}
+
+static int copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
+		size_t len, bool check_write)
+{
+	while (len) {
+		size_t davail = len, savail = len;
+		char *d = dst ? translate(dst, dva, check_write, &davail) : (char *)dva;
+		const char *s = src ? translate(src, sva, false, &savail) : (const char *)sva;
+		if (!d || !s)
+			return -EFAULT;
+		size_t n = MIN(len, MIN(davail, savail));
+		memcpy(d, s, n);
+		dva += n;
+		sva += n;
+		len -= n;
+	}
+	return 0;
+}
+
+int vm_copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len)
+{
+	return copy(dst, dva, src, sva, len, true);
+}
+
+int vm_copy_init(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len)
+{
+	return copy(dst, dva, src, sva, len, false);
+}
+
+int copyin(const void *uaddr, void *kaddr, size_t len)
+{
+	return vm_copy(NULL, (vaddr_t)kaddr, curproc->p_vmspace, (vaddr_t)uaddr, len);
+}
+
+int copyout(const void *kaddr, void *uaddr, size_t len)
+{
+	return vm_copy(curproc->p_vmspace, (vaddr_t)uaddr, NULL, (vaddr_t)kaddr, len);
+}
+
+int copyinstr(const void *uaddr, char *kaddr, size_t len)
+{
+	vaddr_t va = (vaddr_t)uaddr;
+	for (size_t i = 0; i < len; ) {
+		size_t avail;
+		const char *s = translate(curproc->p_vmspace, va + i, false, &avail);
+		if (!s)
+			return -EFAULT;
+		for (; avail && i < len; avail--, i++, s++) {
+			kaddr[i] = *s;
+			if (!*s)
+				return 0;
+		}
+	}
+	return -ENAMETOOLONG;
+}

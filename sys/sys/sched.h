@@ -23,5 +23,16 @@ void sched_sleep(uint64_t ns);      /* block for (at least) ns nanoseconds */
 void sched_clock(void);
 bool sched_has_work(void);         /* for the idle loop */             /* called from hardclock() */
 void sched_switch_finish(void);     /* MD switch code calls this afterwards */
+void sched_switch_to(struct thread *td); /* hand the CPU directly to td */
+
+/*
+ * Wait queues.  sched_wait() blocks the current thread on q and returns
+ * the result passed to the wakeup (or the cancellation).
+ */
+struct threadq;
+int sched_wait(struct threadq *q);
+void sched_wake_all(struct threadq *q, int result);
+/* Abort whatever the (blocked) thread waits for; it sees 'result'. */
+void sched_cancel(struct thread *td, int result);
 
 #endif

@@ -9,6 +9,7 @@
 #define _SYS_PROC_H_
 
 #include <sys/cpu.h>
+#include <sys/kobj.h>
 #include <sys/queue.h>
 #include <sys/types.h>
 #include <machine/proc.h>
@@ -30,6 +31,17 @@ enum thread_state {
 
 struct trap_frame;
 struct proc;
+struct endpoint;
+
+TAILQ_HEAD(threadq, thread);
+
+/* IPC states of a thread (kern_ipc.c). */
+enum ipc_state {
+	IPC_IDLE,
+	IPC_SENDING,                    /* queued on an endpoint, waiting for a receiver */
+	IPC_RECEIVING,                  /* queued on an endpoint, waiting for a message */
+	IPC_WAIT_REPLY,                 /* message delivered, waiting for the reply */
+};
 
 struct thread {
 	struct md_thread td_md;         /* machine dependent state (registers) */
@@ -40,6 +52,8 @@ struct thread {
 	struct cpu *td_cpu;             /* CPU it runs or last ran on */
 
 	TAILQ_ENTRY(thread) td_runq;    /* run queue or wait queue linkage */
+	struct threadq *td_waitq;       /* wait queue we are blocked on, if any */
+	int td_wait_result;             /* set by whoever wakes us */
 	LIST_ENTRY(thread) td_plist;    /* the process's thread list */
 
 	void *td_kstack;                /* bottom of the kernel stack */
@@ -50,18 +64,41 @@ struct thread {
 	bool td_sleeping;
 	bool td_killed;                 /* exit at the next return to user */
 
+	enum ipc_state td_ipc_state;
+	struct endpoint *td_ipc_ep;     /* endpoint we are queued on */
+	uint64_t td_ipc_badge;          /* badge of the handle we sent through */
+	struct proc *td_reply_from;     /* process that owes us a reply */
+
 	void (*td_kfunc)(void *);       /* kernel threads: entry point */
 	void *td_karg;
 	char td_name[16];
 };
 
+/* p_flags */
+#define P_DRIVER   0x1              /* may access devices (I/O ports, MMIO, IRQs) */
+#define P_EXITING  0x2              /* exit in progress, threads are dying */
+#define P_ZOMBIE   0x4              /* all threads gone, exit status available */
+
 struct proc {
+	struct kobj p_kobj;             /* must be first: processes are kernel objects */
 	int p_pid;
+	int p_ppid;
+	unsigned p_flags;
+	int p_status;                   /* exit status */
+	struct vmspace *p_vmspace;      /* NULL for the kernel */
 	struct pmap *p_pmap;
 	LIST_HEAD(, thread) p_threads;
 	int p_nthreads;
+	struct handle *p_handles;
+	int p_nhandles;
+	struct threadq p_waiters;       /* threads in SYS_wait on us */
+	LIST_ENTRY(proc) p_list;        /* all processes */
 	char p_name[16];
 };
+
+LIST_HEAD(proclist, proc);
+extern struct proclist allproc;
+extern unsigned nprocs, nthreads;
 
 extern struct proc proc0;           /* the kernel itself */
 
@@ -75,6 +112,19 @@ void thread_free(struct thread *td);
 struct thread *thread_lookup(uint32_t tid);
 struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, int prio);
 void thread_exit(void) __dead;
+void thread_kill(struct thread *td);
 void userret(void);
+
+/* kern_proc.c */
+struct proc *proc_create(const char *name, unsigned flags);
+void proc_exit(struct proc *p, int status);
+void proc_zombie(struct proc *p);
+
+/* kern_exec.c: load an ELF image from 'src' (NULL: kernel memory). */
+struct vmspace;
+int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
+	      uintptr_t *entry);
+int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
+		     size_t len, uintptr_t *sp);
 
 #endif

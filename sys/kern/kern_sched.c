@@ -185,8 +185,57 @@ void sched_wakeup(struct thread *td)
 		TAILQ_REMOVE(&sleepq, td, td_sleepq);
 		td->td_sleeping = false;
 	}
+	if (td->td_waitq) {
+		TAILQ_REMOVE(td->td_waitq, td, td_runq);
+		td->td_waitq = NULL;
+	}
 	if (td->td_state == TDS_BLOCKED)
 		sched_add(td);
+}
+
+int sched_wait(struct threadq *q)
+{
+	struct thread *td = curthread;
+	td->td_waitq = q;
+	td->td_wait_result = 0;
+	TAILQ_INSERT_TAIL(q, td, td_runq);
+	sched_block();
+	return td->td_wait_result;
+}
+
+void sched_wake_all(struct threadq *q, int result)
+{
+	struct thread *td;
+	while ((td = TAILQ_FIRST(q))) {
+		td->td_wait_result = result;
+		sched_wakeup(td);
+	}
+}
+
+void sched_cancel(struct thread *td, int result)
+{
+	if (td->td_state != TDS_BLOCKED)
+		return;
+	td->td_wait_result = result;
+	sched_wakeup(td);
+}
+
+/*
+ * Direct handoff: run td next on this CPU, bypassing the run queues.
+ * The current thread must already be blocked.  This is what makes a
+ * synchronous IPC round trip cost two thread switches and nothing more.
+ */
+void sched_switch_to(struct thread *td)
+{
+	struct cpu *c = this_cpu();
+	struct thread *old = c->ci_curthread;
+
+	KDASSERT(old->td_state != TDS_RUNNING);
+	td->td_state = TDS_RUNNING;
+	td->td_cpu = c;
+	c->ci_curthread = td;
+	cpu_switch(old, td);
+	sched_switch_finish();
 }
 
 void sched_sleep(uint64_t ns)
@@ -199,10 +248,7 @@ void sched_sleep(uint64_t ns)
 		if (t->td_wakeup > td->td_wakeup)
 			break;
 	if (t) {
-		td->td_sleepq.tqe_next = t;
-		td->td_sleepq.tqe_prev = t->td_sleepq.tqe_prev;
-		*t->td_sleepq.tqe_prev = td;
-		t->td_sleepq.tqe_prev = &td->td_sleepq.tqe_next;
+		TAILQ_INSERT_BEFORE(t, td, td_sleepq);
 	} else {
 		TAILQ_INSERT_TAIL(&sleepq, td, td_sleepq);
 	}
@@ -259,15 +305,21 @@ void sched_init_cpu(struct cpu *c)
 /*
  * The idle loop.  Interrupts arrive here with the kernel lock free; the
  * trap code takes the lock and switches to any thread that became
- * runnable.  When the idle thread is resumed later it returns through
- * that trap path, back into this loop.
+ * runnable.  Work can also appear while the idle thread itself runs
+ * kernel code (reaping a thread can wake its parent), so look before
+ * halting.  Interrupts are disabled between the check and the halt
+ * (cpu_idle enables them atomically), so no wakeup IPI can be missed.
  */
 void sched_idle(void)
 {
 	kernel_unlock();
 	for (;;) {
-		sti();
-		hlt();
-		cli();
+		if (sched_has_work()) {
+			kernel_lock();
+			sched_switch();
+			kernel_unlock();
+			continue;   /* we were away: look again before halting */
+		}
+		cpu_idle();
 	}
 }

@@ -123,7 +123,7 @@ struct pmap *pmap_create(void)
 	paddr_t root = vm_phys_alloc_zeroed(0);
 	if (!root)
 		return NULL;
-	struct pmap *pm = kmem_alloc(sizeof(*pm));
+	struct pmap *pm = kmem_zalloc(sizeof(*pm));
 	if (!pm) {
 		vm_phys_free(root, 0);
 		return NULL;

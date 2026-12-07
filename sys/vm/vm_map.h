@@ -1,0 +1,67 @@
+/*
+ * User address spaces.
+ *
+ * An address space is a pmap plus a sorted list of regions.  Memory is
+ * allocated eagerly when a region is created (there is no demand paging),
+ * so every valid user address is always backed by a page.  That keeps the
+ * kernel simple: it never takes page faults on user memory and accesses
+ * it only through vm_copy(), which walks the page tables.
+ */
+#ifndef _VM_VM_MAP_H_
+#define _VM_VM_MAP_H_
+
+#include <sys/queue.h>
+#include <sys/types.h>
+
+enum vm_region_type {
+	VMR_ANON,               /* zeroed pages owned by the region */
+	VMR_PHYS,               /* device memory, not owned */
+	VMR_DMA,                /* physically contiguous, owned */
+};
+
+struct vm_region {
+	TAILQ_ENTRY(vm_region) r_link;
+	vaddr_t r_start, r_end;
+	int r_prot;
+	enum vm_region_type r_type;
+	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
+	unsigned r_order;        /* VMR_DMA: buddy order */
+};
+
+struct vmspace {
+	struct pmap *vs_pmap;
+	TAILQ_HEAD(, vm_region) vs_regions;
+	size_t vs_size;          /* bytes of memory owned by this space */
+};
+
+struct vmspace *vmspace_create(void);
+void vmspace_destroy(struct vmspace *vs);   /* frees memory, then the pmap */
+
+/*
+ * Create regions.  *addr is the requested address, or 0 to let the kernel
+ * choose; on success it holds the chosen address.  Returns 0 or -errno.
+ */
+int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot);
+int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
+		int prot, int cache);
+int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa);
+
+/* Remove the region starting exactly at addr with the given size. */
+int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);
+
+/*
+ * Copy between address spaces (NULL means kernel memory).  Fails with
+ * -EFAULT unless every page is mapped (and writable at the destination).
+ */
+int vm_copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len);
+/* The same, but may write to read-only memory (loading programs). */
+int vm_copy_init(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
+		 size_t len);
+
+/* Copy from/to the current process; the usual BSD names. */
+int copyin(const void *uaddr, void *kaddr, size_t len);
+int copyout(const void *kaddr, void *uaddr, size_t len);
+/* Copy a NUL terminated string of at most len - 1 characters. */
+int copyinstr(const void *uaddr, char *kaddr, size_t len);
+
+#endif

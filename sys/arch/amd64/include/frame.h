@@ -39,6 +39,45 @@ static inline bool trap_from_user(const struct trap_frame *f)
 	return (f->cs & 3) != 0;
 }
 
+/* Marks frames created by the syscall instruction (see vector.S). */
+#define VEC_SYSCALL 0x100
+
+/* System call arguments and result (see <sys/syscall.h>). */
+static inline uint64_t frame_arg(const struct trap_frame *f, int n)
+{
+	switch (n) {
+	case 0: return f->rdi;
+	case 1: return f->rsi;
+	case 2: return f->rdx;
+	case 3: return f->r10;
+	case 4: return f->r8;
+	default: return f->r9;
+	}
+}
+
+#define frame_syscall_num(f)    ((f)->rax)
+#define frame_set_retval(f, v)  ((f)->rax = (uint64_t)(v))
+
+/*
+ * IPC message registers (see <sys/ipc.h> for the user view).  The
+ * machine independent IPC code only uses these accessors.
+ */
+#define FRAME_IPC_STATUS(f)    ((f)->rax)   /* out: 0 or -errno */
+#define FRAME_IPC_TARGET(f)    ((f)->rdi)   /* in: endpoint handle or reply token */
+#define FRAME_IPC_TOKEN(f)     ((f)->rdi)   /* out: reply token of the sender */
+#define FRAME_IPC_TAG(f)       ((f)->rsi)
+#define FRAME_IPC_MR0(f)       ((f)->rdx)
+#define FRAME_IPC_MR1(f)       ((f)->r10)
+#define FRAME_IPC_MR2(f)       ((f)->r8)
+#define FRAME_IPC_MR3(f)       ((f)->r9)
+#define FRAME_IPC_BADGE(f)     ((f)->rbx)   /* out: badge of the sender's handle */
+#define FRAME_IPC_REPLY_TO(f)  ((f)->rbx)   /* in (reply_recv): reply token */
+#define FRAME_IPC_SBUF(f)      ((f)->r12)   /* in: bulk data to send */
+#define FRAME_IPC_SLEN(f)      ((f)->r13)
+#define FRAME_IPC_RLEN_OUT(f)  ((f)->r13)   /* out: bulk bytes received */
+#define FRAME_IPC_RBUF(f)      ((f)->r14)   /* in: buffer for bulk data received */
+#define FRAME_IPC_RMAX(f)      ((f)->r15)
+
 void trap_dispatch(struct trap_frame *f);
 void dump_trap_frame(const struct trap_frame *f);
 

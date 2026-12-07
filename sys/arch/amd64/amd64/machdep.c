@@ -52,6 +52,20 @@ void arch_cpu_setup(void)
 
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE | EFER_SCE);
 	wrmsr(MSR_PAT, 0x0007010600070106ull);
+
+	/*
+	 * System calls: syscall loads CS from STAR[47:32] (SS = +8); sysret
+	 * loads CS from STAR[63:48] + 16 and SS from STAR[63:48] + 8.  The
+	 * base must include RPL 3: Intel forces it on both selectors, but
+	 * AMD does not for SS, which would leave user SS = 0x18 and make the
+	 * next iretq to that thread fault.  The flags listed in SFMASK (IF,
+	 * TF, DF, AC, NT) are cleared on entry.
+	 */
+	extern char syscall_entry[];
+	wrmsr(MSR_STAR, ((uint64_t)(GDT_KERNEL_DATA | 3) << 48) |
+			((uint64_t)GDT_KERNEL_CODE << 32));
+	wrmsr(MSR_LSTAR, (uint64_t)syscall_entry);
+	wrmsr(MSR_SFMASK, RFLAGS_IF | RFLAGS_AC | (1u << 8) | (1u << 10) | (1u << 14));
 }
 
 void arch_early_init(void)

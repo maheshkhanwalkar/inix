@@ -1,0 +1,28 @@
+/* Arguments of SYS_spawn (the kernel/user ABI). */
+#ifndef _SYS_SPAWN_H_
+#define _SYS_SPAWN_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define SPAWN_DRIVER      0x1   /* grant device access (requires it ourselves) */
+#define SPAWN_MAX_HANDLES 16
+#define SPAWN_MAX_STARTUP (64 * 1024)
+
+/*
+ * The new process gets copies of 'handles' in its handle slots 1..n, and
+ * 'startup' (opaque to the kernel: libc puts argv, envp and the file
+ * descriptor table there) copied to the top of its stack.  The entry
+ * point is called with a pointer to that copy and its length.
+ */
+struct spawn_args {
+	const char *name;
+	const void *startup;
+	size_t startup_len;
+	const int *handles;
+	int nhandles;
+	unsigned flags;
+	int priority;           /* 0 = default */
+};
+
+#endif

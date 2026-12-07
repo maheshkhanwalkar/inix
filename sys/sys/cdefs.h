@@ -11,6 +11,8 @@
 #define __section(s)   __attribute__((section(s)))
 #define __printflike(a, b) __attribute__((format(printf, a, b)))
 
+#if defined(_KERNEL) || defined(_STANDALONE)
+/* Conveniences for kernel code (user code gets these from <sys/param.h>). */
 #define likely(x)   __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
 
@@ -30,5 +32,6 @@
 #define WRITE_ONCE(x, v) (*(volatile __typeof__(x) *)&(x) = (v))
 
 #define barrier() __asm__ volatile("" ::: "memory")
+#endif /* _KERNEL || _STANDALONE */
 
 #endif

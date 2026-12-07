@@ -31,6 +31,15 @@ config MAX_THREADS
 	range 64 65535
 	default 4096
 
+config USER_STACK_KB
+	int "Stack size of a process's main thread (KiB)"
+	range 16 16384
+	default 256
+
+config INIT_PATH
+	string "Path of the first process in the initrd"
+	default "sbin/init"
+
 config DIAGNOSTIC
 	bool "Kernel debugging checks"
 	default y

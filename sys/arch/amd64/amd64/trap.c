@@ -108,7 +108,9 @@ static void user_exception(struct trap_frame *f)
 	printf("%s[%d] thread %#x: %s at %#lx (error %#lx, address %#lx), killed\n",
 	       td->td_proc->p_name, td->td_proc->p_pid, td->td_tid,
 	       exception_name(f->vector), f->rip, f->error, read_cr2());
-	td->td_killed = true;
+	/* Like Unix, a fatal fault kills the whole process (status as for a signal). */
+	int sig = f->vector == VEC_DIVIDE ? 8 : f->vector == VEC_INVALID_OP ? 4 : 11;
+	proc_exit(td->td_proc, 128 + sig);
 }
 
 /*
@@ -161,4 +163,15 @@ void arch_halt(void)
 		cli();
 		hlt();
 	}
+}
+
+void syscall_dispatch(struct trap_frame *f);
+
+/* C part of the system call entry (vector.S). */
+void syscall_entry_c(struct trap_frame *f)
+{
+	kernel_lock();
+	syscall_dispatch(f);
+	userret();
+	kernel_unlock();
 }

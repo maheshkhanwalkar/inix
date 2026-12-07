@@ -4,7 +4,7 @@
 
 #include <sys/types.h>
 
-#define hz CONFIG_HZ                 /* clock interrupts per second */
+extern const int hz;                 /* clock interrupts per second */
 
 extern volatile uint64_t ticks;      /* clock interrupts since boot (CPU 0) */
 

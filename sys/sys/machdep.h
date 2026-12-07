@@ -22,6 +22,10 @@ void cpu_thread_init(struct thread *td);
 /* Set the user mode registers a new thread starts with. */
 void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 			 uintptr_t arg0, uintptr_t arg1);
+/* Enable interrupts and wait for one, atomically; returns with them disabled. */
+void cpu_idle(void);
+/* Set the thread pointer (TLS base) of a user thread. */
+void cpu_set_tls(struct thread *td, uintptr_t base);
 /* Switch from 'old' (the current thread) to 'new'. */
 void cpu_switch(struct thread *old, struct thread *new);
 /* Called while spinning for the kernel lock. */

@@ -1,0 +1,54 @@
+/*
+ * System call numbers (the kernel/user ABI).
+ *
+ * amd64 convention: number in rax, arguments in rdi, rsi, rdx, r10, r8,
+ * r9, result in rax (negative errno on failure).  The IPC calls use more
+ * registers; see <sys/ipc.h>.
+ */
+#ifndef _SYS_SYSCALL_H_
+#define _SYS_SYSCALL_H_
+
+#define SYS_debug_write      0   /* (buf, len): write to the kernel log */
+#define SYS_exit             1   /* (status): terminate the process */
+#define SYS_thread_create    2   /* (entry, stack, arg) -> tid */
+#define SYS_thread_exit      3   /* () */
+#define SYS_yield            4   /* () */
+#define SYS_sleep            5   /* (ns) */
+#define SYS_clock            6   /* () -> ns since boot */
+#define SYS_getpid           7   /* () -> pid */
+#define SYS_vm_alloc         8   /* (addr or 0, size, prot) -> addr */
+#define SYS_vm_free          9   /* (addr, size) */
+#define SYS_vm_map_phys     10   /* (paddr, size, cache) -> addr   [driver] */
+#define SYS_vm_alloc_dma    11   /* (size, paddr_t *out) -> addr   [driver] */
+#define SYS_spawn           12   /* (image, len, struct spawn_args *) -> handle */
+#define SYS_wait            13   /* (process handle) -> exit status */
+#define SYS_kill            14   /* (process handle) */
+#define SYS_handle_close    15   /* (handle) */
+#define SYS_handle_dup      16   /* (handle, badge) -> handle */
+#define SYS_endpoint_create 17   /* () -> handle */
+#define SYS_ipc_call        18   /* see <sys/ipc.h> */
+#define SYS_ipc_recv        19
+#define SYS_ipc_reply       20
+#define SYS_ipc_reply_recv  21
+#define SYS_ipc_notify      22   /* (endpoint, bits) */
+#define SYS_irq_bind        23   /* (isa irq, endpoint, bits)       [driver] */
+#define SYS_irq_bind_msi    24   /* (endpoint, bits, uint64_t msg[2]) [driver] */
+#define SYS_sysinfo         25   /* (struct sysinfo *) */
+#define SYS_klog_read       26   /* (buf, len) -> bytes */
+#define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
+#define SYS_proc_info       28   /* (index, struct proc_info *) -> next index */
+#define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
+#define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
+#define SYS_MAXSYSCALL      31
+
+/* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
+#define PROT_READ   0x1
+#define PROT_WRITE  0x2
+#define PROT_EXEC   0x4
+
+/* vm_map_phys cache modes. */
+#define MAP_CACHED          0
+#define MAP_UNCACHED        1
+#define MAP_WRITE_COMBINE   2
+
+#endif

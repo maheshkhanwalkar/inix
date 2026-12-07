@@ -1,0 +1,39 @@
+/* System information structures returned by the kernel (ABI). */
+#ifndef _SYS_SYSINFO_H_
+#define _SYS_SYSINFO_H_
+
+#include <stdint.h>
+
+struct sysinfo {
+	uint64_t uptime_ns;
+	uint64_t mem_total;     /* bytes */
+	uint64_t mem_free;
+	uint32_t ncpus;
+	uint32_t nprocs;
+	uint32_t nthreads;
+	uint32_t hz;
+	char sysname[16];
+	char release[16];
+	char machine[16];
+};
+
+struct proc_info {
+	int32_t pid;
+	int32_t ppid;
+	uint32_t nthreads;
+	uint32_t flags;
+	uint64_t mem;           /* bytes of memory owned */
+	char name[16];
+};
+
+/* What SYS_bootinfo tells driver processes. */
+struct sys_bootinfo {
+	uint64_t fb_phys;
+	uint64_t fb_size;
+	uint32_t fb_width, fb_height, fb_pitch;
+	uint8_t fb_red_shift, fb_green_shift, fb_blue_shift, fb_pad;
+	uint64_t initrd_phys;
+	uint64_t initrd_size;
+};
+
+#endif

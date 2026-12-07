@@ -5,13 +5,18 @@
 kern-y += sys/kern/init_main.c
 kern-y += sys/kern/kern_clock.c
 kern-y += sys/kern/kern_cpu.c
+kern-y += sys/kern/kern_exec.c
+kern-y += sys/kern/kern_handle.c
 kern-y += sys/kern/kern_lock.c
+kern-y += sys/kern/kern_proc.c
 kern-y += sys/kern/kern_sched.c
+kern-y += sys/kern/kern_syscall.c
 kern-y += sys/kern/kern_thread.c
 kern-y += sys/kern/subr_kmem.c
 kern-y += sys/kern/subr_prf.c
 
 kern-y += sys/vm/vm_kern.c
+kern-y += sys/vm/vm_map.c
 kern-y += sys/vm/vm_phys.c
 
 kern-y += sys/dev/acpi/acpi.c

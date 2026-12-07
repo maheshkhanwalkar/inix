@@ -3,6 +3,7 @@
 #include <sys/kernel.h>
 #include <sys/sched.h>
 
+const int hz = CONFIG_HZ;
 volatile uint64_t ticks;
 
 void hardclock(void)

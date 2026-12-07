@@ -1,0 +1,103 @@
+/* Per-process handle tables (see <sys/kobj.h>). */
+#include <sys/errno.h>
+#include <sys/kmem.h>
+#include <sys/kobj.h>
+#include <sys/proc.h>
+#include <sys/systm.h>
+#include <lib/libkern/libkern.h>
+
+#define HANDLE_MAX 4096
+
+void proc_free(struct proc *p);
+void endpoint_free(struct kobj *o) __attribute__((weak));
+
+void kobj_ref(struct kobj *o)
+{
+	o->ko_refs++;
+}
+
+void kobj_unref(struct kobj *o)
+{
+	KASSERT(o->ko_refs > 0);
+	if (--o->ko_refs > 0)
+		return;
+	switch (o->ko_type) {
+	case KOBJ_PROC:
+		proc_free((struct proc *)o);
+		break;
+	case KOBJ_ENDPOINT:
+		endpoint_free(o);
+		break;
+	default:
+		panic("kobj_unref: bad object type %d", o->ko_type);
+	}
+}
+
+/* Grow the table so that index 'need' exists.  Slot 0 is never used. */
+static int grow(struct proc *p, int need)
+{
+	int n = p->p_nhandles ? p->p_nhandles : 16;
+	while (n <= need)
+		n *= 2;
+	if (n > HANDLE_MAX)
+		return -EMFILE;
+	struct handle *t = kmem_zalloc(n * sizeof(*t));
+	if (!t)
+		return -ENOMEM;
+	if (p->p_handles) {
+		memcpy(t, p->p_handles, p->p_nhandles * sizeof(*t));
+		kmem_free(p->p_handles, p->p_nhandles * sizeof(*t));
+	}
+	p->p_handles = t;
+	p->p_nhandles = n;
+	return 0;
+}
+
+int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
+{
+	int h;
+	for (h = 1; h < p->p_nhandles; h++)
+		if (!p->p_handles[h].h_obj)
+			break;
+	if (h >= p->p_nhandles) {
+		int err = grow(p, h);
+		if (err)
+			return err;
+	}
+	kobj_ref(o);
+	p->p_handles[h].h_obj = o;
+	p->p_handles[h].h_badge = badge;
+	return h;
+}
+
+struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *badge)
+{
+	if (h <= 0 || h >= p->p_nhandles || !p->p_handles[h].h_obj)
+		return NULL;
+	struct kobj *o = p->p_handles[h].h_obj;
+	if (type != KOBJ_NONE && o->ko_type != type)
+		return NULL;
+	if (badge)
+		*badge = p->p_handles[h].h_badge;
+	return o;
+}
+
+int handle_close(struct proc *p, int h)
+{
+	struct kobj *o = handle_get(p, h, KOBJ_NONE, NULL);
+	if (!o)
+		return -EBADF;
+	p->p_handles[h].h_obj = NULL;
+	kobj_unref(o);
+	return 0;
+}
+
+void handle_close_all(struct proc *p)
+{
+	for (int h = 1; h < p->p_nhandles; h++)
+		if (p->p_handles[h].h_obj)
+			handle_close(p, h);
+	kmem_free(p->p_handles, p->p_nhandles * sizeof(struct handle));
+	p->p_handles = NULL;
+	p->p_nhandles = 0;
+}
