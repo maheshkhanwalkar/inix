@@ -63,3 +63,4 @@ endmenu
 
 source "sys/Kconfig"
 source "sys/stand/efiboot/Kconfig"
+source "share/Kconfig"

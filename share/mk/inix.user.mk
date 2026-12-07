@@ -51,12 +51,14 @@ $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
 endef
 $(foreach l,$(LIBRARIES),$(eval $(call user-lib,$(l))))
 
-# Programs.
+# Programs; optional ones are added to PROGS-y by their configuration option.
 PROGS :=
+PROGS-y :=
 include sbin/files.mk
 include bin/files.mk
 include servers/files.mk
 include drivers/files.mk
+PROGS += $(PROGS-y)
 
 define user-prog
 $(1)_DEST ?= $(1)
@@ -81,7 +83,7 @@ $(DESTDIR)/etc/%: etc/%
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(ETC_FILES))
-ROOT_DIRS := mnt tmp
+ROOT_DIRS := boot data mnt tmp
 
 $(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"

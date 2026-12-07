@@ -1,0 +1,57 @@
+menu "Userland"
+
+config DRV_PS2KBD
+	bool "PS/2 keyboard driver (ps2kbd)"
+	default y
+	help
+	  Keyboard input for the console.  Without it the console still
+	  takes input from the serial line.
+
+config DRV_AHCI
+	bool "SATA disk driver (ahci)"
+	default y
+	help
+	  Serves SATA disks on AHCI controllers, and their GPT or MBR
+	  partitions, as blk/sd0, blk/sd0p1, ...
+
+config FS_MSDOSFS
+	bool "FAT file system (msdosfs)"
+	default y
+	depends on DRV_AHCI
+	help
+	  FAT12, FAT16 and FAT32 with long names, read and write.
+
+config FS_EXT2FS
+	bool "ext2 file system (ext2fs)"
+	default y
+	depends on DRV_AHCI
+	help
+	  ext2 read and write; ext3 and ext4 read only.
+
+config SRV_PIPE
+	bool "Pipes (pipe server)"
+	default y
+	help
+	  The shell needs it for pipelines.
+
+endmenu
+
+menu "Disk image"
+
+config IMAGE_ESP_MB
+	int "EFI system partition size (MiB)"
+	range 40 4096
+	default 64
+	help
+	  The FAT32 partition that holds the loader, the kernel and the
+	  initrd; mounted at /boot.
+
+config IMAGE_DATA_MB
+	int "ext2 data partition size (MiB, 0 for none)"
+	range 0 65536
+	default 64
+	help
+	  A second partition with an ext2 file system, mounted at /data.
+	  It holds a copy of the system's source code to look at.
+
+endmenu

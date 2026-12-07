@@ -32,6 +32,6 @@ dd if="$tmp/esp.img" of="$out" bs=1M seek=1 conv=notrunc status=none
 
 # Data partition.
 if [ "$data_mib" -gt 0 ]; then
-	mkfs.ext2 -q -F -L inix-data -b 1024 -d "$data_dir" "$tmp/data.img" ${data_mib}M
+	mkfs.ext2 -q -F -L inix-data -b 4096 -d "$data_dir" "$tmp/data.img" ${data_mib}M
 	dd if="$tmp/data.img" of="$out" bs=1M seek=$((1 + esp_mib)) conv=notrunc status=none
 fi

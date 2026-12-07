@@ -1,0 +1,16 @@
+This is the data partition: an ext2 file system, mounted at /data by
+/etc/rc.  It is yours to write to.
+
+  src/      the source of the system you are running
+  /boot     the EFI system partition (FAT32): the loader, the kernel and
+            the initrd
+
+Some things to try:
+
+  ls /data/src/sys/kern
+  grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
+  wc /data/src/servers/ext2fs/ext2fs.c
+  cat /data/README | wc -l
+  ps
+  lsblk
+  mount
