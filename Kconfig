@@ -60,3 +60,5 @@ config WERROR
 	default n
 
 endmenu
+
+source "boot/Kconfig"

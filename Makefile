@@ -77,6 +77,10 @@ BASE_CFLAGS := -std=gnu11 -ffreestanding -fno-stack-protector -fno-common \
 .PHONY: all clean distclean help
 all:
 
+include boot/build.mk
+include kernel/build.mk
+include mk/image.mk
+
 clean:
 	rm -rf $(O)
 distclean: clean

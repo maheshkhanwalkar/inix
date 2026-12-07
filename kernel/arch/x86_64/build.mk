@@ -1,0 +1,1 @@
+kernel-y += kernel/arch/x86_64/entry.S

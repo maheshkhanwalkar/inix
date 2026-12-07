@@ -1,0 +1,16 @@
+menu "Bootloader"
+
+config BOOT_FB_WIDTH
+	int "Preferred framebuffer width (0 = firmware default)"
+	default 0
+	range 0 16384
+	help
+	  If both width and height are set, the loader switches the display
+	  to that resolution when the firmware offers it.
+
+config BOOT_FB_HEIGHT
+	int "Preferred framebuffer height (0 = firmware default)"
+	default 0
+	range 0 16384
+
+endmenu
