@@ -94,10 +94,13 @@ BASE_CFLAGS := -std=gnu11 -ffreestanding -fno-stack-protector -fno-common \
 .PHONY: all clean distclean help
 all:
 
+# Without a configuration (make defconfig, ...) there is nothing to build.
+ifneq ($(MACHINE),)
 include sys/stand/efiboot/files.mk
 include sys/Makefile.kern.mk
 include share/mk/inix.user.mk
 include share/mk/inix.image.mk
+endif
 
 clean:
 	rm -rf $(O)
