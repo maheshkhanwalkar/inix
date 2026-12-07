@@ -7,6 +7,7 @@ kern-y += sys/kern/kern_clock.c
 kern-y += sys/kern/kern_cpu.c
 kern-y += sys/kern/kern_exec.c
 kern-y += sys/kern/kern_handle.c
+kern-y += sys/kern/kern_ipc.c
 kern-y += sys/kern/kern_lock.c
 kern-y += sys/kern/kern_proc.c
 kern-y += sys/kern/kern_sched.c

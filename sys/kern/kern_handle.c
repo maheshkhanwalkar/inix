@@ -9,7 +9,8 @@
 #define HANDLE_MAX 4096
 
 void proc_free(struct proc *p);
-void endpoint_free(struct kobj *o) __attribute__((weak));
+void endpoint_free(struct kobj *o);
+void ipc_handle_closed(struct proc *p, struct kobj *o);
 
 void kobj_ref(struct kobj *o)
 {
@@ -88,6 +89,7 @@ int handle_close(struct proc *p, int h)
 	if (!o)
 		return -EBADF;
 	p->p_handles[h].h_obj = NULL;
+	ipc_handle_closed(p, o);
 	kobj_unref(o);
 	return 0;
 }

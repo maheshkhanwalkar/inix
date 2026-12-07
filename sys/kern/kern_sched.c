@@ -185,20 +185,31 @@ void sched_wakeup(struct thread *td)
 		TAILQ_REMOVE(&sleepq, td, td_sleepq);
 		td->td_sleeping = false;
 	}
+	sched_dequeue(td);
+	if (td->td_state == TDS_BLOCKED)
+		sched_add(td);
+}
+
+void sched_enqueue(struct threadq *q, struct thread *td)
+{
+	KDASSERT(!td->td_waitq);
+	td->td_waitq = q;
+	td->td_wait_result = 0;
+	TAILQ_INSERT_TAIL(q, td, td_runq);
+}
+
+void sched_dequeue(struct thread *td)
+{
 	if (td->td_waitq) {
 		TAILQ_REMOVE(td->td_waitq, td, td_runq);
 		td->td_waitq = NULL;
 	}
-	if (td->td_state == TDS_BLOCKED)
-		sched_add(td);
 }
 
 int sched_wait(struct threadq *q)
 {
 	struct thread *td = curthread;
-	td->td_waitq = q;
-	td->td_wait_result = 0;
-	TAILQ_INSERT_TAIL(q, td, td_runq);
+	sched_enqueue(q, td);
 	sched_block();
 	return td->td_wait_result;
 }
@@ -236,6 +247,14 @@ void sched_switch_to(struct thread *td)
 	c->ci_curthread = td;
 	cpu_switch(old, td);
 	sched_switch_finish();
+}
+
+int sched_block_to(struct thread *td)
+{
+	struct thread *self = curthread;
+	self->td_state = TDS_BLOCKED;
+	sched_switch_to(td);
+	return self->td_wait_result;
 }
 
 void sched_sleep(uint64_t ns)

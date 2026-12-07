@@ -23,8 +23,7 @@ struct proclist allproc = LIST_HEAD_INITIALIZER;
 unsigned nprocs;
 static int next_pid = 1;
 
-/* IPC cleanup (kern_ipc.c); weak so the IPC code stays self-contained. */
-void ipc_proc_exit(struct proc *p) __attribute__((weak));
+void ipc_proc_exit(struct proc *p);    /* kern_ipc.c */
 
 static bool pid_in_use(int pid)
 {
@@ -52,6 +51,8 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_ppid = curproc->p_pid;
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
+	TAILQ_INIT(&p->p_callers);
+	LIST_INIT(&p->p_endpoints);
 	strlcpy(p->p_name, name, sizeof(p->p_name));
 
 	while (pid_in_use(next_pid))
@@ -83,8 +84,7 @@ void proc_exit(struct proc *p, int status)
 	LIST_FOREACH(td, &p->p_threads, td_plist)
 		if (td != curthread)
 			thread_kill(td);
-	if (ipc_proc_exit)
-		ipc_proc_exit(p);
+	ipc_proc_exit(p);
 	handle_close_all(p);
 	/* The current thread, if it belongs to p, exits on its way to user mode. */
 	if (curproc == p)

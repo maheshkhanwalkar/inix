@@ -310,15 +310,16 @@ static long sys_console_release(struct trap_frame *f)
 
 /* ------------------------------------------------------------ dispatch */
 
-long sys_handle_dup(struct trap_frame *f) __attribute__((weak));
-long sys_endpoint_create(struct trap_frame *f) __attribute__((weak));
-long sys_ipc_call(struct trap_frame *f) __attribute__((weak));
-long sys_ipc_recv(struct trap_frame *f) __attribute__((weak));
-long sys_ipc_reply(struct trap_frame *f) __attribute__((weak));
-long sys_ipc_reply_recv(struct trap_frame *f) __attribute__((weak));
-long sys_ipc_notify(struct trap_frame *f) __attribute__((weak));
-long sys_irq_bind(struct trap_frame *f) __attribute__((weak));
-long sys_irq_bind_msi(struct trap_frame *f) __attribute__((weak));
+/* kern_ipc.c */
+long sys_handle_dup(struct trap_frame *f);
+long sys_endpoint_create(struct trap_frame *f);
+long sys_ipc_call(struct trap_frame *f);
+long sys_ipc_recv(struct trap_frame *f);
+long sys_ipc_reply(struct trap_frame *f);
+long sys_ipc_reply_recv(struct trap_frame *f);
+long sys_ipc_notify(struct trap_frame *f);
+long sys_irq_bind(struct trap_frame *f);
+long sys_irq_bind_msi(struct trap_frame *f);
 
 typedef long (*syscall_fn)(struct trap_frame *f);
 

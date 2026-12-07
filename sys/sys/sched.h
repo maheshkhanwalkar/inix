@@ -31,6 +31,11 @@ void sched_switch_to(struct thread *td); /* hand the CPU directly to td */
  */
 struct threadq;
 int sched_wait(struct threadq *q);
+/* The pieces of sched_wait, for IPC: queue td on q / take it off again. */
+void sched_enqueue(struct threadq *q, struct thread *td);
+void sched_dequeue(struct thread *td);
+/* Block the current thread (already queued somewhere) and run td next. */
+int sched_block_to(struct thread *td);
 void sched_wake_all(struct threadq *q, int result);
 /* Abort whatever the (blocked) thread waits for; it sees 'result'. */
 void sched_cancel(struct thread *td, int result);

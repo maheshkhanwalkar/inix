@@ -1,0 +1,47 @@
+/*
+ * IPC for user programs (see <sys/ipc.h> for the model).
+ *
+ * Every operation takes a struct ipc_msg (defined in <sys/ipc.h>):
+ *
+ *	struct ipc_msg m = { .tag = FS_READ, .w = { fd, len }, .rbuf = buf, .rmax = len };
+ *	if (ipc_call(fs, &m) == 0) ... m.rlen bytes are in buf ...
+ */
+#ifndef _INIX_IPC_H_
+#define _INIX_IPC_H_
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/ipc.h>
+#include <machine/ipc.h>
+#include <machine/syscall.h>
+
+/* Send m and wait for the reply, which replaces it. */
+static inline long ipc_call(int ep, struct ipc_msg *m)
+{
+	return __ipc(SYS_ipc_call, ep, 0, m);
+}
+
+/* Wait for a message on an endpoint we own. */
+static inline long ipc_recv(int ep, struct ipc_msg *m)
+{
+	return __ipc(SYS_ipc_recv, ep, 0, m);
+}
+
+/* Answer the call identified by token. */
+static inline long ipc_reply(uint64_t token, struct ipc_msg *m)
+{
+	return __ipc(SYS_ipc_reply, token, 0, m);
+}
+
+/* Answer (if token != 0), then wait for the next message: a server's loop. */
+static inline long ipc_reply_recv(uint64_t token, int ep, struct ipc_msg *m)
+{
+	return __ipc(SYS_ipc_reply_recv, ep, token, m);
+}
+
+static inline long ipc_notify(int ep, uint64_t bits)
+{
+	return __syscall2(SYS_ipc_notify, ep, bits);
+}
+
+#endif

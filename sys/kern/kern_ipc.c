@@ -1,0 +1,421 @@
+/*
+ * Synchronous message passing (see <sys/ipc.h> for the model).
+ *
+ * Messages are never buffered.  A sender that finds no receiver waits
+ * on the endpoint with its message still in its own registers (its trap
+ * frame); a receiver that finds no sender waits with its buffer
+ * description in its registers.  Whoever comes second copies the
+ * message straight from one trap frame to the other and, for calls and
+ * reply_recv, switches directly to the other thread.
+ *
+ * A caller waiting for its reply sits on the p_callers queue of the
+ * server process; the reply token is the caller's thread id.  If the
+ * server dies, every caller on that queue fails with EPIPE, and so does
+ * every sender queued on the server's endpoints.
+ */
+#include <sys/errno.h>
+#include <sys/intr.h>
+#include <sys/ipc.h>
+#include <sys/kmem.h>
+#include <sys/kobj.h>
+#include <sys/proc.h>
+#include <sys/sched.h>
+#include <sys/systm.h>
+#include <vm/vm_map.h>
+#include <machine/frame.h>
+
+struct endpoint {
+	struct kobj ep_kobj;            /* must be first */
+	struct proc *ep_owner;          /* NULL once the owner is gone */
+	struct threadq ep_senders;      /* callers waiting for a receiver */
+	struct threadq ep_receivers;    /* owner threads waiting for a message */
+	uint64_t ep_notify;             /* pending notification bits */
+	LIST_ENTRY(endpoint) ep_link;   /* owner's p_endpoints */
+};
+
+/* Device interrupts bound to endpoints. */
+#define MAX_IRQ_BINDINGS 64
+
+struct irq_binding {
+	struct endpoint *ib_ep;         /* NULL: free */
+	uint64_t ib_bits;
+	int ib_intr;
+};
+
+static struct irq_binding irq_bindings[MAX_IRQ_BINDINGS];
+
+static void notify(struct endpoint *ep, uint64_t bits);
+
+/* -------------------------------------------------------------- endpoints */
+
+static struct endpoint *get_endpoint(int h, uint64_t *badge)
+{
+	return (struct endpoint *)handle_get(curproc, h, KOBJ_ENDPOINT, badge);
+}
+
+static void unbind_irqs(struct endpoint *ep)
+{
+	for (int i = 0; i < MAX_IRQ_BINDINGS; i++) {
+		if (irq_bindings[i].ib_ep == ep) {
+			intr_disestablish(irq_bindings[i].ib_intr);
+			irq_bindings[i].ib_ep = NULL;
+		}
+	}
+}
+
+/* The owner is gone: nobody will ever receive from ep again. */
+static void endpoint_kill(struct endpoint *ep)
+{
+	unbind_irqs(ep);
+	LIST_REMOVE(ep, ep_link);
+	ep->ep_owner = NULL;
+	sched_wake_all(&ep->ep_senders, -EPIPE);
+	sched_wake_all(&ep->ep_receivers, -EPIPE);
+}
+
+void endpoint_free(struct kobj *o)
+{
+	struct endpoint *ep = (struct endpoint *)o;
+	if (ep->ep_owner)
+		endpoint_kill(ep);
+	kmem_free(ep, sizeof(*ep));
+}
+
+/*
+ * The owner of an endpoint closed a handle to it.  Without a handle it
+ * can never receive again, so once its last one is gone the endpoint
+ * dies, even though clients may still hold handles.
+ */
+void ipc_handle_closed(struct proc *p, struct kobj *o)
+{
+	struct endpoint *ep = (struct endpoint *)o;
+
+	if (o->ko_type != KOBJ_ENDPOINT || ep->ep_owner != p)
+		return;
+	for (int h = 1; h < p->p_nhandles; h++)
+		if (p->p_handles[h].h_obj == o)
+			return;
+	endpoint_kill(ep);
+}
+
+void ipc_proc_exit(struct proc *p)
+{
+	struct endpoint *ep;
+	while ((ep = LIST_FIRST(&p->p_endpoints)))
+		endpoint_kill(ep);
+	sched_wake_all(&p->p_callers, -EPIPE);
+}
+
+long sys_endpoint_create(struct trap_frame *f)
+{
+	struct endpoint *ep = kmem_zalloc(sizeof(*ep));
+	if (!ep)
+		return -ENOMEM;
+	ep->ep_kobj.ko_type = KOBJ_ENDPOINT;
+	ep->ep_owner = curproc;
+	TAILQ_INIT(&ep->ep_senders);
+	TAILQ_INIT(&ep->ep_receivers);
+	LIST_INSERT_HEAD(&curproc->p_endpoints, ep, ep_link);
+
+	int h = handle_install(curproc, &ep->ep_kobj, 0);
+	if (h < 0)
+		endpoint_free(&ep->ep_kobj);
+	return h;
+}
+
+/*
+ * Copy a handle with a new badge.  Only an unbadged handle (the one the
+ * owner got from endpoint_create) can mint badges; others can be copied
+ * as they are.
+ */
+long sys_handle_dup(struct trap_frame *f)
+{
+	uint64_t badge;
+	struct kobj *o = handle_get(curproc, frame_arg(f, 0), KOBJ_NONE, &badge);
+	if (!o)
+		return -EBADF;
+	if (badge != 0 && badge != frame_arg(f, 1))
+		return -EPERM;
+	return handle_install(curproc, o, frame_arg(f, 1));
+}
+
+/* --------------------------------------------------------------- transfer */
+
+/*
+ * Copy a message from thread 'from' (registers sf) to thread 'to'
+ * (registers df): tag, words, bulk data and handle.  'token' and 'badge'
+ * are what the receiver learns about the sender.  All of the receiver's
+ * inputs are read before its registers are overwritten.
+ */
+static int transfer(struct thread *from, struct trap_frame *sf,
+		    struct thread *to, struct trap_frame *df,
+		    uint64_t token, uint64_t badge)
+{
+	uint64_t tag = FRAME_IPC_TAG(sf) & ~IPC_TAG_TRUNCATED;
+	uint64_t mr3 = FRAME_IPC_MR3(sf);
+	size_t slen = FRAME_IPC_SLEN(sf), n = 0;
+
+	if (slen) {
+		n = MIN(slen, MIN(FRAME_IPC_RMAX(df), IPC_MAX_BULK));
+		if (vm_copy(to->td_proc->p_vmspace, FRAME_IPC_RBUF(df),
+			    from->td_proc->p_vmspace, FRAME_IPC_SBUF(sf), n))
+			return -EFAULT;
+		if (n < slen)
+			tag |= IPC_TAG_TRUNCATED;
+	}
+	if (tag & IPC_TAG_HANDLE) {
+		uint64_t hbadge;
+		struct kobj *o = handle_get(from->td_proc, mr3, KOBJ_NONE, &hbadge);
+		if (!o)
+			return -EBADF;
+		int h = handle_install(to->td_proc, o, hbadge);
+		if (h < 0)
+			return h;
+		mr3 = h;
+	}
+
+	FRAME_IPC_TAG(df) = tag;
+	FRAME_IPC_MR0(df) = FRAME_IPC_MR0(sf);
+	FRAME_IPC_MR1(df) = FRAME_IPC_MR1(sf);
+	FRAME_IPC_MR2(df) = FRAME_IPC_MR2(sf);
+	FRAME_IPC_MR3(df) = mr3;
+	FRAME_IPC_RLEN_OUT(df) = n;
+	FRAME_IPC_TOKEN(df) = token;
+	FRAME_IPC_BADGE(df) = badge;
+	return 0;
+}
+
+static void deliver_notification(struct endpoint *ep, struct trap_frame *df)
+{
+	FRAME_IPC_TAG(df) = IPC_LABEL_NOTIFY;
+	FRAME_IPC_MR0(df) = ep->ep_notify;
+	FRAME_IPC_MR1(df) = FRAME_IPC_MR2(df) = FRAME_IPC_MR3(df) = 0;
+	FRAME_IPC_RLEN_OUT(df) = 0;
+	FRAME_IPC_TOKEN(df) = 0;
+	FRAME_IPC_BADGE(df) = 0;
+	ep->ep_notify = 0;
+}
+
+/* ------------------------------------------------------------- operations */
+
+/*
+ * Receive on ep into the current thread's registers.  'next' is a thread
+ * that was just made ready by a reply: if we have to wait, the processor
+ * goes straight to it; otherwise it is simply made runnable.
+ */
+static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *next)
+{
+	struct thread *td = curthread, *s;
+	bool got = false;
+
+	while (!got) {
+		if (ep->ep_notify) {
+			deliver_notification(ep, f);
+			got = true;
+		} else if ((s = TAILQ_FIRST(&ep->ep_senders))) {
+			sched_dequeue(s);
+			int err = transfer(s, s->td_frame, td, f, s->td_tid, s->td_ipc_badge);
+			if (err) {
+				/* The sender's fault: fail its call and try the next one. */
+				s->td_wait_result = err;
+				sched_wakeup(s);
+				continue;
+			}
+			sched_enqueue(&td->td_proc->p_callers, s);
+			got = true;
+		} else {
+			break;
+		}
+	}
+	if (got) {
+		if (next)
+			sched_wakeup(next);
+		return 0;
+	}
+
+	/* Nothing there: wait, letting 'next' have the processor. */
+	sched_enqueue(&ep->ep_receivers, td);
+	if (next)
+		return sched_block_to(next);
+	sched_block();
+	return td->td_wait_result;
+}
+
+/*
+ * Send the reply in the current thread's registers to the caller named
+ * by token.  The caller is taken off our p_callers queue but left
+ * blocked; it is returned in *caller so the reply_recv path can switch
+ * to it directly.
+ */
+static int do_reply(uint64_t token, struct trap_frame *f, struct thread **caller)
+{
+	struct thread *td = curthread;
+	struct thread *c = thread_lookup(token);
+
+	*caller = NULL;
+	if (!c || c->td_state != TDS_BLOCKED || c->td_waitq != &td->td_proc->p_callers)
+		return -ESRCH;
+	int err = transfer(td, f, c, c->td_frame, 0, 0);
+	sched_dequeue(c);
+	c->td_wait_result = err;
+	*caller = c;
+	return err;
+}
+
+long sys_ipc_call(struct trap_frame *f)
+{
+	struct thread *td = curthread, *r;
+	uint64_t badge;
+	struct endpoint *ep = get_endpoint(FRAME_IPC_TARGET(f), &badge);
+
+	if (!ep)
+		return -EBADF;
+	if (!ep->ep_owner)
+		return -EPIPE;
+	if (ep->ep_owner == td->td_proc)
+		return -EDEADLK;        /* would wait for ourselves */
+
+	if ((r = TAILQ_FIRST(&ep->ep_receivers))) {
+		/* Fast path: a server thread is waiting.  Run it right away. */
+		int err = transfer(td, f, r, r->td_frame, td->td_tid, badge);
+		if (err)
+			return err;
+		sched_dequeue(r);
+		r->td_wait_result = 0;
+		sched_enqueue(&ep->ep_owner->p_callers, td);
+		return sched_block_to(r);
+	}
+
+	/* Wait for a receiver; it takes the message from our registers. */
+	td->td_ipc_badge = badge;
+	return sched_wait(&ep->ep_senders);
+}
+
+long sys_ipc_recv(struct trap_frame *f)
+{
+	struct endpoint *ep = get_endpoint(FRAME_IPC_TARGET(f), NULL);
+	if (!ep)
+		return -EBADF;
+	if (ep->ep_owner != curproc)
+		return -EPERM;
+	return do_recv(ep, f, NULL);
+}
+
+long sys_ipc_reply(struct trap_frame *f)
+{
+	struct thread *c;
+	int err = do_reply(FRAME_IPC_TARGET(f), f, &c);
+	if (c)
+		sched_wakeup(c);
+	return err;
+}
+
+/*
+ * The server loop's system call.  A failed reply (the caller died, or
+ * gave a bad buffer and was told so) is not the server's problem, so it
+ * goes on to receive regardless.
+ */
+long sys_ipc_reply_recv(struct trap_frame *f)
+{
+	struct thread *c = NULL;
+	struct endpoint *ep = get_endpoint(FRAME_IPC_TARGET(f), NULL);
+
+	if (!ep)
+		return -EBADF;
+	if (ep->ep_owner != curproc)
+		return -EPERM;
+	if (FRAME_IPC_REPLY_TO(f))
+		do_reply(FRAME_IPC_REPLY_TO(f), f, &c);
+	return do_recv(ep, f, c);
+}
+
+static void notify(struct endpoint *ep, uint64_t bits)
+{
+	struct thread *r;
+
+	if (!ep->ep_owner)
+		return;
+	ep->ep_notify |= bits;
+	if ((r = TAILQ_FIRST(&ep->ep_receivers))) {
+		deliver_notification(ep, r->td_frame);
+		r->td_wait_result = 0;
+		sched_wakeup(r);
+	}
+}
+
+long sys_ipc_notify(struct trap_frame *f)
+{
+	struct endpoint *ep = get_endpoint(frame_arg(f, 0), NULL);
+	if (!ep)
+		return -EBADF;
+	notify(ep, frame_arg(f, 1));
+	return 0;
+}
+
+/* ------------------------------------------------------------- interrupts */
+
+static void irq_notify(void *arg)
+{
+	struct irq_binding *b = arg;
+	if (b->ib_ep)
+		notify(b->ib_ep, b->ib_bits);
+}
+
+/* Find a free binding for an endpoint the caller owns. */
+static struct irq_binding *new_binding(int h, uint64_t bits, int *err)
+{
+	struct endpoint *ep = get_endpoint(h, NULL);
+
+	*err = 0;
+	if (!(curproc->p_flags & P_DRIVER))
+		*err = -EPERM;
+	else if (!ep)
+		*err = -EBADF;
+	else if (ep->ep_owner != curproc || !bits)
+		*err = -EINVAL;
+	if (*err)
+		return NULL;
+	for (int i = 0; i < MAX_IRQ_BINDINGS; i++) {
+		if (!irq_bindings[i].ib_ep) {
+			irq_bindings[i].ib_bits = bits;
+			return &irq_bindings[i];
+		}
+	}
+	*err = -ENOSPC;
+	return NULL;
+}
+
+long sys_irq_bind(struct trap_frame *f)
+{
+	int err;
+	struct irq_binding *b = new_binding(frame_arg(f, 1), frame_arg(f, 2), &err);
+	if (!b)
+		return err;
+	int intr = intr_establish_isa(frame_arg(f, 0), irq_notify, b);
+	if (intr < 0)
+		return intr;
+	b->ib_intr = intr;
+	b->ib_ep = get_endpoint(frame_arg(f, 1), NULL);
+	return 0;
+}
+
+long sys_irq_bind_msi(struct trap_frame *f)
+{
+	int err;
+	uint64_t msg[2];
+	uint32_t data;
+	struct irq_binding *b = new_binding(frame_arg(f, 0), frame_arg(f, 1), &err);
+	if (!b)
+		return err;
+	int intr = intr_establish_msi(irq_notify, b, &msg[0], &data);
+	if (intr < 0)
+		return intr;
+	msg[1] = data;
+	if (copyout(msg, (void *)frame_arg(f, 2), sizeof(msg))) {
+		intr_disestablish(intr);
+		return -EFAULT;
+	}
+	b->ib_intr = intr;
+	b->ib_ep = get_endpoint(frame_arg(f, 0), NULL);
+	return 0;
+}

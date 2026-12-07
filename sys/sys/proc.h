@@ -35,14 +35,6 @@ struct endpoint;
 
 TAILQ_HEAD(threadq, thread);
 
-/* IPC states of a thread (kern_ipc.c). */
-enum ipc_state {
-	IPC_IDLE,
-	IPC_SENDING,                    /* queued on an endpoint, waiting for a receiver */
-	IPC_RECEIVING,                  /* queued on an endpoint, waiting for a message */
-	IPC_WAIT_REPLY,                 /* message delivered, waiting for the reply */
-};
-
 struct thread {
 	struct md_thread td_md;         /* machine dependent state (registers) */
 	struct proc *td_proc;
@@ -64,10 +56,7 @@ struct thread {
 	bool td_sleeping;
 	bool td_killed;                 /* exit at the next return to user */
 
-	enum ipc_state td_ipc_state;
-	struct endpoint *td_ipc_ep;     /* endpoint we are queued on */
-	uint64_t td_ipc_badge;          /* badge of the handle we sent through */
-	struct proc *td_reply_from;     /* process that owes us a reply */
+	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
 
 	void (*td_kfunc)(void *);       /* kernel threads: entry point */
 	void *td_karg;
@@ -92,6 +81,8 @@ struct proc {
 	struct handle *p_handles;
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
+	struct threadq p_callers;       /* IPC callers waiting for our reply */
+	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
 	LIST_ENTRY(proc) p_list;        /* all processes */
 	char p_name[16];
 };

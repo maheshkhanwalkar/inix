@@ -12,7 +12,7 @@ extern char **environ;
 #define NSTDFDS 3
 
 int spawn_image(const void *image, size_t len, char *const argv[],
-		char *const envp[], unsigned flags)
+		char *const envp[], const int *extra, int nextra, unsigned flags)
 {
 	int argc = 0, envc = 0;
 	size_t strsize = 0;
@@ -26,8 +26,13 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 
 	/* Descriptors 0-2 are passed down; IPC ones carry their handles along. */
 	struct startup_fd fds[NSTDFDS];
-	int handles[NSTDFDS];
+	int handles[SPAWN_MAX_HANDLES];
 	int nfds = 0, nhandles = 0;
+
+	if (nextra < 0 || nextra > SPAWN_MAX_HANDLES - NSTDFDS)
+		return -EINVAL;
+	for (int i = 0; i < nextra; i++)
+		handles[nhandles++] = extra[i];
 	for (int fd = 0; fd < NSTDFDS; fd++) {
 		struct fd *f = __fd_get(fd);
 		if (!f)

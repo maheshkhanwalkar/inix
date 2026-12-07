@@ -8,6 +8,7 @@ struct arch_cpu {
 	uint64_t gdt[GDT_ENTRIES];
 	struct tss tss;
 	uint32_t apic_id;
+	uint64_t fsbase;            /* value in MSR_FS_BASE (see cpu_switch) */
 	uint8_t ist_stacks[3][IST_STACK_SIZE] __aligned(16);
 };
 

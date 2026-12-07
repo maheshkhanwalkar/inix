@@ -60,8 +60,10 @@ void cpu_idle(void)
 void cpu_set_tls(struct thread *td, uintptr_t base)
 {
 	td->td_md.md_fsbase = base;
-	if (td == curthread)
+	if (td == curthread) {
 		wrmsr(MSR_FS_BASE, base);
+		this_cpu()->arch.fsbase = base;
+	}
 }
 
 static inline bool is_user(struct thread *td)
@@ -74,13 +76,19 @@ void cpu_switch(struct thread *old, struct thread *new)
 	struct cpu *c = this_cpu();
 
 	/* User FPU/SSE state (the kernel itself never touches those registers). */
-	if (is_user(old)) {
+	if (is_user(old))
 		__asm__ volatile("fxsave64 %0" : "=m"(old->td_md.md_fpu));
-		old->td_md.md_fsbase = rdmsr(MSR_FS_BASE);
-	}
 	if (is_user(new)) {
 		__asm__ volatile("fxrstor64 %0" : : "m"(new->td_md.md_fpu));
-		wrmsr(MSR_FS_BASE, new->td_md.md_fsbase);
+		/*
+		 * User code cannot change the FS base itself (CR4.FSGSBASE is
+		 * off), so md_fsbase is always current; MSR writes are slow,
+		 * so skip the common case of an unchanged value.
+		 */
+		if (c->arch.fsbase != new->td_md.md_fsbase) {
+			wrmsr(MSR_FS_BASE, new->td_md.md_fsbase);
+			c->arch.fsbase = new->td_md.md_fsbase;
+		}
 	}
 
 	/* Kernel entries from user mode land on the new thread's stack. */
