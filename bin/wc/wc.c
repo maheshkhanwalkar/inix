@@ -1,8 +1,21 @@
-/* wc: count lines, words and bytes. */
+/* wc: count lines, words and bytes.  -l, -w, -c: only those. */
 #include <ctype.h>
 #include <stdio.h>
+#include <string.h>
 
 static unsigned long tl, tw, tb;
+static bool show_l = true, show_w = true, show_c = true;
+
+static void report(unsigned long l, unsigned long w, unsigned long b, const char *name)
+{
+	if (show_l)
+		printf("%7lu ", l);
+	if (show_w)
+		printf("%7lu ", w);
+	if (show_c)
+		printf("%7lu ", b);
+	printf("%s\n", name);
+}
 
 static void count(FILE *f, const char *name)
 {
@@ -20,17 +33,24 @@ static void count(FILE *f, const char *name)
 			w++;
 		}
 	}
-	printf("%7lu %7lu %7lu %s\n", l, w, b, name);
+	report(l, w, b, name);
 	tl += l, tw += w, tb += b;
 }
 
 int main(int argc, char **argv)
 {
-	if (argc < 2) {
+	int first = 1;
+	if (argc > 1 && argv[1][0] == '-' && argv[1][1]) {
+		show_l = strchr(argv[1], 'l');
+		show_w = strchr(argv[1], 'w');
+		show_c = strchr(argv[1], 'c');
+		first = 2;
+	}
+	if (first == argc) {
 		count(stdin, "");
 		return 0;
 	}
-	for (int i = 1; i < argc; i++) {
+	for (int i = first; i < argc; i++) {
 		FILE *f = fopen(argv[i], "r");
 		if (!f) {
 			perror(argv[i]);
@@ -39,7 +59,7 @@ int main(int argc, char **argv)
 		count(f, argv[i]);
 		fclose(f);
 	}
-	if (argc > 2)
-		printf("%7lu %7lu %7lu total\n", tl, tw, tb);
+	if (argc - first > 1)
+		report(tl, tw, tb, "total");
 	return 0;
 }

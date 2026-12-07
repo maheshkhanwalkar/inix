@@ -21,6 +21,7 @@
 struct open_file {
 	struct fs_node *node;       /* NULL: free slot */
 	int flags;
+	int refs;                   /* processes holding it (FILE_DUP/FILE_CLOSE) */
 };
 
 static const struct fs_ops *ops;
@@ -68,7 +69,7 @@ static long file_new(struct fs_node *n, int flags)
 		files = f;
 		nfiles = nn;
 	}
-	files[i] = (struct open_file){ n, flags };
+	files[i] = (struct open_file){ n, flags, 1 };
 	return i + FIRST_BADGE;
 }
 
@@ -214,9 +215,14 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return ops->truncate ? ops->truncate(f->node, req->w[0]) : -EROFS;
 	case FILE_SYNC:
 		return ops->sync ? ops->sync() : 0;
+	case FILE_DUP:
+		f->refs++;
+		return 0;
 	case FILE_CLOSE:
-		put(f->node);
-		f->node = NULL;
+		if (--f->refs == 0) {
+			put(f->node);
+			f->node = NULL;
+		}
 		return 0;
 	case FILE_IOCTL:
 		return -ENOTTY;

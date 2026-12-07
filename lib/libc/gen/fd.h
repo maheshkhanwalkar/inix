@@ -19,9 +19,6 @@ enum ofile_type {
 	OF_FILE = 2,            /* served over IPC */
 };
 
-/* ofile flags beyond the O_* open flags. */
-#define OF_INHERITED 0x80000000u    /* from our parent: never send FILE_CLOSE */
-
 struct ofile {
 	enum ofile_type type;
 	int handle;

@@ -22,6 +22,7 @@ int close(int fd);
 off_t lseek(int fd, off_t off, int whence);
 int dup(int fd);
 int dup2(int fd, int newfd);
+int pipe(int fds[2]);
 int isatty(int fd);
 int unlink(const char *path);
 int rmdir(const char *path);

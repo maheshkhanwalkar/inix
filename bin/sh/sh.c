@@ -3,6 +3,7 @@
  *
  *   cmd arg 'quoted arg' "with $VAR"    words, quotes, $VAR ${VAR} $?
  *   cmd < in > out >> log 2> err        redirection
+ *   a | b | c                           pipelines
  *   a ; b      a && b      a || b       sequences and conditionals
  *   cmd &                               run without waiting
  *   # comment
@@ -238,44 +239,73 @@ static int builtin(int argc, char **argv, bool *handled)
 
 struct redirect {
 	int fd;
-	const char *path;
+	char *path;
 	int flags;
 };
 
-/* Run one simple command.  Returns its exit status. */
-static int run_command(int argc, char **argv, struct redirect *redir, int nredir, bool bg)
-{
-	bool handled;
-	int saved[3] = { -1, -1, -1 };
-	int status = 0;
+struct command {
+	int argc;
+	char *argv[MAX_WORDS + 1];
+	int nredir;
+	struct redirect redir[8];
+};
 
-	/* Redirect our own descriptors; children inherit 0-2 at spawn. */
-	for (int i = 0; i < nredir; i++) {
-		int fd = open(redir[i].path, redir[i].flags, 0644);
+#define MAX_PIPELINE 16
+
+static void free_command(struct command *c)
+{
+	for (int i = 0; i < c->argc; i++)
+		free(c->argv[i]);
+	for (int i = 0; i < c->nredir; i++)
+		free(c->redir[i].path);
+	c->argc = c->nredir = 0;
+}
+
+/*
+ * Start one command with standard input and output taken from in and
+ * out (unless -1), then its redirections.  Builtins run right here.
+ * Returns a process handle, or -1 with *status set.
+ */
+static int start_command(struct command *c, int in, int out, int *status)
+{
+	int saved[3] = { -1, -1, -1 };
+	int proc = -1;
+	bool handled;
+
+	*status = 0;
+	/* Children inherit our descriptors 0-2, so set those up and restore later. */
+	if (in >= 0) {
+		saved[0] = dup(0);
+		dup2(in, 0);
+	}
+	if (out >= 0) {
+		saved[1] = dup(1);
+		dup2(out, 1);
+	}
+	for (int i = 0; i < c->nredir; i++) {
+		int fd = open(c->redir[i].path, c->redir[i].flags, 0644);
 		if (fd < 0) {
-			fprintf(stderr, "sh: %s: %s\n", redir[i].path, strerror(errno));
-			status = 1;
+			fprintf(stderr, "sh: %s: %s\n", c->redir[i].path, strerror(errno));
+			*status = 1;
 			goto restore;
 		}
-		int t = redir[i].fd;
+		int t = c->redir[i].fd;
 		if (saved[t] < 0)
 			saved[t] = dup(t);
 		dup2(fd, t);
 		close(fd);
 	}
 
-	status = builtin(argc, argv, &handled);
+	c->argv[c->argc] = NULL;
+	*status = builtin(c->argc, c->argv, &handled);
 	if (!handled) {
 		fflush(stdout);
-		int proc = spawnvp(argv[0], argv, NULL);
+		proc = spawnvp(c->argv[0], c->argv, NULL);
 		if (proc < 0) {
-			fprintf(stderr, "sh: %s: %s\n", argv[0],
+			fprintf(stderr, "sh: %s: %s\n", c->argv[0],
 				proc == -ENOENT ? "command not found" : strerror(-proc));
-			status = 127;
-		} else if (bg) {
-			sys_handle_close(proc);     /* nobody waits for it */
-		} else {
-			status = proc_wait(proc);
+			*status = 127;
+			proc = -1;
 		}
 	}
 	fflush(stdout);
@@ -286,25 +316,61 @@ restore:
 			close(saved[t]);
 		}
 	}
+	return proc;
+}
+
+/* Run a pipeline; returns the status of its last command. */
+static int run_pipeline(struct command *cmds, int n, bool bg)
+{
+	int procs[MAX_PIPELINE];
+	int status = 0, prev = -1;
+
+	for (int i = 0; i < n; i++) {
+		int p[2] = { -1, -1 };
+		if (i + 1 < n && pipe(p) < 0) {
+			fprintf(stderr, "sh: pipe: %s\n", strerror(errno));
+			status = 1;
+			n = i;
+			break;
+		}
+		procs[i] = start_command(&cmds[i], prev, p[1], &status);
+		if (prev >= 0)
+			close(prev);
+		if (p[1] >= 0)
+			close(p[1]);
+		prev = p[0];
+	}
+	if (prev >= 0)
+		close(prev);
+	for (int i = 0; i < n; i++) {
+		if (procs[i] < 0)
+			continue;
+		if (bg)
+			sys_handle_close(procs[i]);     /* nobody waits for it */
+		else if (i == n - 1)
+			status = proc_wait(procs[i]);
+		else
+			proc_wait(procs[i]);
+	}
 	return status;
 }
 
-/* Run a line: simple commands joined by ; && || &. */
+/* Run a line: pipelines joined by ; && || &. */
 static void run_line(const char *line)
 {
+	static struct command cmds[MAX_PIPELINE];
 	struct lexer lx = { .p = line };
-	char *argv[MAX_WORDS + 1];
-	struct redirect redir[8];
-	int argc = 0, nredir = 0;
+	int ncmd = 0;
 	enum tok t;
 	bool skipping = false;
+	struct command *c = &cmds[0];
 
 	do {
 		t = next(&lx);
 		switch (t) {
 		case T_WORD:
-			if (argc < MAX_WORDS)
-				argv[argc++] = strdup(lx.word);
+			if (c->argc < MAX_WORDS)
+				c->argv[c->argc++] = strdup(lx.word);
 			break;
 		case T_LT:
 		case T_GT:
@@ -312,30 +378,37 @@ static void run_line(const char *line)
 		case T_ERRGT:
 			if (next(&lx) != T_WORD) {
 				error("%s", "missing file name after redirection");
-				goto out;
+				goto fail;
 			}
-			if (nredir < 8) {
-				redir[nredir].path = strdup(lx.word);
-				redir[nredir].fd = t == T_LT ? 0 : t == T_ERRGT ? 2 : 1;
-				redir[nredir].flags = t == T_LT ? O_RDONLY :
+			if (c->nredir < 8) {
+				struct redirect *r = &c->redir[c->nredir++];
+				r->path = strdup(lx.word);
+				r->fd = t == T_LT ? 0 : t == T_ERRGT ? 2 : 1;
+				r->flags = t == T_LT ? O_RDONLY :
 					O_WRONLY | O_CREAT | (t == T_GTGT ? O_APPEND : O_TRUNC);
-				nredir++;
 			}
 			break;
 		case T_PIPE:
-			error("%s", "pipes are not supported yet");
-			goto out;
-		default:
-			/* End of a command. */
-			if (argc > 0 && !skipping) {
-				argv[argc] = NULL;
-				last_status = run_command(argc, argv, redir, nredir, t == T_BG);
+			if (c->argc == 0 || ncmd + 1 == MAX_PIPELINE) {
+				error("%s", "syntax error near '|'");
+				goto fail;
 			}
-			for (int i = 0; i < argc; i++)
-				free(argv[i]);
-			for (int i = 0; i < nredir; i++)
-				free((char *)redir[i].path);
-			argc = nredir = 0;
+			c = &cmds[++ncmd];
+			break;
+		default:
+			/* The end of a pipeline. */
+			if (c->argc > 0)
+				ncmd++;
+			else if (ncmd > 0) {
+				error("%s", "syntax error: missing command after '|'");
+				goto fail;
+			}
+			if (ncmd > 0 && !skipping)
+				last_status = run_pipeline(cmds, ncmd, t == T_BG);
+			for (int i = 0; i <= ncmd && i < MAX_PIPELINE; i++)
+				free_command(&cmds[i]);
+			ncmd = 0;
+			c = &cmds[0];
 			/*
 			 * a && b: skip b if the last status is a failure; a || b:
 			 * skip b on success.  Skipped commands leave the status
@@ -351,11 +424,9 @@ static void run_line(const char *line)
 		}
 	} while (t != T_END);
 	return;
-out:
-	for (int i = 0; i < argc; i++)
-		free(argv[i]);
-	for (int i = 0; i < nredir; i++)
-		free((char *)redir[i].path);
+fail:
+	for (int i = 0; i <= ncmd && i < MAX_PIPELINE; i++)
+		free_command(&cmds[i]);
 	last_status = 2;
 }
 

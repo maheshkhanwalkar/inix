@@ -37,7 +37,7 @@ void __libc_start(void *block, size_t len)
 
 		for (uint32_t i = 0; i < h->nfds; i++) {
 			struct ofile *of = __ofile_new(fds[i].type, fds[i].handle,
-						       fds[i].flags | OF_INHERITED);
+						       fds[i].flags);
 			if (of) {
 				of->offset = fds[i].offset;
 				if (__fd_install(of, fds[i].fd) != fds[i].fd)

@@ -6,6 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include "fd.h"
@@ -14,6 +16,18 @@
 extern char **environ;
 
 #define NSTDFDS 3
+
+/* Send FILE_DUP or FILE_CLOSE for each served descriptor we pass on. */
+static void file_refs(uint32_t label)
+{
+	for (int fd = 0; fd < NSTDFDS; fd++) {
+		struct ofile *of = __fd_get(fd);
+		if (of && of->type == OF_FILE) {
+			struct ipc_msg m = { .tag = label };
+			ipc_call(of->handle, &m);
+		}
+	}
+}
 
 int spawn_image(const void *image, size_t len, char *const argv[],
 		char *const envp[], const struct spawn_opts *opts)
@@ -55,8 +69,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		if (!of)
 			continue;
 		fds[nfds] = (struct startup_fd){ .fd = fd, .type = of->type,
-						 .flags = of->flags & ~OF_INHERITED,
-						 .offset = of->offset };
+						 .flags = of->flags, .offset = of->offset };
 		if (of->type == OF_FILE) {
 			handles[nhandles++] = of->handle;
 			fds[nfds].handle = nhandles;
@@ -98,7 +111,11 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.flags = opts->flags,
 		.priority = opts->priority,
 	};
+	/* The child will close its copies: tell the servers to expect that. */
+	file_refs(FILE_DUP);
 	long r = sys_spawn(image, len, &a);
+	if (r < 0)
+		file_refs(FILE_CLOSE);
 	free(block);
 	return r;
 }

@@ -249,6 +249,7 @@ static void handle(struct ipc_msg *m, uint64_t *token, char *buf)
 		}
 		break;
 	case FILE_CLOSE:
+	case FILE_DUP:
 	case FILE_SYNC:
 		*m = (struct ipc_msg){ 0 };
 		break;

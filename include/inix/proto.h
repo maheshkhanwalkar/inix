@@ -29,7 +29,10 @@
 
 /*
  * Files: what every open file, directory or device understands.
- * The badge of the handle identifies the open file.
+ * The badge of the handle identifies the open file.  Servers count the
+ * processes holding an open file: FILE_DUP adds one (spawn sends it for
+ * each descriptor it passes on), FILE_CLOSE removes one.  A process that
+ * dies without closing leaves its references behind.
  */
 #define FILE_READ       0x0200  /* w0: offset, w1: length -> bulk */
 #define FILE_WRITE      0x0201  /* w0: offset (-1: append), bulk -> w0: bytes written */
@@ -39,6 +42,7 @@
 #define FILE_TRUNCATE   0x0205  /* w0: length */
 #define FILE_SYNC       0x0206
 #define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results */
+#define FILE_DUP        0x0208  /* another process got a copy: one more FILE_CLOSE to come */
 
 /* FILE_IOCTL requests. */
 #define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */
@@ -71,6 +75,10 @@ struct io_dirent {
 #define BLK_INFO        0x0400  /* -> w0: 0, w1: sectors, w2: sector size */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
 #define BLK_WRITE       0x0402  /* w0: first sector, w1: count, bulk */
+
+/* Pipes (the pipe server). */
+#define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
+#define PIPE_WRITER     0x0601  /* w0: pipe id -> w3: write end handle */
 
 /* Console input from keyboard (and other input) drivers. */
 #define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes */

@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/tty.h>
 #include "../gen/fd.h"
@@ -71,10 +72,8 @@ static void ofile_release(struct ofile *of)
 	if (--of->refs > 0)
 		return;
 	if (of->type == OF_FILE) {
-		if (!(of->flags & OF_INHERITED)) {
-			struct ipc_msg m = { .tag = FILE_CLOSE };
-			ipc_call(of->handle, &m);
-		}
+		struct ipc_msg m = { .tag = FILE_CLOSE };
+		ipc_call(of->handle, &m);
 		sys_handle_close(of->handle);
 	}
 	free(of);
@@ -255,6 +254,36 @@ int tty_setraw(int fd, int raw)
 {
 	struct ipc_msg m;
 	return __seterr(tty_ioctl(fd, IOCTL_TTY_RAW, raw, &m));
+}
+
+/* A pipe: two open files of the pipe server, found through the name service. */
+int pipe(int fds[2])
+{
+	static int server;
+	struct ipc_msg m = { .tag = PIPE_CREATE };
+	long r;
+
+	if (!server && (server = ns_lookup("pipe", true)) < 0) {
+		r = server;
+		server = 0;
+		return __seterr(r);
+	}
+	if ((r = ipc_call(server, &m)) < 0 || (r = m.w[0]) < 0)
+		return __seterr(r);
+	int rh = m.w[3];
+	m = (struct ipc_msg){ .tag = PIPE_WRITER, .w = { m.w[1] } };
+	if ((r = ipc_call(server, &m)) < 0 || (r = m.w[0]) < 0) {
+		m = (struct ipc_msg){ .tag = FILE_CLOSE };
+		ipc_call(rh, &m);
+		sys_handle_close(rh);
+		return __seterr(r);
+	}
+	int wh = m.w[3];
+	fds[0] = __fd_install(__ofile_new(OF_FILE, rh, O_RDONLY), 0);
+	fds[1] = __fd_install(__ofile_new(OF_FILE, wh, O_WRONLY), 0);
+	if (fds[0] < 0 || fds[1] < 0)
+		return __seterr(-EMFILE);   /* (leaks the ends; out of descriptors anyway) */
+	return 0;
 }
 
 int dup2(int fd, int newfd)
