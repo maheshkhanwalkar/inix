@@ -124,9 +124,9 @@ long sys_endpoint_create(struct trap_frame *f)
 }
 
 /*
- * Copy a handle with a new badge.  Only an unbadged handle (the one the
- * owner got from endpoint_create) can mint badges; others can be copied
- * as they are.
+ * Copy a handle.  Only an unbadged handle (what endpoint_create returns
+ * to the owner) can mint a copy with a new badge; copies of a badged
+ * handle keep its badge, whatever is asked for.
  */
 long sys_handle_dup(struct trap_frame *f)
 {
@@ -134,9 +134,7 @@ long sys_handle_dup(struct trap_frame *f)
 	struct kobj *o = handle_get(curproc, frame_arg(f, 0), KOBJ_NONE, &badge);
 	if (!o)
 		return -EBADF;
-	if (badge != 0 && badge != frame_arg(f, 1))
-		return -EPERM;
-	return handle_install(curproc, o, frame_arg(f, 1));
+	return handle_install(curproc, o, badge ? badge : frame_arg(f, 1));
 }
 
 /* --------------------------------------------------------------- transfer */
@@ -341,6 +339,11 @@ static void notify(struct endpoint *ep, uint64_t bits)
 		r->td_wait_result = 0;
 		sched_wakeup(r);
 	}
+}
+
+void ipc_notify_obj(struct kobj *o, uint64_t bits)
+{
+	notify((struct endpoint *)o, bits);
 }
 
 long sys_ipc_notify(struct trap_frame *f)

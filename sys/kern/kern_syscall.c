@@ -216,6 +216,29 @@ static long sys_kill(struct trap_frame *f)
 	return 0;
 }
 
+/*
+ * Have the process's death delivered as a notification, so a server
+ * can supervise children while it waits for messages.  One watcher per
+ * process; a new one replaces the old.
+ */
+static long sys_proc_watch(struct trap_frame *f)
+{
+	struct proc *p = (struct proc *)handle_get(curproc, ARG(0), KOBJ_PROC, NULL);
+	struct kobj *ep = handle_get(curproc, ARG(1), KOBJ_ENDPOINT, NULL);
+	if (!p || !ep)
+		return -EBADF;
+	if (p->p_flags & P_ZOMBIE) {
+		ipc_notify_obj(ep, ARG(2));
+		return 0;
+	}
+	kobj_ref(ep);
+	if (p->p_watch)
+		kobj_unref(p->p_watch);
+	p->p_watch = ep;
+	p->p_watch_bits = ARG(2);
+	return 0;
+}
+
 static long sys_handle_close(struct trap_frame *f)
 {
 	return handle_close(curproc, ARG(0));
@@ -355,6 +378,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_proc_info] = sys_proc_info,
 	[SYS_set_tls] = sys_set_tls,
 	[SYS_console_release] = sys_console_release,
+	[SYS_proc_watch] = sys_proc_watch,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */

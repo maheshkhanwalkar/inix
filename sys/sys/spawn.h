@@ -9,6 +9,11 @@
 #define SPAWN_MAX_HANDLES 16
 #define SPAWN_MAX_STARTUP (64 * 1024)
 
+/* Thread priorities (lower is more urgent); below DEFAULT needs SPAWN_DRIVER rights. */
+#define SPAWN_PRIO_DRIVER   8
+#define SPAWN_PRIO_SERVER   12
+#define SPAWN_PRIO_DEFAULT  16
+
 /*
  * The new process gets copies of 'handles' in its handle slots 1..n, and
  * 'startup' (opaque to the kernel: libc puts argv, envp and the file

@@ -39,7 +39,8 @@
 #define SYS_proc_info       28   /* (index, struct proc_info *) -> next index */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
 #define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
-#define SYS_MAXSYSCALL      31
+#define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */
+#define SYS_MAXSYSCALL      32
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

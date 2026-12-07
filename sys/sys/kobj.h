@@ -41,4 +41,10 @@ struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *ba
 int handle_close(struct proc *p, int h);
 void handle_close_all(struct proc *p);
 
+/* Endpoints (kern_ipc.c). */
+void endpoint_free(struct kobj *o);
+void ipc_notify_obj(struct kobj *ep, uint64_t bits);
+void ipc_handle_closed(struct proc *p, struct kobj *o);
+void ipc_proc_exit(struct proc *p);
+
 #endif

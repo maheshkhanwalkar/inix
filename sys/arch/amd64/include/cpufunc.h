@@ -3,6 +3,7 @@
 #define _MACHINE_CPUFUNC_H_
 
 #include <sys/types.h>
+#include <machine/pio.h>
 
 /* Model specific registers. */
 #define MSR_APIC_BASE      0x0000001b
@@ -28,30 +29,6 @@
 #define RFLAGS_IF   (1ul << 9)
 #define RFLAGS_IOPL (3ul << 12)
 #define RFLAGS_AC   (1ul << 18)
-
-static inline void outb(uint16_t port, uint8_t v)
-{
-	__asm__ volatile("outb %0, %1" : : "a"(v), "Nd"(port));
-}
-
-static inline uint8_t inb(uint16_t port)
-{
-	uint8_t v;
-	__asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
-	return v;
-}
-
-static inline void outl(uint16_t port, uint32_t v)
-{
-	__asm__ volatile("outl %0, %1" : : "a"(v), "Nd"(port));
-}
-
-static inline uint32_t inl(uint16_t port)
-{
-	uint32_t v;
-	__asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
-	return v;
-}
 
 static inline uint64_t rdmsr(uint32_t msr)
 {

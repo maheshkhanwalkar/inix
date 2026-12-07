@@ -9,8 +9,6 @@
 #define HANDLE_MAX 4096
 
 void proc_free(struct proc *p);
-void endpoint_free(struct kobj *o);
-void ipc_handle_closed(struct proc *p, struct kobj *o);
 
 void kobj_ref(struct kobj *o)
 {

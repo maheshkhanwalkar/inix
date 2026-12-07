@@ -23,7 +23,6 @@ struct proclist allproc = LIST_HEAD_INITIALIZER;
 unsigned nprocs;
 static int next_pid = 1;
 
-void ipc_proc_exit(struct proc *p);    /* kern_ipc.c */
 
 static bool pid_in_use(int pid)
 {
@@ -103,6 +102,11 @@ void proc_zombie(struct proc *p)
 	p->p_pmap = NULL;
 	p->p_flags |= P_ZOMBIE;
 	sched_wake_all(&p->p_waiters, 0);
+	if (p->p_watch) {
+		ipc_notify_obj(p->p_watch, p->p_watch_bits);
+		kobj_unref(p->p_watch);
+		p->p_watch = NULL;
+	}
 	kobj_unref(&p->p_kobj);
 }
 
