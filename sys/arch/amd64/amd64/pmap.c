@@ -1,0 +1,221 @@
+/*
+ * amd64 page table management.
+ *
+ * Page tables are reached through the direct map, so no recursive mapping
+ * tricks are needed.  The upper (kernel) half of every PML4 points at the
+ * same 256 PDPT pages, which are allocated once in pmap_bootstrap(); later
+ * kernel mappings therefore show up in all address spaces automatically.
+ */
+#include <sys/boot.h>
+#include <sys/errno.h>
+#include <sys/kmem.h>
+#include <sys/spinlock.h>
+#include <sys/systm.h>
+#include <vm/pmap.h>
+#include <vm/vm.h>
+#include <vm/vm_phys.h>
+#include <machine/cpufunc.h>
+#include <lib/libkern/libkern.h>
+
+#define NPTE      512
+#define KERNEL_PML4_FIRST 256      /* first PML4 slot of the kernel half */
+#define NBPD      (2ul << 20)      /* bytes mapped by a 2 MiB page */
+
+static struct pmap kernel_pmap;
+static spinlock_t kernel_pmap_lock = SPINLOCK_INIT;
+
+struct pmap *pmap_kernel(void)
+{
+	return &kernel_pmap;
+}
+
+static inline uint64_t *table(paddr_t pa)
+{
+	return phys_to_virt(pa & PG_FRAME);
+}
+
+static inline unsigned pte_index(vaddr_t va, int level)
+{
+	return (va >> (PAGE_SHIFT + 9 * level)) & (NPTE - 1);
+}
+
+/*
+ * Find the level-0 entry for va, creating intermediate tables if 'create'.
+ * Intermediate entries are fully permissive; the leaf decides.
+ */
+static uint64_t *pte_lookup(struct pmap *pm, vaddr_t va, bool create)
+{
+	uint64_t *t = table(pm->pm_root);
+
+	for (int level = 3; level > 0; level--) {
+		uint64_t *e = &t[pte_index(va, level)];
+		if (!(*e & PG_V)) {
+			if (!create)
+				return NULL;
+			paddr_t pa = vm_phys_alloc_zeroed(0);
+			if (!pa)
+				return NULL;
+			*e = pa | PG_V | PG_RW | PG_U;
+		}
+		if (*e & PG_PS)
+			return NULL;        /* inside a large page */
+		t = table(*e);
+	}
+	return &t[pte_index(va, 0)];
+}
+
+static uint64_t make_pte(struct pmap *pm, paddr_t pa, int prot, int flags)
+{
+	uint64_t pte = pa | PG_V;
+
+	if (prot & VM_PROT_WRITE)
+		pte |= PG_RW;
+	if (!(prot & VM_PROT_EXECUTE))
+		pte |= PG_NX;
+	pte |= pm == &kernel_pmap ? PG_G : PG_U;
+	if (flags & PMAP_WRITE_COMBINE)
+		pte |= PG_WT;               /* PAT entry 1 = WC (see machdep.c) */
+	else if (flags & PMAP_NOCACHE)
+		pte |= PG_WT | PG_N;        /* PAT entry 3 = UC */
+	return pte;
+}
+
+int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags)
+{
+	bool kernel = pm == &kernel_pmap;
+	if (kernel)
+		spin_lock(&kernel_pmap_lock);
+	uint64_t *pte = pte_lookup(pm, va, true);
+	if (pte)
+		*pte = make_pte(pm, pa, prot, flags);
+	if (kernel)
+		spin_unlock(&kernel_pmap_lock);
+	return pte ? 0 : -ENOMEM;
+}
+
+paddr_t pmap_remove(struct pmap *pm, vaddr_t va)
+{
+	uint64_t *pte = pte_lookup(pm, va, false);
+	if (!pte || !(*pte & PG_V))
+		return 0;
+	paddr_t pa = *pte & PG_FRAME;
+	*pte = 0;
+	invlpg(va);
+	return pa;
+}
+
+bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot)
+{
+	uint64_t *pte = pte_lookup(pm, va, false);
+	if (!pte || !(*pte & PG_V))
+		return false;
+	if (pa)
+		*pa = (*pte & PG_FRAME) | (va & (PAGE_SIZE - 1));
+	if (prot)
+		*prot = VM_PROT_READ | ((*pte & PG_RW) ? VM_PROT_WRITE : 0) |
+			((*pte & PG_NX) ? 0 : VM_PROT_EXECUTE);
+	return true;
+}
+
+struct pmap *pmap_create(void)
+{
+	paddr_t root = vm_phys_alloc_zeroed(0);
+	if (!root)
+		return NULL;
+	struct pmap *pm = kmem_alloc(sizeof(*pm));
+	if (!pm) {
+		vm_phys_free(root, 0);
+		return NULL;
+	}
+	pm->pm_root = root;
+	/* Share the kernel half. */
+	memcpy(table(root) + KERNEL_PML4_FIRST, table(kernel_pmap.pm_root) + KERNEL_PML4_FIRST,
+	       (NPTE - KERNEL_PML4_FIRST) * sizeof(uint64_t));
+	return pm;
+}
+
+/* Free the page table pages of the user half (levels 3..1). */
+static void free_tables(paddr_t pa, int level)
+{
+	if (level > 0) {
+		uint64_t *t = table(pa);
+		int n = level == 3 ? KERNEL_PML4_FIRST : NPTE;
+		for (int i = 0; i < n; i++)
+			if ((t[i] & PG_V) && !(t[i] & PG_PS))
+				free_tables(t[i] & PG_FRAME, level - 1);
+	}
+	vm_phys_free(pa & PG_FRAME, 0);
+}
+
+void pmap_destroy(struct pmap *pm)
+{
+	KASSERT(pm != &kernel_pmap);
+	KASSERT(read_cr3() != pm->pm_root);
+	free_tables(pm->pm_root, 3);
+	kmem_free(pm, sizeof(*pm));
+}
+
+void pmap_activate(struct pmap *pm)
+{
+	if (read_cr3() != pm->pm_root)
+		write_cr3(pm->pm_root);
+}
+
+void pmap_invalidate_page(vaddr_t va)
+{
+	invlpg(va);
+}
+
+/* ------------------------------------------------------------ bootstrap */
+
+static void enter_large(vaddr_t va, paddr_t pa)
+{
+	uint64_t *t = table(kernel_pmap.pm_root);
+	for (int level = 3; level > 1; level--) {
+		uint64_t *e = &t[pte_index(va, level)];
+		if (!(*e & PG_V))
+			*e = vm_phys_alloc_zeroed(0) | PG_V | PG_RW;
+		t = table(*e);
+	}
+	t[pte_index(va, 1)] = pa | PG_V | PG_RW | PG_PS | PG_G | PG_NX;
+}
+
+static void map_kernel_range(char *start, char *end, int prot)
+{
+	for (vaddr_t va = (vaddr_t)start; va < (vaddr_t)end; va += PAGE_SIZE)
+		if (pmap_enter(&kernel_pmap, va, virt_to_phys((void *)va), prot, 0))
+			panic("pmap: out of memory mapping the kernel");
+}
+
+static bool is_ram(uint32_t type)
+{
+	return type != BOOT_MEM_RESERVED;
+}
+
+void pmap_bootstrap(void)
+{
+	kernel_pmap.pm_root = vm_phys_alloc_zeroed(0);
+	if (!kernel_pmap.pm_root)
+		panic("pmap: no memory for the kernel page tables");
+
+	/* Pre-allocate the kernel half's PDPTs so every pmap can share them. */
+	uint64_t *pml4 = table(kernel_pmap.pm_root);
+	for (int i = KERNEL_PML4_FIRST; i < NPTE; i++)
+		pml4[i] = vm_phys_alloc_zeroed(0) | PG_V | PG_RW;
+
+	/* Direct map of all RAM (including ACPI tables) with 2 MiB pages. */
+	for (uint32_t i = 0; i < boot_info.mem_count; i++) {
+		const struct boot_mem_range *r = &boot_mem[i];
+		if (!is_ram(r->type))
+			continue;
+		for (paddr_t pa = ALIGN_DOWN(r->base, NBPD); pa < r->base + r->size; pa += NBPD)
+			enter_large(HHDM_BASE + pa, pa);
+	}
+
+	/* The kernel image, with per-section permissions. */
+	map_kernel_range(__kernel_start, __text_end, VM_PROT_READ | VM_PROT_EXECUTE);
+	map_kernel_range(__text_end, __rodata_end, VM_PROT_READ);
+	map_kernel_range(__rodata_end, __kernel_end, VM_PROT_READ | VM_PROT_WRITE);
+
+	write_cr3(kernel_pmap.pm_root);
+}

@@ -18,11 +18,27 @@ static spinlock_t prf_lock = SPINLOCK_INIT;
 static char klog[CONFIG_KERNEL_LOG_SIZE];
 static size_t klog_head;        /* total bytes ever written */
 
+/*
+ * Register a console.  It first receives everything logged so far, so a
+ * console that comes up late (e.g. the framebuffer, which needs the VM
+ * system) still shows the whole boot log.
+ */
 void console_register(struct console *con)
 {
+	unsigned long flags = irq_save();
+	spin_lock(&prf_lock);
+
+	size_t n = MIN(klog_head, sizeof(klog));
+	size_t start = (klog_head - n) % sizeof(klog);
+	size_t first = MIN(n, sizeof(klog) - start);
+	con->write(con, klog + start, first);
+	con->write(con, klog, n - first);
+
 	con->enabled = true;
 	con->next = consoles;
 	consoles = con;
+	spin_unlock(&prf_lock);
+	irq_restore(flags);
 }
 
 void console_write(const char *buf, size_t len)

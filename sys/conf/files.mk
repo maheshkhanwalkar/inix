@@ -4,7 +4,11 @@
 #
 kern-y += sys/kern/init_main.c
 kern-y += sys/kern/kern_cpu.c
+kern-y += sys/kern/subr_kmem.c
 kern-y += sys/kern/subr_prf.c
+
+kern-y += sys/vm/vm_kern.c
+kern-y += sys/vm/vm_phys.c
 
 kern-$(CONFIG_FB_CONSOLE) += sys/dev/fbcon.c
 kern-$(CONFIG_FB_CONSOLE) += sys/dev/wsfont/spleen8x16.c

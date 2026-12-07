@@ -7,6 +7,9 @@
 #include <sys/cons.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
+#include <vm/pmap.h>
+#include <vm/vm_kern.h>
+#include <vm/vm_phys.h>
 #include <sys/version.h>
 #include <lib/libkern/libkern.h>
 
@@ -43,10 +46,6 @@ void kmain(struct bootinfo *bi)
 {
 	save_bootinfo(bi);
 	arch_early_init();
-	/* Temporary: the loader maps the low 4 GiB, which covers QEMU's framebuffer. */
-	fbcon_init(&boot_info.fb, boot_info.fb.phys < (4ul << 30) ?
-		   phys_to_virt(boot_info.fb.phys) : NULL);
-
 	printf("%s %s (%s) booting\n", INIX_NAME, INIX_VERSION, CONFIG_ARCH);
 	if (boot_info.fb.phys)
 		printf("framebuffer: %ux%u at %#lx\n", boot_info.fb.width,
@@ -56,6 +55,21 @@ void kmain(struct bootinfo *bi)
 		printf("  %016lx-%016lx %s\n", boot_mem[i].base,
 		       boot_mem[i].base + boot_mem[i].size - 1,
 		       mem_type_name(boot_mem[i].type));
+
+
+	/* Memory management: page allocator, then our own page tables. */
+	vm_phys_init();
+	pmap_bootstrap();
+	vm_phys_reclaim_boot_memory();
+
+	if (boot_info.fb.phys)
+		fbcon_init(&boot_info.fb, vm_map_device(boot_info.fb.phys,
+							boot_info.fb.size, PMAP_WRITE_COMBINE));
+
+	struct vm_phys_stats st;
+	vm_phys_stats(&st);
+	printf("memory: %zu KiB total, %zu KiB free\n",
+	       st.total_pages * (PAGE_SIZE / 1024), st.free_pages * (PAGE_SIZE / 1024));
 
 	panic("nothing more to do yet");
 }
