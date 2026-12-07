@@ -124,3 +124,15 @@ out:
 	sys_handle_close(boot);
 	return proc;
 }
+
+int spawnv_server(const char *path, char *const argv[], const struct spawn_opts *opts, int *ep)
+{
+	void *image;
+	size_t len;
+	int r = __read_file(path, &image, &len);
+	if (r < 0)
+		return r;
+	r = spawn_server(image, len, argv, opts, ep);
+	free(image);
+	return r;
+}

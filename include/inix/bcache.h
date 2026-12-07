@@ -1,0 +1,60 @@
+/*
+ * Block devices and a block cache for file system servers (libfs).
+ *
+ * A file system reads its metadata through the cache in blocks of its
+ * own size: bread() returns a buffer that stays valid until brelse().
+ * Modified buffers are marked with bdirty() and written by bflush() (or
+ * when they are evicted).  libfs calls the file system's sync operation
+ * after every modifying request and bsync() on an explicit sync, so file
+ * systems just make their sync call bflush().  Servers are single threaded, so there is no
+ * locking.
+ */
+#ifndef _INIX_BCACHE_H_
+#define _INIX_BCACHE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct bdev {
+	int handle;                     /* the device in the block driver */
+	uint64_t sectors;
+	unsigned sector_size;
+	bool readonly;
+};
+
+/* Open a block device by its name service name, e.g. "blk/sd0p1". */
+int bdev_open(struct bdev *d, const char *name);
+/* Transfer whole sectors (any number); 0 or -errno. */
+int bdev_read(struct bdev *d, uint64_t sector, uint64_t count, void *buf);
+int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf);
+int bdev_sync(struct bdev *d);
+
+struct buf {
+	uint64_t blkno;
+	void *data;
+	bool dirty;
+	/* Private to the cache. */
+	int refs;
+	struct buf *hnext, *lprev, *lnext;
+};
+
+/* Cache blocks of 'block_size' bytes (a multiple of the sector size). */
+int bcache_init(struct bdev *d, unsigned block_size, unsigned nbufs);
+/* Get block blkno; NULL on I/O error (errno-style code in *err if not NULL). */
+struct buf *bread(uint64_t blkno, int *err);
+/* Like bread, for a block about to be overwritten: a zeroed buffer, no read. */
+struct buf *bget(uint64_t blkno, int *err);
+void brelse(struct buf *b);
+void bdirty(struct buf *b);
+/*
+ * Forget the cached copies of blocks [blkno, blkno + count), dirty or
+ * not: call it before writing them on the device directly.
+ */
+void binval(uint64_t blkno, uint64_t count);
+/* Write every dirty block to the device. */
+int bflush(void);
+/* bflush, then have the device write its own cache to the medium. */
+int bsync(void);
+
+#endif

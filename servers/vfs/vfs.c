@@ -82,14 +82,24 @@ static long do_mount(char *buf, size_t len, int fs)
 	return 0;
 }
 
+/*
+ * Unmount: the file system is asked first, and refuses while files are
+ * open; otherwise it writes everything back and exits.  The root stays.
+ */
 static long do_unmount(const char *path)
 {
+	if (strcmp(path, "/") == 0)
+		return -EBUSY;
 	for (int i = 0; i < MAX_MOUNTS; i++) {
 		if (mounts[i].fs && strcmp(mounts[i].path, path) == 0) {
 			for (int j = 0; j < MAX_MOUNTS; j++)
 				if (j != i && mounts[j].fs && mounts[j].len > mounts[i].len &&
 				    below(mounts[j].path, &mounts[i]))
 					return -EBUSY;      /* something is mounted inside */
+			struct ipc_msg m = { .tag = VFS_UNMOUNT };
+			long r = ipc_call(mounts[i].fs, &m);
+			if (r == 0 && (long)m.w[0] < 0)
+				return m.w[0];          /* (a dead file system just goes) */
 			sys_handle_close(mounts[i].fs);
 			mounts[i].fs = 0;
 			return 0;

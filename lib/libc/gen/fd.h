@@ -39,4 +39,7 @@ int __vfs_handle(void);
 int __abspath(const char *path, char *out);   /* out: PATH_MAX bytes */
 long __seterr(long r);                         /* r < 0: errno = -r, return -1 */
 
+/* Read a whole file into malloc'ed memory (spawn.c). */
+int __read_file(const char *path, void **data, size_t *len);
+
 #endif

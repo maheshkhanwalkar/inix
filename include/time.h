@@ -17,5 +17,7 @@ struct timespec {
 time_t time(time_t *t);
 struct tm *gmtime_r(const time_t *t, struct tm *tm);
 struct tm *gmtime(const time_t *t);
+/* The inverse of gmtime: seconds since 1970 for a UTC calendar time. */
+time_t timegm(const struct tm *tm);
 
 #endif

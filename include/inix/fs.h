@@ -49,6 +49,10 @@ struct fs_ops {
 	int (*unlink)(const char *path);
 	int (*rmdir)(const char *path);
 	int (*rename)(const char *from, const char *to);
+	/*
+	 * Write back what is modified.  Called after every request that
+	 * modifies something, so that answered requests are on the disk.
+	 */
 	int (*sync)(void);
 };
 

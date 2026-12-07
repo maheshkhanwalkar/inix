@@ -42,7 +42,9 @@
 #define ENOTEMPTY    39
 #define ELOOP        40
 #define EPROTO       71
+#define EOVERFLOW    75
 #define ENOTSUP      95
+#define ENOBUFS     105
 #define ETIMEDOUT   110
 
 #endif

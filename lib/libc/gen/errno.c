@@ -40,7 +40,10 @@ static const char *const errlist[] = {
 	[ENOSYS] = "Function not implemented",
 	[ENOTEMPTY] = "Directory not empty",
 	[ELOOP] = "Too many levels of symbolic links",
+	[EPROTO] = "Protocol error",
+	[EOVERFLOW] = "Value too large for defined data type",
 	[ENOTSUP] = "Operation not supported",
+	[ENOBUFS] = "No buffer space available",
 	[ETIMEDOUT] = "Connection timed out",
 };
 

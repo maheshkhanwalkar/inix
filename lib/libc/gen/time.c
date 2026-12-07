@@ -55,3 +55,16 @@ struct tm *gmtime(const time_t *t)
 	static struct tm tm;
 	return gmtime_r(t, &tm);
 }
+
+/* The inverse: Hinnant's days_from_civil. */
+time_t timegm(const struct tm *tm)
+{
+	long y = tm->tm_year + 1900L, m = tm->tm_mon + 1, d = tm->tm_mday;
+	y -= m <= 2;
+	long era = (y >= 0 ? y : y - 399) / 400;
+	long yoe = y - era * 400;
+	long doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+	long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	long days = era * 146097 + doe - 719468;
+	return (time_t)days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
+}

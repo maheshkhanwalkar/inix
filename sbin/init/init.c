@@ -66,8 +66,9 @@ static void use_console(int console)
 /* Mount the initrd file system as the root. */
 static void mount_root(int vfs, int root)
 {
+	static const char what[] = "/\0tarfs initrd";
 	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, root },
-			     .sbuf = "/", .slen = 1 };
+			     .sbuf = what, .slen = sizeof(what) - 1 };
 	long r = ipc_call(vfs, &m);
 	if (r == 0)
 		r = m.w[0];

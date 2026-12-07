@@ -1,2 +1,2 @@
 # The file system server framework (see <inix/fs.h>).
-libfs-y := lib/libfs/fs.c
+libfs-y := lib/libfs/fs.c lib/libfs/bcache.c

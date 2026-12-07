@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inix/bcache.h>
 #include <inix/fs.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -71,6 +72,14 @@ static long file_new(struct fs_node *n, int flags)
 	}
 	files[i] = (struct open_file){ n, flags, 1 };
 	return i + FIRST_BADGE;
+}
+
+static size_t open_files(void)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < nfiles; i++)
+		n += files[i].node != NULL;
+	return n;
 }
 
 static struct open_file *file_get(uint64_t badge)
@@ -214,7 +223,7 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 			return -EBADF;
 		return ops->truncate ? ops->truncate(f->node, req->w[0]) : -EROFS;
 	case FILE_SYNC:
-		return ops->sync ? ops->sync() : 0;
+		return bsync();
 	case FILE_DUP:
 		f->refs++;
 		return 0;
@@ -228,6 +237,21 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return -ENOTTY;
 	default:
 		return -ENOSYS;
+	}
+}
+
+/* Does the request modify the file system (so it must be synced)? */
+static bool modifies(const struct ipc_msg *req)
+{
+	switch (IPC_LABEL(req->tag)) {
+	case VFS_OPEN:
+		return req->badge == BADGE_SERVICE && (req->w[0] & (O_CREAT | O_TRUNC));
+	case VFS_MKDIR: case VFS_UNLINK: case VFS_RMDIR: case VFS_RENAME:
+		return req->badge == BADGE_SERVICE;
+	case FILE_WRITE: case FILE_TRUNCATE:
+		return req->badge != BADGE_SERVICE;
+	default:
+		return false;
 	}
 }
 
@@ -256,12 +280,25 @@ void fs_serve(const struct fs_ops *fs_ops)
 		if (req.tag & IPC_TAG_HANDLE) {
 			sys_handle_close(req.w[3]);     /* we never take handles */
 			m.w[0] = -EINVAL;
+		} else if (req.badge == BADGE_SERVICE && IPC_LABEL(req.tag) == VFS_UNMOUNT) {
+			/* Write everything back and go, unless files are open. */
+			long r = open_files() ? -EBUSY : bsync();
+			m.w[0] = r;
+			if (r == 0) {
+				ipc_reply(token, &m);
+				exit(0);
+			}
 		} else if (req.badge == BADGE_SERVICE) {
 			m.w[0] = path_request(&req, buf, &m);
 		} else if ((f = file_get(req.badge))) {
 			m.w[0] = file_request(f, &req, buf, &m);
 		} else {
 			m.w[0] = -EBADF;
+		}
+		if (ops->sync && modifies(&req)) {
+			int r = ops->sync();
+			if (r < 0 && (long)m.w[0] >= 0)
+				m.w[0] = r;
 		}
 	}
 }

@@ -39,6 +39,9 @@ int spawn_server(const void *image, size_t len, char *const argv[],
  */
 long server_reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max);
 
+/* The same, for a server in an executable file. */
+int spawnv_server(const char *path, char *const argv[], const struct spawn_opts *opts, int *ep);
+
 /* Tell our parent we are ready to serve 'ep' (an endpoint we own). */
 int server_announce(int ep);
 

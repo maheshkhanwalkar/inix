@@ -120,7 +120,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	return r;
 }
 
-int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+/* Read a whole regular file into malloc'ed memory; returns -errno on failure. */
+int __read_file(const char *path, void **data, size_t *len)
 {
 	struct stat st;
 	int fd = open(path, O_RDONLY);
@@ -130,17 +131,32 @@ int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
 		close(fd);
 		return -EACCES;
 	}
-	char *image = malloc(st.st_size);
+	char *buf = malloc(st.st_size ? st.st_size : 1);
 	ssize_t got = 0;
-	while (image && got < st.st_size) {
-		ssize_t n = read(fd, image + got, st.st_size - got);
+	while (buf && got < st.st_size) {
+		ssize_t n = read(fd, buf + got, st.st_size - got);
 		if (n <= 0)
 			break;
 		got += n;
 	}
 	close(fd);
-	int r = !image ? -ENOMEM : got < st.st_size ? -EIO
-			: spawn_image(image, st.st_size, argv, NULL, opts);
+	if (!buf || got < st.st_size) {
+		free(buf);
+		return buf ? -EIO : -ENOMEM;
+	}
+	*data = buf;
+	*len = st.st_size;
+	return 0;
+}
+
+int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+{
+	void *image;
+	size_t len;
+	int r = __read_file(path, &image, &len);
+	if (r < 0)
+		return r;
+	r = spawn_image(image, len, argv, NULL, opts);
 	free(image);
 	return r;
 }
