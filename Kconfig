@@ -1,0 +1,62 @@
+#
+# Inix root configuration file.  See scripts/kconfig/kconfig.py for the
+# supported syntax (a subset of the Linux Kconfig language).
+#
+mainmenu "Inix Configuration"
+
+menu "Architecture and toolchain"
+
+choice
+	prompt "Target architecture"
+	default ARCH_X86_64
+	help
+	  The processor architecture to build for.  Everything outside of the
+	  arch/ directories is written to be architecture neutral.
+
+config ARCH_X86_64
+	bool "x86_64 (64-bit PC with UEFI firmware)"
+
+endchoice
+
+config ARCH
+	string
+	default "x86_64" if ARCH_X86_64
+
+choice
+	prompt "Compiler"
+	default TOOLCHAIN_GCC
+
+config TOOLCHAIN_GCC
+	bool "GCC"
+	help
+	  Use $(CROSS_COMPILE)gcc.  The host compiler works when the host
+	  architecture matches the target.
+
+config TOOLCHAIN_CLANG
+	bool "Clang"
+	help
+	  Use clang, which is a cross compiler out of the box.  Linking is
+	  still done with GNU ld.
+
+endchoice
+
+config CROSS_COMPILE
+	string "Cross-compiler tool prefix"
+	default ""
+	help
+	  Prefix for gcc, ld, objcopy, e.g. "x86_64-elf-".  Leave empty to use
+	  the host tools.
+
+config OPT_FLAGS
+	string "Optimization flags"
+	default "-O2"
+
+config DEBUG_INFO
+	bool "Compile with debug information (-g)"
+	default y
+
+config WERROR
+	bool "Treat compiler warnings as errors"
+	default n
+
+endmenu

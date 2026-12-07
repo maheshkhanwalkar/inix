@@ -1,0 +1,5 @@
+/build/
+/.config
+/.config.old
+__pycache__/
+*.pyc
