@@ -83,8 +83,9 @@ static inline long sys_klog_read(char *buf, size_t len)
 static inline long sys_bootinfo(struct sys_bootinfo *bi)
 { return __syscall1(SYS_bootinfo, (long)bi); }
 
-static inline long sys_proc_info(long index, struct proc_info *pi)
-{ return __syscall2(SYS_proc_info, index, (long)pi); }
+/* The first process with a pid above 'after': returns its pid, 0 at the end. */
+static inline long sys_proc_info(long after, struct proc_info *pi)
+{ return __syscall2(SYS_proc_info, after, (long)pi); }
 
 static inline long sys_set_tls(void *base)
 { return __syscall1(SYS_set_tls, (long)base); }

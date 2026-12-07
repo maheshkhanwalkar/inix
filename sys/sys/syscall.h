@@ -36,7 +36,7 @@
 #define SYS_sysinfo         25   /* (struct sysinfo *) */
 #define SYS_klog_read       26   /* (buf, len) -> bytes */
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
-#define SYS_proc_info       28   /* (index, struct proc_info *) -> next index */
+#define SYS_proc_info       28   /* (after pid, struct proc_info *) -> its pid */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
 #define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
 #define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */

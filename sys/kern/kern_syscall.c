@@ -292,25 +292,30 @@ static long sys_bootinfo(struct trap_frame *f)
 	return copyout(&b, (void *)ARG(0), sizeof(b));
 }
 
+/*
+ * Information about the process with the smallest pid above ARG(0);
+ * returns that pid, or 0 if there is none.  Iterating by pid rather than
+ * by list position stays consistent while processes come and go.
+ */
 static long sys_proc_info(struct trap_frame *f)
 {
-	struct proc *p;
-	uint64_t index = ARG(0), i = 0;
+	struct proc *p, *best = NULL;
+	pid_t after = ARG(0);
 
-	LIST_FOREACH(p, &allproc, p_list) {
-		if (i++ < index)
-			continue;
-		struct proc_info pi = {
-			.pid = p->p_pid,
-			.ppid = p->p_ppid,
-			.nthreads = p->p_nthreads,
-			.flags = p->p_flags,
-			.mem = p->p_vmspace ? p->p_vmspace->vs_size : 0,
-		};
-		strlcpy(pi.name, p->p_name, sizeof(pi.name));
-		return copyout(&pi, (void *)ARG(1), sizeof(pi)) ? -EFAULT : (long)i;
-	}
-	return 0;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pid > after && (!best || p->p_pid < best->p_pid))
+			best = p;
+	if (!best)
+		return 0;
+	struct proc_info pi = {
+		.pid = best->p_pid,
+		.ppid = best->p_ppid,
+		.nthreads = best->p_nthreads,
+		.flags = best->p_flags,
+		.mem = best->p_vmspace ? best->p_vmspace->vs_size : 0,
+	};
+	strlcpy(pi.name, best->p_name, sizeof(pi.name));
+	return copyout(&pi, (void *)ARG(1), sizeof(pi)) ? -EFAULT : best->p_pid;
 }
 
 static long sys_set_tls(struct trap_frame *f)
