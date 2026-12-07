@@ -1,0 +1,193 @@
+# Inix
+
+Inix is a small Unix-like operating system built on a microkernel. The
+kernel handles only address spaces, threads, scheduling, interrupts and
+message passing. Everything else runs as a user process: drivers, file
+systems, the console, the name space and pipes. It boots on x86-64 PCs
+with UEFI firmware, uses every CPU, and runs a shell on a framebuffer
+console. It reads and writes FAT and ext2 file systems on SATA disks.
+
+The goals are code that is simple and well commented, and speed where it
+matters most, which in a microkernel is message passing.
+
+## Quick start
+
+You need GCC (or Clang) and GNU binutils for x86-64, Python 3, QEMU and
+OVMF (UEFI firmware for QEMU). Building the disk image also needs
+`parted`, `dosfstools`, `mtools` and `e2fsprogs`. On Fedora:
+
+    dnf install gcc binutils python3 qemu-system-x86 edk2-ovmf \
+        parted dosfstools mtools e2fsprogs
+
+Then:
+
+    make defconfig      # or: make menuconfig
+    make
+    make run            # boots build/disk.img in QEMU
+
+`make run` puts the console on the QEMU window and on your terminal (the
+serial line). Both take input.
+
+Things to try at the prompt:
+
+    ls -l /bin
+    cat /data/README
+    grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
+    ls /bin | grep '^c' | wc -l
+    ps; lsblk; mount; uptime; free; date
+
+## Configuration
+
+`make menuconfig` is a curses interface to the configuration (`.config`).
+The configuration language is a subset of Linux's Kconfig, implemented by
+`tools/kconfig/kconfig.py`. Options include:
+
+- the kernel: SMP and the CPU limit, the clock rate, the time slice, the
+  thread limit, stack sizes, the framebuffer console, assertions;
+- the loader: the preferred screen resolution;
+- the userland: the keyboard and SATA drivers, the FAT and ext2 file
+  systems, pipes;
+- the disk image: the sizes of the EFI system partition and of the ext2
+  data partition.
+
+`make savedefconfig` writes the options that differ from the defaults.
+
+## Source tree
+
+The layout follows the BSDs:
+
+    sys/                the kernel
+      kern/             machine independent: processes, threads, the
+                        scheduler, IPC, system calls, ELF loading
+      vm/               physical memory, address spaces, kernel memory
+      dev/              the early framebuffer console, ACPI, fonts
+      sys/              kernel headers (also <sys/...> for user code)
+      arch/amd64/       machine dependent code and <machine/...> headers
+      stand/efiboot/    the UEFI bootloader
+      conf/             source lists
+    common/             code shared by the kernel, the loader and libc
+    lib/
+      csu/              program start-up (crt0) and the user link script
+      libc/             the C library
+      libfs/            the file system server framework and block cache
+      libpci/           PCI configuration access for drivers
+    include/            user headers; <inix/...> are Inix interfaces
+    sbin/               init, mount, umount
+    bin/                commands: sh, ls, cat, cp, grep, ...
+    servers/            console, vfs, tarfs, pipe, msdosfs, ext2fs
+    drivers/            ps2kbd, ahci
+    etc/                configuration files for the root file system
+    share/mk/           build system fragments
+    share/data/         initial contents of the data partition
+    tools/              host tools: kconfig, image building, font conversion
+
+The build is a single non-recursive make. Every component adds a
+`files.mk` fragment, so make sees the whole dependency graph.
+
+## How it works
+
+### The kernel
+
+On boot the loader reads the kernel and the initrd from the EFI system
+partition and maps the kernel into the top 2 GiB. It also maps all RAM
+at `0xffff800000000000` and passes a `struct bootinfo` (see
+`sys/sys/bootinfo.h`): the memory map, the framebuffer, the ACPI tables
+and the time of day.
+
+The kernel takes a big kernel lock on entry and is not preemptible. That
+keeps every kernel path simple, and since the kernel does so little the
+lock is held only briefly. Each CPU has its own run queues (by priority)
+and steals work from others when it runs out. The timer, scheduling and
+TLB shootdowns use the local APIC; ACPI provides the CPUs and the
+interrupt routing.
+
+User code reaches the kernel through about thirty system calls
+(`sys/sys/syscall.h`). Kernel objects (processes, endpoints) are named
+by handles in a per-process table. Every handle carries a *badge*, a
+number its holder cannot change, which the receiver of a message sees.
+New processes are created with `spawn` from an ELF image, not with
+`fork`.
+
+### Message passing
+
+IPC is synchronous and unbuffered, in the style of L4 and seL4
+(`sys/kern/kern_ipc.c`):
+
+- A message is a label, four words in registers, optionally up to 64 KiB
+  of bulk data, and optionally one handle.
+- `call` sends to an endpoint and waits for the reply; a server waits in
+  `recv` and answers with `reply_recv`, which replies and waits for the
+  next message in one system call.
+- When the receiver is waiting, the kernel switches straight to it on
+  the same CPU, without going through the scheduler. Bulk data is copied
+  once, from address space to address space.
+- *Notifications* are bits set on an endpoint without blocking.
+  Interrupts reach drivers this way, and so does the death of a process
+  being watched.
+
+A round trip (call, reply) takes about 0.5 µs under KVM, and a null
+system call about 35 ns.
+
+### The userland
+
+`init` is the first process and also the *name service*, which maps
+names such as `vfs`, `console` or `blk/sd0p1` to handles. A second
+thread of init starts the servers from the initrd, runs `/etc/rc` and
+keeps a shell running on the console.
+
+The protocols between processes are in `include/inix/proto.h`:
+
+- **Files.** An open file is a badged handle to the server that holds it,
+  and reads and writes go straight to that server. libc turns file
+  descriptors into these handles, so `read(2)` is a single IPC call.
+- **The VFS** (`servers/vfs`) keeps the mount table. It resolves a path
+  to a file system and forwards the open; the handle the file system
+  returns goes back to the client.
+- **File systems** are built on libfs, which runs the server loop and
+  keeps the table of open files. A file system implements only node
+  operations: lookup, read, readdir, write, create, and so on. tarfs
+  serves the initrd as the root; msdosfs serves FAT12/16/32; ext2fs
+  serves ext2 read-write and ext3/ext4 read-only.
+- **Block devices** come from the `ahci` driver: one badged handle per
+  disk and per partition (GPT or MBR), registered as `blk/...`.
+- **The console** (`servers/console`) draws on the framebuffer with an
+  ANSI terminal emulator, mirrors output to the serial port, and keeps a
+  line discipline for input from the keyboard driver and the serial
+  line.
+
+## Porting
+
+Machine dependent code lives in `sys/arch/<machine>/`, behind the
+interfaces in `sys/sys/machdep.h`, `sys/vm/pmap.h` and the
+`<machine/...>` headers. A new machine needs:
+
+- `sys/arch/<machine>/include/`: the trap frame and its accessors
+  (`frame.h`), CPU primitives (`cpufunc.h`), page table definitions
+  (`pmap.h`, `vmparam.h`), and the user system call and IPC stubs
+  (`syscall.h`, `ipc.h`);
+- `sys/arch/<machine>/<machine>/`: early start-up, traps and system call
+  entry, context switching, interrupt controllers, the timer, page
+  tables (pmap), and bringing up the other CPUs;
+- `sys/arch/<machine>/stand/efiboot/`: the loader's entry point,
+  relocation, and the jump into the kernel;
+- `lib/csu/<machine>/`: crt0 and the link script for programs;
+- `share/mk/inix.<machine>.mk`: compiler flags and how to run QEMU;
+- a Kconfig choice for the new architecture.
+
+Everything else, the kernel's machine independent half and all of the
+userland, is portable C.
+
+## Limits
+
+This is a hobby system and it has gaps:
+
+- one user, and no permissions beyond read-only mounts;
+- no signals: processes are killed by handle;
+- no symbolic link following;
+- no `df`;
+- no networking and no USB;
+- the console only knows US keyboard layouts;
+- AHCI only for disks (no NVMe, no virtio).
+
+The kernel is not preemptible, so a long kernel operation (such as
+loading a large program) delays other CPUs waiting for the lock.
