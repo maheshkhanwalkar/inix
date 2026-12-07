@@ -18,6 +18,7 @@ static inline long sys_debug_write(const void *buf, size_t len)
 static inline __dead void sys_exit(int status)
 { __syscall1(SYS_exit, status); __builtin_unreachable(); }
 
+/* The raw call: see thread_create() in <inix/thread.h> for the usable one. */
 static inline long sys_thread_create(void (*entry)(void *), void *stack, void *arg)
 { return __syscall3(SYS_thread_create, (long)entry, (long)stack, (long)arg); }
 
@@ -60,6 +61,7 @@ static inline long sys_kill(int proc)
 static inline long sys_handle_close(int h)
 { return __syscall1(SYS_handle_close, h); }
 
+/* Copy a handle; an unbadged one gets 'badge', a badged one keeps its own. */
 static inline long sys_handle_dup(int h, uint64_t badge)
 { return __syscall2(SYS_handle_dup, h, badge); }
 
@@ -86,6 +88,9 @@ static inline long sys_proc_info(long index, struct proc_info *pi)
 
 static inline long sys_set_tls(void *base)
 { return __syscall1(SYS_set_tls, (long)base); }
+
+static inline long sys_proc_watch(int proc, int ep, uint64_t bits)
+{ return __syscall3(SYS_proc_watch, proc, ep, bits); }
 
 static inline long sys_console_release(void)
 { return __syscall0(SYS_console_release); }

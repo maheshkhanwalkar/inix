@@ -1,9 +1,11 @@
 /*
- * libc's file descriptor table.  A descriptor is a libc object: a
- * handle to the server implementing the file plus the state the POSIX
- * interface needs (offset, flags).  read() and write() turn into IPC
- * calls on the handle.  FD_KLOG descriptors write to the kernel log and
- * exist so the earliest processes can print before any server runs.
+ * libc's file descriptors.
+ *
+ * As in Unix, descriptors point to open file objects, which dup() shares
+ * and which carry the offset.  An open file is a handle to the server
+ * implementing it; read() and write() become IPC calls on that handle.
+ * Kernel log files exist so that the first process can print before any
+ * server runs.
  */
 #ifndef _LIBC_FD_H_
 #define _LIBC_FD_H_
@@ -12,22 +14,32 @@
 
 #define FD_MAX 64
 
-enum fd_type {
-	FD_FREE,
-	FD_KLOG,        /* write only: the kernel log/console */
-	FD_FILE,        /* a file served over IPC */
+enum ofile_type {
+	OF_KLOG = 1,            /* write only: the kernel log */
+	OF_FILE = 2,            /* served over IPC */
 };
 
-struct fd {
-	enum fd_type type;
+/* ofile flags beyond the O_* open flags. */
+#define OF_INHERITED 0x80000000u    /* from our parent: never send FILE_CLOSE */
+
+struct ofile {
+	enum ofile_type type;
 	int handle;
-	unsigned flags;
+	unsigned flags;         /* O_* | OF_* */
 	off_t offset;
+	int refs;               /* descriptors pointing here */
 };
 
-extern struct fd __fds[FD_MAX];
+extern struct ofile *__fd_table[FD_MAX];
+extern int __ns_handle, __boot_handle;
+extern char __cwd[];
 
-struct fd *__fd_get(int fd);
-int __fd_alloc(int min);
+struct ofile *__fd_get(int fd);
+int __fd_install(struct ofile *of, int min);
+struct ofile *__ofile_new(enum ofile_type type, int handle, unsigned flags);
+void __fd_close_all(void);
+int __vfs_handle(void);
+int __abspath(const char *path, char *out);   /* out: PATH_MAX bytes */
+long __seterr(long r);                         /* r < 0: errno = -r, return -1 */
 
 #endif

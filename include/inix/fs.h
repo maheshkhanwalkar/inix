@@ -1,0 +1,58 @@
+/*
+ * libfs: the common part of file system servers.
+ *
+ * A file system implements struct fs_ops on its own node type; libfs
+ * runs the server loop, keeps the table of open files (each open file is
+ * a badged handle to our endpoint) and speaks the VFS and file protocols
+ * (<inix/proto.h>).  Paths given to the operations are relative to the
+ * file system root, without leading slashes; "" is the root itself.
+ *
+ * Optional operations may be NULL, which makes them fail with EROFS
+ * (modifications) or ENOSYS.
+ */
+#ifndef _INIX_FS_H_
+#define _INIX_FS_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+struct fs_node;                         /* defined by each file system */
+
+/* Building FILE_READDIR replies. */
+struct fs_dirbuf {
+	char *buf;
+	size_t len, max;
+};
+
+/* Add an entry; false if it does not fit (stop and resume at this cookie). */
+bool fs_dirbuf_add(struct fs_dirbuf *b, uint64_t ino, unsigned type,
+		   const char *name, size_t namelen);
+
+struct fs_ops {
+	/* Find a node.  Returns 0 or -errno; the node stays valid until put. */
+	int (*lookup)(const char *path, struct fs_node **node);
+	void (*put)(struct fs_node *node);     /* optional: release a lookup */
+
+	int (*stat)(struct fs_node *node, struct stat *st);
+	ssize_t (*read)(struct fs_node *node, off_t off, void *buf, size_t len);
+	/* Fill b with entries from *cookie on, and advance *cookie. */
+	int (*readdir)(struct fs_node *node, uint64_t *cookie, struct fs_dirbuf *b);
+
+	/* Optional: modification. */
+	ssize_t (*write)(struct fs_node *node, off_t off, const void *buf, size_t len);
+	int (*truncate)(struct fs_node *node, off_t len);
+	int (*create)(const char *path, mode_t mode, struct fs_node **node);
+	int (*mkdir)(const char *path, mode_t mode);
+	int (*unlink)(const char *path);
+	int (*rmdir)(const char *path);
+	int (*rename)(const char *from, const char *to);
+	int (*sync)(void);
+};
+
+/* Announce ourselves to our parent and serve forever. */
+void fs_serve(const struct fs_ops *ops) __attribute__((noreturn));
+
+#endif

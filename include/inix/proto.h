@@ -1,0 +1,78 @@
+/*
+ * The system's IPC protocols.  Message labels are grouped by protocol so
+ * a message sent to the wrong kind of server is recognisably wrong.
+ *
+ * Conventions for every protocol: requests put their arguments in w[]
+ * and bulk data; replies put the result in w[0], a value >= 0 or a
+ * negative errno, and return data in bulk.  Handles travel in w[3] with
+ * IPC_TAG_HANDLE.
+ *
+ * Servers hand out badged handles.  Badge BADGE_SERVICE marks a handle
+ * to the service itself (what the name service gives out); other badges
+ * identify server objects such as open files.  Badge 0 is never given
+ * away, because an unbadged handle can mint badges.
+ */
+#ifndef _INIX_PROTO_H_
+#define _INIX_PROTO_H_
+
+#define BADGE_SERVICE   1
+
+/*
+ * Server start-up: a server spawned with spawn_server() sends its
+ * endpoint (badged BADGE_SERVICE) to its parent's boot endpoint.
+ */
+#define SRV_ANNOUNCE    0x0010  /* w3: endpoint handle */
+
+/* Name service (init).  Names are bulk strings without a terminator. */
+#define NS_REGISTER     0x0100  /* bulk: name, w3: handle */
+#define NS_LOOKUP       0x0101  /* bulk: name, w0: wait until registered -> w3: handle */
+
+/*
+ * Files: what every open file, directory or device understands.
+ * The badge of the handle identifies the open file.
+ */
+#define FILE_READ       0x0200  /* w0: offset, w1: length -> bulk */
+#define FILE_WRITE      0x0201  /* w0: offset (-1: append), bulk -> w0: bytes written */
+#define FILE_STAT       0x0202  /* -> bulk: struct stat */
+#define FILE_READDIR    0x0203  /* w0: cookie -> bulk: struct io_dirent..., w1: next cookie */
+#define FILE_CLOSE      0x0204
+#define FILE_TRUNCATE   0x0205  /* w0: length */
+#define FILE_SYNC       0x0206
+#define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results */
+
+/* FILE_IOCTL requests. */
+#define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */
+#define IOCTL_TTY_RAW   2       /* w1: 1 raw, 0 cooked (line editing, echo) */
+
+/* Directory entries as FILE_READDIR returns them, 8 byte aligned. */
+struct io_dirent {
+	unsigned long long ino;
+	unsigned short reclen;      /* size of this record */
+	unsigned char type;         /* DT_* (<dirent.h>) */
+	unsigned char namelen;
+	char name[];                /* not terminated */
+};
+
+/*
+ * File systems and the VFS.  Paths are bulk strings: absolute for the
+ * VFS, relative to the file system root for a file system server.
+ */
+#define VFS_OPEN        0x0300  /* bulk: path, w0: flags, w1: mode -> w3: file handle */
+#define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle */
+#define VFS_UNMOUNT     0x0302  /* bulk: path */
+#define VFS_UNLINK      0x0303  /* bulk: path */
+#define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
+#define VFS_RMDIR       0x0305  /* bulk: path */
+#define VFS_RENAME      0x0306  /* bulk: "old\0new" */
+#define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct statfs */
+#define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
+
+/* Block devices.  The badge selects the device (a disk or partition). */
+#define BLK_INFO        0x0400  /* -> w0: 0, w1: sectors, w2: sector size */
+#define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
+#define BLK_WRITE       0x0402  /* w0: first sector, w1: count, bulk */
+
+/* Console input from keyboard (and other input) drivers. */
+#define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes */
+
+#endif

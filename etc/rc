@@ -1,0 +1,1 @@
+# /etc/rc: run by init at boot, before the login shell.

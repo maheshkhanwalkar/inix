@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <inix/sys.h>
+#include "fd.h"
 
 #define ATEXIT_MAX 32
 
@@ -20,6 +21,7 @@ void exit(int status)
 	while (natexit > 0)
 		atexit_fns[--natexit]();
 	fflush(NULL);
+	__fd_close_all();       /* so servers can release our open files */
 	_exit(status);
 }
 

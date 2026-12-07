@@ -1,0 +1,57 @@
+/* Calendar time (UTC only). */
+#include <stdbool.h>
+#include <time.h>
+#include <inix/sys.h>
+
+time_t time(time_t *t)
+{
+	struct sysinfo si;
+	sys_sysinfo(&si);
+	time_t now = si.boot_time + si.uptime_ns / 1000000000ull;
+	if (t)
+		*t = now;
+	return now;
+}
+
+/*
+ * Days since 1970-01-01 to a civil date, after Howard Hinnant's
+ * days_from_civil algorithm (eras of 400 years starting in March).
+ */
+struct tm *gmtime_r(const time_t *t, struct tm *tm)
+{
+	time_t s = *t;
+	long days = s / 86400, rem = s % 86400;
+	if (rem < 0) {
+		rem += 86400;
+		days--;
+	}
+	tm->tm_hour = rem / 3600;
+	tm->tm_min = rem / 60 % 60;
+	tm->tm_sec = rem % 60;
+	tm->tm_wday = (4 + days % 7 + 7) % 7;      /* 1970-01-01 was a Thursday */
+
+	long z = days + 719468;
+	long era = (z >= 0 ? z : z - 146096) / 146097;
+	long doe = z - era * 146097;
+	long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	long mp = (5 * doy + 2) / 153;
+	long d = doy - (153 * mp + 2) / 5 + 1;
+	long m = mp < 10 ? mp + 3 : mp - 9;
+	long y = yoe + era * 400 + (m <= 2);
+
+	tm->tm_year = y - 1900;
+	tm->tm_mon = m - 1;
+	tm->tm_mday = d;
+	bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+	static const int before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+	tm->tm_yday = before[m - 1] + d - 1 + (leap && m > 2);
+	tm->tm_isdst = 0;
+	return tm;
+}
+
+struct tm *gmtime(const time_t *t)
+{
+	static struct tm tm;
+	return gmtime_r(t, &tm);
+}

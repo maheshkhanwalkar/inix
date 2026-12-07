@@ -1,7 +1,11 @@
 /* Building the startup block (startup.h) and spawning processes. */
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include "fd.h"
@@ -12,11 +16,16 @@ extern char **environ;
 #define NSTDFDS 3
 
 int spawn_image(const void *image, size_t len, char *const argv[],
-		char *const envp[], const int *extra, int nextra, unsigned flags)
+		char *const envp[], const struct spawn_opts *opts)
 {
-	int argc = 0, envc = 0;
-	size_t strsize = 0;
+	static const struct spawn_opts none;
+	int handles[SPAWN_MAX_HANDLES];
+	struct startup_fd fds[NSTDFDS];
+	int argc = 0, envc = 0, nfds = 0, nhandles = 0;
+	size_t strsize = strlen(__cwd) + 1;
 
+	if (!opts)
+		opts = &none;
 	if (!envp)
 		envp = environ;
 	while (argv[argc])
@@ -24,23 +33,33 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	while (envp && envp[envc])
 		strsize += strlen(envp[envc++]) + 1;
 
-	/* Descriptors 0-2 are passed down; IPC ones carry their handles along. */
-	struct startup_fd fds[NSTDFDS];
-	int handles[SPAWN_MAX_HANDLES];
-	int nfds = 0, nhandles = 0;
-
-	if (nextra < 0 || nextra > SPAWN_MAX_HANDLES - NSTDFDS)
+	/*
+	 * The child's handles: the caller's extras first (so they are 1..n),
+	 * then the boot handle, the name service and our descriptors 0-2.
+	 */
+	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - NSTDFDS - 2)
 		return -EINVAL;
-	for (int i = 0; i < nextra; i++)
-		handles[nhandles++] = extra[i];
+	for (int i = 0; i < opts->nhandles; i++)
+		handles[nhandles++] = opts->handles[i];
+	int boot = 0, ns = 0;
+	if (opts->boot) {
+		handles[nhandles++] = opts->boot;
+		boot = nhandles;
+	}
+	if (__ns_handle) {
+		handles[nhandles++] = __ns_handle;
+		ns = nhandles;
+	}
 	for (int fd = 0; fd < NSTDFDS; fd++) {
-		struct fd *f = __fd_get(fd);
-		if (!f)
+		struct ofile *of = __fd_get(fd);
+		if (!of)
 			continue;
-		fds[nfds] = (struct startup_fd){ .fd = fd, .type = f->type, .flags = f->flags };
-		if (f->type != FD_KLOG) {
-			handles[nhandles++] = f->handle;
-			fds[nfds].handle = nhandles;    /* slots start at 1 */
+		fds[nfds] = (struct startup_fd){ .fd = fd, .type = of->type,
+						 .flags = of->flags & ~OF_INHERITED,
+						 .offset = of->offset };
+		if (of->type == OF_FILE) {
+			handles[nhandles++] = of->handle;
+			fds[nfds].handle = nhandles;
 		}
 		nfds++;
 	}
@@ -53,15 +72,19 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		return -ENOMEM;
 
 	struct startup_hdr *h = (struct startup_hdr *)block;
-	*h = (struct startup_hdr){ STARTUP_MAGIC, argc, envc, nfds };
+	*h = (struct startup_hdr){ .magic = STARTUP_MAGIC, .argc = argc, .envc = envc,
+				   .nfds = nfds, .ns = ns, .boot = boot };
 	memcpy(h + 1, fds, nfds * sizeof(fds[0]));
 	uint32_t *offs = (uint32_t *)(block + offs_at);
 	size_t pos = str_at;
-	for (int i = 0; i < argc + envc; i++) {
-		const char *s = i < argc ? argv[i] : envp[i - argc];
+	for (int i = 0; i <= argc + envc; i++) {
+		const char *s = i < argc ? argv[i] : i < argc + envc ? envp[i - argc] : __cwd;
 		size_t n = strlen(s) + 1;
 		memcpy(block + pos, s, n);
-		offs[i] = pos;
+		if (i < argc + envc)
+			offs[i] = pos;
+		else
+			h->cwd = pos;
 		pos += n;
 	}
 
@@ -72,9 +95,69 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.startup_len = total,
 		.handles = handles,
 		.nhandles = nhandles,
-		.flags = flags,
+		.flags = opts->flags,
+		.priority = opts->priority,
 	};
 	long r = sys_spawn(image, len, &a);
 	free(block);
+	return r;
+}
+
+int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+{
+	struct stat st;
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -errno;
+	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return -EACCES;
+	}
+	char *image = malloc(st.st_size);
+	ssize_t got = 0;
+	while (image && got < st.st_size) {
+		ssize_t n = read(fd, image + got, st.st_size - got);
+		if (n <= 0)
+			break;
+		got += n;
+	}
+	close(fd);
+	int r = !image ? -ENOMEM : got < st.st_size ? -EIO
+			: spawn_image(image, st.st_size, argv, NULL, opts);
+	free(image);
+	return r;
+}
+
+int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
+{
+	if (strchr(file, '/'))
+		return spawnv(file, argv, opts);
+
+	const char *path = getenv("PATH");
+	if (!path)
+		path = "/bin:/sbin";
+	int r = -ENOENT;
+	while (*path) {
+		char buf[PATH_MAX];
+		size_t n = strcspn(path, ":");
+		if (n + 1 + strlen(file) < sizeof(buf)) {
+			memcpy(buf, path, n);
+			buf[n] = '/';
+			strcpy(buf + n + 1, file);
+			r = spawnv(buf, argv, opts);
+			if (r != -ENOENT)
+				return r;
+		}
+		path += n;
+		if (*path == ':')
+			path++;
+	}
+	return r;
+}
+
+int proc_wait(int proc)
+{
+	long r = sys_wait(proc);
+	sys_handle_close(proc);
 	return r;
 }

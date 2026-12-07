@@ -3,11 +3,14 @@
 #
 # Programs are declared in bin/files.mk, sbin/files.mk, ... as
 #
-#   PROGS += sbin/init
-#   sbin/init_SRCS := sbin/init/init.c
+#   PROGS += servers/vfs
+#   servers/vfs_SRCS := servers/vfs/vfs.c
+#   servers/vfs_DEST := sbin/vfs        (default: the program's name)
+#   servers/vfs_LIBS := libfs           (besides libc)
 #
-# and installed into $(DESTDIR) under their directory name.  The initrd
-# is a ustar archive of $(DESTDIR).
+# and installed into $(DESTDIR).  Libraries are lib/<name>, with their
+# sources listed in lib/<name>/files.mk as <name>-y.  The initrd is a
+# ustar archive of $(DESTDIR), which also gets the files in etc/.
 #
 DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
@@ -34,38 +37,55 @@ $(O)/user/%.S.o: %.S $(CONFIG_H) | $(MACHINE_LINK) $(USER_SYS_LINK)
 	@echo "  AS      $<"
 	$(Q)$(CC) $(USER_CFLAGS) -c $< -o $@
 
-# The C library and its startup code.
-include lib/libc/files.mk
-LIBC := $(O)/lib/libc.a
 CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
-# Built under a temporary name so that objects dropped from the list
-# do not linger in the archive.
-$(LIBC): $(patsubst %,$(O)/user/%.o,$(libc-y))
-	@mkdir -p $(dir $@)
-	@echo "  AR      $@"
-	$(Q)$(AR) rcs $@.new $^ && mv $@.new $@
+# Libraries.  Each is built under a temporary name so that objects
+# dropped from its list do not linger in the archive.
+LIBRARIES := libc libfs
+define user-lib
+include lib/$(1)/files.mk
+$(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
+	@mkdir -p $$(dir $$@)
+	@echo "  AR      $$@"
+	$(Q)$(AR) rcs $$@.new $$^ && mv $$@.new $$@
+endef
+$(foreach l,$(LIBRARIES),$(eval $(call user-lib,$(l))))
 
 # Programs.
 PROGS :=
 include sbin/files.mk
--include bin/files.mk
+include bin/files.mk
+include servers/files.mk
+include drivers/files.mk
 
 define user-prog
-$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $(LIBC) $(USER_LDS)
+$(1)_DEST ?= $(1)
+$(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(O)/lib/libc.a
+$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
 	@echo "  LD      $$@"
 	$(Q)$(LD) -nostdlib -static -z noexecstack -T $(USER_LDS) -o $$@ \
-		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(LIBC) $(USER_LIBGCC)
+		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
 
-$(DESTDIR)/$(1): $(O)/user/$(1)/$(notdir $(1))
+$(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 	@mkdir -p $$(dir $$@)
-	@echo "  INSTALL $(1)"
+	@echo "  INSTALL $$($(1)_DEST)"
 	$(Q)$(OBJCOPY) --strip-debug $$< $$@
+INSTALLED += $(DESTDIR)/$$($(1)_DEST)
 endef
+INSTALLED :=
 $(foreach p,$(PROGS),$(eval $(call user-prog,$(p))))
 
-$(INITRD): $(addprefix $(DESTDIR)/,$(PROGS))
+# Configuration files and directories of the root file system.
+ETC_FILES := $(shell find etc -type f 2>/dev/null)
+$(DESTDIR)/etc/%: etc/%
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+INSTALLED += $(addprefix $(DESTDIR)/,$(ETC_FILES))
+ROOT_DIRS := mnt tmp
+
+$(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"
+	$(Q)mkdir -p $(addprefix $(DESTDIR)/,$(ROOT_DIRS))
 	$(Q)tar --format=ustar --owner=0 --group=0 --sort=name \
 		-C $(DESTDIR) -cf $@ .
 
