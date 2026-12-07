@@ -14,6 +14,8 @@
  */
 int ns_lookup(const char *name, bool wait);
 int ns_register(const char *name, int handle);
+/* Copy the i-th registered name into buf; -ENOENT past the end. */
+int ns_list(int i, char *buf, size_t len);
 /* Set the name service handle (for init, which implements it). */
 void ns_set_handle(int handle);
 

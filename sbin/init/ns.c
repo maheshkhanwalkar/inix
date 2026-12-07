@@ -129,10 +129,25 @@ static bool lookup(const char *key, bool wait, uint64_t token, struct ipc_msg *m
 	return deferred;
 }
 
+/* The i-th name (in no particular order), for listings. */
+static void list(uint64_t i, struct ipc_msg *m, char *out)
+{
+	*m = (struct ipc_msg){ .w = { -ENOENT } };
+	acquire();
+	for (struct name *n = names; n; n = n->next) {
+		if (i-- == 0) {
+			strcpy(out, n->name);
+			*m = (struct ipc_msg){ .sbuf = out, .slen = strlen(out) };
+			break;
+		}
+	}
+	release();
+}
+
 void ns_serve(int ep)
 {
 	struct ipc_msg m = { 0 };
-	char key[NAME_MAX_LEN];
+	char key[NAME_MAX_LEN], out[NAME_MAX_LEN];
 	uint64_t token = 0;
 
 	for (;;) {
@@ -169,6 +184,9 @@ void ns_serve(int ep)
 		case NS_LOOKUP:
 			if (lookup(key, m.w[0], token, &m))
 				token = 0;      /* answered when the name appears */
+			break;
+		case NS_LIST:
+			list(m.w[0], &m, out);
 			break;
 		default:
 			if (m.tag & IPC_TAG_HANDLE)

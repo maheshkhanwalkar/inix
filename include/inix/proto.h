@@ -26,6 +26,7 @@
 /* Name service (init).  Names are bulk strings without a terminator. */
 #define NS_REGISTER     0x0100  /* bulk: name, w3: handle */
 #define NS_LOOKUP       0x0101  /* bulk: name, w0: wait until registered -> w3: handle */
+#define NS_LIST         0x0102  /* w0: index -> bulk: the name, -ENOENT past the end */
 
 /*
  * Files: what every open file, directory or device understands.
@@ -72,9 +73,10 @@ struct io_dirent {
 #define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
-#define BLK_INFO        0x0400  /* -> w0: 0, w1: sectors, w2: sector size */
+#define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
 #define BLK_WRITE       0x0402  /* w0: first sector, w1: count, bulk */
+#define BLK_SYNC        0x0403  /* write the disk's cache to the medium */
 
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
