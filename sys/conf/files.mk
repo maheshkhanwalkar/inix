@@ -1,0 +1,13 @@
+#
+# Machine independent kernel sources.  Optional files are added with
+# kern-$(CONFIG_FOO) += ..., which expands to kern-y only when enabled.
+#
+kern-y += sys/kern/init_main.c
+kern-y += sys/kern/kern_cpu.c
+kern-y += sys/kern/subr_prf.c
+
+kern-$(CONFIG_FB_CONSOLE) += sys/dev/fbcon.c
+kern-$(CONFIG_FB_CONSOLE) += sys/dev/wsfont/spleen8x16.c
+
+kern-y += common/lib/libc/string.c
+kern-y += common/lib/libc/format.c

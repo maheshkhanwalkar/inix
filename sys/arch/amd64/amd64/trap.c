@@ -1,0 +1,129 @@
+/*
+ * Interrupt descriptor table and trap dispatch.
+ *
+ * All 256 vectors go through isr_common (vector.S) into trap_dispatch(),
+ * which routes exceptions, device interrupts and IPIs.
+ */
+#include <sys/machdep.h>
+#include <sys/cpu.h>
+#include <sys/systm.h>
+#include <machine/cpufunc.h>
+#include <machine/segments.h>
+#include <machine/frame.h>
+
+struct idt_entry {
+	uint16_t offset_lo;
+	uint16_t selector;
+	uint8_t ist;
+	uint8_t type;           /* present, DPL, gate type */
+	uint16_t offset_mid;
+	uint32_t offset_hi;
+	uint32_t reserved;
+} __packed;
+
+struct idt_ptr {
+	uint16_t limit;
+	uint64_t base;
+} __packed;
+
+#define GATE_INTERRUPT 0x8e     /* present, DPL 0, 64-bit interrupt gate */
+
+extern char isr_stubs[];
+static struct idt_entry idt[256] __aligned(16);
+
+static void set_gate(int vec, int ist)
+{
+	uint64_t addr = (uint64_t)isr_stubs + vec * 16;
+	idt[vec] = (struct idt_entry){
+		.offset_lo = addr & 0xffff,
+		.selector = GDT_KERNEL_CODE,
+		.ist = ist,
+		.type = GATE_INTERRUPT,
+		.offset_mid = (addr >> 16) & 0xffff,
+		.offset_hi = addr >> 32,
+	};
+}
+
+void idt_init(void)
+{
+	for (int i = 0; i < 256; i++)
+		set_gate(i, 0);
+	set_gate(VEC_DOUBLE_FAULT, IST_DOUBLE_FAULT);
+	set_gate(VEC_NMI, IST_NMI);
+	set_gate(VEC_MACHINE_CHECK, IST_MACHINE_CHECK);
+}
+
+void idt_load(void)
+{
+	struct idt_ptr p = { sizeof(idt) - 1, (uint64_t)idt };
+	__asm__ volatile("lidt %0" : : "m"(p));
+}
+
+static const char *const exception_names[32] = {
+	"divide error", "debug", "NMI", "breakpoint", "overflow",
+	"bound range exceeded", "invalid opcode", "device not available",
+	"double fault", "coprocessor segment overrun", "invalid TSS",
+	"segment not present", "stack fault", "general protection fault",
+	"page fault", "reserved", "x87 floating point error",
+	"alignment check", "machine check", "SIMD floating point error",
+	"virtualization exception", "control protection exception",
+};
+
+void dump_trap_frame(const struct trap_frame *f)
+{
+	printf("  rip %016lx  cs %04lx  rflags %08lx  rsp %016lx  ss %04lx\n",
+	       f->rip, f->cs, f->rflags, f->rsp, f->ss);
+	printf("  rax %016lx  rbx %016lx  rcx %016lx  rdx %016lx\n",
+	       f->rax, f->rbx, f->rcx, f->rdx);
+	printf("  rsi %016lx  rdi %016lx  rbp %016lx  r8  %016lx\n",
+	       f->rsi, f->rdi, f->rbp, f->r8);
+	printf("  r9  %016lx  r10 %016lx  r11 %016lx  r12 %016lx\n",
+	       f->r9, f->r10, f->r11, f->r12);
+	printf("  r13 %016lx  r14 %016lx  r15 %016lx  cr2 %016lx\n",
+	       f->r13, f->r14, f->r15, read_cr2());
+}
+
+static void exception(struct trap_frame *f)
+{
+	const char *name = exception_names[f->vector];
+	printf("\n*** CPU %u: %s (vector %lu, error %#lx)\n",
+	       this_cpu()->id, name ? name : "unknown", f->vector, f->error);
+	dump_trap_frame(f);
+	panic("unhandled %s in %s mode", name ? name : "exception",
+	      trap_from_user(f) ? "user" : "kernel");
+}
+
+void trap_dispatch(struct trap_frame *f)
+{
+	if (f->vector < VEC_IRQ_BASE)
+		exception(f);
+	else if (f->vector == VEC_SPURIOUS)
+		return;
+	else
+		printf("unexpected interrupt vector %lu\n", f->vector);
+}
+
+void arch_backtrace(void)
+{
+	/* Walk the frame pointer chain (the kernel uses -fno-omit-frame-pointer). */
+	uint64_t *fp = __builtin_frame_address(0);
+	printf("  backtrace:");
+	for (int depth = 0; depth < 16 && fp; depth++) {
+		uint64_t ret = fp[1];
+		if (ret < 0xffffffff80000000ul)
+			break;
+		printf(" %lx", ret);
+		fp = (uint64_t *)fp[0];
+		if ((uint64_t)fp < 0xffff800000000000ul)
+			break;
+	}
+	printf("\n");
+}
+
+void arch_halt(void)
+{
+	for (;;) {
+		cli();
+		hlt();
+	}
+}

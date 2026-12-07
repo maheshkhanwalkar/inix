@@ -4,16 +4,27 @@
 #   make defconfig      create .config with the default options
 #   make menuconfig     change options interactively
 #   make                build everything
+#   make run            boot the disk image in QEMU
 #   make clean          remove the build directory
 #
-# The build is non-recursive: every component contributes a build.mk
-# fragment that is included below, so make sees the whole dependency graph.
+# The build is non-recursive: every component contributes a make fragment
+# (sys/conf/files.mk, sys/arch/*/conf/files.*.mk, ...) that is included
+# below, so make sees the whole dependency graph.
+#
+# Source tree layout (BSD style):
+#
+#   sys/            the kernel: kern/ (machine independent), vm/, dev/,
+#                   sys/ (headers), arch/<machine>/ (machine dependent),
+#                   stand/ (bootloader), conf/ (source lists)
+#   common/         sources shared by the kernel, loader and libc
+#   share/mk/       build system fragments
+#   tools/          host tools (configuration, image building)
 #
 
 .DEFAULT_GOAL := all
 O       ?= build
 CONFIG  := .config
-KCONFIG := python3 scripts/kconfig/kconfig.py
+KCONFIG := python3 tools/kconfig/kconfig.py
 Q       := $(if $(V),,@)
 
 # Goals that work without a configuration.
@@ -50,11 +61,14 @@ $(CONFIG_H): $(CONFIG)
 # ------------------------------------------------------------- toolchain
 
 unquote = $(patsubst "%",%,$(1))
-ARCH    := $(call unquote,$(CONFIG_ARCH))
+MACHINE := $(call unquote,$(CONFIG_ARCH))
 CROSS   := $(call unquote,$(CONFIG_CROSS_COMPILE))
 
+# Machine dependent settings (MACHINE_ARCH, compiler flags, QEMU, ...).
+-include share/mk/inix.$(MACHINE).mk
+
 ifeq ($(CONFIG_TOOLCHAIN_CLANG),y)
-CC      := clang --target=$(ARCH)-unknown-elf
+CC      := clang --target=$(MACHINE_ARCH)-unknown-elf
 else
 CC      := $(CROSS)gcc
 endif
@@ -62,24 +76,27 @@ LD      := $(CROSS)ld
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
 
+# <machine/...> resolves to sys/arch/$(MACHINE)/include, as in BSD.
+MACHINE_LINK := $(O)/include/machine
+$(MACHINE_LINK):
+	@mkdir -p $(dir $@)
+	$(Q)ln -sfn $(CURDIR)/sys/arch/$(MACHINE)/include $@
+
 # Flags shared by every piece of code we build.
 BASE_CFLAGS := -std=gnu11 -ffreestanding -fno-stack-protector -fno-common \
 	-Wall -Wextra -Wno-unused-parameter -Wstrict-prototypes \
 	$(call unquote,$(CONFIG_OPT_FLAGS)) \
 	$(if $(CONFIG_DEBUG_INFO),-g) $(if $(CONFIG_WERROR),-Werror) \
-	-Iinclude -I$(O)/include -include generated/config.h -MMD -MP
-
-# Per-architecture flags and helpers (sets KERNEL_ARCH_CFLAGS, etc).
--include mk/arch-$(ARCH).mk
+	-I$(O)/include -include generated/config.h -MMD -MP
 
 # ------------------------------------------------------------ components
 
 .PHONY: all clean distclean help
 all:
 
-include boot/build.mk
-include kernel/build.mk
-include mk/image.mk
+include sys/stand/efiboot/files.mk
+include sys/Makefile.kern.mk
+include share/mk/inix.image.mk
 
 clean:
 	rm -rf $(O)
@@ -87,7 +104,7 @@ distclean: clean
 	rm -f $(CONFIG) $(CONFIG).old
 
 help:
-	@sed -n '3,9p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,10p' Makefile | sed 's/^# \{0,1\}//'
 
 # Pull in compiler-generated header dependencies.
 -include $(shell find $(O) -name '*.d' 2>/dev/null)

@@ -1,0 +1,7 @@
+# amd64 kernel sources.
+kern-y += sys/arch/amd64/amd64/locore.S
+kern-y += sys/arch/amd64/amd64/vector.S
+kern-y += sys/arch/amd64/amd64/machdep.c
+kern-y += sys/arch/amd64/amd64/gdt.c
+kern-y += sys/arch/amd64/amd64/trap.c
+kern-$(CONFIG_SERIAL_CONSOLE) += sys/arch/amd64/amd64/com.c

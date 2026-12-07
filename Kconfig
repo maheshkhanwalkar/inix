@@ -1,5 +1,5 @@
 #
-# Inix root configuration file.  See scripts/kconfig/kconfig.py for the
+# Inix root configuration file.  See tools/kconfig/kconfig.py for the
 # supported syntax (a subset of the Linux Kconfig language).
 #
 mainmenu "Inix Configuration"
@@ -8,19 +8,19 @@ menu "Architecture and toolchain"
 
 choice
 	prompt "Target architecture"
-	default ARCH_X86_64
+	default ARCH_AMD64
 	help
 	  The processor architecture to build for.  Everything outside of the
-	  arch/ directories is written to be architecture neutral.
+	  sys/arch directories is written to be architecture neutral.
 
-config ARCH_X86_64
-	bool "x86_64 (64-bit PC with UEFI firmware)"
+config ARCH_AMD64
+	bool "amd64 (x86-64 PC with UEFI firmware)"
 
 endchoice
 
 config ARCH
 	string
-	default "x86_64" if ARCH_X86_64
+	default "amd64" if ARCH_AMD64
 
 choice
 	prompt "Compiler"
@@ -61,5 +61,5 @@ config WERROR
 
 endmenu
 
-source "boot/Kconfig"
-source "kernel/Kconfig"
+source "sys/Kconfig"
+source "sys/stand/efiboot/Kconfig"
