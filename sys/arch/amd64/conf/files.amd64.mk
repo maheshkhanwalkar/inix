@@ -2,6 +2,11 @@
 kern-y += sys/arch/amd64/amd64/locore.S
 kern-y += sys/arch/amd64/amd64/vector.S
 kern-y += sys/arch/amd64/amd64/machdep.c
+kern-y += sys/arch/amd64/amd64/acpi_madt.c
+kern-y += sys/arch/amd64/amd64/clock.c
+kern-y += sys/arch/amd64/amd64/intr.c
+kern-y += sys/arch/amd64/amd64/ioapic.c
+kern-y += sys/arch/amd64/amd64/lapic.c
 kern-y += sys/arch/amd64/amd64/gdt.c
 kern-y += sys/arch/amd64/amd64/pmap.c
 kern-y += sys/arch/amd64/amd64/trap.c

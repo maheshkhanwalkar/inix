@@ -10,6 +10,7 @@
 #include <machine/cpufunc.h>
 #include <machine/segments.h>
 #include <machine/frame.h>
+#include <machine/intr.h>
 
 struct idt_entry {
 	uint16_t offset_lo;
@@ -97,10 +98,8 @@ void trap_dispatch(struct trap_frame *f)
 {
 	if (f->vector < VEC_IRQ_BASE)
 		exception(f);
-	else if (f->vector == VEC_SPURIOUS)
-		return;
 	else
-		printf("unexpected interrupt vector %lu\n", f->vector);
+		intr_dispatch(f);
 }
 
 void arch_backtrace(void)

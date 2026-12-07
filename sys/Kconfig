@@ -13,7 +13,15 @@ config MAX_CPUS
 	default 64
 	depends on SMP
 
-config DEBUG_KERNEL
+config HZ
+	int "Clock interrupt frequency (Hz)"
+	range 10 1000
+	default 100
+	help
+	  How often the periodic timer interrupts each CPU.  This bounds
+	  scheduling latency between threads of equal priority.
+
+config DIAGNOSTIC
 	bool "Kernel debugging checks"
 	default y
 	help

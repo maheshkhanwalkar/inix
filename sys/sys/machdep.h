@@ -11,6 +11,9 @@
 /* Bring up the boot CPU far enough for printf and exception handling. */
 void arch_early_init(void);
 
+/* Discover CPUs and interrupt controllers, start the clock. */
+void cpu_startup(void);
+
 /* Stop this CPU for good (interrupts disabled). */
 void arch_halt(void) __dead;
 

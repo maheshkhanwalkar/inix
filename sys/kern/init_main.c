@@ -7,6 +7,8 @@
 #include <sys/cons.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
+#include <sys/kernel.h>
+#include <machine/cpufunc.h>
 #include <vm/pmap.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_phys.h>
@@ -71,5 +73,14 @@ void kmain(struct bootinfo *bi)
 	printf("memory: %zu KiB total, %zu KiB free\n",
 	       st.total_pages * (PAGE_SIZE / 1024), st.free_pages * (PAGE_SIZE / 1024));
 
+	cpu_startup();
+
+	/* Temporary: let the clock tick for a second to prove interrupts work. */
+	uint64_t start = nanouptime();
+	sti();
+	while (ticks < hz)
+		hlt();
+	cli();
+	printf("clock: %lu ticks in %lu ms\n", ticks, (nanouptime() - start) / 1000000);
 	panic("nothing more to do yet");
 }

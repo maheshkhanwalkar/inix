@@ -4,6 +4,8 @@
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
 #include <machine/segments.h>
+#include <machine/intr.h>
+#include <dev/acpi/acpivar.h>
 
 struct cpu_features cpu_features;
 
@@ -61,4 +63,19 @@ void arch_early_init(void)
 	gdt_init_cpu(&cpus[0]);
 	idt_init();
 	idt_load();
+}
+
+/*
+ * Machine dependent startup once memory management works: discover the
+ * CPUs and interrupt controllers and start the clock on the boot CPU.
+ */
+void cpu_startup(void)
+{
+	intr_init();
+	if (!acpi_init())
+		panic("ACPI tables are required on amd64");
+	lapic_init();
+	madt_init();
+	clock_init();
+	clock_init_cpu();
 }
