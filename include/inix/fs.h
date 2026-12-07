@@ -54,6 +54,8 @@ struct fs_ops {
 	 * modifies something, so that answered requests are on the disk.
 	 */
 	int (*sync)(void);
+	/* Optional: called on unmount (with no files open), before the final sync. */
+	int (*unmount)(void);
 };
 
 /* Announce ourselves to our parent and serve forever. */

@@ -283,7 +283,11 @@ void fs_serve(const struct fs_ops *fs_ops)
 			m.w[0] = -EINVAL;
 		} else if (req.badge == BADGE_SERVICE && IPC_LABEL(req.tag) == VFS_UNMOUNT) {
 			/* Write everything back and go, unless files are open. */
-			long r = open_files() ? -EBUSY : bsync();
+			long r = open_files() ? -EBUSY : ops->unmount ? ops->unmount() : 0;
+			if (r == 0 && ops->sync)
+				r = ops->sync();
+			if (r == 0)
+				r = bsync();
 			m.w[0] = r;
 			if (r == 0) {
 				ipc_reply(token, &m);

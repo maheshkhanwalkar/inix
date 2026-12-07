@@ -85,6 +85,8 @@ int bdev_sync(struct bdev *d)
 
 /* -------------------------------------------------------------- cache */
 
+#define MAX_SECTOR_SIZE 4096
+
 static struct bdev *dev;
 static unsigned bsize, spb;             /* block size, sectors per block */
 static struct buf *bufs;
@@ -233,6 +235,71 @@ void binval(uint64_t blkno, uint64_t count)
 void bdirty(struct buf *b)
 {
 	b->dirty = true;
+}
+
+int bcache_io(uint64_t off, void *buf, size_t len, bool write)
+{
+	char *p = buf;
+	int err = -EIO;
+
+	while (len > 0) {
+		unsigned in = off % bsize;
+		size_t n = bsize - in < len ? bsize - in : len;
+		struct buf *b = bread(off / bsize, &err);
+		if (!b)
+			return err;
+		if (write) {
+			memcpy((char *)b->data + in, p, n);
+			bdirty(b);
+		} else {
+			memcpy(p, (char *)b->data + in, n);
+		}
+		brelse(b);
+		off += n;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
+int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
+{
+	static char tmp[IPC_MAX_BULK + 2 * MAX_SECTOR_SIZE];
+	unsigned ss = dev->sector_size;
+	char *p = buf;
+	int r;
+
+	if (ss > MAX_SECTOR_SIZE)
+		return -EINVAL;
+	while (len > 0) {
+		/* At most a buffer's worth of whole sectors at a time. */
+		uint64_t first = off / ss;
+		unsigned head = off % ss;
+		size_t n = len < IPC_MAX_BULK - head ? len : IPC_MAX_BULK - head;
+		uint64_t count = (head + n + ss - 1) / ss;
+
+		if (!write) {
+			if ((r = bdev_read(dev, first, count, tmp)) < 0)
+				return r;
+			memcpy(p, tmp + head, n);
+		} else {
+			if (head && (r = bdev_read(dev, first, 1, tmp)) < 0)
+				return r;
+			if ((head + n) % ss && (count > 1 || !head) &&
+			    (r = bdev_read(dev, first + count - 1, 1, tmp + (count - 1) * ss)) < 0)
+				return r;
+			memcpy(tmp + head, p, n);
+			/* Cached copies of these sectors' blocks are now stale. */
+			uint64_t b0 = first * ss / bsize, b1 = ((first + count) * ss + bsize - 1) / bsize;
+			binval(b0, b1 - b0);
+			if ((r = bdev_write(dev, first, count, tmp)) < 0)
+				return r;
+		}
+		off += n;
+		p += n;
+		len -= n;
+	}
+	return 0;
 }
 
 int bflush(void)

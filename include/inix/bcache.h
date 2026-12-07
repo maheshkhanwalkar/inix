@@ -52,6 +52,16 @@ void bdirty(struct buf *b);
  * not: call it before writing them on the device directly.
  */
 void binval(uint64_t blkno, uint64_t count);
+/*
+ * Byte-level access: bcache_io goes through the cache (metadata);
+ * bdirect_io goes straight to the device (file data), reading and
+ * rewriting partial sectors at the ends, and drops cached copies of
+ * what it writes, so the range must not share a cache block with
+ * metadata.  Both return 0 or -errno.
+ */
+int bcache_io(uint64_t off, void *buf, size_t len, bool write);
+int bdirect_io(uint64_t off, void *buf, size_t len, bool write);
+
 /* Write every dirty block to the device. */
 int bflush(void);
 /* bflush, then have the device write its own cache to the medium. */

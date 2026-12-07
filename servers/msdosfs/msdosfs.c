@@ -16,7 +16,8 @@
  * first cluster, where 0 is the root (as in ".." entries).
  *
  * Metadata (FATs, directories) goes through the block cache in sectors;
- * file data is transferred directly, in runs of contiguous clusters.
+ * file data is transferred directly (bdirect_io), in runs of contiguous
+ * clusters.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -125,75 +126,6 @@ static uint64_t cluster_off(uint32_t c)
 	return ((uint64_t)data_start + (uint64_t)(c - 2) * spc) * bps;
 }
 
-/* Read or write bytes of the device through the block cache. */
-static int cached_io(uint64_t off, void *p, size_t len, bool write)
-{
-	char *q = p;
-	int err = -EIO;
-
-	while (len > 0) {
-		unsigned in = off % bps;
-		size_t n = bps - in < len ? bps - in : len;
-		struct buf *b = bread(off / bps, &err);
-		if (!b)
-			return err;
-		if (write) {
-			memcpy((char *)b->data + in, q, n);
-			bdirty(b);
-		} else {
-			memcpy(q, (char *)b->data + in, n);
-		}
-		brelse(b);
-		off += n;
-		q += n;
-		len -= n;
-	}
-	return 0;
-}
-
-/*
- * Read or write bytes of the device directly (file data).  The ends may
- * be anywhere in a sector: partial sectors are read, modified, written.
- */
-static int direct_io(uint64_t off, void *p, size_t len, bool write)
-{
-	static char tmp[IPC_MAX_BULK + 2 * MAX_SECTOR];
-	uint64_t first = off / bps, end = (off + len + bps - 1) / bps;
-	unsigned head = off % bps;
-	int r;
-
-	while (len > 0) {
-		/* At most a buffer's worth at a time. */
-		uint64_t count = end - first;
-		if (count * bps > IPC_MAX_BULK)
-			count = IPC_MAX_BULK / bps;
-		size_t n = count * bps - head < len ? count * bps - head : len;
-
-		if (!write) {
-			if ((r = bdev_read(&dev, first, count, tmp)) < 0)
-				return r;
-			memcpy(p, tmp + head, n);
-		} else {
-			bool partial_head = head != 0, partial_tail = (head + n) % bps != 0;
-			if (partial_head && (r = bdev_read(&dev, first, 1, tmp)) < 0)
-				return r;
-			if (partial_tail && (count > 1 || !partial_head) &&
-			    (r = bdev_read(&dev, first + count - 1, 1, tmp + (count - 1) * bps)) < 0)
-				return r;
-			memcpy(tmp + head, p, n);
-			binval(first, count);
-			if ((r = bdev_write(&dev, first, count, tmp)) < 0)
-				return r;
-		}
-		off += n;
-		p = (char *)p + n;
-		len -= n;
-		first = off / bps;
-		head = off % bps;
-	}
-	return 0;
-}
-
 static void fat_now(uint16_t *date, uint16_t *tm_)
 {
 	time_t t = time(NULL);
@@ -240,15 +172,15 @@ static int fat_get(uint32_t c, uint32_t *v)
 
 	if (fat_type == 12) {
 		uint16_t x;
-		r = cached_io(base + c + c / 2, &x, 2, false);
+		r = bcache_io(base + c + c / 2, &x, 2, false);
 		*v = c & 1 ? x >> 4 : x & 0xfff;
 	} else if (fat_type == 16) {
 		uint16_t x;
-		r = cached_io(base + 2 * c, &x, 2, false);
+		r = bcache_io(base + 2 * c, &x, 2, false);
 		*v = x;
 	} else {
 		uint32_t x;
-		r = cached_io(base + 4 * (uint64_t)c, &x, 4, false);
+		r = bcache_io(base + 4 * (uint64_t)c, &x, 4, false);
 		*v = x & 0x0fffffff;
 	}
 	return r;
@@ -262,19 +194,19 @@ static int fat_set(uint32_t c, uint32_t v)
 		int r;
 		if (fat_type == 12) {
 			uint16_t x;
-			if ((r = cached_io(base + c + c / 2, &x, 2, false)) < 0)
+			if ((r = bcache_io(base + c + c / 2, &x, 2, false)) < 0)
 				return r;
 			x = c & 1 ? (x & 0x000f) | (v << 4) : (x & 0xf000) | (v & 0xfff);
-			r = cached_io(base + c + c / 2, &x, 2, true);
+			r = bcache_io(base + c + c / 2, &x, 2, true);
 		} else if (fat_type == 16) {
 			uint16_t x = v;
-			r = cached_io(base + 2 * c, &x, 2, true);
+			r = bcache_io(base + 2 * c, &x, 2, true);
 		} else {
 			uint32_t x;
-			if ((r = cached_io(base + 4 * (uint64_t)c, &x, 4, false)) < 0)
+			if ((r = bcache_io(base + 4 * (uint64_t)c, &x, 4, false)) < 0)
 				return r;
 			x = (x & 0xf0000000) | (v & 0x0fffffff);   /* the top bits are reserved */
-			r = cached_io(base + 4 * (uint64_t)c, &x, 4, true);
+			r = bcache_io(base + 4 * (uint64_t)c, &x, 4, true);
 		}
 		if (r < 0)
 			return r;
@@ -588,7 +520,7 @@ static int dir_next(struct dir_iter *it, struct entry *e)
 		int r = dir_entry_off(it, &off);
 		if (r < 0)
 			return r;
-		if (!off || (r = cached_io(off, raw, 32, false)) < 0)
+		if (!off || (r = bcache_io(off, raw, 32, false)) < 0)
 			return r < 0 ? r : 0;
 		if (raw[0] == 0)
 			return 0;               /* nothing in use after this */
@@ -777,7 +709,7 @@ static int dir_add(uint32_t dir, const char *name, size_t len, struct dirent83 *
 			it.index--;
 			continue;
 		}
-		if ((r = cached_io(o, &first, 1, false)) < 0)
+		if ((r = bcache_io(o, &first, 1, false)) < 0)
 			return r;
 		if (first == 0 || first == SLOT_FREE) {
 			if (run++ == 0)
@@ -798,7 +730,7 @@ static int dir_add(uint32_t dir, const char *name, size_t len, struct dirent83 *
 			return r;
 		if (i == nlfn) {
 			*off = o;
-			return cached_io(o, de, 32, true);
+			return bcache_io(o, de, 32, true);
 		}
 		int ord = nlfn - i;
 		const uint16_t *p = name16 + (ord - 1) * LFN_CHARS;
@@ -808,7 +740,7 @@ static int dir_add(uint32_t dir, const char *name, size_t len, struct dirent83 *
 		memcpy(l.name1, p, sizeof(l.name1));
 		memcpy(l.name2, p + 5, sizeof(l.name2));
 		memcpy(l.name3, p + 11, sizeof(l.name3));
-		if ((r = cached_io(o, &l, 32, true)) < 0)
+		if ((r = bcache_io(o, &l, 32, true)) < 0)
 			return r;
 	}
 	return 0;
@@ -822,7 +754,7 @@ static int dir_remove(uint32_t dir, const struct entry *e)
 	for (it.index = e->first_slot; it.index <= e->index; it.index++) {
 		uint64_t o;
 		int r = dir_entry_off(&it, &o);
-		if (r < 0 || (r = cached_io(o, &freed, 1, true)) < 0)
+		if (r < 0 || (r = bcache_io(o, &freed, 1, true)) < 0)
 			return r;
 	}
 	return 0;
@@ -874,7 +806,7 @@ static int node_update(struct fs_node *n)
 {
 	if (n == &root_node || n->unlinked)
 		return 0;
-	return cached_io(n->entry, &n->de, 32, true);
+	return bcache_io(n->entry, &n->de, 32, true);
 }
 
 /* Free a removed file's clusters now, or when its last user is done. */
@@ -951,7 +883,7 @@ static int file_io(struct fs_node *n, uint64_t off, char *buf, size_t len, bool 
 				break;
 			run += cb < len - done - run ? cb : len - done - run;
 		}
-		if ((r = direct_io(cluster_off(c) + in, buf + done, run, write)) < 0)
+		if ((r = bdirect_io(cluster_off(c) + in, buf + done, run, write)) < 0)
 			return r;
 		done += run;
 	}
@@ -1160,8 +1092,8 @@ static int m_mkdir(const char *path, mode_t mode)
 	struct dirent83 dot = new_entry(ATTR_DIR, c), dotdot = new_entry(ATTR_DIR, dir);
 	memcpy(dot.name, ".          ", 11);
 	memcpy(dotdot.name, "..         ", 11);
-	if ((r = cached_io(cluster_off(c), &dot, 32, true)) < 0 ||
-	    (r = cached_io(cluster_off(c) + 32, &dotdot, 32, true)) < 0)
+	if ((r = bcache_io(cluster_off(c), &dot, 32, true)) < 0 ||
+	    (r = bcache_io(cluster_off(c) + 32, &dotdot, 32, true)) < 0)
 		goto fail;
 
 	struct dirent83 de = new_entry(ATTR_DIR, c);
@@ -1264,9 +1196,9 @@ static int m_rename(const char *from, const char *to)
 	if (is_dir && sdir != ddir) {
 		uint64_t o = cluster_off(entry_first(&de)) + 32;
 		struct dirent83 dotdot;
-		if ((r = cached_io(o, &dotdot, 32, false)) == 0) {
+		if ((r = bcache_io(o, &dotdot, 32, false)) == 0) {
 			set_entry_first(&dotdot, ddir);
-			r = cached_io(o, &dotdot, 32, true);
+			r = bcache_io(o, &dotdot, 32, true);
 		}
 	}
 out:
@@ -1284,12 +1216,12 @@ static int fsinfo_write(void)
 
 	if (!fsinfo_sector || !fsinfo_dirty)
 		return 0;
-	if ((r = cached_io(off, &sig[0], 4, false)) < 0 ||
-	    (r = cached_io(off + 484, &sig[1], 4, false)) < 0)
+	if ((r = bcache_io(off, &sig[0], 4, false)) < 0 ||
+	    (r = bcache_io(off + 484, &sig[1], 4, false)) < 0)
 		return r;
 	if (sig[0] != 0x41615252 || sig[1] != 0x61417272)
 		return 0;
-	if ((r = cached_io(off + 488, vals, 8, true)) == 0)
+	if ((r = bcache_io(off + 488, vals, 8, true)) == 0)
 		fsinfo_dirty = false;
 	return r;
 }
@@ -1348,7 +1280,7 @@ static int mount_fs(void)
 	/* FAT32's FSInfo; a count that cannot be right is recounted. */
 	if (fat_type == 32 && (fsinfo_sector = le16(bs + 48)) && fsinfo_sector < reserved) {
 		uint32_t v[2];
-		if (cached_io((uint64_t)fsinfo_sector * bps + 488, v, 8, false) == 0) {
+		if (bcache_io((uint64_t)fsinfo_sector * bps + 488, v, 8, false) == 0) {
 			free_count = v[0];
 			if (valid_cluster(v[1]))
 				free_hint = v[1];
