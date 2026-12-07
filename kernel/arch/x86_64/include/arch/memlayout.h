@@ -1,0 +1,23 @@
+/*
+ * x86_64 virtual memory layout.
+ *
+ *   0000000000000000 - 00007fffffffffff   user space (128 TiB)
+ *   ffff800000000000 - ffffbfffffffffff   direct map of physical memory
+ *   ffffc00000000000 - ffffc0ffffffffff   kernel virtual area (MMIO, stacks)
+ *   ffffffff80000000 - ffffffffffffffff   kernel image
+ */
+#ifndef ARCH_MEMLAYOUT_H
+#define ARCH_MEMLAYOUT_H
+
+#define PAGE_SHIFT     12
+#define PAGE_SIZE      (1ul << PAGE_SHIFT)
+
+#define USER_BASE      0x0000000000001000ul
+#define USER_TOP       0x0000800000000000ul
+#define HHDM_BASE      0xffff800000000000ul
+#define HHDM_SIZE      0x0000400000000000ul
+#define KVA_BASE       0xffffc00000000000ul
+#define KVA_SIZE       0x0000010000000000ul
+#define KERNEL_VBASE   0xffffffff80000000ul
+
+#endif

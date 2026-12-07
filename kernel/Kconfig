@@ -1,0 +1,43 @@
+menu "Kernel"
+
+config SMP
+	bool "Symmetric multiprocessing (multiple CPUs)"
+	default y
+	help
+	  Start all processors found in the ACPI MADT.  Without this option
+	  only the boot processor is used.
+
+config MAX_CPUS
+	int "Maximum number of CPUs"
+	range 2 256
+	default 64
+	depends on SMP
+
+config DEBUG_KERNEL
+	bool "Kernel debugging checks"
+	default y
+	help
+	  Enable internal consistency checks (debug_assert).  They cost a
+	  little speed.
+
+config KERNEL_LOG_SIZE
+	int "Kernel log buffer size in bytes"
+	range 4096 1048576
+	default 32768
+
+menu "Kernel consoles"
+
+config SERIAL_CONSOLE
+	bool "Serial port console (COM1)"
+	default y
+
+config FB_CONSOLE
+	bool "Framebuffer console"
+	default y
+	help
+	  Print kernel messages on the screen until the userspace console
+	  server takes over.  Panics are always shown.
+
+endmenu
+
+endmenu
