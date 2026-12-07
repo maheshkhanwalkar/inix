@@ -26,8 +26,15 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 void cpu_switch(struct thread *old, struct thread *new);
 /* Called while spinning for the kernel lock. */
 void cpu_lock_spin_hook(void);
-/* Ask another CPU to reschedule. */
+/* Ask another CPU to reschedule / to flush its TLB (see pmap_update). */
 void cpu_send_resched(struct cpu *c);
+void cpu_send_tlb_shootdown(struct cpu *c);
+
+/* Start the other processors; they idle until there is work. */
+void cpu_boot_secondary_processors(void);
+
+/* Stop all other CPUs (used by panic). */
+void cpu_halt_others(void);
 
 /* Stop this CPU for good (interrupts disabled). */
 void arch_halt(void) __dead;

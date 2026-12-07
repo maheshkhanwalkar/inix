@@ -105,7 +105,7 @@ size_t klog_read(char *buf, size_t size)
 	return n;
 }
 
-static volatile int panicking;
+volatile int panicking;
 
 void panic(const char *fmt, ...)
 {
@@ -116,6 +116,7 @@ void panic(const char *fmt, ...)
 	if (__atomic_exchange_n(&panicking, 1, __ATOMIC_SEQ_CST)) {
 		arch_halt();
 	}
+	cpu_halt_others();
 	prf_lock = (spinlock_t)SPINLOCK_INIT;
 
 	printf("\nKERNEL PANIC: ");

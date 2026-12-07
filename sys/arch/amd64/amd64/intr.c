@@ -12,6 +12,8 @@
 #include <machine/cpufunc.h>
 #include <machine/frame.h>
 #include <machine/intr.h>
+#include <machine/pmap.h>
+#include <sys/machdep.h>
 
 static struct {
 	intr_fn fn;
@@ -43,6 +45,13 @@ void intr_init(void)
 {
 	pic_disable();
 	intr_set_handler(VEC_IPI_RESCHED, resched_ipi, NULL);
+}
+
+void cpu_halt_others(void)
+{
+	for (unsigned i = 0; i < cpu_count; i++)
+		if (&cpus[i] != this_cpu() && cpus[i].online)
+			lapic_send_ipi(cpus[i].arch.apic_id, VEC_IPI_HALT);
 }
 
 /* Install a handler on a fixed vector (timer, IPIs). */
@@ -102,6 +111,22 @@ void intr_disestablish(int vec)
 	handlers[vec].fn = NULL;
 	handlers[vec].arg = NULL;
 	spin_unlock(&intr_lock);
+}
+
+/*
+ * Interrupts that must be handled without the kernel lock, because the
+ * CPU holding it may be waiting for us.  Returns true if handled.
+ */
+bool intr_dispatch_nolock(struct trap_frame *f)
+{
+	if (f->vector == VEC_IPI_TLB) {
+		lapic_eoi();
+		pmap_tlb_poll();
+		return true;
+	}
+	if (f->vector == VEC_IPI_HALT)
+		arch_halt();
+	return false;
 }
 
 /*

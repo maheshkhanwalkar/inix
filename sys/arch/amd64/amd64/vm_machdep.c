@@ -6,6 +6,8 @@
 #include <machine/cpufunc.h>
 #include <machine/frame.h>
 #include <machine/intr.h>
+#include <machine/pmap.h>
+#include <sys/systm.h>
 #include <machine/segments.h>
 #include <lib/libkern/libkern.h>
 
@@ -79,6 +81,15 @@ void cpu_send_resched(struct cpu *c)
 	lapic_send_ipi(c->arch.apic_id, VEC_IPI_RESCHED);
 }
 
+void cpu_send_tlb_shootdown(struct cpu *c)
+{
+	lapic_send_ipi(c->arch.apic_id, VEC_IPI_TLB);
+}
+
+/* While waiting for the kernel lock: honour panics and TLB shootdowns. */
 void cpu_lock_spin_hook(void)
 {
+	if (panicking)
+		arch_halt();
+	pmap_tlb_poll();
 }

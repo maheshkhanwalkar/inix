@@ -22,6 +22,7 @@
 
 struct trap_frame;
 void intr_dispatch(struct trap_frame *f);
+bool intr_dispatch_nolock(struct trap_frame *f);
 void intr_init(void);
 void intr_set_handler(int vec, void (*fn)(void *), void *arg);
 

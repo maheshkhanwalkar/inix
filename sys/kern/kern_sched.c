@@ -81,17 +81,38 @@ static struct thread *choose(struct cpu *c)
 	return td ? td : c->idle;
 }
 
-/* Pick a CPU for a thread that just became runnable. */
+static bool cpu_is_free(struct cpu *c)
+{
+	return c->online && c->ci_curthread == c->idle && c->runq.rq_count == 0;
+}
+
+/*
+ * Pick a CPU for a thread that just became runnable: the one it last ran
+ * on if that is free (its caches may still be warm), else any free CPU,
+ * else the last one again.
+ */
 static struct cpu *place(struct thread *td)
 {
 	struct cpu *last = td->td_cpu ? td->td_cpu : this_cpu();
 
-	if (last->ci_curthread == last->idle)
+	if (cpu_is_free(last))
 		return last;
 	for (unsigned i = 0; i < cpu_count; i++)
-		if (cpus[i].online && cpus[i].ci_curthread == cpus[i].idle)
+		if (cpu_is_free(&cpus[i]))
 			return &cpus[i];
 	return last;
+}
+
+/* Is there anything for this (idle) CPU to run, locally or by stealing? */
+bool sched_has_work(void)
+{
+	struct cpu *c = this_cpu();
+	if (c->want_resched || c->runq.rq_count)
+		return true;
+	for (unsigned i = 0; i < cpu_count; i++)
+		if (cpus[i].runq.rq_count)
+			return true;
+	return false;
 }
 
 void sched_add(struct thread *td)

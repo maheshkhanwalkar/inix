@@ -9,6 +9,7 @@
 #include <sys/boot.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
+#include <sys/machdep.h>
 #include <sys/spinlock.h>
 #include <sys/systm.h>
 #include <vm/pmap.h>
@@ -155,10 +156,66 @@ void pmap_destroy(struct pmap *pm)
 	kmem_free(pm, sizeof(*pm));
 }
 
+/* The pmap loaded on each CPU, to maintain pm_active. */
+static struct pmap *cur_pmap[MAX_CPUS];
+
 void pmap_activate(struct pmap *pm)
 {
-	if (read_cr3() != pm->pm_root)
-		write_cr3(pm->pm_root);
+	unsigned id = this_cpu()->id;
+	struct pmap *old = cur_pmap[id];
+
+	if (old == pm)
+		return;
+	if (old)
+		__atomic_and_fetch(&old->pm_active[id / 64], ~(1ul << (id % 64)), __ATOMIC_SEQ_CST);
+	__atomic_or_fetch(&pm->pm_active[id / 64], 1ul << (id % 64), __ATOMIC_SEQ_CST);
+	cur_pmap[id] = pm;
+	write_cr3(pm->pm_root);
+}
+
+/*
+ * TLB shootdown.  The requester holds the kernel lock, so there is only
+ * ever one request in flight.  Targets answer from the IPI handler, or
+ * from the kernel lock spin loop if they are waiting for the lock with
+ * interrupts disabled.
+ */
+static volatile uint64_t tlb_pending[PMAP_CPU_WORDS];
+static volatile paddr_t tlb_root;
+
+void pmap_update(struct pmap *pm)
+{
+	unsigned self = this_cpu()->id;
+	bool any = false;
+
+	KDASSERT(kernel_locked());
+	tlb_root = pm->pm_root;
+	for (int w = 0; w < PMAP_CPU_WORDS; w++) {
+		uint64_t mask = pm->pm_active[w];
+		if (w == (int)(self / 64))
+			mask &= ~(1ul << (self % 64));
+		__atomic_store_n(&tlb_pending[w], mask, __ATOMIC_SEQ_CST);
+		any |= mask != 0;
+	}
+	if (!any)
+		return;
+	for (unsigned i = 0; i < cpu_count; i++)
+		if (tlb_pending[i / 64] & (1ul << (i % 64)))
+			cpu_send_tlb_shootdown(&cpus[i]);
+	for (int w = 0; w < PMAP_CPU_WORDS; w++)
+		while (__atomic_load_n(&tlb_pending[w], __ATOMIC_ACQUIRE))
+			cpu_relax();
+}
+
+void pmap_tlb_poll(void)
+{
+	unsigned id = this_cpu()->id;
+	uint64_t bit = 1ul << (id % 64);
+
+	if (!(__atomic_load_n(&tlb_pending[id / 64], __ATOMIC_ACQUIRE) & bit))
+		return;
+	if (read_cr3() == tlb_root)
+		write_cr3(tlb_root);        /* flush all non-global entries */
+	__atomic_and_fetch(&tlb_pending[id / 64], ~bit, __ATOMIC_SEQ_CST);
 }
 
 void pmap_invalidate_page(vaddr_t va)

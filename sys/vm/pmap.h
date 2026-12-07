@@ -33,8 +33,15 @@ void pmap_destroy(struct pmap *pm);    /* all user pages must be removed */
  */
 int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags);
 
-/* Unmap one page; returns its physical address, or 0 if none was mapped. */
+/*
+ * Unmap one page; returns its physical address, or 0 if none was mapped.
+ * Only this CPU's TLB is updated: call pmap_update() after a batch of
+ * removals and before reusing the freed pages.
+ */
 paddr_t pmap_remove(struct pmap *pm, vaddr_t va);
+
+/* Flush stale translations of pm from all other CPUs (TLB shootdown). */
+void pmap_update(struct pmap *pm);
 
 /* Look up a mapping; fills in *pa and *prot (either may be NULL). */
 bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot);

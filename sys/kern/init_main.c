@@ -80,6 +80,9 @@ void kmain(struct bootinfo *bi)
 
 	thread_init();
 	sched_init();
+#ifdef CONFIG_SMP
+	cpu_boot_secondary_processors();
+#endif
 
 	/* The boot context becomes this CPU's idle thread. */
 	sched_idle();

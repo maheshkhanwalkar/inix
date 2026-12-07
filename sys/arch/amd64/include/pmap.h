@@ -2,6 +2,7 @@
 #ifndef _MACHINE_PMAP_H_
 #define _MACHINE_PMAP_H_
 
+#include <sys/cpu.h>
 #include <sys/types.h>
 
 #define PG_V    (1ul << 0)      /* valid (present) */
@@ -16,8 +17,14 @@
 #define PG_NX   (1ul << 63)     /* no execute */
 #define PG_FRAME 0x000ffffffffff000ul
 
+#define PMAP_CPU_WORDS ((MAX_CPUS + 63) / 64)
+
 struct pmap {
 	paddr_t pm_root;            /* physical address of the PML4 */
+	/* CPUs that currently have this pmap loaded (for TLB shootdowns). */
+	volatile uint64_t pm_active[PMAP_CPU_WORDS];
 };
+
+void pmap_tlb_poll(void);
 
 #endif

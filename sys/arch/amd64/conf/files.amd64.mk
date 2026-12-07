@@ -13,3 +13,5 @@ kern-y += sys/arch/amd64/amd64/switch.S
 kern-y += sys/arch/amd64/amd64/vm_machdep.c
 kern-y += sys/arch/amd64/amd64/trap.c
 kern-$(CONFIG_SERIAL_CONSOLE) += sys/arch/amd64/amd64/com.c
+kern-$(CONFIG_SMP) += sys/arch/amd64/amd64/mp_machdep.c
+kern-$(CONFIG_SMP) += sys/arch/amd64/amd64/mptramp.S

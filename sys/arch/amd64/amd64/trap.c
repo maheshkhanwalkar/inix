@@ -122,6 +122,8 @@ void trap_dispatch(struct trap_frame *f)
 
 	if (!user && f->vector < VEC_IRQ_BASE)
 		kernel_exception(f);
+	if (intr_dispatch_nolock(f))
+		return;
 
 	kernel_lock();
 	if (f->vector < VEC_IRQ_BASE)
@@ -131,7 +133,7 @@ void trap_dispatch(struct trap_frame *f)
 
 	if (user)
 		userret();
-	else if (this_cpu()->want_resched || this_cpu()->runq.rq_count)
+	else if (sched_has_work())
 		sched_switch();     /* the idle loop was interrupted */
 	kernel_unlock();
 }
