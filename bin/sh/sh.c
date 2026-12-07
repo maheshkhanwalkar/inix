@@ -3,6 +3,7 @@
  *
  *   cmd arg 'quoted arg' "with $VAR"    words, quotes, $VAR ${VAR} $?
  *   cmd < in > out >> log 2> err        redirection
+ *   cmd > log 2>&1      cmd >&2          standard error to output, and back
  *   a | b | c                           pipelines
  *   a ; b      a && b      a || b       sequences and conditionals
  *   cmd &                               run without waiting
@@ -28,7 +29,12 @@
 #define MAX_LINE  4096
 
 /* Tokens: words and operators. */
-enum tok { T_WORD, T_SEMI, T_AND, T_OR, T_BG, T_PIPE, T_LT, T_GT, T_GTGT, T_ERRGT, T_END };
+enum tok {
+	T_WORD, T_SEMI, T_AND, T_OR, T_BG, T_PIPE,
+	T_LT, T_GT, T_GTGT, T_ERRGT,     /* < > >> 2> */
+	T_ERR_TO_OUT, T_OUT_TO_ERR,      /* 2>&1 >&2 */
+	T_END
+};
 
 struct lexer {
 	const char *p;
@@ -121,8 +127,16 @@ static enum tok next(struct lexer *lx)
 			lx->p = p + 2;
 			return T_GTGT;
 		}
+		if (p[1] == '&' && p[2] == '2') {
+			lx->p = p + 3;
+			return T_OUT_TO_ERR;
+		}
 		return T_GT;
 	case '2':
+		if (p[1] == '>' && p[2] == '&' && p[3] == '1') {
+			lx->p = p + 4;
+			return T_ERR_TO_OUT;
+		}
 		if (p[1] == '>') {
 			lx->p = p + 2;
 			return T_ERRGT;
@@ -239,8 +253,9 @@ static int builtin(int argc, char **argv, bool *handled)
 
 struct redirect {
 	int fd;
-	char *path;
+	char *path;                     /* NULL: a copy of descriptor 'from' */
 	int flags;
+	int from;
 };
 
 struct command {
@@ -283,9 +298,11 @@ static int start_command(struct command *c, int in, int out, int *status)
 		dup2(out, 1);
 	}
 	for (int i = 0; i < c->nredir; i++) {
-		int fd = open(c->redir[i].path, c->redir[i].flags, 0644);
+		int fd = c->redir[i].path ? open(c->redir[i].path, c->redir[i].flags, 0644)
+					  : dup(c->redir[i].from);
 		if (fd < 0) {
-			fprintf(stderr, "sh: %s: %s\n", c->redir[i].path, strerror(errno));
+			fprintf(stderr, "sh: %s: %s\n",
+				c->redir[i].path ? c->redir[i].path : "redirection", strerror(errno));
 			*status = 1;
 			goto restore;
 		}
@@ -386,6 +403,14 @@ static void run_line(const char *line)
 				r->fd = t == T_LT ? 0 : t == T_ERRGT ? 2 : 1;
 				r->flags = t == T_LT ? O_RDONLY :
 					O_WRONLY | O_CREAT | (t == T_GTGT ? O_APPEND : O_TRUNC);
+			}
+			break;
+		case T_ERR_TO_OUT:
+		case T_OUT_TO_ERR:
+			if (c->nredir < 8) {
+				bool to_out = t == T_ERR_TO_OUT;
+				c->redir[c->nredir++] = (struct redirect){
+					.fd = to_out ? 2 : 1, .from = to_out ? 1 : 2 };
 			}
 			break;
 		case T_PIPE:
