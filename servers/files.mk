@@ -1,5 +1,5 @@
 # System servers, installed in /sbin.
-PROGS += servers/console servers/vfs servers/tarfs servers/pipe servers/msdosfs
+PROGS += servers/console servers/vfs servers/tarfs servers/pipe servers/msdosfs servers/ext2fs
 
 servers/console_SRCS := servers/console/console.c servers/console/vt.c \
 	sys/dev/wsfont/spleen8x16.c
@@ -18,3 +18,7 @@ servers/pipe_DEST := sbin/pipe
 servers/msdosfs_SRCS := servers/msdosfs/msdosfs.c
 servers/msdosfs_DEST := sbin/msdosfs
 servers/msdosfs_LIBS := libfs
+
+servers/ext2fs_SRCS := servers/ext2fs/ext2fs.c
+servers/ext2fs_DEST := sbin/ext2fs
+servers/ext2fs_LIBS := libfs
