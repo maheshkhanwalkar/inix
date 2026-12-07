@@ -48,11 +48,13 @@ static bool fill(DIR *d)
 		errno = EBADF;
 		return false;
 	}
-	struct ipc_msg m = { .tag = FILE_READDIR, .w = { d->cookie },
+	struct ipc_msg m = { .tag = FILE_READDIR, .w = { d->cookie, sizeof(d->buf) },
 			     .rbuf = d->buf, .rmax = sizeof(d->buf) };
 	long r = ipc_call(of->handle, &m);
 	if (r == 0)
 		r = m.w[0];
+	if (r >= 0 && (m.tag & IPC_TAG_TRUNCATED))
+		r = -EIO;               /* the server ignored our limit */
 	if (r < 0) {
 		errno = -r;
 		return false;

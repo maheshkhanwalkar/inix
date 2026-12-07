@@ -38,7 +38,8 @@
 #define FILE_READ       0x0200  /* w0: offset, w1: length -> bulk */
 #define FILE_WRITE      0x0201  /* w0: offset (-1: append), bulk -> w0: bytes written */
 #define FILE_STAT       0x0202  /* -> bulk: struct stat */
-#define FILE_READDIR    0x0203  /* w0: cookie -> bulk: struct io_dirent..., w1: next cookie */
+#define FILE_READDIR    0x0203  /* w0: cookie, w1: max bytes -> bulk: struct io_dirent...,
+                                   w1: next cookie */
 #define FILE_CLOSE      0x0204
 #define FILE_TRUNCATE   0x0205  /* w0: length */
 #define FILE_SYNC       0x0206

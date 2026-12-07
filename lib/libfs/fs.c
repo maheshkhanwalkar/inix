@@ -208,7 +208,8 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return 0;
 	case FILE_READDIR: {
 		uint64_t cookie = req->w[0];
-		struct fs_dirbuf b = { buf, 0, IPC_MAX_BULK };
+		size_t max = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
+		struct fs_dirbuf b = { buf, 0, max };
 		if (!ops->readdir)
 			return -ENOTDIR;
 		if ((r = ops->readdir(f->node, &cookie, &b)) < 0)
