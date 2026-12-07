@@ -2,6 +2,7 @@
  * sh: a small command interpreter.
  *
  *   cmd arg 'quoted arg' "with $VAR"    words, quotes, $VAR ${VAR} $?
+ *   ls *.c src/?/[a-m]*                 wildcards (unquoted * ? [...])
  *   cmd < in > out >> log 2> err        redirection
  *   cmd > log 2>&1      cmd >&2          standard error to output, and back
  *   a | b | c                           pipelines
@@ -15,6 +16,7 @@
  * shows /etc/motd first.
  */
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -22,10 +24,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
-#define MAX_WORDS 128
+#define MAX_WORDS 1024
 #define MAX_LINE  4096
 
 /* Tokens: words and operators. */
@@ -39,7 +42,22 @@ enum tok {
 struct lexer {
 	const char *p;
 	char word[MAX_LINE];
+	/*
+	 * The word as a wildcard pattern, with quoted * ? [ \ escaped by
+	 * a backslash; 'glob' is set if it has an unquoted wildcard.
+	 */
+	char pattern[2 * MAX_LINE];
+	bool glob;
 };
+
+/* Append a character of the word, and to the pattern (escaped if quoted). */
+static void put(struct lexer *lx, size_t *n, size_t *pn, char c, bool quoted)
+{
+	lx->word[(*n)++] = c;
+	if (quoted && strchr("*?[\\", c))
+		lx->pattern[(*pn)++] = '\\';
+	lx->pattern[(*pn)++] = c;
+}
 
 static int last_status;
 static bool interactive;
@@ -145,8 +163,10 @@ static enum tok next(struct lexer *lx)
 	}
 
 	/* A word, with quotes and expansion. */
-	size_t n = 0, max = sizeof(lx->word) - 1;
+	size_t n = 0, pn = 0, max = sizeof(lx->word) - 1;
 	char quote = 0;
+	char val[MAX_LINE];
+	lx->glob = false;
 	while (*p && n < max) {
 		char c = *p;
 		if (quote) {
@@ -155,12 +175,14 @@ static enum tok next(struct lexer *lx)
 				p++;
 			} else if (c == '$' && quote == '"') {
 				p++;
-				n += expand_var(&p, lx->word + n, max - n);
+				size_t len = expand_var(&p, val, max - n);
+				for (size_t i = 0; i < len; i++)
+					put(lx, &n, &pn, val[i], true);
 			} else if (c == '\\' && quote == '"' && (p[1] == '"' || p[1] == '\\' || p[1] == '$')) {
-				lx->word[n++] = p[1];
+				put(lx, &n, &pn, p[1], true);
 				p += 2;
 			} else {
-				lx->word[n++] = c;
+				put(lx, &n, &pn, c, true);
 				p++;
 			}
 			continue;
@@ -171,19 +193,190 @@ static enum tok next(struct lexer *lx)
 			quote = c;
 			p++;
 		} else if (c == '\\' && p[1]) {
-			lx->word[n++] = p[1];
+			put(lx, &n, &pn, p[1], true);
 			p += 2;
 		} else if (c == '$') {
+			/* Variable values are not searched for wildcards. */
 			p++;
-			n += expand_var(&p, lx->word + n, max - n);
+			size_t len = expand_var(&p, val, max - n);
+			for (size_t i = 0; i < len; i++)
+				put(lx, &n, &pn, val[i], true);
 		} else {
-			lx->word[n++] = c;
+			if (strchr("*?[", c))
+				lx->glob = true;
+			put(lx, &n, &pn, c, false);
 			p++;
 		}
 	}
 	lx->word[n] = '\0';
+	lx->pattern[pn] = '\0';
 	lx->p = p;
 	return T_WORD;
+}
+
+/* ------------------------------------------------------------ wildcards */
+
+/* Does name match pattern (* ? [set] [!set] [a-z], \\c for c)? */
+static bool wild_match(const char *p, const char *s)
+{
+	for (; *p; p++, s++) {
+		switch (*p) {
+		case '*':
+			while (p[1] == '*')
+				p++;
+			for (const char *t = s;; t++) {
+				if (wild_match(p + 1, t))
+					return true;
+				if (!*t)
+					return false;
+			}
+		case '?':
+			if (!*s)
+				return false;
+			break;
+		case '[': {
+			const char *q = p + 1;
+			bool neg = *q == '!' || *q == '^', in = false;
+			if (neg)
+				q++;
+			for (bool first = true; *q && (first || *q != ']'); q++, first = false) {
+				if (q[1] == '-' && q[2] && q[2] != ']') {
+					in |= *s >= q[0] && *s <= q[2];
+					q += 2;
+				} else {
+					in |= *s == *q;
+				}
+			}
+			if (*q != ']') {        /* no closing bracket: a plain '[' */
+				if (*s != '[')
+					return false;
+				break;
+			}
+			if (!*s || in == neg)
+				return false;
+			p = q;
+			break;
+		}
+		case '\\':
+			if (p[1])
+				p++;
+			/* fall through */
+		default:
+			if (*p != *s)
+				return false;
+		}
+	}
+	return *s == '\0';
+}
+
+static bool has_wild(const char *p, size_t len)
+{
+	for (size_t i = 0; i < len; i++) {
+		if (p[i] == '\\' && i + 1 < len)
+			i++;
+		else if (strchr("*?[", p[i]))
+			return true;
+	}
+	return false;
+}
+
+struct matches {
+	char **v;
+	int n, cap;
+};
+
+static void add_match(struct matches *m, const char *path)
+{
+	if (m->n == m->cap) {
+		m->cap = m->cap ? 2 * m->cap : 16;
+		m->v = realloc(m->v, m->cap * sizeof(*m->v));
+	}
+	m->v[m->n++] = strdup(path);
+}
+
+/*
+ * Match the rest of a pattern under 'base' (what is matched so far, ""
+ * or ending in '/'), one path component at a time.
+ */
+static void glob_walk(const char *base, const char *rest, struct matches *m)
+{
+	size_t clen = strcspn(rest, "/");
+	const char *next = rest + clen;
+	while (*next == '/')
+		next++;
+	char comp[NAME_MAX + 1], path[PATH_MAX];
+
+	if (clen > NAME_MAX)
+		return;
+	memcpy(comp, rest, clen);
+	comp[clen] = '\0';
+
+	if (!has_wild(comp, clen)) {
+		/* A plain component: take it as it is (without escapes). */
+		char plain[NAME_MAX + 1];
+		size_t k = 0;
+		for (size_t i = 0; i < clen; i++) {
+			if (comp[i] == '\\' && i + 1 < clen)
+				i++;
+			plain[k++] = comp[i];
+		}
+		plain[k] = '\0';
+		snprintf(path, sizeof(path), "%s%s%s", base, plain, *next ? "/" : "");
+		struct stat st;
+		if (*next)
+			glob_walk(path, next, m);
+		else if (stat(path, &st) == 0)
+			add_match(m, path);
+		return;
+	}
+
+	DIR *d = opendir(*base ? base : ".");
+	if (!d)
+		return;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		/* Dot files only match a pattern that starts with a dot. */
+		if (e->d_name[0] == '.' && comp[0] != '.')
+			continue;
+		if (!wild_match(comp, e->d_name))
+			continue;
+		if (*next) {
+			if (e->d_type == DT_DIR) {
+				snprintf(path, sizeof(path), "%s%s/", base, e->d_name);
+				glob_walk(path, next, m);
+			}
+		} else {
+			snprintf(path, sizeof(path), "%s%s", base, e->d_name);
+			add_match(m, path);
+		}
+	}
+	closedir(d);
+}
+
+static int cmp_str(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Add a word to argv, expanding wildcards; no match leaves the word as it is. */
+static void add_word(struct lexer *lx, int *argc, char **argv)
+{
+	struct matches m = { 0 };
+
+	if (lx->glob) {
+		const char *pat = lx->pattern;
+		glob_walk(*pat == '/' ? "/" : "", pat + strspn(pat, "/"), &m);
+		qsort(m.v, m.n, sizeof(*m.v), cmp_str);
+	}
+	if (m.n == 0 && *argc < MAX_WORDS)
+		argv[(*argc)++] = strdup(lx->word);
+	for (int i = 0; i < m.n; i++) {
+		if (*argc < MAX_WORDS)
+			argv[(*argc)++] = m.v[i];
+		else
+			free(m.v[i]);
+	}
+	free(m.v);
 }
 
 /* ------------------------------------------------------------- builtins */
@@ -386,8 +579,7 @@ static void run_line(const char *line)
 		t = next(&lx);
 		switch (t) {
 		case T_WORD:
-			if (c->argc < MAX_WORDS)
-				c->argv[c->argc++] = strdup(lx.word);
+			add_word(&lx, &c->argc, c->argv);
 			break;
 		case T_LT:
 		case T_GT:
