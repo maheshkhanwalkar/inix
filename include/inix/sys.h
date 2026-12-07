@@ -1,0 +1,93 @@
+/*
+ * Thin wrappers around the Inix system calls (<sys/syscall.h>).  They
+ * return the kernel's result directly: a value, or a negative errno.
+ * The IPC calls are in <sys/ipc.h>.
+ */
+#ifndef _INIX_SYS_H_
+#define _INIX_SYS_H_
+
+#include <sys/types.h>
+#include <sys/syscall.h>
+#include <sys/spawn.h>
+#include <sys/sysinfo.h>
+#include <machine/syscall.h>
+
+static inline long sys_debug_write(const void *buf, size_t len)
+{ return __syscall2(SYS_debug_write, (long)buf, len); }
+
+static inline __dead void sys_exit(int status)
+{ __syscall1(SYS_exit, status); __builtin_unreachable(); }
+
+static inline long sys_thread_create(void (*entry)(void *), void *stack, void *arg)
+{ return __syscall3(SYS_thread_create, (long)entry, (long)stack, (long)arg); }
+
+static inline __dead void sys_thread_exit(void)
+{ __syscall0(SYS_thread_exit); __builtin_unreachable(); }
+
+static inline long sys_yield(void)
+{ return __syscall0(SYS_yield); }
+
+static inline long sys_sleep(uint64_t ns)
+{ return __syscall1(SYS_sleep, ns); }
+
+static inline uint64_t sys_clock(void)
+{ return __syscall0(SYS_clock); }
+
+static inline long sys_getpid(void)
+{ return __syscall0(SYS_getpid); }
+
+static inline long sys_vm_alloc(void *addr, size_t size, int prot)
+{ return __syscall3(SYS_vm_alloc, (long)addr, size, prot); }
+
+static inline long sys_vm_free(void *addr, size_t size)
+{ return __syscall2(SYS_vm_free, (long)addr, size); }
+
+static inline long sys_vm_map_phys(uint64_t paddr, size_t size, int cache)
+{ return __syscall3(SYS_vm_map_phys, paddr, size, cache); }
+
+static inline long sys_vm_alloc_dma(size_t size, uint64_t *paddr)
+{ return __syscall2(SYS_vm_alloc_dma, size, (long)paddr); }
+
+static inline long sys_spawn(const void *image, size_t len, const struct spawn_args *a)
+{ return __syscall3(SYS_spawn, (long)image, len, (long)a); }
+
+static inline long sys_wait(int proc)
+{ return __syscall1(SYS_wait, proc); }
+
+static inline long sys_kill(int proc)
+{ return __syscall1(SYS_kill, proc); }
+
+static inline long sys_handle_close(int h)
+{ return __syscall1(SYS_handle_close, h); }
+
+static inline long sys_handle_dup(int h, uint64_t badge)
+{ return __syscall2(SYS_handle_dup, h, badge); }
+
+static inline long sys_endpoint_create(void)
+{ return __syscall0(SYS_endpoint_create); }
+
+static inline long sys_irq_bind(int irq, int ep, uint64_t bits)
+{ return __syscall3(SYS_irq_bind, irq, ep, bits); }
+
+static inline long sys_irq_bind_msi(int ep, uint64_t bits, uint64_t msg[2])
+{ return __syscall3(SYS_irq_bind_msi, ep, bits, (long)msg); }
+
+static inline long sys_sysinfo(struct sysinfo *si)
+{ return __syscall1(SYS_sysinfo, (long)si); }
+
+static inline long sys_klog_read(char *buf, size_t len)
+{ return __syscall2(SYS_klog_read, (long)buf, len); }
+
+static inline long sys_bootinfo(struct sys_bootinfo *bi)
+{ return __syscall1(SYS_bootinfo, (long)bi); }
+
+static inline long sys_proc_info(long index, struct proc_info *pi)
+{ return __syscall2(SYS_proc_info, index, (long)pi); }
+
+static inline long sys_set_tls(void *base)
+{ return __syscall1(SYS_set_tls, (long)base); }
+
+static inline long sys_console_release(void)
+{ return __syscall0(SYS_console_release); }
+
+#endif

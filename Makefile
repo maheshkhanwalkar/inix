@@ -96,6 +96,7 @@ all:
 
 include sys/stand/efiboot/files.mk
 include sys/Makefile.kern.mk
+include share/mk/inix.user.mk
 include share/mk/inix.image.mk
 
 clean:
