@@ -1,5 +1,12 @@
-# /etc/rc: run by init at boot, before the login shell.
+# /etc/rc: run by init at boot, as root, before login.
 
 # The EFI system partition and the data partition of the boot disk.
 mount -t msdosfs blk/sd0p1 /boot
 mount -t ext2fs blk/sd0p2 /data
+
+# The writable parts of the root come from the data partition.  Without
+# it, /etc stays the initrd's: read-only, but root can still log in.
+mount -b /data/etc /etc
+mount -b /data/home /home
+mount -b /data/root /root
+mount -b /data/tmp /tmp

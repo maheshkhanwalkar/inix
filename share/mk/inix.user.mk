@@ -79,11 +79,13 @@ $(foreach p,$(PROGS),$(eval $(call user-prog,$(p))))
 
 # Configuration files and directories of the root file system.
 ETC_FILES := $(shell find etc -type f 2>/dev/null)
+# (/etc/shadow, with the password hashes, is root's alone.)
 $(DESTDIR)/etc/%: etc/%
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
+	$(Q)$(if $(filter etc/shadow,$<),chmod 600 $@)
 INSTALLED += $(addprefix $(DESTDIR)/,$(ETC_FILES))
-ROOT_DIRS := boot data mnt tmp
+ROOT_DIRS := boot data home mnt root tmp
 
 $(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"

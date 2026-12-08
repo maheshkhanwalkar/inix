@@ -2,15 +2,18 @@
 #
 # Build a GPT disk image without root privileges.
 #
-#   mkimage.sh OUT ESP_MIB ESP_DIR [DATA_MIB DATA_DIR]
+#   mkimage.sh OUT ESP_MIB ESP_DIR [DATA_MIB DATA_DIR [OWNERS]]
 #
 # Partition 1 is a FAT32 EFI system partition filled from ESP_DIR.
 # Partition 2 (optional) is an ext2 file system filled from DATA_DIR.
+# Its files belong to root, whoever owns them here, except for those
+# listed in the OWNERS file, one "path uid:gid" a line (path from the
+# file system root); a directory's whole contents go with it.
 #
 set -eu
 
 out=$1; esp_mib=$2; esp_dir=$3
-data_mib=${4:-0}; data_dir=${5:-}
+data_mib=${4:-0}; data_dir=${5:-}; owners=${6:+$(realpath "$6")}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -33,5 +36,23 @@ dd if="$tmp/esp.img" of="$out" bs=1M seek=1 conv=notrunc status=none
 # Data partition.
 if [ "$data_mib" -gt 0 ]; then
 	mkfs.ext2 -q -F -L inix-data -b 4096 -d "$data_dir" "$tmp/data.img" ${data_mib}M
+
+	# mkfs copies our owners; set them with debugfs (no root needed).
+	(
+		cd "$data_dir"
+		find . | sed 's|^\.||; s|^$|/|' | while read -r p; do
+			echo "sif \"$p\" uid 0"
+			echo "sif \"$p\" gid 0"
+		done
+		if [ -n "$owners" ]; then
+			while read -r p owner; do
+				find ".$p" | sed 's|^\.||' | while read -r q; do
+					echo "sif \"$q\" uid ${owner%%:*}"
+					echo "sif \"$q\" gid ${owner##*:}"
+				done
+			done < "$owners"
+		fi
+	) > "$tmp/owners.debugfs"
+	debugfs -w -f "$tmp/owners.debugfs" "$tmp/data.img" >/dev/null 2>&1
 	dd if="$tmp/data.img" of="$out" bs=1M seek=$((1 + esp_mib)) conv=notrunc status=none
 fi
