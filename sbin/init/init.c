@@ -10,10 +10,12 @@
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
  *   ahci      SATA disks, registered in the name service as blk/...
+ *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps a shell running on the console.  Servers come from the
+ * and then keeps login running on the console.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
+ * Everything starts as root.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -104,6 +106,10 @@ static void boot(void *arg)
 	if (start("sbin/ahci", (char *[]){ "ahci", NULL }, &driver, &disks) >= 0)
 		sys_handle_close(disks);
 
+	int auth;
+	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
+		ns_add("auth", 4, auth);
+
 	size_t len;
 	if (initrd_find("etc/rc", &len)) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL }, NULL, NULL);
@@ -111,16 +117,14 @@ static void boot(void *arg)
 			proc_wait(rc);
 	}
 
-	/* Keep a shell on the console. */
+	/* Keep login on the console (it runs the user's shell). */
 	for (;;) {
-		int sh = start("bin/sh", (char *[]){ "sh", "-l", NULL }, NULL, NULL);
-		if (sh < 0) {
+		int login = start("bin/login", (char *[]){ "login", NULL }, NULL, NULL);
+		if (login < 0) {
 			sys_sleep(5000000000ull);
 			continue;
 		}
-		int status = proc_wait(sh);
-		if (status != 0)
-			printf("init: shell exited with status %d\n", status);
+		proc_wait(login);
 	}
 }
 

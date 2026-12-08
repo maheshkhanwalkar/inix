@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -653,8 +654,17 @@ static void run_stream(FILE *in)
 
 	for (;;) {
 		if (interactive) {
+			static char user[32];
 			char cwd[PATH_MAX];
-			printf("\033[1;32minix\033[0m:\033[1;34m%s\033[0m$ ", getcwd(cwd, sizeof(cwd)));
+			if (!*user) {   /* the prompt shows who we are */
+				struct passwd *pw = getpwuid(getuid());
+				if (pw)
+					strlcpy(user, pw->pw_name, sizeof(user));
+				else
+					snprintf(user, sizeof(user), "%u", getuid());
+			}
+			printf("\033[1;32m%s@inix\033[0m:\033[1;34m%s\033[0m%c ", user,
+			       getcwd(cwd, sizeof(cwd)), getuid() == 0 ? '#' : '$');
 			fflush(stdout);
 		}
 		if (!fgets(line, sizeof(line), in)) {
