@@ -35,6 +35,14 @@ config FS_EXT2FS
 	help
 	  ext2 read and write; ext3 and ext4 read only.
 
+config SRV_INET
+	bool "Networking (inet server)"
+	default y
+	help
+	  TCP/IP: TCP, UDP, ICMP and a DHCP client over the Ethernet
+	  interfaces drivers provide (and the loopback), with sockets for
+	  programs.
+
 config SRV_PIPE
 	bool "Pipes (pipe server)"
 	default y

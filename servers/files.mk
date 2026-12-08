@@ -29,3 +29,8 @@ servers/ext2fs_LIBS := libfs
 PROGS += servers/authd
 servers/authd_SRCS := servers/authd/authd.c
 servers/authd_DEST := sbin/authd
+
+PROGS-$(CONFIG_SRV_INET) += servers/inet
+servers/inet_SRCS := servers/inet/main.c servers/inet/if.c servers/inet/ip.c \
+	servers/inet/socket.c servers/inet/tcp.c servers/inet/dhcp.c
+servers/inet_DEST := sbin/inet

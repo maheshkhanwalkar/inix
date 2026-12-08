@@ -11,6 +11,7 @@
  *   pipe      pipes
  *   ahci      SATA disks, registered in the name service as blk/...
  *   e1000     Ethernet controllers, registered as net/...
+ *   inet      the Internet server (TCP/IP over those), registered as inet
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
@@ -118,6 +119,10 @@ static void boot(void *arg)
 	if (initrd_find("sbin/e1000", &len) &&
 	    start("sbin/e1000", (char *[]){ "e1000", NULL }, &driver, &nics) >= 0)
 		sys_handle_close(nics);
+	int inet;
+	if (initrd_find("sbin/inet", &len) &&
+	    start("sbin/inet", (char *[]){ "inet", NULL }, &server, &inet) >= 0)
+		ns_add("inet", 4, inet);
 
 	int auth;
 	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
