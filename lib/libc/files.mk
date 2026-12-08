@@ -5,10 +5,12 @@ libc-y := \
 	lib/libc/gen/dirent.c \
 	lib/libc/gen/errno.c \
 	lib/libc/gen/exit.c \
+	lib/libc/gen/sha256.c \
 	lib/libc/gen/spawn.c \
 	lib/libc/gen/start.c \
 	lib/libc/gen/time.c \
 	lib/libc/inix/ns.c \
+	lib/libc/inix/password.c \
 	lib/libc/inix/thread.c \
 	lib/libc/stdio/printf.c \
 	lib/libc/stdio/stdio.c \
