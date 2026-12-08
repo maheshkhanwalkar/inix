@@ -10,6 +10,7 @@
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
  *   ahci      SATA disks, registered in the name service as blk/...
+ *   e1000     Ethernet controllers, registered as net/...
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
@@ -105,6 +106,7 @@ static void boot(void *arg)
 		ns_add("vfs", 3, vfs);
 	}
 
+	size_t len;
 	int pipes;
 	if (start("sbin/pipe", (char *[]){ "pipe", NULL }, &server, &pipes) >= 0)
 		ns_add("pipe", 4, pipes);
@@ -112,12 +114,15 @@ static void boot(void *arg)
 	/* Disk drivers register their disks; they announce once that is done. */
 	if (start("sbin/ahci", (char *[]){ "ahci", NULL }, &driver, &disks) >= 0)
 		sys_handle_close(disks);
+	int nics;
+	if (initrd_find("sbin/e1000", &len) &&
+	    start("sbin/e1000", (char *[]){ "e1000", NULL }, &driver, &nics) >= 0)
+		sys_handle_close(nics);
 
 	int auth;
 	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
 		ns_add("auth", 4, auth);
 
-	size_t len;
 	if (initrd_find("etc/rc", &len)) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL }, NULL, NULL);
 		if (rc >= 0)

@@ -29,7 +29,9 @@ QEMU      ?= qemu-system-x86_64
 QEMU_SMP  ?= 4
 QEMU_MEM  ?= 512M
 QEMU_ACCEL ?= $(if $(wildcard /dev/kvm),-enable-kvm -cpu host,-cpu max)
-QEMU_FLAGS = -machine q35 $(QEMU_ACCEL) -smp $(QEMU_SMP) -m $(QEMU_MEM) \
+# User mode networking (NAT); add e.g. hostfwd=tcp::8080-:80 to reach the guest.
+QEMU_NET  ?= -nic user,model=e1000e
+QEMU_FLAGS = -machine q35 $(QEMU_ACCEL) -smp $(QEMU_SMP) -m $(QEMU_MEM) $(QEMU_NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/OVMF_VARS.fd \
 	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \

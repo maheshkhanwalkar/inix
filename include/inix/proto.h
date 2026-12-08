@@ -94,6 +94,18 @@ struct io_dirent {
 #define AUTH_BECOME     0x0700  /* bulk: "user[\0password]": the caller becomes user */
 #define AUTH_PASSWD     0x0701  /* bulk: "user\0new[\0old]": change a password */
 
+/*
+ * Network interfaces: Ethernet drivers register each as net/en0, ...
+ * They have one client, the Internet server, which attaches with an
+ * endpoint to be notified on when frames come in, then fetches them in
+ * batches.  Frames are without the FCS.
+ */
+#define NET_INFO        0x0800  /* -> w0: link up, w1: MTU, w2: MAC (byte 0 lowest) */
+#define NET_ATTACH      0x0801  /* w3: endpoint, w0: bits to notify it with */
+#define NET_SEND        0x0802  /* bulk: one frame */
+#define NET_RECV        0x0803  /* -> w1: frames, bulk: each a uint16_t length and the
+				   frame, padded to an even length; w0: 0 if none */
+
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */

@@ -14,6 +14,13 @@ config DRV_AHCI
 	  Serves SATA disks on AHCI controllers, and their GPT or MBR
 	  partitions, as blk/sd0, blk/sd0p1, ...
 
+config DRV_E1000
+	bool "Intel Ethernet driver (e1000)"
+	default y
+	help
+	  The 8254x and 82574 Gigabit Ethernet controllers (QEMU's e1000
+	  and e1000e), registered as net/en0, ...
+
 config FS_MSDOSFS
 	bool "FAT file system (msdosfs)"
 	default y
