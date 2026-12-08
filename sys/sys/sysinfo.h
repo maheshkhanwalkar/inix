@@ -25,6 +25,7 @@ struct proc_info {
 	uint32_t flags;
 	uint64_t mem;           /* bytes of memory owned */
 	char name[16];
+	uint32_t uid, gid;
 };
 
 /* What SYS_bootinfo tells driver processes. */

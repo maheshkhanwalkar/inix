@@ -32,6 +32,16 @@ int ftruncate(int fd, off_t len);
 int fsync(int fd);
 
 pid_t getpid(void);
+
+/* Credentials.  There are no set-user-id programs: effective is real. */
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+int getgroups(int size, gid_t list[]);
+int setuid(uid_t uid);          /* root only, like the rest */
+int setgid(gid_t gid);
+int setgroups(size_t size, const gid_t *list);
 unsigned sleep(unsigned seconds);
 int usleep(useconds_t usec);
 __attribute__((noreturn)) void _exit(int status);

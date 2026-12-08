@@ -10,6 +10,7 @@
 
 #include <sys/cpu.h>
 #include <sys/kobj.h>
+#include <sys/ucred.h>
 #include <sys/queue.h>
 #include <sys/types.h>
 #include <machine/proc.h>
@@ -82,6 +83,7 @@ struct proc {
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
+	struct ucred p_cred;            /* who the process acts for */
 	struct kobj *p_watch;           /* endpoint to notify when we exit */
 	uint64_t p_watch_bits;
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */

@@ -48,6 +48,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_kobj.ko_refs = 1;          /* dropped when the process becomes a zombie */
 	p->p_flags = flags;
 	p->p_ppid = curproc->p_pid;
+	p->p_cred = curproc->p_cred;    /* (the kernel's, for init: root) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
 	TAILQ_INIT(&p->p_callers);

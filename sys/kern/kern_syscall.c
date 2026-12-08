@@ -314,6 +314,8 @@ static long sys_proc_info(struct trap_frame *f)
 		.nthreads = best->p_nthreads,
 		.flags = best->p_flags,
 		.mem = best->p_vmspace ? best->p_vmspace->vs_size : 0,
+		.uid = best->p_cred.uid,
+		.gid = best->p_cred.gid,
 	};
 	strlcpy(pi.name, best->p_name, sizeof(pi.name));
 	return copyout(&pi, (void *)ARG(1), sizeof(pi)) ? -EFAULT : best->p_pid;
@@ -335,6 +337,52 @@ static long sys_console_release(struct trap_frame *f)
 	fbcon_disable();
 #endif
 	return 0;
+}
+
+/* -------------------------------------------------------- credentials */
+
+static long sys_getcred(struct trap_frame *f)
+{
+	return copyout(&curproc->p_cred, (void *)ARG(0), sizeof(struct ucred)) ? -EFAULT : 0;
+}
+
+/* Read new credentials from user space and check them. */
+static int get_cred(uintptr_t uaddr, struct ucred *cr)
+{
+	if (curproc->p_cred.uid != 0)
+		return -EPERM;
+	if (copyin((void *)uaddr, cr, sizeof(*cr)))
+		return -EFAULT;
+	return cr->ngroups <= NGROUPS_MAX ? 0 : -EINVAL;
+}
+
+static long sys_setcred(struct trap_frame *f)
+{
+	struct ucred cr;
+	int err = get_cred(ARG(0), &cr);
+	if (err == 0)
+		curproc->p_cred = cr;
+	return err;
+}
+
+static long sys_ipc_cred(struct trap_frame *f)
+{
+	struct proc *p = ipc_caller(ARG(0));
+	if (!p)
+		return -ESRCH;
+	return copyout(&p->p_cred, (void *)ARG(1), sizeof(struct ucred)) ? -EFAULT : 0;
+}
+
+static long sys_ipc_setcred(struct trap_frame *f)
+{
+	struct ucred cr;
+	struct proc *p = ipc_caller(ARG(0));
+	int err = get_cred(ARG(1), &cr);
+	if (err == 0 && !p)
+		err = -ESRCH;
+	if (err == 0)
+		p->p_cred = cr;
+	return err;
 }
 
 /* ------------------------------------------------------------ dispatch */
@@ -385,6 +433,10 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_set_tls] = sys_set_tls,
 	[SYS_console_release] = sys_console_release,
 	[SYS_proc_watch] = sys_proc_watch,
+	[SYS_getcred] = sys_getcred,
+	[SYS_setcred] = sys_setcred,
+	[SYS_ipc_cred] = sys_ipc_cred,
+	[SYS_ipc_setcred] = sys_ipc_setcred,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */

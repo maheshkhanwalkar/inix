@@ -40,7 +40,11 @@
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
 #define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
 #define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */
-#define SYS_MAXSYSCALL      32
+#define SYS_getcred         32   /* (struct ucred *) */
+#define SYS_setcred         33   /* (const struct ucred *)            [root] */
+#define SYS_ipc_cred        34   /* (reply token, struct ucred *): the caller's */
+#define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
+#define SYS_MAXSYSCALL      36
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

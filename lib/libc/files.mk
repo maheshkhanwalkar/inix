@@ -16,5 +16,6 @@ libc-y := \
 	lib/libc/stdlib/misc.c \
 	lib/libc/stdlib/strtol.c \
 	lib/libc/string/string.c \
+	lib/libc/sys/cred.c \
 	lib/libc/sys/file.c \
 	lib/libc/sys/io.c

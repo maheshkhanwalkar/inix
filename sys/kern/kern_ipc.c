@@ -240,6 +240,18 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 }
 
 /*
+ * The process of the caller named by a reply token: one of our callers
+ * still waiting for the reply, or NULL.
+ */
+struct proc *ipc_caller(uint64_t token)
+{
+	struct thread *c = thread_lookup(token);
+	if (!c || c->td_state != TDS_BLOCKED || c->td_waitq != &curproc->p_callers)
+		return NULL;
+	return c->td_proc;
+}
+
+/*
  * Send the reply in the current thread's registers to the caller named
  * by token.  The caller is taken off our p_callers queue but left
  * blocked; it is returned in *caller so the reply_recv path can switch

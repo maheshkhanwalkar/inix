@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <sys/spawn.h>
 #include <sys/sysinfo.h>
+#include <sys/ucred.h>
 #include <machine/syscall.h>
 
 static inline long sys_debug_write(const void *buf, size_t len)
@@ -95,5 +96,19 @@ static inline long sys_proc_watch(int proc, int ep, uint64_t bits)
 
 static inline long sys_console_release(void)
 { return __syscall0(SYS_console_release); }
+
+/* Credentials (see <sys/ucred.h>). */
+static inline long sys_getcred(struct ucred *cr)
+{ return __syscall1(SYS_getcred, (long)cr); }
+
+static inline long sys_setcred(const struct ucred *cr)
+{ return __syscall1(SYS_setcred, (long)cr); }
+
+/* The credentials of the caller waiting for the reply 'token'. */
+static inline long sys_ipc_cred(uint64_t token, struct ucred *cr)
+{ return __syscall2(SYS_ipc_cred, token, (long)cr); }
+
+static inline long sys_ipc_setcred(uint64_t token, const struct ucred *cr)
+{ return __syscall2(SYS_ipc_setcred, token, (long)cr); }
 
 #endif
