@@ -4,6 +4,8 @@
  *   mount                               list what is mounted
  *   mount [-r] -t type device dir       mount 'device' (a block device
  *                                       such as blk/sd0p1) at 'dir'
+ *   mount -b olddir dir                 show directory 'olddir' at 'dir'
+ *                                       too (a bind mount)
  *
  * The file system server is /sbin/<type> (msdosfs, ext2fs); it runs
  * until the file system is unmounted.
@@ -27,7 +29,8 @@ static int list(void)
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: mount [-r] -t type device dir\n");
+	fprintf(stderr, "usage: mount [-r] -t type device dir\n"
+			"       mount -b olddir dir\n");
 	return 2;
 }
 
@@ -39,6 +42,15 @@ int main(int argc, char **argv)
 
 	if (argc == 1)
 		return list();
+	if (strcmp(argv[1], "-b") == 0) {
+		if (argc != 4)
+			return usage();
+		if (mount_bind(argv[3], argv[2]) < 0) {
+			fprintf(stderr, "mount: %s: %s\n", argv[3], strerror(errno));
+			return 1;
+		}
+		return 0;
+	}
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (strcmp(argv[i], "-r") == 0)
 			readonly = true;

@@ -81,6 +81,7 @@ struct io_dirent {
 #define VFS_STAT        0x0309  /* bulk: path -> bulk: struct stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
+#define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */

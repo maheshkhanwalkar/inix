@@ -50,6 +50,8 @@ int server_announce(int ep);
  * describes it for listings, e.g. "msdosfs blk/sd0p1".
  */
 int mount(const char *path, int fs, const char *what);
+/* Show directory 'dir' again at 'path' (a bind mount; root only). */
+int mount_bind(const char *path, const char *dir);
 /* Get the i-th mount: its path and description.  -ENOENT past the end. */
 int getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
 int unmount(const char *path);

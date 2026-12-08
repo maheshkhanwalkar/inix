@@ -232,6 +232,23 @@ int rename(const char *from, const char *to)
 	return __seterr(r < 0 ? r : (long)m.w[0]);
 }
 
+int mount_bind(const char *path, const char *dir)
+{
+	char buf[2 * PATH_MAX];
+	long r;
+	int vfs = __vfs_handle();
+
+	if (vfs < 0)
+		return __seterr(vfs);
+	if ((r = __abspath(path, buf)) < 0 || (r = __abspath(dir, buf + strlen(buf) + 1)) < 0)
+		return __seterr(r);
+	size_t len = strlen(buf) + 1;
+	len += strlen(buf + len);
+	struct ipc_msg m = { .tag = VFS_BIND, .sbuf = buf, .slen = len };
+	r = ipc_call(vfs, &m);
+	return __seterr(r < 0 ? r : (long)m.w[0]);
+}
+
 int mount(const char *path, int fs, const char *what)
 {
 	char buf[2 * PATH_MAX];
