@@ -93,6 +93,7 @@ struct proc {
 	uint64_t p_watch_bits;
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
 	LIST_ENTRY(proc) p_list;        /* all processes */
+	struct md_proc p_md;            /* machine dependent state */
 	char p_name[16];
 };
 

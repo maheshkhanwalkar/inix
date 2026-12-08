@@ -16,6 +16,8 @@
 #ifndef _LOCORE
 #include <sys/types.h>
 
+#define IOMAP_PORTS 65536
+
 struct tss {
 	uint32_t reserved0;
 	uint64_t rsp[3];          /* stack for entering ring 0..2 */
@@ -24,6 +26,8 @@ struct tss {
 	uint64_t reserved2;
 	uint16_t reserved3;
 	uint16_t iomap_base;
+	/* I/O permission bitmap (see iomap.c); the CPU wants an all ones byte after it. */
+	uint8_t iomap[IOMAP_PORTS / 8 + 1];
 } __packed;
 
 /* Interrupt stack table slots. */

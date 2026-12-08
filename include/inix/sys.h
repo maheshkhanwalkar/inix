@@ -98,6 +98,10 @@ static inline long sys_devres_create(int res, uint64_t base, uint64_t size)
 static inline long sys_devres_info(int res, struct devres_info *di)
 { return __syscall2(SYS_devres_info, res, (long)di); }
 
+/* Use the I/O ports of a resource from now on (for in and out, <machine/pio.h>). */
+static inline long sys_ioport_enable(int res)
+{ return __syscall1(SYS_ioport_enable, res); }
+
 static inline long sys_sysinfo(struct sysinfo *si)
 { return __syscall1(SYS_sysinfo, (long)si); }
 

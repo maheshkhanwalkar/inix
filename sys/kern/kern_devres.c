@@ -7,6 +7,7 @@
 #include <sys/devres.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
+#include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/systm.h>
 #include <machine/frame.h>
@@ -106,4 +107,15 @@ long sys_devres_info(struct trap_frame *f)
 		return -EBADF;
 	struct devres_info di = { .type = r->dr_type, .base = r->dr_base, .size = r->dr_size };
 	return copyout(&di, (void *)frame_arg(f, 1), sizeof(di)) ? -EFAULT : 0;
+}
+
+/* (resource): let the process use the I/O ports of the resource, until it exits. */
+long sys_ioport_enable(struct trap_frame *f)
+{
+	struct devres *r = get(frame_arg(f, 0));
+	if (!r)
+		return -EBADF;
+	if (r->dr_type != DEVRES_PORT)
+		return -EPERM;
+	return cpu_ioport_enable(curproc, r->dr_base, r->dr_size);
 }

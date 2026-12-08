@@ -89,6 +89,7 @@ void cpu_switch(struct thread *old, struct thread *new)
 			wrmsr(MSR_FS_BASE, new->td_md.md_fsbase);
 			c->arch.fsbase = new->td_md.md_fsbase;
 		}
+		iomap_load(c, new->td_proc);
 	}
 
 	/* Kernel entries from user mode land on the new thread's stack. */

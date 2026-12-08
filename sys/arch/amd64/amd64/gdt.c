@@ -6,7 +6,9 @@
  * CPU which stack to use when an interrupt arrives from user mode (rsp0)
  * and provides known-good stacks for double faults and NMIs (IST).
  */
+#include <stddef.h>
 #include <sys/cpu.h>
+#include <lib/libkern/libkern.h>
 #include <machine/cpufunc.h>
 #include <machine/segments.h>
 
@@ -38,8 +40,9 @@ void gdt_init_cpu(struct cpu *cpu)
 			      (((tss >> 24) & 0xff) << 56);
 	a->gdt[GDT_TSS / 8 + 1] = tss >> 32;
 
-	/* No I/O permission bitmap: user port access is controlled by IOPL. */
-	a->tss.iomap_base = sizeof(a->tss);
+	/* The I/O permission bitmap denies every port until iomap_load(). */
+	a->tss.iomap_base = offsetof(struct tss, iomap);
+	memset(a->tss.iomap, 0xff, sizeof(a->tss.iomap));
 	for (int i = 0; i < 3; i++)
 		a->tss.ist[i] = (uint64_t)a->ist_stacks[i] + IST_STACK_SIZE;
 

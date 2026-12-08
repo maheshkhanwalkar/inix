@@ -140,5 +140,6 @@ void proc_free(struct proc *p)
 	KASSERT(p->p_flags & P_ZOMBIE);
 	LIST_REMOVE(p, p_list);
 	nprocs--;
+	cpu_proc_free(p);
 	kmem_free(p, sizeof(*p));
 }

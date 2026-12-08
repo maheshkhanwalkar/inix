@@ -132,10 +132,13 @@ void trap_dispatch(struct trap_frame *f)
 		return;
 
 	kernel_lock();
-	if (f->vector < VEC_IRQ_BASE)
-		user_exception(f);
-	else
+	if (f->vector < VEC_IRQ_BASE) {
+		/* A stale I/O port bitmap is no fault of the thread's. */
+		if (f->vector != VEC_GP || !iomap_fault(curproc))
+			user_exception(f);
+	} else {
 		intr_dispatch(f);
+	}
 
 	if (user)
 		userret();

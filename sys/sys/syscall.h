@@ -53,7 +53,8 @@
 #define SYS_getpgid         42   /* (pid, 0: us) -> its process group */
 #define SYS_devres_create   43   /* (resource, base, size) -> handle to that part */
 #define SYS_devres_info     44   /* (resource, struct devres_info *) */
-#define SYS_MAXSYSCALL      45
+#define SYS_ioport_enable   45   /* (resource): we may use its I/O ports */
+#define SYS_MAXSYSCALL      46
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

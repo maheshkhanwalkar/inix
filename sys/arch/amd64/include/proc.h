@@ -10,4 +10,11 @@ struct md_thread {
 	uint8_t md_fpu[512] __aligned(16);  /* FXSAVE image of user FPU/SSE state */
 };
 
+/* amd64 machine dependent process state. */
+struct md_proc {
+	uint8_t *md_iomap;          /* I/O permission bitmap bytes [lo, hi) (iomap.c) */
+	unsigned md_iomap_lo, md_iomap_hi;
+	uint64_t md_iomap_gen;      /* 0: no ports */
+};
+
 #endif

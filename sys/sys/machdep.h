@@ -26,6 +26,11 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 void cpu_idle(void);
 /* Set the thread pointer (TLS base) of a user thread. */
 void cpu_set_tls(struct thread *td, uintptr_t base);
+/* Let p use I/O ports [base, base + count); -EINVAL where there are none. */
+struct proc;
+int cpu_ioport_enable(struct proc *p, uint64_t base, uint64_t count);
+/* Free the machine dependent state of a process. */
+void cpu_proc_free(struct proc *p);
 /* Switch from 'old' (the current thread) to 'new'. */
 void cpu_switch(struct thread *old, struct thread *new);
 /* Called while spinning for the kernel lock. */
