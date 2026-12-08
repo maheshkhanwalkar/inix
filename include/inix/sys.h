@@ -7,6 +7,7 @@
 #define _INIX_SYS_H_
 
 #include <sys/types.h>
+#include <sys/devres.h>
 #include <sys/syscall.h>
 #include <sys/spawn.h>
 #include <sys/signal.h>
@@ -89,6 +90,13 @@ static inline long sys_irq_bind(int irq, int ep, uint64_t bits)
 
 static inline long sys_irq_bind_msi(int ep, uint64_t bits, uint64_t msg[2])
 { return __syscall3(SYS_irq_bind_msi, ep, bits, (long)msg); }
+
+/* Device resources (<sys/devres.h>). */
+static inline long sys_devres_create(int res, uint64_t base, uint64_t size)
+{ return __syscall3(SYS_devres_create, res, base, size); }
+
+static inline long sys_devres_info(int res, struct devres_info *di)
+{ return __syscall2(SYS_devres_info, res, (long)di); }
 
 static inline long sys_sysinfo(struct sysinfo *si)
 { return __syscall1(SYS_sysinfo, (long)si); }

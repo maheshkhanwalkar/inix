@@ -51,7 +51,9 @@
 #define SYS_sigprocmask     40   /* (how, const sigset_t *, sigset_t *old) */
 #define SYS_sigreturn       41   /* (): only from the restorer, after a handler */
 #define SYS_getpgid         42   /* (pid, 0: us) -> its process group */
-#define SYS_MAXSYSCALL      43
+#define SYS_devres_create   43   /* (resource, base, size) -> handle to that part */
+#define SYS_devres_info     44   /* (resource, struct devres_info *) */
+#define SYS_MAXSYSCALL      45
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

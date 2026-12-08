@@ -1,4 +1,5 @@
 /* Per-process handle tables (see <sys/kobj.h>). */
+#include <sys/devres.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
 #include <sys/kobj.h>
@@ -26,6 +27,9 @@ void kobj_unref(struct kobj *o)
 		break;
 	case KOBJ_ENDPOINT:
 		endpoint_free(o);
+		break;
+	case KOBJ_DEVRES:
+		devres_free(o);
 		break;
 	default:
 		panic("kobj_unref: bad object type %d", o->ko_type);

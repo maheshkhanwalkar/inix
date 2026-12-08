@@ -5,6 +5,7 @@
 #include <sys/machdep.h>
 #include <sys/boot.h>
 #include <sys/cons.h>
+#include <sys/devres.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
@@ -86,6 +87,7 @@ static void start_init(void)
 	if (!p)
 		panic("cannot create init");
 	p->p_pgid = p->p_pid;           /* the first process group */
+	devres_give_roots(p);           /* all of the devices, to hand out */
 	int err = exec_load(p, NULL, (uintptr_t)image, size, &entry);
 	if (!err)
 		err = exec_setup_stack(p, NULL, 0, 0, &sp);

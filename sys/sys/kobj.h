@@ -1,7 +1,8 @@
 /*
  * Kernel objects and handles.
  *
- * Processes refer to kernel objects (endpoints, processes) through small
+ * Processes refer to kernel objects (endpoints, processes, device
+ * resources) through small
  * integer handles, indices into a per-process table, much like file
  * descriptors.  Each handle carries a badge: an opaque value chosen when
  * the handle was minted, which IPC delivers to the receiver so servers
@@ -17,6 +18,7 @@ enum kobj_type {
 	KOBJ_NONE,
 	KOBJ_PROC,
 	KOBJ_ENDPOINT,
+	KOBJ_DEVRES,                /* device resource, <sys/devres.h> */
 };
 
 struct kobj {

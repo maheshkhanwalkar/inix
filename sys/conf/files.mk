@@ -5,6 +5,7 @@
 kern-y += sys/kern/init_main.c
 kern-y += sys/kern/kern_clock.c
 kern-y += sys/kern/kern_cpu.c
+kern-y += sys/kern/kern_devres.c
 kern-y += sys/kern/kern_exec.c
 kern-y += sys/kern/kern_handle.c
 kern-y += sys/kern/kern_ipc.c

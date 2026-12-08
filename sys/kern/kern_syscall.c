@@ -476,6 +476,10 @@ long sys_ipc_notify(struct trap_frame *f);
 long sys_irq_bind(struct trap_frame *f);
 long sys_irq_bind_msi(struct trap_frame *f);
 
+/* kern_devres.c */
+long sys_devres_create(struct trap_frame *f);
+long sys_devres_info(struct trap_frame *f);
+
 typedef long (*syscall_fn)(struct trap_frame *f);
 
 static syscall_fn const sysent[SYS_MAXSYSCALL] = {
@@ -522,6 +526,8 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_sigprocmask] = sys_sigprocmask,
 	[SYS_sigreturn] = sys_sigreturn,
 	[SYS_getpgid] = sys_getpgid,
+	[SYS_devres_create] = sys_devres_create,
+	[SYS_devres_info] = sys_devres_info,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */
