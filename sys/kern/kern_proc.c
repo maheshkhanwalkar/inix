@@ -15,6 +15,7 @@
 #include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
+#include <sys/signalvar.h>
 #include <sys/systm.h>
 #include <vm/vm_map.h>
 #include <lib/libkern/libkern.h>
@@ -49,6 +50,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_flags = flags;
 	p->p_ppid = curproc->p_pid;
 	p->p_cred = curproc->p_cred;    /* (the kernel's, for init: root) */
+	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
 	TAILQ_INIT(&p->p_callers);
@@ -63,10 +65,28 @@ struct proc *proc_create(const char *name, unsigned flags)
 	return p;
 }
 
+struct proc *proc_find(int pid)
+{
+	struct proc *p;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pid == pid)
+			return p;
+	return NULL;
+}
+
 /* Make a thread die: at its next return to user mode, or now if blocked. */
 void thread_kill(struct thread *td)
 {
 	td->td_killed = true;
+	thread_interrupt(td);
+}
+
+/*
+ * Make a thread go through userret() soon: wake it with EINTR if it
+ * waits in the kernel, or have its CPU reschedule if it runs elsewhere.
+ */
+void thread_interrupt(struct thread *td)
+{
 	if (td->td_state == TDS_BLOCKED)
 		sched_cancel(td, -EINTR);
 	else if (td->td_state == TDS_RUNNING && td->td_cpu != this_cpu())
@@ -103,6 +123,9 @@ void proc_zombie(struct proc *p)
 	p->p_pmap = NULL;
 	p->p_flags |= P_ZOMBIE;
 	sched_wake_all(&p->p_waiters, 0);
+	struct proc *parent = proc_find(p->p_ppid);
+	if (parent)
+		psignal(parent, SIGCHLD);
 	if (p->p_watch) {
 		ipc_notify_obj(p->p_watch, p->p_watch_bits);
 		kobj_unref(p->p_watch);

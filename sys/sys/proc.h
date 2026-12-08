@@ -10,6 +10,7 @@
 
 #include <sys/cpu.h>
 #include <sys/kobj.h>
+#include <sys/signal.h>
 #include <sys/ucred.h>
 #include <sys/queue.h>
 #include <sys/types.h>
@@ -56,6 +57,7 @@ struct thread {
 	TAILQ_ENTRY(thread) td_sleepq;
 	bool td_sleeping;
 	bool td_killed;                 /* exit at the next return to user */
+	sigset_t td_sigmask;            /* signals this thread blocks */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
 
@@ -84,6 +86,9 @@ struct proc {
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct ucred p_cred;            /* who the process acts for */
+	int p_pgid;                     /* process group (for signals) */
+	struct sigaction p_sigacts[NSIG];
+	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
 	struct kobj *p_watch;           /* endpoint to notify when we exit */
 	uint64_t p_watch_bits;
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
@@ -108,11 +113,13 @@ struct thread *thread_lookup(uint32_t tid);
 struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, int prio);
 void thread_exit(void) __dead;
 void thread_kill(struct thread *td);
+void thread_interrupt(struct thread *td);  /* stop waiting (EINTR), see userret() soon */
 void userret(void);
 
 /* kern_proc.c */
 struct proc *proc_create(const char *name, unsigned flags);
-void proc_exit(struct proc *p, int status);
+struct proc *proc_find(int pid);             /* NULL if there is none */
+void proc_exit(struct proc *p, int status); /* status: W_EXITCODE (<sys/wait.h>) */
 void proc_zombie(struct proc *p);
 
 /* kern_exec.c: load an ELF image from 'src' (NULL: kernel memory). */

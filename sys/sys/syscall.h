@@ -22,7 +22,7 @@
 #define SYS_vm_alloc_dma    11   /* (size, paddr_t *out) -> addr   [driver] */
 #define SYS_spawn           12   /* (image, len, struct spawn_args *) -> handle */
 #define SYS_wait            13   /* (process handle) -> exit status */
-#define SYS_kill            14   /* (process handle) */
+#define SYS_proc_kill       14   /* (process handle): as SIGKILL; the handle is permission */
 #define SYS_handle_close    15   /* (handle) */
 #define SYS_handle_dup      16   /* (handle, badge) -> handle */
 #define SYS_endpoint_create 17   /* () -> handle */
@@ -46,7 +46,12 @@
 #define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
 #define SYS_reboot          37   /* (RB_* how)                         [root] */
-#define SYS_MAXSYSCALL      38
+#define SYS_kill            38   /* (pid, sig): see kern_kill() */
+#define SYS_sigaction       39   /* (sig, const struct sigaction *, struct sigaction *old) */
+#define SYS_sigprocmask     40   /* (how, const sigset_t *, sigset_t *old) */
+#define SYS_sigreturn       41   /* (): only from the restorer, after a handler */
+#define SYS_getpgid         42   /* (pid, 0: us) -> its process group */
+#define SYS_MAXSYSCALL      43
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

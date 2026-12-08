@@ -14,11 +14,13 @@
 #include <sys/proc.h>
 #include <sys/reboot.h>
 #include <sys/sched.h>
+#include <sys/signalvar.h>
 #include <sys/spawn.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
 #include <sys/systm.h>
 #include <sys/version.h>
+#include <sys/wait.h>
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
 #include <vm/vm_phys.h>
@@ -44,7 +46,7 @@ static long sys_debug_write(struct trap_frame *f)
 
 static long sys_exit(struct trap_frame *f)
 {
-	proc_exit(curproc, (int)ARG(0));
+	proc_exit(curproc, W_EXITCODE((int)ARG(0), 0));
 	return 0;       /* the thread dies in userret() */
 }
 
@@ -53,6 +55,7 @@ static long sys_thread_create(struct trap_frame *f)
 	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
 	if (!td)
 		return -ENOMEM;
+	td->td_sigmask = curthread->td_sigmask;
 	cpu_thread_set_user(td, ARG(0), ARG(1), ARG(2), 0);
 	sched_add(td);
 	return td->td_tid;
@@ -132,6 +135,16 @@ static long sys_vm_alloc_dma(struct trap_frame *f)
 
 /* ---------------------------------------------------------- processes */
 
+/* Is there a live process in group pgid (to join it)? */
+static bool pgrp_exists(int pgid)
+{
+	struct proc *p;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pgid == pgid && !(p->p_flags & P_ZOMBIE))
+			return true;
+	return false;
+}
+
 static long sys_spawn(struct trap_frame *f)
 {
 	struct spawn_args a;
@@ -154,6 +167,9 @@ static long sys_spawn(struct trap_frame *f)
 	if (prio < 1 || prio >= NPRIO - 1 || (prio < PRIO_DEFAULT && !is_driver()))
 		return -EPERM;
 
+	if ((a.flags & SPAWN_SETPGID) && a.pgid && !pgrp_exists(a.pgid))
+		return -EPERM;
+
 	/* Validate the handles before creating anything. */
 	struct kobj *objs[SPAWN_MAX_HANDLES];
 	uint64_t badges[SPAWN_MAX_HANDLES];
@@ -164,6 +180,8 @@ static long sys_spawn(struct trap_frame *f)
 	struct proc *p = proc_create(name, a.flags & SPAWN_DRIVER ? P_DRIVER : 0);
 	if (!p)
 		return -ENOMEM;
+	if (a.flags & SPAWN_SETPGID)
+		p->p_pgid = a.pgid ? a.pgid : p->p_pid;
 	struct vmspace *src = curproc->p_vmspace;
 	if ((err = exec_load(p, src, ARG(0), ARG(1), &entry)) ||
 	    (err = exec_setup_stack(p, src, (uintptr_t)a.startup, a.startup_len, &sp)))
@@ -185,11 +203,12 @@ static long sys_spawn(struct trap_frame *f)
 	}
 	cpu_thread_set_user(td, entry, sp, sp, a.startup_len);
 	sched_add(td);
+	copyout(&p->p_pid, &((struct spawn_args *)ARG(2))->pid, sizeof(int));
 	return h;
 
 fail:
 	/* No threads yet: exit and dispose of the process directly. */
-	proc_exit(p, -1);
+	proc_exit(p, W_EXITCODE(127, 0));
 	proc_zombie(p);
 	return err;
 }
@@ -207,12 +226,13 @@ static long sys_wait(struct trap_frame *f)
 	return p->p_status;
 }
 
-static long sys_kill(struct trap_frame *f)
+/* Kill a process we hold a handle to (its parent, say): no other check. */
+static long sys_proc_kill(struct trap_frame *f)
 {
 	struct proc *p = (struct proc *)handle_get(curproc, ARG(0), KOBJ_PROC, NULL);
 	if (!p)
 		return -EBADF;
-	proc_exit(p, 128 + 9);      /* as if by SIGKILL */
+	proc_exit(p, W_EXITCODE(0, SIGKILL));
 	return 0;
 }
 
@@ -316,6 +336,7 @@ static long sys_proc_info(struct trap_frame *f)
 		.mem = best->p_vmspace ? best->p_vmspace->vs_size : 0,
 		.uid = best->p_cred.uid,
 		.gid = best->p_cred.gid,
+		.pgid = best->p_pgid,
 	};
 	strlcpy(pi.name, best->p_name, sizeof(pi.name));
 	return copyout(&pi, (void *)ARG(1), sizeof(pi)) ? -EFAULT : best->p_pid;
@@ -402,6 +423,34 @@ static long sys_reboot(struct trap_frame *f)
 	cpu_reboot(how);
 }
 
+/* ------------------------------------------------------------ signals */
+
+static long sys_kill(struct trap_frame *f)
+{
+	return kern_kill(ARG(0), ARG(1));
+}
+
+static long sys_sigaction(struct trap_frame *f)
+{
+	return kern_sigaction(ARG(0), ARG(1), ARG(2));
+}
+
+static long sys_sigprocmask(struct trap_frame *f)
+{
+	return kern_sigprocmask(ARG(0), ARG(1), ARG(2));
+}
+
+static long sys_sigreturn(struct trap_frame *f)
+{
+	return kern_sigreturn(f);
+}
+
+static long sys_getpgid(struct trap_frame *f)
+{
+	struct proc *p = ARG(0) ? proc_find(ARG(0)) : curproc;
+	return p && !(p->p_flags & P_ZOMBIE) ? p->p_pgid : -ESRCH;
+}
+
 /* kern_random.c */
 long kern_getrandom(void *ubuf, size_t len);
 
@@ -440,7 +489,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_vm_alloc_dma] = sys_vm_alloc_dma,
 	[SYS_spawn] = sys_spawn,
 	[SYS_wait] = sys_wait,
-	[SYS_kill] = sys_kill,
+	[SYS_proc_kill] = sys_proc_kill,
 	[SYS_handle_close] = sys_handle_close,
 	[SYS_handle_dup] = sys_handle_dup,
 	[SYS_endpoint_create] = sys_endpoint_create,
@@ -464,6 +513,11 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_ipc_setcred] = sys_ipc_setcred,
 	[SYS_getrandom] = sys_getrandom,
 	[SYS_reboot] = sys_reboot,
+	[SYS_kill] = sys_kill,
+	[SYS_sigaction] = sys_sigaction,
+	[SYS_sigprocmask] = sys_sigprocmask,
+	[SYS_sigreturn] = sys_sigreturn,
+	[SYS_getpgid] = sys_getpgid,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */

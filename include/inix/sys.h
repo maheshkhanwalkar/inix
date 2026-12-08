@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <sys/syscall.h>
 #include <sys/spawn.h>
+#include <sys/signal.h>
 #include <sys/sysinfo.h>
 #include <sys/ucred.h>
 #include <machine/syscall.h>
@@ -56,8 +57,22 @@ static inline long sys_spawn(const void *image, size_t len, const struct spawn_a
 static inline long sys_wait(int proc)
 { return __syscall1(SYS_wait, proc); }
 
-static inline long sys_kill(int proc)
-{ return __syscall1(SYS_kill, proc); }
+/* Kill a process we hold a handle to (no permission check: the handle is it). */
+static inline long sys_proc_kill(int proc)
+{ return __syscall1(SYS_proc_kill, proc); }
+
+/* Signals (<signal.h> wraps these). */
+static inline long sys_kill(int pid, int sig)
+{ return __syscall2(SYS_kill, pid, sig); }
+
+static inline long sys_sigaction(int sig, const struct sigaction *act, struct sigaction *old)
+{ return __syscall3(SYS_sigaction, sig, (long)act, (long)old); }
+
+static inline long sys_sigprocmask(int how, const sigset_t *set, sigset_t *old)
+{ return __syscall3(SYS_sigprocmask, how, (long)set, (long)old); }
+
+static inline long sys_getpgid(int pid)
+{ return __syscall1(SYS_getpgid, pid); }
 
 static inline long sys_handle_close(int h)
 { return __syscall1(SYS_handle_close, h); }

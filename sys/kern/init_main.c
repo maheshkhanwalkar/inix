@@ -85,6 +85,7 @@ static void start_init(void)
 	struct proc *p = proc_create("init", P_DRIVER);
 	if (!p)
 		panic("cannot create init");
+	p->p_pgid = p->p_pid;           /* the first process group */
 	int err = exec_load(p, NULL, (uintptr_t)image, size, &entry);
 	if (!err)
 		err = exec_setup_stack(p, NULL, 0, 0, &sp);

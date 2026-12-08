@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #define SPAWN_DRIVER      0x1   /* grant device access (requires it ourselves) */
+#define SPAWN_SETPGID     0x2   /* put the child in process group 'pgid' */
 #define SPAWN_MAX_HANDLES 16
 #define SPAWN_MAX_STARTUP (64 * 1024)
 
@@ -28,6 +29,9 @@ struct spawn_args {
 	int nhandles;
 	unsigned flags;
 	int priority;           /* 0 = default */
+	int pgid;               /* SPAWN_SETPGID: 0 = a new group (the child's pid),
+				   else an existing group; otherwise ours */
+	int pid;                /* out: the child's process id */
 };
 
 #endif

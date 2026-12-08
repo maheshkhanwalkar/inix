@@ -7,6 +7,7 @@
  */
 #include <machine/segments.h>
 
+#define TF_VECTOR 120  /* offsetof(struct trap_frame, vector) */
 #define TF_CS 144      /* offsetof(struct trap_frame, cs) */
 #define CPU_SCRATCH      8
 #define CPU_KERNEL_STACK 16
@@ -119,6 +120,8 @@ syscall_entry:
 	pushq	%r15
 	movq	%rsp, %rdi
 	call	syscall_entry_c
+	cmpq	$VEC_SYSCALL, TF_VECTOR(%rsp)
+	jne	trap_return             /* the kernel rewrote the frame */
 
 	popq	%r15
 	popq	%r14

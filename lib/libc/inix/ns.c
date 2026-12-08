@@ -111,7 +111,7 @@ int spawn_server(const void *image, size_t len, char *const argv[],
 			m = (struct ipc_msg){ .w = { -EPROTO } };
 			ipc_reply(m.token, &m);
 		}
-		sys_kill(proc);
+		sys_proc_kill(proc);
 		proc_wait(proc);
 		proc = r < 0 ? r : -ECHILD;
 		goto out;

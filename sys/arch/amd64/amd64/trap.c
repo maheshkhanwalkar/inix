@@ -7,6 +7,7 @@
 #include <sys/machdep.h>
 #include <sys/cpu.h>
 #include <sys/proc.h>
+#include <sys/signalvar.h>
 #include <sys/sched.h>
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
@@ -105,12 +106,15 @@ static void kernel_exception(struct trap_frame *f)
 static void user_exception(struct trap_frame *f)
 {
 	struct thread *td = curthread;
-	printf("%s[%d] thread %#x: %s at %#lx (error %#lx, address %#lx), killed\n",
-	       td->td_proc->p_name, td->td_proc->p_pid, td->td_tid,
-	       exception_name(f->vector), f->rip, f->error, read_cr2());
-	/* Like Unix, a fatal fault kills the whole process (status as for a signal). */
-	int sig = f->vector == VEC_DIVIDE ? 8 : f->vector == VEC_INVALID_OP ? 4 : 11;
-	proc_exit(td->td_proc, 128 + sig);
+	int sig = f->vector == VEC_DIVIDE ? SIGFPE : f->vector == VEC_INVALID_OP ? SIGILL :
+		  f->vector == VEC_BREAKPOINT ? SIGTRAP : SIGSEGV;
+	uint64_t addr = read_cr2();
+
+	/* A caught signal runs the handler; otherwise the process dies. */
+	if (!trapsignal(td, sig))
+		printf("%s[%d] thread %#x: %s at %#lx (error %#lx, address %#lx), killed\n",
+		       td->td_proc->p_name, td->td_proc->p_pid, td->td_tid,
+		       exception_name(f->vector), f->rip, f->error, addr);
 }
 
 /*

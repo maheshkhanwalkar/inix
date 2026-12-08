@@ -11,6 +11,7 @@
 #include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
+#include <sys/signalvar.h>
 #include <sys/systm.h>
 #include <vm/pmap.h>
 #include <vm/vm.h>
@@ -150,6 +151,9 @@ void thread_exit(void)
 /* Work to do before returning to user mode. */
 void userret(void)
 {
+	if (!curthread->td_killed &&
+	    (curthread->td_proc->p_sigpending & ~curthread->td_sigmask))
+		postsig();              /* may terminate the process */
 	if (curthread->td_killed)
 		thread_exit();
 	if (this_cpu()->want_resched)

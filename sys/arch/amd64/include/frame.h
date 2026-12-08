@@ -41,6 +41,12 @@ static inline bool trap_from_user(const struct trap_frame *f)
 
 /* Marks frames created by the syscall instruction (see vector.S). */
 #define VEC_SYSCALL 0x100
+/*
+ * A system call frame the kernel rewrote (for signals): it returns with
+ * iretq, which restores every register, rather than sysret, which loses
+ * rcx and r11.
+ */
+#define VEC_FULL_RETURN 0x101
 
 /* System call arguments and result (see <sys/syscall.h>). */
 static inline uint64_t frame_arg(const struct trap_frame *f, int n)
