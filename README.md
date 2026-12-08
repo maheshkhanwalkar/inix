@@ -42,6 +42,14 @@ session cleanly (as root). Things to try at the prompt:
     ps; lsblk; mount; uptime; free; date
     sleep 100           # then ^C
     sleep 100 &         # then: kill $!
+    ifconfig; route; netstat
+    ping -c 3 10.0.2.2; host example.com
+    fetch http://example.com/
+    nc -l 80            # with QEMU_NET="-nic user,model=e1000e,hostfwd=tcp::8080-:80",
+                        # then on the host: nc localhost 8080
+
+QEMU's user mode networking puts the machine behind a NAT: it gets
+10.0.2.15 by DHCP, the host is 10.0.2.2 and a name server 10.0.2.3.
 
 ## Configuration
 
@@ -52,8 +60,8 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the kernel: SMP and the CPU limit, the clock rate, the time slice, the
   thread limit, stack sizes, the framebuffer console, assertions;
 - the loader: the preferred screen resolution;
-- the userland: the keyboard and SATA drivers, the FAT and ext2 file
-  systems, pipes;
+- the userland: the keyboard, SATA and Ethernet drivers, the FAT and
+  ext2 file systems, pipes, networking;
 - the disk image: the sizes of the EFI system partition and of the ext2
   data partition.
 
@@ -79,10 +87,11 @@ The layout follows the BSDs:
       libfs/            the file system server framework and block cache
       libpci/           PCI configuration access for drivers
     include/            user headers; <inix/...> are Inix interfaces
-    sbin/               init, mount, umount
-    bin/                commands: sh, ls, cat, cp, grep, ...
-    servers/            console, vfs, tarfs, pipe, msdosfs, ext2fs
-    drivers/            ps2kbd, ahci
+    sbin/               init, mount, umount, ifconfig, route, ...
+    bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
+    servers/            console, vfs, tarfs, pipe, msdosfs, ext2fs, authd,
+                        inet
+    drivers/            ps2kbd, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
     share/data/         initial contents of the data partition
@@ -188,6 +197,19 @@ The protocols between processes are in `include/inix/proto.h`:
   ANSI terminal emulator, mirrors output to the serial port, and keeps a
   line discipline for input from the keyboard driver and the serial
   line.
+- **Network interfaces** come from the `e1000` driver (Intel 82574L, the
+  default card of QEMU's q35 machine, by MSI, and the older 8254x,
+  polled), registered as `net/en0`, ... The driver leaves received
+  frames in its ring until the Internet server fetches them, many at a
+  time with one call.
+- **The Internet server** (`servers/inet`) is TCP/IP: Ethernet, ARP,
+  IPv4, ICMP, UDP, TCP and a DHCP client, all in one process. TCP has
+  round-trip timing, slow start, congestion avoidance, fast retransmit,
+  Nagle, zero window probes, and keeps segments that arrive early. A
+  socket is an open file of the server, so `read`, `write` and `close`
+  work on it; libc adds the BSD socket calls and a resolver
+  (`getaddrinfo`: `/etc/hosts`, then DNS). The commands are `ifconfig`,
+  `route`, `ping`, `host`, `nc`, `fetch` (HTTP) and `netstat`.
 
 ## Porting
 
@@ -221,9 +243,13 @@ This is a hobby system and it has gaps:
 - one console, so one login at a time;
 - no symbolic link following;
 - no `df`;
-- no networking and no USB;
+- no IPv6, no IP fragment reassembly, no TCP window scaling (64 KiB in
+  flight per connection), and no `select` or `poll` (`nc` uses two
+  threads);
+- no USB;
 - the console only knows US keyboard layouts;
-- AHCI only for disks (no NVMe, no virtio).
+- AHCI only for disks and the Intel e1000 family for Ethernet (no NVMe,
+  no virtio).
 
 The kernel is not preemptible, so a long kernel operation (such as
 loading a large program) delays other CPUs waiting for the lock.
