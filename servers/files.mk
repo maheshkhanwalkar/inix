@@ -25,3 +25,7 @@ servers/msdosfs_LIBS := libfs
 servers/ext2fs_SRCS := servers/ext2fs/ext2fs.c
 servers/ext2fs_DEST := sbin/ext2fs
 servers/ext2fs_LIBS := libfs
+
+PROGS += servers/authd
+servers/authd_SRCS := servers/authd/authd.c
+servers/authd_DEST := sbin/authd

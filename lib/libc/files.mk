@@ -11,6 +11,7 @@ libc-y := \
 	lib/libc/gen/spawn.c \
 	lib/libc/gen/start.c \
 	lib/libc/gen/time.c \
+	lib/libc/inix/auth.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
 	lib/libc/inix/thread.c \

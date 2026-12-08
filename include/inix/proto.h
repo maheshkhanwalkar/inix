@@ -83,6 +83,13 @@ struct io_dirent {
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
 #define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too */
 
+/*
+ * Authentication (authd).  Strings are '\0'-separated in the bulk data.
+ * A password sent is always checked; root may leave it out.
+ */
+#define AUTH_BECOME     0x0700  /* bulk: "user[\0password]": the caller becomes user */
+#define AUTH_PASSWD     0x0701  /* bulk: "user\0new[\0old]": change a password */
+
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
