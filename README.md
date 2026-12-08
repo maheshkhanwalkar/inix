@@ -40,6 +40,8 @@ session cleanly (as root). Things to try at the prompt:
     grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
     ls /bin | grep '^c' | wc -l
     ps; lsblk; mount; uptime; free; date
+    sleep 100           # then ^C
+    sleep 100 &         # then: kill $!
 
 ## Configuration
 
@@ -118,6 +120,14 @@ supplementary groups, which it passes on to the processes it spawns.
 The kernel lets only root change them, and does not check them
 otherwise: a server asks the kernel who is calling (`ipc_cred`, by the
 reply token) and decides for itself.
+
+Signals work as in Unix, without stopping and continuing: `kill` sends
+one to a process or a process group, and each is ignored, caught by a
+handler, or kills the process. A thread waiting in the kernel stops
+with `EINTR`. The handler runs on the thread's own stack, in a frame
+the kernel builds there (`sys/kern/kern_sig.c`, and `cpu_sendsig` for
+each machine). The console sends `SIGINT` for ^C to the foreground
+process group, which the shell sets to the job it waits for.
 
 ### Message passing
 
@@ -206,7 +216,8 @@ userland, is portable C.
 This is a hobby system and it has gaps:
 
 - no set-user-id programs (authd does what they are mostly for);
-- no signals: processes are killed by handle;
+- no stopping and continuing jobs (`SIGSTOP`, ^Z), and calls cut short
+  by a signal are not restarted;
 - one console, so one login at a time;
 - no symbolic link following;
 - no `df`;
