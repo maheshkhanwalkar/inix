@@ -42,6 +42,9 @@ int getgroups(int size, gid_t list[]);
 int setuid(uid_t uid);          /* root only, like the rest */
 int setgid(gid_t gid);
 int setgroups(size_t size, const gid_t *list);
+
+/* Fill buf with up to 256 random bytes. */
+int getentropy(void *buf, size_t len);
 unsigned sleep(unsigned seconds);
 int usleep(useconds_t usec);
 __attribute__((noreturn)) void _exit(int status);

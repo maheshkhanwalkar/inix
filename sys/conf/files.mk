@@ -10,6 +10,7 @@ kern-y += sys/kern/kern_handle.c
 kern-y += sys/kern/kern_ipc.c
 kern-y += sys/kern/kern_lock.c
 kern-y += sys/kern/kern_proc.c
+kern-y += sys/kern/kern_random.c
 kern-y += sys/kern/kern_sched.c
 kern-y += sys/kern/kern_syscall.c
 kern-y += sys/kern/kern_thread.c

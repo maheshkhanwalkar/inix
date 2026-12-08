@@ -93,3 +93,26 @@ void cpu_startup(void)
 	clock_init();
 	clock_init_cpu();
 }
+
+/* RDRAND (CPUID.1:ECX bit 30); it may fail briefly under load, so retry. */
+bool cpu_random(uint64_t *v)
+{
+	static int have = -1;
+	if (have < 0) {
+		uint32_t r[4];
+		cpuid(1, 0, r);
+		have = (r[2] >> 30) & 1;
+	}
+	for (int i = 0; have && i < 10; i++) {
+		uint8_t ok;
+		__asm__ volatile("rdrand %0; setc %1" : "=r"(*v), "=qm"(ok));
+		if (ok)
+			return true;
+	}
+	return false;
+}
+
+uint64_t cpu_counter(void)
+{
+	return rdtsc();
+}

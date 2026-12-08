@@ -18,4 +18,5 @@ libc-y := \
 	lib/libc/string/string.c \
 	lib/libc/sys/cred.c \
 	lib/libc/sys/file.c \
-	lib/libc/sys/io.c
+	lib/libc/sys/io.c \
+	lib/libc/sys/random.c

@@ -385,6 +385,14 @@ static long sys_ipc_setcred(struct trap_frame *f)
 	return err;
 }
 
+/* kern_random.c */
+long kern_getrandom(void *ubuf, size_t len);
+
+static long sys_getrandom(struct trap_frame *f)
+{
+	return kern_getrandom((void *)ARG(0), ARG(1));
+}
+
 /* ------------------------------------------------------------ dispatch */
 
 /* kern_ipc.c */
@@ -437,6 +445,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_setcred] = sys_setcred,
 	[SYS_ipc_cred] = sys_ipc_cred,
 	[SYS_ipc_setcred] = sys_ipc_setcred,
+	[SYS_getrandom] = sys_getrandom,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */

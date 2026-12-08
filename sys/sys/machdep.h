@@ -46,4 +46,13 @@ void arch_halt(void) __dead;
 /* Print a stack trace of the current kernel stack. */
 void arch_backtrace(void);
 
+/*
+ * 64 random bits from a hardware generator, if the CPU has one.
+ * Returns false if it has none (or it failed).
+ */
+bool cpu_random(uint64_t *v);
+
+/* A fast counter for mixing into weak randomness (a cycle counter). */
+uint64_t cpu_counter(void);
+
 #endif

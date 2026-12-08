@@ -108,6 +108,10 @@ static inline long sys_setcred(const struct ucred *cr)
 static inline long sys_ipc_cred(uint64_t token, struct ucred *cr)
 { return __syscall2(SYS_ipc_cred, token, (long)cr); }
 
+/* Up to 256 random bytes. */
+static inline long sys_getrandom(void *buf, size_t len)
+{ return __syscall2(SYS_getrandom, (long)buf, len); }
+
 static inline long sys_ipc_setcred(uint64_t token, const struct ucred *cr)
 { return __syscall2(SYS_ipc_setcred, token, (long)cr); }
 
