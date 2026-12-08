@@ -19,7 +19,8 @@ void sched_switch(void);            /* pick the next thread to run */
 void sched_yield(void);
 void sched_block(void);             /* block the current thread */
 void sched_wakeup(struct thread *td);
-void sched_sleep(uint64_t ns);      /* block for (at least) ns nanoseconds */
+int sched_sleep(uint64_t ns);       /* block for (at least) ns nanoseconds;
+				       -EINTR if cancelled first (a signal) */
 void sched_clock(void);
 bool sched_has_work(void);         /* for the idle loop */             /* called from hardclock() */
 void sched_switch_finish(void);     /* MD switch code calls this afterwards */

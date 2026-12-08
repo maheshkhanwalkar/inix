@@ -71,8 +71,7 @@ static long sys_yield(struct trap_frame *f)
 
 static long sys_sleep(struct trap_frame *f)
 {
-	sched_sleep(ARG(0));
-	return curthread->td_killed ? -EINTR : 0;
+	return sched_sleep(ARG(0));     /* -EINTR when a signal (or death) cuts it short */
 }
 
 static long sys_clock(struct trap_frame *f)

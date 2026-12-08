@@ -257,11 +257,13 @@ int sched_block_to(struct thread *td)
 	return self->td_wait_result;
 }
 
-void sched_sleep(uint64_t ns)
+int sched_sleep(uint64_t ns)
 {
 	struct thread *td = curthread, *t;
+	uint64_t now = nanouptime();
 
-	td->td_wakeup = nanouptime() + ns;
+	td->td_wakeup = ns > UINT64_MAX - now ? UINT64_MAX : now + ns;  /* (forever) */
+	td->td_wait_result = 0;
 	/* Keep the sleep queue sorted by wakeup time. */
 	TAILQ_FOREACH(t, &sleepq, td_sleepq)
 		if (t->td_wakeup > td->td_wakeup)
@@ -273,6 +275,7 @@ void sched_sleep(uint64_t ns)
 	}
 	td->td_sleeping = true;
 	sched_block();
+	return td->td_wait_result;
 }
 
 void sched_clock(void)
