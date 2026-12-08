@@ -17,7 +17,9 @@ libc-y := \
 	lib/libc/inix/reboot.c \
 	lib/libc/inix/thread.c \
 	lib/libc/stdio/printf.c \
+	lib/libc/stdio/scanf.c \
 	lib/libc/stdio/stdio.c \
+	lib/libc/stdlib/getopt.c \
 	lib/libc/stdlib/malloc.c \
 	lib/libc/stdlib/misc.c \
 	lib/libc/stdlib/strtol.c \

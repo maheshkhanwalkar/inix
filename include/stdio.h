@@ -58,6 +58,7 @@ int vsprintf(char *buf, const char *fmt, va_list ap);
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 int vdprintf(int fd, const char *fmt, va_list ap);
 int sscanf(const char *s, const char *fmt, ...);
+int vsscanf(const char *s, const char *fmt, va_list ap);
 
 void perror(const char *msg);
 int remove(const char *path);
