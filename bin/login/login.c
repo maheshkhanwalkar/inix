@@ -31,12 +31,15 @@ static int session(const struct passwd *pw)
 	setenv("SHELL", shell, 1);
 	setenv("PATH", "/bin:/sbin", 1);
 
-	int proc = spawnv(shell, (char *[]){ "sh", "-l", NULL }, NULL);
+	/* The shell leads a process group of its own; it takes the terminal. */
+	int proc = spawnv(shell, (char *[]){ "sh", "-l", NULL },
+			  &(struct spawn_opts){ .flags = SPAWN_SETPGID });
 	if (proc < 0) {
 		printf("login: cannot run %s: %s\n", shell, strerror(-proc));
 		return 1;
 	}
-	return proc_wait(proc);
+	proc_wait(proc);
+	return 0;
 }
 
 int main(void)
@@ -45,6 +48,7 @@ int main(void)
 	struct sysinfo si;
 
 	sys_sysinfo(&si);
+	tcsetpgrp(0, getpgrp());        /* ^C here ends login; init starts another */
 	printf("\n%s %s (%s, console)\n\n", si.sysname, si.release, si.machine);
 	for (;;) {
 		printf("login: ");

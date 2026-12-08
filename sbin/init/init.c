@@ -126,7 +126,8 @@ static void boot(void *arg)
 
 	/* Keep login on the console (it runs the user's shell). */
 	for (;;) {
-		int login = start("bin/login", (char *[]){ "login", NULL }, NULL, NULL);
+		int login = start("bin/login", (char *[]){ "login", NULL },
+				  &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
 		if (login < 0) {
 			sys_sleep(5000000000ull);
 			continue;

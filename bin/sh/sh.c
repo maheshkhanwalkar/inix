@@ -1,13 +1,13 @@
 /*
  * sh: a small command interpreter.
  *
- *   cmd arg 'quoted arg' "with $VAR"    words, quotes, $VAR ${VAR} $?
+ *   cmd arg 'quoted arg' "with $VAR"    words, quotes, $VAR ${VAR} $? $!
  *   ls *.c src/?/[a-m]*                 wildcards (unquoted * ? [...])
  *   cmd < in > out >> log 2> err        redirection
  *   cmd > log 2>&1      cmd >&2          standard error to output, and back
  *   a | b | c                           pipelines
  *   a ; b      a && b      a || b       sequences and conditionals
- *   cmd &                               run without waiting
+ *   cmd &                               run without waiting ($! is its pid)
  *   # comment
  *
  * Builtins: cd, pwd, exit, export, unset, set, source (.), help.
@@ -21,11 +21,13 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
@@ -61,6 +63,7 @@ static void put(struct lexer *lx, size_t *n, size_t *pn, char c, bool quoted)
 }
 
 static int last_status;
+static int last_background;     /* $!: the first process of the last job run with & */
 static bool interactive;
 
 static void error(const char *fmt, const char *arg)
@@ -79,8 +82,8 @@ static size_t expand_var(const char **pp, char *out, size_t room)
 	char status[16];
 	const char *val = NULL;
 
-	if (*p == '?') {
-		snprintf(status, sizeof(status), "%d", last_status);
+	if (*p == '?' || *p == '!') {
+		snprintf(status, sizeof(status), "%d", *p == '?' ? last_status : last_background);
 		val = status;
 		p++;
 	} else {
@@ -475,7 +478,7 @@ static void free_command(struct command *c)
  * out (unless -1), then its redirections.  Builtins run right here.
  * Returns a process handle, or -1 with *status set.
  */
-static int start_command(struct command *c, int in, int out, int *status)
+static int start_command(struct command *c, int in, int out, int *pgid, int *status)
 {
 	int saved[3] = { -1, -1, -1 };
 	int proc = -1;
@@ -511,7 +514,17 @@ static int start_command(struct command *c, int in, int out, int *status)
 	*status = builtin(c->argc, c->argv, &handled);
 	if (!handled) {
 		fflush(stdout);
-		proc = spawnvp(c->argv[0], c->argv, NULL);
+		/*
+		 * Interactive: each job is a process group of its own (see
+		 * run_pipeline), led by its first process, whose pid *pgid
+		 * gets in any case (for $!).
+		 */
+		int pid;
+		struct spawn_opts opts = { .flags = interactive ? SPAWN_SETPGID : 0,
+					   .pgid = *pgid, .pid = &pid };
+		proc = spawnvp(c->argv[0], c->argv, &opts);
+		if (proc >= 0 && !*pgid)
+			*pgid = pid;
 		if (proc < 0) {
 			fprintf(stderr, "sh: %s: %s\n", c->argv[0],
 				proc == -ENOENT ? "command not found" : strerror(-proc));
@@ -530,11 +543,31 @@ restore:
 	return proc;
 }
 
-/* Run a pipeline; returns the status of its last command. */
+/*
+ * The shell's view of a wait status: the exit code, or 128 plus the
+ * signal that killed the process, which an interactive shell reports
+ * unless it is an interrupt (the console showed ^C) or a broken pipe.
+ */
+static int job_status(int status)
+{
+	if (!WIFSIGNALED(status))
+		return WEXITSTATUS(status);
+	int sig = WTERMSIG(status);
+	if (interactive && sig != SIGINT && sig != SIGPIPE)
+		fprintf(stderr, "%s\n", strsignal(sig));
+	return 128 + sig;
+}
+
+/*
+ * Run a pipeline; returns the status of its last command.  An
+ * interactive shell makes the pipeline a process group and, unless it
+ * runs in the background, the terminal's foreground group while it
+ * runs, so that ^C reaches it and not the shell or background jobs.
+ */
 static int run_pipeline(struct command *cmds, int n, bool bg)
 {
 	int procs[MAX_PIPELINE];
-	int status = 0, prev = -1;
+	int status = 0, prev = -1, pgid = 0;
 
 	for (int i = 0; i < n; i++) {
 		int p[2] = { -1, -1 };
@@ -544,7 +577,7 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 			n = i;
 			break;
 		}
-		procs[i] = start_command(&cmds[i], prev, p[1], &status);
+		procs[i] = start_command(&cmds[i], prev, p[1], &pgid, &status);
 		if (prev >= 0)
 			close(prev);
 		if (p[1] >= 0)
@@ -553,16 +586,26 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 	}
 	if (prev >= 0)
 		close(prev);
+	if (bg && pgid)
+		last_background = pgid;
+	if (interactive && pgid) {
+		if (bg)
+			printf("[%d]\n", pgid);        /* what to kill it by */
+		else
+			tcsetpgrp(0, pgid);
+	}
 	for (int i = 0; i < n; i++) {
 		if (procs[i] < 0)
 			continue;
 		if (bg)
 			sys_handle_close(procs[i]);     /* nobody waits for it */
 		else if (i == n - 1)
-			status = proc_wait(procs[i]);
+			status = job_status(proc_wait(procs[i]));
 		else
 			proc_wait(procs[i]);
 	}
+	if (interactive && pgid && !bg)
+		tcsetpgrp(0, getpgrp());
 	return status;
 }
 
@@ -668,12 +711,21 @@ static void run_stream(FILE *in)
 			fflush(stdout);
 		}
 		if (!fgets(line, sizeof(line), in)) {
+			if (interactive && ferror(in) && errno == EINTR) {
+				clearerr(in);   /* ^C at the prompt: a new one */
+				continue;
+			}
 			if (interactive)
 				putchar('\n');
 			return;
 		}
 		run_line(line);
 	}
+}
+
+static void on_interrupt(int sig)
+{
+	(void)sig;
 }
 
 static int run_file(const char *path)
@@ -711,6 +763,18 @@ int main(int argc, char **argv)
 		}
 	}
 	interactive = isatty(0);
+	if (interactive) {
+		/*
+		 * ^C interrupts the line being read (the handler does nothing,
+		 * but the read stops); ^\ and kill's default signal do not
+		 * end an interactive shell.  Children start with defaults.
+		 */
+		struct sigaction sa = { .sa_handler = on_interrupt };
+		sigaction(SIGINT, &sa, NULL);
+		signal(SIGQUIT, SIG_IGN);
+		signal(SIGTERM, SIG_IGN);
+		tcsetpgrp(0, getpgrp());
+	}
 	run_stream(stdin);
 	return last_status;
 }

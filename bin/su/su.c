@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <inix/auth.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
@@ -55,5 +56,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "su: cannot run %s: %s\n", shell, strerror(-proc));
 		return 1;
 	}
-	return proc_wait(proc);
+	int status = proc_wait(proc);
+	return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
