@@ -5,7 +5,9 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <grp.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +36,47 @@ static void mode_string(mode_t m, char *s)
 	const char *rwx = "rwxrwxrwx";
 	for (int i = 0; i < 9; i++)
 		s[i + 1] = m & (0400 >> i) ? rwx[i] : '-';
+	if (m & S_ISUID)
+		s[3] = s[3] == 'x' ? 's' : 'S';
+	if (m & S_ISGID)
+		s[6] = s[6] == 'x' ? 's' : 'S';
+	if (m & S_ISVTX)
+		s[9] = s[9] == 'x' ? 't' : 'T';
 	s[10] = '\0';
+}
+
+/*
+ * The name of a user or group, or its number.  The last one is kept:
+ * the entries of a directory mostly share their owner.
+ */
+static const char *user_name(uid_t uid)
+{
+	static uid_t last = -1;
+	static char name[32];
+	if (uid != last) {
+		struct passwd *pw = getpwuid(uid);
+		if (pw)
+			strlcpy(name, pw->pw_name, sizeof(name));
+		else
+			snprintf(name, sizeof(name), "%u", uid);
+		last = uid;
+	}
+	return name;
+}
+
+static const char *group_name(gid_t gid)
+{
+	static gid_t last = -1;
+	static char name[32];
+	if (gid != last) {
+		struct group *gr = getgrgid(gid);
+		if (gr)
+			strlcpy(name, gr->gr_name, sizeof(name));
+		else
+			snprintf(name, sizeof(name), "%u", gid);
+		last = gid;
+	}
+	return name;
 }
 
 static void print_name(const struct entry *e)
@@ -56,7 +98,8 @@ static void print_long(const struct entry *e)
 
 	mode_string(e->st.st_mode, mode);
 	gmtime_r(&e->st.st_mtime, &tm);
-	printf("%s %2u %9ld %s %2d %04d %02d:%02d ", mode, e->st.st_nlink, (long)e->st.st_size,
+	printf("%s %2u %-8s %-8s %9ld %s %2d %04d %02d:%02d ", mode, e->st.st_nlink,
+	       user_name(e->st.st_uid), group_name(e->st.st_gid), (long)e->st.st_size,
 	       months[tm.tm_mon], tm.tm_mday, tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
 	print_name(e);
 	putchar('\n');
