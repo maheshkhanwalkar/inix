@@ -153,7 +153,7 @@ int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
 {
 	void *image;
 	size_t len;
-	int r = __read_file(path, &image, &len);
+	int r = access(path, X_OK) < 0 ? -errno : __read_file(path, &image, &len);
 	if (r < 0)
 		return r;
 	r = spawn_image(image, len, argv, NULL, opts);

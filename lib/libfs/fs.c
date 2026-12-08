@@ -4,10 +4,13 @@
  * Badge BADGE_SERVICE (the handle the VFS holds) receives path requests;
  * every other badge is an open file, an index into the open file table.
  * Opening a file mints a new badged handle to our endpoint and moves it
- * to the caller.
+ * to the caller.  Permissions are checked here, on path requests, with
+ * the credentials the VFS sends along; an open file then allows what it
+ * was opened for, as in Unix.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inix/bcache.h>
@@ -16,6 +19,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <sys/ucred.h>
 
 #define FIRST_BADGE 2
 
@@ -90,18 +94,164 @@ static struct open_file *file_get(uint64_t badge)
 	return f->node ? f : NULL;
 }
 
-/* ------------------------------------------------------- path requests */
+/* --------------------------------------------------------- permissions */
 
-static long do_open(const char *path, int flags, mode_t mode, struct ipc_msg *reply)
+#define MAY_READ  4
+#define MAY_WRITE 2
+#define MAY_EXEC  1
+
+static bool in_group(const struct ucred *cr, gid_t gid)
+{
+	if (cr->gid == gid)
+		return true;
+	for (uint32_t i = 0; i < cr->ngroups; i++)
+		if (cr->groups[i] == gid)
+			return true;
+	return false;
+}
+
+/* May cr use a node with this stat in all the ways in 'want' (MAY_*)? */
+static int may(const struct stat *st, const struct ucred *cr, unsigned want)
+{
+	unsigned bits;
+
+	if (cr->uid == 0)
+		return 0;               /* root may (spawn checks execute bits) */
+	if (cr->uid == st->st_uid)
+		bits = st->st_mode >> 6;
+	else if (in_group(cr, st->st_gid))
+		bits = st->st_mode >> 3;
+	else
+		bits = st->st_mode;
+	return (bits & want) == want ? 0 : -EACCES;
+}
+
+/* Look up and stat a node; on success it must be put. */
+static int lookup_stat(const char *path, struct fs_node **n, struct stat *st)
+{
+	int err = ops->lookup(path, n);
+	if (err == 0 && (err = ops->stat(*n, st)))
+		put(*n);
+	return err;
+}
+
+/* Stat the directory holding path ("" for the root). */
+static int stat_parent(const char *path, struct stat *st)
+{
+	char dir[PATH_MAX];
+	const char *slash = strrchr(path, '/');
+	size_t len = slash ? (size_t)(slash - path) : 0;
+	struct fs_node *n;
+
+	if (len >= sizeof(dir))
+		return -ENAMETOOLONG;
+	memcpy(dir, path, len);
+	dir[len] = '\0';
+	int err = lookup_stat(dir, &n, st);
+	if (err == 0)
+		put(n);
+	return err;
+}
+
+/*
+ * Check search permission in each directory on the way to path: the
+ * root, "a" and "a/b" for "a/b/c".  Each is looked up from the root
+ * again, which is simple and cheap with the file systems' caches.
+ */
+static int may_search(const char *path, const struct ucred *cr)
+{
+	char dir[PATH_MAX];
+	struct fs_node *n;
+	struct stat st;
+	size_t len = 0;
+
+	if (cr->uid == 0 || !*path)
+		return 0;
+	for (;;) {
+		if (len >= sizeof(dir))
+			return -ENAMETOOLONG;
+		memcpy(dir, path, len);
+		dir[len] = '\0';
+		int err = lookup_stat(dir, &n, &st);
+		if (err)
+			return err;
+		put(n);
+		if (!S_ISDIR(st.st_mode))
+			return -ENOTDIR;
+		if ((err = may(&st, cr, MAY_EXEC)))
+			return err;
+		const char *slash = strchr(path + len + (len > 0), '/');
+		if (!slash)
+			return 0;
+		len = slash - path;
+	}
+}
+
+/*
+ * May cr add or remove the entry 'path' in its directory?  That takes
+ * write and search permission there.  Returns the directory's stat.
+ */
+static int may_change_dir(const char *path, const struct ucred *cr, struct stat *dir)
+{
+	int err = may_search(path, cr);
+	if (err == 0)
+		err = stat_parent(path, dir);
+	if (err == 0)
+		err = may(dir, cr, MAY_WRITE | MAY_EXEC);
+	return err;
+}
+
+/*
+ * May cr remove (or rename, or replace) the entry 'path' from directory
+ * 'dir'?  In a sticky directory such as /tmp only the owner of the entry
+ * or of the directory may.
+ */
+static int may_remove(const char *path, const struct stat *dir, const struct ucred *cr)
 {
 	struct fs_node *n;
 	struct stat st;
-	int err = ops->lookup(path, &n);
 
-	if (err == -ENOENT && (flags & O_CREAT))
-		err = ops->create ? ops->create(path, mode, &n) : -EROFS;
-	else if (err == 0 && (flags & O_CREAT) && (flags & O_EXCL))
+	if (cr->uid == 0 || !(dir->st_mode & S_ISVTX) || cr->uid == dir->st_uid)
+		return 0;
+	int err = lookup_stat(path, &n, &st);
+	if (err)
+		return err == -ENOENT ? 0 : err;        /* the operation will say */
+	put(n);
+	return st.st_uid == cr->uid ? 0 : -EPERM;
+}
+
+static int may_unlink(const char *path, const struct ucred *cr)
+{
+	struct stat dir;
+	int err = may_change_dir(path, cr, &dir);
+	return err ? err : may_remove(path, &dir, cr);
+}
+
+/* ------------------------------------------------------- path requests */
+
+static long do_open(const char *path, int flags, mode_t mode, const struct ucred *cr,
+		    struct ipc_msg *reply)
+{
+	struct fs_node *n;
+	struct stat st, dir;
+	int acc = flags & O_ACCMODE;
+	int err = may_search(path, cr);
+	bool created = false;
+
+	if (err)
+		return err;
+	err = ops->lookup(path, &n);
+	if (err == -ENOENT && (flags & O_CREAT)) {
+		if (!ops->create)
+			return -EROFS;
+		if ((err = may_change_dir(path, cr, &dir)))
+			return err;
+		err = ops->create(path, mode, cr->uid, dir.st_gid, &n);
+		created = true;
+	} else if (err == 0 && (flags & O_CREAT) && (flags & O_EXCL)) {
+		put(n);
 		err = -EEXIST;
+	}
 	if (err)
 		return err;
 	if ((err = ops->stat(n, &st)))
@@ -110,15 +260,20 @@ static long do_open(const char *path, int flags, mode_t mode, struct ipc_msg *re
 		err = -ENOTDIR;
 		goto fail;
 	}
-	if (S_ISDIR(st.st_mode) && (flags & O_ACCMODE) != O_RDONLY) {
+	if (S_ISDIR(st.st_mode) && acc != O_RDONLY) {
 		err = -EISDIR;
 		goto fail;
 	}
-	if ((flags & O_ACCMODE) != O_RDONLY && !ops->write) {
+	/* A new file is opened as asked, whatever its mode says. */
+	unsigned want = (acc != O_WRONLY ? MAY_READ : 0) |
+			(acc != O_RDONLY || (flags & O_TRUNC) ? MAY_WRITE : 0);
+	if (!created && (err = may(&st, cr, want)))
+		goto fail;
+	if (acc != O_RDONLY && !ops->write) {
 		err = -EROFS;
 		goto fail;
 	}
-	if ((flags & O_TRUNC) && (flags & O_ACCMODE) != O_RDONLY &&
+	if ((flags & O_TRUNC) && acc != O_RDONLY &&
 	    (err = ops->truncate ? ops->truncate(n, 0) : -EROFS))
 		goto fail;
 
@@ -141,29 +296,106 @@ fail:
 	return err;
 }
 
+static long do_mkdir(const char *path, mode_t mode, const struct ucred *cr)
+{
+	struct stat dir;
+	int err;
+
+	if (!ops->mkdir)
+		return -EROFS;
+	if ((err = may_change_dir(path, cr, &dir)))
+		return err;
+	return ops->mkdir(path, mode, cr->uid, dir.st_gid);
+}
+
+static long do_rename(const char *from, const char *to, const struct ucred *cr)
+{
+	int err;
+	if (!ops->rename)
+		return -EROFS;
+	if ((err = may_unlink(from, cr)) || (err = may_unlink(to, cr)))
+		return err;
+	return ops->rename(from, to);
+}
+
+/* stat, chmod and chown look the node up after checking the way there. */
+static long do_attr(const struct ipc_msg *req, const char *path, const struct ucred *cr,
+		    struct ipc_msg *reply)
+{
+	static struct stat st;
+	struct fs_node *n;
+	uid_t uid = req->w[0];
+	gid_t gid = req->w[1];
+	int err = may_search(path, cr);
+
+	if (err || (err = lookup_stat(path, &n, &st)))
+		return err;
+	switch (IPC_LABEL(req->tag)) {
+	case VFS_STAT:
+		reply->sbuf = &st;
+		reply->slen = sizeof(st);
+		break;
+	case VFS_CHMOD:
+		/* The owner and root may change the mode. */
+		if (cr->uid != 0 && cr->uid != st.st_uid)
+			err = -EPERM;
+		else
+			err = ops->chmod ? ops->chmod(n, req->w[1] & 07777) : ops->write ? -EPERM : -EROFS;
+		break;
+	case VFS_CHOWN:
+		/* Root may give a node away; its owner may change its group to one of theirs. */
+		if (uid == (uid_t)-1)
+			uid = st.st_uid;
+		if (gid == (gid_t)-1)
+			gid = st.st_gid;
+		if (cr->uid != 0 && (uid != st.st_uid || cr->uid != st.st_uid ||
+				     (gid != st.st_gid && !in_group(cr, gid))))
+			err = -EPERM;
+		else
+			err = ops->chown ? ops->chown(n, uid, gid) : ops->write ? -EPERM : -EROFS;
+		break;
+	}
+	put(n);
+	return err;
+}
+
 /*
  * Requests get the message received in 'req' (bulk data in buf) and
  * build their answer in 'reply'; the result goes into reply->w[0].
+ * Path requests carry the caller's credentials in front of the path.
  */
 static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 {
-	char *path = buf, *path2;
+	struct ucred cr;
+	char *path = buf + sizeof(cr), *path2;
 
+	if (req->rlen < sizeof(cr))
+		return -EINVAL;
+	memcpy(&cr, buf, sizeof(cr));
 	buf[req->rlen] = '\0';
 	switch (IPC_LABEL(req->tag)) {
 	case VFS_OPEN:
-		return do_open(path, req->w[0], req->w[1], reply);
+		return do_open(path, req->w[0], req->w[1], &cr, reply);
 	case VFS_MKDIR:
-		return ops->mkdir ? ops->mkdir(path, req->w[1]) : -EROFS;
+		return do_mkdir(path, req->w[1], &cr);
 	case VFS_UNLINK:
-		return ops->unlink ? ops->unlink(path) : -EROFS;
-	case VFS_RMDIR:
+	case VFS_RMDIR: {
+		int err = may_unlink(path, &cr);
+		if (err)
+			return err;
+		if (IPC_LABEL(req->tag) == VFS_UNLINK)
+			return ops->unlink ? ops->unlink(path) : -EROFS;
 		return ops->rmdir ? ops->rmdir(path) : -EROFS;
+	}
 	case VFS_RENAME:
 		path2 = path + strlen(path) + 1;
 		if (path2 > buf + req->rlen)
 			return -EINVAL;
-		return ops->rename ? ops->rename(path, path2) : -EROFS;
+		return do_rename(path, path2, &cr);
+	case VFS_STAT:
+	case VFS_CHMOD:
+	case VFS_CHOWN:
+		return do_attr(req, path, &cr, reply);
 	default:
 		return -ENOSYS;
 	}
@@ -248,6 +480,7 @@ static bool modifies(const struct ipc_msg *req)
 	case VFS_OPEN:
 		return req->badge == BADGE_SERVICE && (req->w[0] & (O_CREAT | O_TRUNC));
 	case VFS_MKDIR: case VFS_UNLINK: case VFS_RMDIR: case VFS_RENAME:
+	case VFS_CHMOD: case VFS_CHOWN:
 		return req->badge == BADGE_SERVICE;
 	case FILE_WRITE: case FILE_TRUNCATE:
 		return req->badge != BADGE_SERVICE;

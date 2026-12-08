@@ -925,6 +925,7 @@ static void m_put(struct fs_node *n)
 	free(n);
 }
 
+/* Everything is root's; the read-only attribute clears the write bits. */
 static int m_stat(struct fs_node *n, struct stat *st)
 {
 	const struct dirent83 *de = &n->de;
@@ -1046,7 +1047,8 @@ static struct dirent83 new_entry(uint8_t attr, uint32_t first)
 	return de;
 }
 
-static int m_create(const char *path, mode_t mode, struct fs_node **np)
+/* FAT has no owners: everything belongs to root (see m_stat). */
+static int m_create(const char *path, mode_t mode, uid_t uid, gid_t gid, struct fs_node **np)
 {
 	uint32_t dir;
 	const char *name;
@@ -1067,7 +1069,7 @@ static int m_create(const char *path, mode_t mode, struct fs_node **np)
 	return r;
 }
 
-static int m_mkdir(const char *path, mode_t mode)
+static int m_mkdir(const char *path, mode_t mode, uid_t uid, gid_t gid)
 {
 	uint32_t dir, c;
 	const char *name;

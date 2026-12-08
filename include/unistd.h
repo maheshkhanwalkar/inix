@@ -33,6 +33,15 @@ int fsync(int fd);
 
 pid_t getpid(void);
 
+/* access() modes. */
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+
+int access(const char *path, int mode);
+int chown(const char *path, uid_t uid, gid_t gid);  /* -1: unchanged */
+
 /* Credentials.  There are no set-user-id programs: effective is real. */
 uid_t getuid(void);
 uid_t geteuid(void);

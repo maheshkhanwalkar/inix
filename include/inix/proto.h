@@ -62,6 +62,12 @@ struct io_dirent {
 /*
  * File systems and the VFS.  Paths are bulk strings: absolute for the
  * VFS, relative to the file system root for a file system server.
+ *
+ * The VFS asks the kernel who each client is and passes path requests
+ * on with the client's credentials (struct ucred, <sys/ucred.h>) in front
+ * of the path; file systems check permissions against them.  They can
+ * trust them because only the VFS holds a handle to their service.
+ * Mounting and unmounting are for root only.
  */
 #define VFS_OPEN        0x0300  /* bulk: path, w0: flags, w1: mode -> w3: file handle */
 #define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle */
@@ -72,6 +78,9 @@ struct io_dirent {
 #define VFS_RENAME      0x0306  /* bulk: "old\0new" */
 #define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct statfs */
 #define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
+#define VFS_STAT        0x0309  /* bulk: path -> bulk: struct stat */
+#define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
+#define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */

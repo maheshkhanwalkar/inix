@@ -1131,8 +1131,18 @@ static int e_truncate(struct fs_node *n, off_t len)
 	return inode_write(n);
 }
 
+/* Set an inode's owner; the high halves are where Linux keeps them. */
+static void set_owner(struct ext2_inode *in, uid_t uid, gid_t gid)
+{
+	in->uid = uid;
+	in->uid_hi = uid >> 16;
+	in->gid = gid;
+	in->gid_hi = gid >> 16;
+}
+
 /* Make a new inode and link it into a directory. */
-static int make_node(const char *path, uint16_t mode, struct fs_node **np)
+static int make_node(const char *path, uint16_t mode, uid_t uid, gid_t gid,
+		     struct fs_node **np)
 {
 	struct fs_node *dir, *n;
 	const char *name;
@@ -1157,6 +1167,7 @@ static int make_node(const char *path, uint16_t mode, struct fs_node **np)
 	n->refs = 1;
 	n->ino = ino;
 	n->in.mode = mode;
+	set_owner(&n->in, uid, gid);
 	n->in.links_count = 1;
 	n->in.atime = n->in.ctime = n->in.mtime = now();
 	n->next = nodes;
@@ -1195,15 +1206,15 @@ out:
 	return r;
 }
 
-static int e_create(const char *path, mode_t mode, struct fs_node **np)
+static int e_create(const char *path, mode_t mode, uid_t uid, gid_t gid, struct fs_node **np)
 {
-	return make_node(path, S_IFREG | (mode & 07777), np);
+	return make_node(path, S_IFREG | (mode & 07777), uid, gid, np);
 }
 
-static int e_mkdir(const char *path, mode_t mode)
+static int e_mkdir(const char *path, mode_t mode, uid_t uid, gid_t gid)
 {
 	struct fs_node *n;
-	int r = make_node(path, S_IFDIR | (mode & 07777), &n);
+	int r = make_node(path, S_IFDIR | (mode & 07777), uid, gid, &n);
 	if (r == 0)
 		e_put(n);
 	return r;
@@ -1440,11 +1451,26 @@ static int mount_fs(bool *ro)
 	return 0;
 }
 
+static int e_chmod(struct fs_node *n, mode_t mode)
+{
+	n->in.mode = (n->in.mode & S_IFMT) | mode;
+	n->in.ctime = now();
+	return inode_write(n);
+}
+
+static int e_chown(struct fs_node *n, uid_t uid, gid_t gid)
+{
+	set_owner(&n->in, uid, gid);
+	n->in.ctime = now();
+	return inode_write(n);
+}
+
 static struct fs_ops ext2fs_ops = {
 	.lookup = e_lookup, .put = e_put, .stat = e_stat, .read = e_read,
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
-	.rename = e_rename, .sync = e_sync, .unmount = e_unmount,
+	.rename = e_rename, .chmod = e_chmod, .chown = e_chown, .sync = e_sync,
+	.unmount = e_unmount,
 };
 
 int main(int argc, char **argv)
@@ -1471,6 +1497,8 @@ int main(int argc, char **argv)
 		ext2fs_ops.unlink = NULL;
 		ext2fs_ops.rmdir = NULL;
 		ext2fs_ops.rename = NULL;
+		ext2fs_ops.chmod = NULL;
+		ext2fs_ops.chown = NULL;
 		ext2fs_ops.sync = NULL;
 		ext2fs_ops.unmount = NULL;
 	}

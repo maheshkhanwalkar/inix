@@ -7,8 +7,14 @@
  * (<inix/proto.h>).  Paths given to the operations are relative to the
  * file system root, without leading slashes; "" is the root itself.
  *
+ * libfs checks permissions (owner, group and other bits, and the sticky
+ * bit of directories) against the stat of each node before calling the
+ * operations, so file systems only report and store owners and modes.
+ * New nodes belong to the caller and to the group of their directory,
+ * as on BSD.
+ *
  * Optional operations may be NULL, which makes them fail with EROFS
- * (modifications) or ENOSYS.
+ * (modifications), EPERM (chmod, chown) or ENOSYS.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -44,11 +50,13 @@ struct fs_ops {
 	/* Optional: modification. */
 	ssize_t (*write)(struct fs_node *node, off_t off, const void *buf, size_t len);
 	int (*truncate)(struct fs_node *node, off_t len);
-	int (*create)(const char *path, mode_t mode, struct fs_node **node);
-	int (*mkdir)(const char *path, mode_t mode);
+	int (*create)(const char *path, mode_t mode, uid_t uid, gid_t gid, struct fs_node **node);
+	int (*mkdir)(const char *path, mode_t mode, uid_t uid, gid_t gid);
 	int (*unlink)(const char *path);
 	int (*rmdir)(const char *path);
 	int (*rename)(const char *from, const char *to);
+	int (*chmod)(struct fs_node *node, mode_t mode);       /* mode & 07777 */
+	int (*chown)(struct fs_node *node, uid_t uid, gid_t gid);
 	/*
 	 * Write back what is modified.  Called after every request that
 	 * modifies something, so that answered requests are on the disk.

@@ -6,7 +6,10 @@
  * that file system's root.  Opening a file returns a handle to the file
  * system server itself, so reads and writes do not pass through here.
  *
- * Clients send absolute, canonical paths (libc makes them so).
+ * Clients send absolute, canonical paths (libc makes them so).  Path
+ * requests go on with the client's credentials, as the kernel reports
+ * them, in front of the path, and the file system checks permissions.
+ * Only root may mount and unmount.
  */
 #include <errno.h>
 #include <limits.h>
@@ -16,6 +19,8 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <sys/stat.h>
+#include <sys/ucred.h>
 
 #define MAX_MOUNTS 32
 
@@ -108,22 +113,33 @@ static long do_unmount(const char *path)
 	return -EINVAL;
 }
 
-/* Pass a request on to a file system; the reply goes back as it is. */
+/*
+ * Pass a request on to a file system, with the client's credentials in
+ * front of the path.  The reply goes back as it is: a handle moves on,
+ * and bulk data (a struct stat) is copied.
+ */
 static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
-		    const struct ipc_msg *req, struct ipc_msg *reply)
+		    const struct ipc_msg *req, const struct ucred *cr, struct ipc_msg *reply)
 {
+	static char out[sizeof(struct ucred) + 2 * PATH_MAX];
+	static struct stat in;
+
+	memcpy(out, cr, sizeof(*cr));
+	memcpy(out + sizeof(*cr), rel, rellen);
 	*reply = (struct ipc_msg){ .tag = label, .w = { req->w[0], req->w[1] },
-				   .sbuf = rel, .slen = rellen };
+				   .sbuf = out, .slen = sizeof(*cr) + rellen,
+				   .rbuf = &in, .rmax = sizeof(in) };
 	long r = ipc_call(mp->fs, reply);
 	if (r < 0)
 		return r;
-	reply->sbuf = NULL;
-	reply->slen = 0;
-	reply->tag &= IPC_TAG_HANDLE;   /* a handle from the file system moves on */
+	reply->sbuf = reply->rlen ? &in : NULL;
+	reply->slen = reply->rlen;
+	reply->tag &= IPC_TAG_HANDLE;
 	return reply->w[0];
 }
 
-static long rename_request(char *buf, size_t len, struct ipc_msg *reply)
+static long rename_request(char *buf, size_t len, const struct ucred *cr,
+			   struct ipc_msg *reply)
 {
 	char *from = buf, *to = buf + strlen(buf) + 1;
 	const char *rfrom, *rto;
@@ -140,10 +156,11 @@ static long rename_request(char *buf, size_t len, struct ipc_msg *reply)
 	memcpy(rel, rfrom, n1);
 	memcpy(rel + n1, rto, n2);
 	struct ipc_msg req = { 0 };
-	return forward(a, VFS_RENAME, rel, n1 + n2, &req, reply);
+	return forward(a, VFS_RENAME, rel, n1 + n2, &req, cr, reply);
 }
 
-static long request(struct ipc_msg *req, char *buf, struct ipc_msg *reply)
+static long request(struct ipc_msg *req, char *buf, const struct ucred *cr,
+		    struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
 	const char *rel;
@@ -153,9 +170,13 @@ static long request(struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 	case VFS_MOUNT:
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
+		if (cr->uid != 0) {
+			sys_handle_close(req->w[3]);
+			return -EPERM;
+		}
 		return do_mount(buf, req->rlen, req->w[3]);
 	case VFS_UNMOUNT:
-		return do_unmount(buf);
+		return cr->uid == 0 ? do_unmount(buf) : -EPERM;
 	case VFS_MOUNTS: {
 		uint64_t i = req->w[0], n = 0;
 		for (int j = 0; j < MAX_MOUNTS; j++) {
@@ -171,7 +192,10 @@ static long request(struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 		return -ENOENT;
 	}
 	case VFS_RENAME:
-		return rename_request(buf, req->rlen, reply);
+		return rename_request(buf, req->rlen, cr, reply);
+	case VFS_STAT:
+	case VFS_CHMOD:
+	case VFS_CHOWN:
 	case VFS_OPEN:
 	case VFS_MKDIR:
 	case VFS_RMDIR:
@@ -179,9 +203,9 @@ static long request(struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 		struct mount *mp = resolve(buf, &rel);
 		if (!mp)
 			return -ENOENT;
-		if (*rel == '\0' && label != VFS_OPEN)
+		if (*rel == '\0' && (label == VFS_MKDIR || label == VFS_RMDIR || label == VFS_UNLINK))
 			return -EBUSY;      /* the mount point itself */
-		return forward(mp, label, rel, strlen(rel), req, reply);
+		return forward(mp, label, rel, strlen(rel), req, cr, reply);
 	}
 	default:
 		if (req->tag & IPC_TAG_HANDLE)
@@ -207,13 +231,20 @@ int main(void)
 		}
 		token = m.token;
 		struct ipc_msg req = m;
+		struct ucred cr;
 		m = (struct ipc_msg){ 0 };
+		if (sys_ipc_cred(token, &cr) < 0) {
+			if (req.tag & IPC_TAG_HANDLE)
+				sys_handle_close(req.w[3]);
+			m.w[0] = -ESRCH;
+			continue;
+		}
 		if (req.tag & IPC_TAG_TRUNCATED) {
 			if (req.tag & IPC_TAG_HANDLE)
 				sys_handle_close(req.w[3]);
 			m.w[0] = -ENAMETOOLONG;
 			continue;
 		}
-		m.w[0] = request(&req, buf, &m);
+		m.w[0] = request(&req, buf, &cr, &m);
 	}
 }

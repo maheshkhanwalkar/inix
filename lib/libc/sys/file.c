@@ -91,6 +91,15 @@ static long vfs_call(uint32_t label, const char *path, uint64_t w0, uint64_t w1,
 	return r < 0 ? r : (long)m->w[0];
 }
 
+static mode_t cmask = 022;
+
+mode_t umask(mode_t mask)
+{
+	mode_t old = cmask;
+	cmask = mask & 0777;
+	return old;
+}
+
 int open(const char *path, int flags, ...)
 {
 	struct ipc_msg m;
@@ -99,7 +108,7 @@ int open(const char *path, int flags, ...)
 	if (flags & O_CREAT) {
 		va_list ap;
 		va_start(ap, flags);
-		mode = va_arg(ap, int);
+		mode = va_arg(ap, int) & ~cmask;
 		va_end(ap);
 	}
 	long r = vfs_call(VFS_OPEN, path, flags, mode, &m);
@@ -116,14 +125,63 @@ int open(const char *path, int flags, ...)
 	return __seterr(fd);
 }
 
+/* Asked of the VFS by path, so it needs no permission to read the file. */
 int stat(const char *path, struct stat *st)
 {
-	int fd = open(path, O_RDONLY);
-	if (fd < 0)
+	struct ipc_msg m;
+	char abs[PATH_MAX];
+	int vfs = __vfs_handle();
+	long r;
+
+	if (vfs < 0)
+		return __seterr(vfs);
+	if ((r = __abspath(path, abs)) < 0)
+		return __seterr(r);
+	m = (struct ipc_msg){ .tag = VFS_STAT, .sbuf = abs, .slen = strlen(abs),
+			      .rbuf = st, .rmax = sizeof(*st) };
+	r = ipc_call(vfs, &m);
+	if (r == 0 && (r = m.w[0]) == 0 && m.rlen != sizeof(*st))
+		r = -EIO;
+	return __seterr(r);
+}
+
+int chmod(const char *path, mode_t mode)
+{
+	struct ipc_msg m;
+	return __seterr(vfs_call(VFS_CHMOD, path, 0, mode, &m));
+}
+
+int chown(const char *path, uid_t uid, gid_t gid)
+{
+	struct ipc_msg m;
+	return __seterr(vfs_call(VFS_CHOWN, path, uid, gid, &m));
+}
+
+/*
+ * Check permissions from the file's mode and our credentials (there is
+ * no set-user-id, so real and effective are the same).  Root may do
+ * anything except execute a file without any execute bit.
+ */
+int access(const char *path, int mode)
+{
+	struct stat st;
+	struct ucred cr;
+	unsigned bits;
+
+	if (stat(path, &st) < 0)
 		return -1;
-	int r = fstat(fd, st);
-	close(fd);
-	return r;
+	sys_getcred(&cr);
+	if (cr.uid == 0) {
+		bits = S_ISDIR(st.st_mode) || (st.st_mode & 0111) ? 7 : 6;
+	} else if (cr.uid == st.st_uid) {
+		bits = st.st_mode >> 6;
+	} else {
+		bits = st.st_mode;
+		for (uint32_t i = 0; i <= cr.ngroups; i++)
+			if ((i == cr.ngroups ? cr.gid : cr.groups[i]) == st.st_gid)
+				bits = st.st_mode >> 3;
+	}
+	return (bits & mode & 7) == (unsigned)(mode & 7) ? 0 : __seterr(-EACCES);
 }
 
 int lstat(const char *path, struct stat *st)
@@ -134,7 +192,7 @@ int lstat(const char *path, struct stat *st)
 int mkdir(const char *path, mode_t mode)
 {
 	struct ipc_msg m;
-	return __seterr(vfs_call(VFS_MKDIR, path, 0, mode, &m));
+	return __seterr(vfs_call(VFS_MKDIR, path, 0, mode & ~cmask, &m));
 }
 
 int rmdir(const char *path)
