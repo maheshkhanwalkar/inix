@@ -144,6 +144,8 @@ static void acpi_poweroff(void)
 	if (fadt->pm1b_cnt_blk)
 		outw(fadt->pm1b_cnt_blk, v | typb << PM1_SLP_TYP_SHIFT | PM1_SLP_EN);
 	outw(fadt->pm1a_cnt_blk, v | typa << PM1_SLP_TYP_SHIFT | PM1_SLP_EN);
+	for (int i = 0; i < 10000000; i++)     /* the power takes a moment to go */
+		__asm__ volatile("pause");
 }
 
 /* Try the ways of restarting a PC, from the cleanest to the crudest. */
