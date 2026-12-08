@@ -5,6 +5,7 @@ libc-y := \
 	lib/libc/gen/dirent.c \
 	lib/libc/gen/errno.c \
 	lib/libc/gen/exit.c \
+	lib/libc/gen/getpass.c \
 	lib/libc/gen/pwd.c \
 	lib/libc/gen/sha256.c \
 	lib/libc/gen/spawn.c \

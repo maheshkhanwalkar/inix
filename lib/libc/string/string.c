@@ -115,3 +115,9 @@ char *strtok(char *s, const char *delim)
 	static char *save;
 	return strtok_r(s, delim, &save);
 }
+
+void explicit_bzero(void *p, size_t n)
+{
+	memset(p, 0, n);
+	__asm__ volatile("" : : "r"(p) : "memory");   /* the stores must happen */
+}

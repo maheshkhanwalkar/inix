@@ -52,6 +52,9 @@ int setuid(uid_t uid);          /* root only, like the rest */
 int setgid(gid_t gid);
 int setgroups(size_t size, const gid_t *list);
 
+/* Read a password without echo (static storage; NULL on EOF or ^C). */
+char *getpass(const char *prompt);
+
 /* Fill buf with up to 256 random bytes. */
 int getentropy(void *buf, size_t len);
 unsigned sleep(unsigned seconds);
