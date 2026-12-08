@@ -395,7 +395,7 @@ static long sys_ipc_cred(struct trap_frame *f)
 	struct proc *p = ipc_caller(ARG(0));
 	if (!p)
 		return -ESRCH;
-	return copyout(&p->p_cred, (void *)ARG(1), sizeof(struct ucred)) ? -EFAULT : 0;
+	return copyout(&p->p_cred, (void *)ARG(1), sizeof(struct ucred)) ? -EFAULT : p->p_pid;
 }
 
 static long sys_ipc_setcred(struct trap_frame *f)

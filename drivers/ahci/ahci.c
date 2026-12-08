@@ -334,7 +334,7 @@ static void hba_init(const struct pci_dev *dev)
 static bool caller_is_root(uint64_t token)
 {
 	struct ucred cr;
-	return sys_ipc_cred(token, &cr) == 0 && cr.uid == 0;
+	return sys_ipc_cred(token, &cr) >= 0 && cr.uid == 0;
 }
 
 static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_msg *m)

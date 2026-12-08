@@ -42,7 +42,7 @@
 #define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */
 #define SYS_getcred         32   /* (struct ucred *) */
 #define SYS_setcred         33   /* (const struct ucred *)            [root] */
-#define SYS_ipc_cred        34   /* (reply token, struct ucred *): the caller's */
+#define SYS_ipc_cred        34   /* (reply token, struct ucred *) -> the caller's pid */
 #define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
 #define SYS_reboot          37   /* (RB_* how)                         [root] */

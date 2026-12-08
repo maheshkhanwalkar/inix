@@ -119,7 +119,7 @@ static inline long sys_getcred(struct ucred *cr)
 static inline long sys_setcred(const struct ucred *cr)
 { return __syscall1(SYS_setcred, (long)cr); }
 
-/* The credentials of the caller waiting for the reply 'token'. */
+/* The credentials of the caller waiting for the reply 'token'; returns its pid. */
 static inline long sys_ipc_cred(uint64_t token, struct ucred *cr)
 { return __syscall2(SYS_ipc_cred, token, (long)cr); }
 
