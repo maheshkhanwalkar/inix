@@ -85,12 +85,12 @@ The layout follows the BSDs:
       csu/              program start-up (crt0) and the user link script
       libc/             the C library
       libfs/            the file system server framework and block cache
-      libpci/           PCI configuration access for drivers
+      libpci/           PCI for drivers, through the pci server
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
     servers/            console, vfs, tarfs, pipe, msdosfs, ext2fs, authd,
-                        inet
+                        inet, pci
     drivers/            ps2kbd, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
@@ -118,11 +118,27 @@ TLB shootdowns use the local APIC; ACPI provides the CPUs and the
 interrupt routing.
 
 User code reaches the kernel through about forty system calls
-(`sys/sys/syscall.h`). Kernel objects (processes, endpoints) are named
-by handles in a per-process table. Every handle carries a *badge*, a
+(`sys/sys/syscall.h`). Kernel objects (processes, endpoints, device
+resources) are named by handles in a per-process table. Every handle carries a *badge*, a
 number its holder cannot change, which the receiver of a message sees.
 New processes are created with `spawn` from an ELF image, not with
 `fork`.
+
+Drivers are user processes and reach their devices only through
+*device resources* (`sys/sys/devres.h`): kernel objects for a range of
+physical addresses, I/O ports or interrupt lines. Mapping device memory
+(`vm_map_phys`), using I/O ports (`ioport_enable`) and binding an
+interrupt (`irq_bind`, `irq_bind_msi`) each take one that covers what
+is asked for. The kernel gives init resources covering everything;
+init gives each driver its own part, and the PCI drivers get theirs
+from the pci server. Whatever the resource, the kernel never maps RAM
+(the initrd, read-only, is the one exception), so a driver cannot reach
+the kernel's or another process's memory through the CPU. I/O ports go
+by the I/O permission bitmap of each CPU's TSS, loaded with the running
+process's ports: user code runs with IOPL 0, so it cannot turn
+interrupts off either. Devices can still write anywhere in memory by
+DMA, since there is no IOMMU support, so the drivers that use DMA (ahci
+and e1000) are still trusted with the whole machine.
 
 Each process has credentials, a user id, a group and up to 16
 supplementary groups, which it passes on to the processes it spawns.
@@ -185,6 +201,11 @@ The protocols between processes are in `include/inix/proto.h`:
   implements only node operations: lookup, read, readdir, write, create,
   and so on. tarfs serves the initrd as the root; msdosfs serves
   FAT12/16/32; ext2fs serves ext2 read-write and ext3/ext4 read-only.
+- **PCI** (`servers/pci`) owns the PCI configuration space. It gives
+  each function to one driver, which may write only the command
+  register and the function specific registers, and it makes the device
+  resources for the function's registers and routes its interrupt by
+  MSI.
 - **Block devices** come from the `ahci` driver: one badged handle per
   disk and per partition (GPT or MBR), registered as `blk/...`. Only
   root may read or write them.
@@ -249,7 +270,9 @@ This is a hobby system and it has gaps:
 - no USB;
 - the console only knows US keyboard layouts;
 - AHCI only for disks and the Intel e1000 family for Ethernet (no NVMe,
-  no virtio).
+  no virtio);
+- no IOMMU, so a driver that uses DMA can still reach all of memory
+  through its device.
 
 The kernel is not preemptible, so a long kernel operation (such as
 loading a large program) delays other CPUs waiting for the lock.
