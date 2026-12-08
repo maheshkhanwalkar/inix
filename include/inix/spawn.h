@@ -9,6 +9,8 @@ struct spawn_opts {
 	int nhandles;
 	unsigned flags;         /* SPAWN_* from <sys/spawn.h> */
 	int priority;           /* 0: default */
+	int pgid;               /* with SPAWN_SETPGID: the group (0: a new one) */
+	int *pid;               /* if set, gets the child's process id */
 	int boot;               /* handle for the child to announce itself on */
 };
 
@@ -25,7 +27,10 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts);
 int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts);
 
-/* Wait for a process to exit, close its handle and return its status. */
+/*
+ * Wait for a process to exit (through signals), close its handle and return
+ * its status, which <sys/wait.h> takes apart.
+ */
 int proc_wait(int proc);
 
 #endif

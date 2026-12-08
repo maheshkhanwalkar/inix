@@ -5,6 +5,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -160,6 +161,8 @@ ssize_t write(int fd, const void *buf, size_t n)
 	ssize_t r = pwrite(fd, buf, n, of->flags & O_APPEND ? -1 : of->offset);
 	if (r > 0)
 		of->offset += r;
+	if (r < 0 && errno == EPIPE)
+		raise(SIGPIPE);         /* as Unix does when no reader is left */
 	return r;
 }
 
@@ -254,6 +257,19 @@ int tty_setraw(int fd, int raw)
 {
 	struct ipc_msg m;
 	return __seterr(tty_ioctl(fd, IOCTL_TTY_RAW, raw, &m));
+}
+
+int tcsetpgrp(int fd, pid_t pgid)
+{
+	struct ipc_msg m;
+	return __seterr(tty_ioctl(fd, IOCTL_TTY_SETPGRP, pgid, &m));
+}
+
+pid_t tcgetpgrp(int fd)
+{
+	struct ipc_msg m;
+	long r = tty_ioctl(fd, IOCTL_TTY_GETPGRP, 0, &m);
+	return r < 0 ? __seterr(r) : (pid_t)m.w[1];
 }
 
 /* A pipe: two open files of the pipe server, found through the name service. */

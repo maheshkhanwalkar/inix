@@ -110,12 +110,15 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.nhandles = nhandles,
 		.flags = opts->flags,
 		.priority = opts->priority,
+		.pgid = opts->pgid,
 	};
 	/* The child will close its copies: tell the servers to expect that. */
 	file_refs(FILE_DUP);
 	long r = sys_spawn(image, len, &a);
 	if (r < 0)
 		file_refs(FILE_CLOSE);
+	else if (opts->pid)
+		*opts->pid = a.pid;
 	free(block);
 	return r;
 }
@@ -190,7 +193,9 @@ int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
 
 int proc_wait(int proc)
 {
-	long r = sys_wait(proc);
+	long r;
+	while ((r = sys_wait(proc)) == -EINTR)
+		;                       /* a signal came: keep waiting */
 	sys_handle_close(proc);
 	return r;
 }

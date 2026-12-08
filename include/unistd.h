@@ -32,6 +32,13 @@ int ftruncate(int fd, off_t len);
 int fsync(int fd);
 
 pid_t getpid(void);
+pid_t getpgrp(void);             /* our process group */
+pid_t getpgid(pid_t pid);
+int pause(void);                 /* wait for a signal; always -1 (EINTR) */
+
+/* The terminal's foreground process group, which ^C and ^\ signal. */
+int tcsetpgrp(int fd, pid_t pgid);
+pid_t tcgetpgrp(int fd);
 
 /* access() modes. */
 #define F_OK 0

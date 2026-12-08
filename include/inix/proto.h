@@ -51,6 +51,8 @@
 /* FILE_IOCTL requests. */
 #define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */
 #define IOCTL_TTY_RAW   2       /* w1: 1 raw, 0 cooked (line editing, echo) */
+#define IOCTL_TTY_SETPGRP 3     /* w1: the foreground process group (gets ^C) */
+#define IOCTL_TTY_GETPGRP 4     /* -> w1: the foreground process group */
 
 /* Directory entries as FILE_READDIR returns them, 8 byte aligned. */
 struct io_dirent {

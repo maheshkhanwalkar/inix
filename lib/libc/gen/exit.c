@@ -1,3 +1,4 @@
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <inix/sys.h>
@@ -30,10 +31,17 @@ void _exit(int status)
 	sys_exit(status);
 }
 
+/* Die by SIGABRT, even if it is caught or blocked. */
 void abort(void)
 {
-	sys_debug_write("abort()\n", 8);
-	_exit(134);
+	struct sigaction dfl = { .sa_handler = SIG_DFL };
+	sigset_t abrt = (sigset_t)1 << SIGABRT;
+
+	raise(SIGABRT);                 /* a handler may run */
+	sigaction(SIGABRT, &dfl, NULL);
+	sigprocmask(SIG_UNBLOCK, &abrt, NULL);
+	raise(SIGABRT);
+	_exit(128 + SIGABRT);
 }
 
 void __assert_fail(const char *expr, const char *file, int line)
