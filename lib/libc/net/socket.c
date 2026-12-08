@@ -1,0 +1,282 @@
+/*
+ * Sockets: requests to the Internet server (see INET_* and SOCK_* in
+ * <inix/proto.h>).  A socket is an open file of that server, so the
+ * descriptor works with read, write, close, dup and spawn like any.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <inix/inet.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
+#include <inix/sys.h>
+#include "../gen/fd.h"
+
+static int inet_server(void)
+{
+	static int server;
+	if (!server) {
+		int h = ns_lookup("inet", false);
+		if (h < 0)
+			return -ENETDOWN;       /* no networking */
+		server = h;
+	}
+	return server;
+}
+
+/* Ask the server; returns w[0] of the reply. */
+static long inet_call(struct ipc_msg *m)
+{
+	int h = inet_server();
+	if (h < 0)
+		return h;
+	long r = ipc_call(h, m);
+	return r < 0 ? r : (long)m->w[0];
+}
+
+/* A request on socket fd; a file of another server is no socket. */
+static long sock_call(int fd, struct ipc_msg *m)
+{
+	struct ofile *of = __fd_get(fd);
+	if (!of)
+		return -EBADF;
+	if (of->type != OF_FILE)
+		return -ENOTSOCK;
+	long r = ipc_call(of->handle, m);
+	if (r == 0)
+		r = m->w[0];
+	return r == -ENOSYS || r == -ESPIPE ? -ENOTSOCK : r;
+}
+
+/* A struct sockaddr_in as a protocol word. */
+static long addr_word(const struct sockaddr *sa, socklen_t len, uint64_t *w)
+{
+	if (!sa || len < sizeof(struct sockaddr_in))
+		return -EINVAL;
+	if (sa->sa_family == AF_UNSPEC) {
+		*w = 0;                 /* (connect: dissolve a datagram association) */
+		return 0;
+	}
+	if (sa->sa_family != AF_INET)
+		return -EAFNOSUPPORT;
+	*w = inet_word((const struct sockaddr_in *)sa);
+	return 0;
+}
+
+static void word_addr(uint64_t w, struct sockaddr *sa, socklen_t *len)
+{
+	struct sockaddr_in sin;
+	if (!sa || !len)
+		return;
+	inet_unword(w, &sin);
+	memcpy(sa, &sin, *len < sizeof(sin) ? *len : sizeof(sin));
+	*len = sizeof(sin);
+}
+
+/* A descriptor for a socket handle the server gave us. */
+static int install(int handle)
+{
+	struct ofile *of = __ofile_new(OF_FILE, handle, O_RDWR);
+	int fd = of ? __fd_install(of, 0) : -ENOMEM;
+	if (fd < 0) {
+		struct ipc_msg c = { .tag = FILE_CLOSE };
+		ipc_call(handle, &c);
+		sys_handle_close(handle);
+		free(of);
+	}
+	return fd;
+}
+
+int socket(int domain, int type, int protocol)
+{
+	if (domain != AF_INET)
+		return __seterr(-EAFNOSUPPORT);
+	struct ipc_msg m = { .tag = INET_SOCKET, .w = { type, protocol } };
+	long r = inet_call(&m);
+	return __seterr(r < 0 ? r : install(m.w[3]));
+}
+
+int bind(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	uint64_t w;
+	long r = addr_word(addr, len, &w);
+	struct ipc_msg m = { .tag = SOCK_BIND, .w = { w } };
+	return __seterr(r < 0 ? r : sock_call(fd, &m));
+}
+
+int connect(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	uint64_t w;
+	long r = addr_word(addr, len, &w);
+	struct ipc_msg m = { .tag = SOCK_CONNECT, .w = { w } };
+	return __seterr(r < 0 ? r : sock_call(fd, &m));
+}
+
+int listen(int fd, int backlog)
+{
+	struct ipc_msg m = { .tag = SOCK_LISTEN, .w = { backlog } };
+	return __seterr(sock_call(fd, &m));
+}
+
+int accept(int fd, struct sockaddr *addr, socklen_t *len)
+{
+	struct ipc_msg m = { .tag = SOCK_ACCEPT };
+	long r = sock_call(fd, &m);
+	if (r < 0)
+		return __seterr(r);
+	word_addr(m.w[1], addr, len);
+	return __seterr(install(m.w[3]));
+}
+
+ssize_t sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to,
+	       socklen_t tolen)
+{
+	uint64_t w = 0;
+	long r = to ? addr_word(to, tolen, &w) : 0;
+	if (r < 0)
+		return __seterr(r);
+	if (n > IPC_MAX_BULK)
+		n = IPC_MAX_BULK;               /* streams: a short send; datagrams: too long anyway */
+	struct ipc_msg m = { .tag = SOCK_SEND, .w = { flags, w }, .sbuf = buf, .slen = n };
+	r = sock_call(fd, &m);
+	if (r == -EPIPE && !(flags & MSG_NOSIGNAL))
+		raise(SIGPIPE);
+	return __seterr(r);
+}
+
+ssize_t send(int fd, const void *buf, size_t n, int flags)
+{
+	return sendto(fd, buf, n, flags, NULL, 0);
+}
+
+ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
+		 socklen_t *fromlen)
+{
+	if (n > IPC_MAX_BULK)
+		n = IPC_MAX_BULK;
+	struct ipc_msg m = { .tag = SOCK_RECV, .w = { flags, n }, .rbuf = buf, .rmax = n };
+	long r = sock_call(fd, &m);
+	if (r < 0)
+		return __seterr(r);
+	word_addr(m.w[1], from, fromlen);
+	return m.rlen;
+}
+
+ssize_t recv(int fd, void *buf, size_t n, int flags)
+{
+	return recvfrom(fd, buf, n, flags, NULL, NULL);
+}
+
+int shutdown(int fd, int how)
+{
+	struct ipc_msg m = { .tag = SOCK_SHUTDOWN, .w = { how } };
+	return __seterr(sock_call(fd, &m));
+}
+
+static int name(int fd, int peer, struct sockaddr *addr, socklen_t *len)
+{
+	struct ipc_msg m = { .tag = SOCK_NAME, .w = { peer } };
+	long r = sock_call(fd, &m);
+	if (r < 0)
+		return __seterr(r);
+	word_addr(m.w[1], addr, len);
+	return 0;
+}
+
+int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
+{
+	return name(fd, 0, addr, len);
+}
+
+int getpeername(int fd, struct sockaddr *addr, socklen_t *len)
+{
+	return name(fd, 1, addr, len);
+}
+
+static bool is_time(int level, int opt)
+{
+	return level == SOL_SOCKET && (opt == SO_RCVTIMEO || opt == SO_SNDTIMEO);
+}
+
+/* Values travel as a number: an int, or a struct timeval in microseconds. */
+int setsockopt(int fd, int level, int opt, const void *val, socklen_t len)
+{
+	uint64_t v;
+	if (is_time(level, opt)) {
+		const struct timeval *tv = val;
+		if (len < sizeof(*tv) || tv->tv_sec < 0 || tv->tv_usec < 0)
+			return __seterr(-EINVAL);
+		v = tv->tv_sec * 1000000ull + tv->tv_usec;
+	} else {
+		if (len < sizeof(int))
+			return __seterr(-EINVAL);
+		v = *(const int *)val;
+	}
+	struct ipc_msg m = { .tag = SOCK_SETOPT, .w = { level, opt, v } };
+	return __seterr(sock_call(fd, &m));
+}
+
+int getsockopt(int fd, int level, int opt, void *val, socklen_t *len)
+{
+	struct ipc_msg m = { .tag = SOCK_GETOPT, .w = { level, opt } };
+	long r = sock_call(fd, &m);
+	if (r < 0)
+		return __seterr(r);
+	if (is_time(level, opt)) {
+		if (*len < sizeof(struct timeval))
+			return __seterr(-EINVAL);
+		*(struct timeval *)val = (struct timeval){ m.w[1] / 1000000, m.w[1] % 1000000 };
+		*len = sizeof(struct timeval);
+	} else {
+		if (*len < sizeof(int))
+			return __seterr(-EINVAL);
+		*(int *)val = m.w[1];
+		*len = sizeof(int);
+	}
+	return 0;
+}
+
+/* ---------------------------------------- the server's own (<inix/inet.h>) */
+
+int inet_iflist(int i, struct inet_if *ifp)
+{
+	struct ipc_msg m = { .tag = INET_IFLIST, .w = { i }, .rbuf = ifp, .rmax = sizeof(*ifp) };
+	long r = inet_call(&m);
+	return __seterr(r < 0 ? r : m.rlen == sizeof(*ifp) ? 0 : -EIO);
+}
+
+int inet_ifset(const struct inet_if *ifp)
+{
+	struct ipc_msg m = { .tag = INET_IFSET, .sbuf = ifp, .slen = sizeof(*ifp) };
+	return __seterr(inet_call(&m));
+}
+
+int inet_getconf(struct inet_conf *conf)
+{
+	struct ipc_msg m = { .tag = INET_CONF, .rbuf = conf, .rmax = sizeof(*conf) };
+	long r = inet_call(&m);
+	return __seterr(r < 0 ? r : m.rlen == sizeof(*conf) ? 0 : -EIO);
+}
+
+int inet_setconf(const struct inet_conf *conf)
+{
+	struct ipc_msg m = { .tag = INET_SETCONF, .sbuf = conf, .slen = sizeof(*conf) };
+	return __seterr(inet_call(&m));
+}
+
+int inet_socklist(int *cursor, struct inet_sockinfo *si)
+{
+	struct ipc_msg m = { .tag = INET_SOCKLIST, .w = { *cursor }, .rbuf = si,
+			     .rmax = sizeof(*si) };
+	long r = inet_call(&m);
+	if (r < 0)
+		return __seterr(r);
+	*cursor = m.w[1];
+	return 0;
+}

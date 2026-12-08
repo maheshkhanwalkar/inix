@@ -106,6 +106,37 @@ struct io_dirent {
 #define NET_RECV        0x0803  /* -> w1: frames, bulk: each a uint16_t length and the
 				   frame, padded to an even length; w0: 0 if none */
 
+/*
+ * The Internet server (inet).  INET_SOCKET makes a socket, which is an
+ * open file: FILE_READ and FILE_WRITE receive and send on it, and
+ * FILE_STAT, FILE_DUP and FILE_CLOSE work as on any file.  An address
+ * travels in one word: the IPv4 address in the low 32 bits and the port
+ * above it, both in network byte order as in struct sockaddr_in (see
+ * <inix/inet.h>).  Requests that wait (receiving, sending into a full
+ * buffer, accepting, connecting) are answered when they can be.
+ */
+#define INET_SOCKET     0x0900  /* w0: SOCK_STREAM or SOCK_DGRAM, w1: protocol
+				   -> w3: socket handle */
+#define INET_IFLIST     0x0901  /* w0: index -> bulk: struct inet_if; -ENOENT past the end */
+#define INET_IFSET      0x0902  /* bulk: struct inet_if, chosen by name: flags, address
+				   and mask (root) */
+#define INET_CONF       0x0903  /* -> bulk: struct inet_conf */
+#define INET_SETCONF    0x0904  /* bulk: struct inet_conf (root) */
+#define INET_SOCKLIST   0x0905  /* w0: index -> bulk: struct inet_sockinfo, w1: next index */
+
+#define SOCK_BIND       0x0910  /* w0: address */
+#define SOCK_CONNECT    0x0911  /* w0: address */
+#define SOCK_LISTEN     0x0912  /* w0: backlog */
+#define SOCK_ACCEPT     0x0913  /* -> w3: the connection's socket handle, w1: its address */
+#define SOCK_SEND       0x0914  /* w0: MSG_* flags, w1: address (0: the connected one),
+				   bulk: data -> w0: bytes sent */
+#define SOCK_RECV       0x0915  /* w0: MSG_* flags, w1: most bytes -> bulk: data,
+				   w1: sender's address */
+#define SOCK_SHUTDOWN   0x0916  /* w0: SHUT_* */
+#define SOCK_NAME       0x0917  /* w0: 0 for ours, 1 for the peer's -> w1: address */
+#define SOCK_SETOPT     0x0918  /* w0: level, w1: option, w2: value (times in µs) */
+#define SOCK_GETOPT     0x0919  /* w0: level, w1: option -> w1: value */
+
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
