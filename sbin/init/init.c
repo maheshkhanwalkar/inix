@@ -13,7 +13,9 @@
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps login running on the console.  Servers come from the
+ * and then keeps login running on the console.  On INIT_REBOOT (from
+ * shutdown, reboot or poweroff) it unmounts every file system and then
+ * restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
  * Everything starts as root.
  */
@@ -23,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <limits.h>
+#include <sys/reboot.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -31,6 +35,9 @@
 #include "init.h"
 
 #define BOOT_STACK_SIZE (64 * 1024)
+#define MAX_MOUNTS      32
+
+static int vfs = -1;
 
 /* Start a program from the initrd; returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
@@ -80,7 +87,7 @@ static void mount_root(int vfs, int root)
 
 static void boot(void *arg)
 {
-	int console, vfs, root, disks;
+	int console, root, disks;
 
 	/* The console first, so everything after can be seen. */
 	if (start("sbin/console", (char *[]){ "console", NULL }, &driver, &console) >= 0) {
@@ -126,6 +133,62 @@ static void boot(void *arg)
 		}
 		proc_wait(login);
 	}
+}
+
+/*
+ * The mount points, in mount table order, into paths; returns how many.
+ * (init cannot use libc's getmount: that looks the VFS up in the name
+ * service, which is us.)
+ */
+static int list_mounts(char paths[][PATH_MAX])
+{
+	int n = 0;
+	for (; n < MAX_MOUNTS; n++) {
+		struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { n }, .rbuf = paths[n],
+				     .rmax = PATH_MAX - 1 };
+		if (ipc_call(vfs, &m) < 0 || (long)m.w[0] < 0)
+			break;
+		paths[n][m.rlen] = '\0';      /* (the path ends at its own '\0') */
+	}
+	return n;
+}
+
+static long force_unmount(const char *path)
+{
+	struct ipc_msg m = { .tag = VFS_UNMOUNT, .w = { 1 }, .sbuf = path, .slen = strlen(path) };
+	long r = ipc_call(vfs, &m);
+	return r < 0 ? r : (long)m.w[0];
+}
+
+/*
+ * Unmount everything but the root, so that each file system writes its
+ * data back and is left clean, then restart or stop.  Binds come after
+ * what they show in the mount table, so going backwards takes them
+ * first; passes go on while they free something.  The unmounts are
+ * forced: files still open do not stop them.
+ */
+long shutdown_system(int how)
+{
+	static char paths[MAX_MOUNTS][PATH_MAX];
+	bool progress = true;
+	int n;
+
+	if (how != RB_AUTOBOOT && how != RB_HALT && how != RB_POWEROFF)
+		return -EINVAL;
+	printf("\ninit: %s; unmounting file systems\n",
+	       how == RB_AUTOBOOT ? "restarting" : how == RB_HALT ? "halting" : "powering off");
+	while (vfs >= 0 && progress) {
+		progress = false;
+		n = list_mounts(paths);
+		for (int i = n - 1; i >= 0; i--)
+			if (strcmp(paths[i], "/") != 0 && force_unmount(paths[i]) == 0)
+				progress = true;
+	}
+	n = vfs >= 0 ? list_mounts(paths) : 0;
+	for (int i = 0; i < n; i++)
+		if (strcmp(paths[i], "/") != 0)
+			printf("init: %s is still mounted\n", paths[i]);
+	return sys_reboot(how);
 }
 
 int main(int argc, char **argv)

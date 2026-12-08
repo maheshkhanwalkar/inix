@@ -4,6 +4,8 @@
  * may wait for a name that is not registered yet, which keeps the boot
  * order simple: clients can start before the servers they need.
  *
+ * It also takes INIT_REBOOT, which ends the system (see init.c).
+ *
  * The table is shared with init's boot thread, which registers the
  * servers it starts; a spinlock protects it.  Only root may register:
  * clients trust what they look up (the disks, the authentication
@@ -197,6 +199,13 @@ void ns_serve(int ep)
 		case NS_LIST:
 			list(m.w[0], &m, out);
 			break;
+		case INIT_REBOOT: {
+			struct ucred cr;
+			long r = sys_ipc_cred(token, &cr) < 0 || cr.uid != 0 ? -EPERM
+								     : shutdown_system(m.w[0]);
+			m = (struct ipc_msg){ .w = { r } };
+			break;
+		}
 		default:
 			if (m.tag & IPC_TAG_HANDLE)
 				sys_handle_close(m.w[3]);

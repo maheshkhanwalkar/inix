@@ -7,3 +7,8 @@ sbin/umount_SRCS := sbin/umount/umount.c
 
 PROGS += sbin/adduser
 sbin/adduser_SRCS := sbin/adduser/adduser.c
+
+PROGS += sbin/shutdown sbin/reboot sbin/poweroff
+sbin/shutdown_SRCS := sbin/shutdown/shutdown.c
+sbin/reboot_SRCS := sbin/reboot/reboot.c
+sbin/poweroff_SRCS := sbin/poweroff/poweroff.c

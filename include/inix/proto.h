@@ -27,6 +27,8 @@
 #define NS_REGISTER     0x0100  /* bulk: name, w3: handle */
 #define NS_LOOKUP       0x0101  /* bulk: name, w0: wait until registered -> w3: handle */
 #define NS_LIST         0x0102  /* w0: index -> bulk: the name, -ENOENT past the end */
+#define INIT_REBOOT     0x0103  /* w0: RB_* (<sys/reboot.h>): unmount all, then restart
+				   or stop; root only, and no reply if it works */
 
 /*
  * Files: what every open file, directory or device understands.
@@ -71,7 +73,7 @@ struct io_dirent {
  */
 #define VFS_OPEN        0x0300  /* bulk: path, w0: flags, w1: mode -> w3: file handle */
 #define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle */
-#define VFS_UNMOUNT     0x0302  /* bulk: path */
+#define VFS_UNMOUNT     0x0302  /* bulk: path, w0: 1 to unmount even with files open */
 #define VFS_UNLINK      0x0303  /* bulk: path */
 #define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
 #define VFS_RMDIR       0x0305  /* bulk: path */

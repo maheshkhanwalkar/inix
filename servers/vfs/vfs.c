@@ -156,10 +156,11 @@ static long do_bind(char *buf, size_t len, const struct ucred *cr)
 
 /*
  * Unmount: the file system is asked first, and refuses while files are
- * open; otherwise it writes everything back and exits.  A bind just goes.
- * The root stays, and so does a file system shown by a bind.
+ * open unless forced (at shutdown); otherwise it writes everything back
+ * and exits.  A bind just goes.  The root stays, and so does a file
+ * system shown by a bind.
  */
-static long do_unmount(const char *path)
+static long do_unmount(const char *path, bool force)
 {
 	if (strcmp(path, "/") == 0)
 		return -EBUSY;
@@ -173,7 +174,7 @@ static long do_unmount(const char *path)
 			     (mounts[j].len > mp->len && below(mounts[j].path, mp))))
 				return -EBUSY;  /* something is mounted inside, or shows it */
 		if (mp->fs) {
-			struct ipc_msg m = { .tag = VFS_UNMOUNT };
+			struct ipc_msg m = { .tag = VFS_UNMOUNT, .w = { force } };
 			long r = ipc_call(mp->fs, &m);
 			if (r == 0 && (long)m.w[0] < 0)
 				return m.w[0];  /* (a dead file system just goes) */
@@ -251,7 +252,7 @@ static long request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 		}
 		return do_mount(buf, req->rlen, req->w[3]);
 	case VFS_UNMOUNT:
-		return cr->uid == 0 ? do_unmount(buf) : -EPERM;
+		return cr->uid == 0 ? do_unmount(buf, req->w[0] == 1) : -EPERM;
 	case VFS_BIND:
 		return cr->uid == 0 ? do_bind(buf, req->rlen, cr) : -EPERM;
 	case VFS_MOUNTS: {

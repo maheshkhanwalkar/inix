@@ -515,8 +515,8 @@ void fs_serve(const struct fs_ops *fs_ops)
 			sys_handle_close(req.w[3]);     /* we never take handles */
 			m.w[0] = -EINVAL;
 		} else if (req.badge == BADGE_SERVICE && IPC_LABEL(req.tag) == VFS_UNMOUNT) {
-			/* Write everything back and go, unless files are open. */
-			long r = open_files() ? -EBUSY : ops->unmount ? ops->unmount() : 0;
+			/* Write everything back and go, unless files are open (and not forced). */
+			long r = open_files() && req.w[0] != 1 ? -EBUSY : ops->unmount ? ops->unmount() : 0;
 			if (r == 0 && ops->sync)
 				r = ops->sync();
 			if (r == 0)

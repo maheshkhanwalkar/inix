@@ -14,6 +14,7 @@ libc-y := \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
+	lib/libc/inix/reboot.c \
 	lib/libc/inix/thread.c \
 	lib/libc/stdio/printf.c \
 	lib/libc/stdio/stdio.c \
