@@ -327,6 +327,16 @@ static void hba_init(const struct pci_dev *dev)
 
 /* --------------------------------------------------------- requests */
 
+/*
+ * Raw disks get round every file permission, so only root may read or
+ * write them (file system servers run as root).  Anyone may look.
+ */
+static bool caller_is_root(uint64_t token)
+{
+	struct ucred cr;
+	return sys_ipc_cred(token, &cr) == 0 && cr.uid == 0;
+}
+
 static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_msg *m)
 {
 	struct port *p = d->port;
@@ -405,6 +415,8 @@ int main(void)
 			sys_handle_close(req.w[3]);
 		if (req.badge < 2 || req.badge - 2 >= (uint64_t)ndevices)
 			m.w[0] = -EBADF;
+		else if (IPC_LABEL(req.tag) != BLK_INFO && !caller_is_root(token))
+			m.w[0] = -EPERM;
 		else
 			m.w[0] = blk_request(&devices[req.badge - 2], &req, &m);
 	}
