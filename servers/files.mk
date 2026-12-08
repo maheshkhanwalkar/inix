@@ -1,5 +1,5 @@
 # System servers, installed in /sbin.
-PROGS += servers/console servers/vfs servers/tarfs
+PROGS += servers/console servers/vfs servers/tarfs servers/pci
 PROGS-$(CONFIG_SRV_PIPE) += servers/pipe
 PROGS-$(CONFIG_FS_MSDOSFS) += servers/msdosfs
 PROGS-$(CONFIG_FS_EXT2FS) += servers/ext2fs
@@ -7,6 +7,9 @@ PROGS-$(CONFIG_FS_EXT2FS) += servers/ext2fs
 servers/console_SRCS := servers/console/console.c servers/console/vt.c \
 	sys/dev/wsfont/spleen8x16.c
 servers/console_DEST := sbin/console
+
+servers/pci_SRCS := servers/pci/pci.c
+servers/pci_DEST := sbin/pci
 
 servers/vfs_SRCS := servers/vfs/vfs.c
 servers/vfs_DEST := sbin/vfs

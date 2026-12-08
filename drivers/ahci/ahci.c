@@ -291,17 +291,11 @@ static void add_disk(struct port *p)
 
 static void hba_init(const struct pci_dev *dev)
 {
-	uint64_t abar = pci_bar_mem(dev, 5);
-	if (!abar)
+	struct hba *hba = calloc(1, sizeof(*hba));
+	if (!hba || !(hba->regs = pci_map_bar(dev, 5, MAP_UNCACHED, NULL)))
 		return;
 	pci_write16(dev, PCI_COMMAND,
 		    pci_read16(dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
-
-	struct hba *hba = calloc(1, sizeof(*hba));
-	long va = sys_vm_map_phys(abar & ~0xfffull, 0x2000, MAP_UNCACHED);
-	if (!hba || va < 0)
-		return;
-	hba->regs = (volatile uint8_t *)va + (abar & 0xfff);
 	hba->s64a = rd(hba->regs, HBA_CAP) & CAP_S64A;
 	wr(hba->regs, HBA_GHC, rd(hba->regs, HBA_GHC) | GHC_AE);
 
@@ -374,7 +368,7 @@ static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_
 
 int main(void)
 {
-	struct pci_dev dev;
+	struct pci_dev dev = { 0 };
 	int ep = sys_endpoint_create();
 
 	long va = sys_vm_alloc_dma(BUF_SIZE, &dma_phys);
@@ -383,7 +377,7 @@ int main(void)
 	dma_buf = (uint8_t *)va;
 
 	/* Mass storage (1), SATA (6), AHCI 1.0 (1). */
-	for (int n = 0; pci_find_class(1, 6, 1, n, &dev); n++)
+	while (pci_find_class(1, 6, 1, &dev))
 		hba_init(&dev);
 	if (ndevices == 0)
 		return 1;

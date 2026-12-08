@@ -132,15 +132,12 @@ static void *dma(size_t size, uint64_t *pa)
 
 static bool nic_init(struct nic *n, const struct pci_dev *dev)
 {
-	uint64_t bar = pci_bar_mem(dev, 0), pa;
+	uint64_t pa;
 
-	if (!bar)
+	n->regs = pci_map_bar(dev, 0, MAP_UNCACHED, NULL);
+	if (!n->regs)
 		return false;
 	pci_write16(dev, PCI_COMMAND, pci_read16(dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
-	long va = sys_vm_map_phys(bar, 0x20000, MAP_UNCACHED);
-	if (va < 0)
-		return false;
-	n->regs = (volatile uint32_t *)va;
 
 	/* Reset, then bring the link up (autonegotiation does the rest). */
 	wr(n, REG_IMC, ~0u);
@@ -313,18 +310,22 @@ static void poller(void *arg)
 int main(void)
 {
 	static uint8_t buf[IPC_MAX_BULK];
-	struct pci_dev dev;
+	struct pci_dev dev = { 0 };
 	bool any_polled = false;
 
 	if ((endpoint = sys_endpoint_create()) < 0)
 		return 1;
 	/* Network controllers (class 2, Ethernet 0) from Intel that we know. */
-	for (int i = 0; pci_find_class(2, 0, -1, i, &dev) && nnics < MAX_NICS; i++) {
+	while (nnics < MAX_NICS && pci_find_class(2, 0, -1, &dev)) {
 		bool known = false;
 		for (size_t j = 0; j < sizeof(supported) / sizeof(supported[0]); j++)
 			known |= dev.vendor == 0x8086 && dev.device == supported[j];
 		struct nic *n = &nics[nnics];
-		if (!known || !nic_init(n, &dev))
+		if (!known) {
+			pci_release(&dev);      /* for some other driver */
+			continue;
+		}
+		if (!nic_init(n, &dev))
 			continue;
 		snprintf(n->name, sizeof(n->name), "en%d", nnics);
 		printf("e1000: %s: %04x:%04x, %02x:%02x:%02x:%02x:%02x:%02x%s\n", n->name,

@@ -36,6 +36,7 @@
 #define LSR_THRE    0x20    /* transmitter empty */
 #define MCR_OUT2    0x08    /* routes the UART interrupt to the PIC/IOAPIC */
 #define IRQ_COM1    4
+#define IRQ_RES     1       /* handle from init: a resource for IRQ_COM1 */
 
 #define NOTIFY_SERIAL 0x1
 
@@ -338,7 +339,7 @@ int main(void)
 	init_framebuffer();
 
 	/* Serial input interrupts. */
-	if (sys_irq_bind(IRQ_COM1, ep, NOTIFY_SERIAL) == 0) {
+	if (sys_irq_bind(IRQ_RES, IRQ_COM1, ep, NOTIFY_SERIAL) == 0) {
 		outb(COM1 + COM_MCR, inb(COM1 + COM_MCR) | MCR_OUT2);
 		outb(COM1 + COM_IER, 0x01);     /* data available */
 		serial_input();

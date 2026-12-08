@@ -9,6 +9,7 @@
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
+ *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
  *   e1000     Ethernet controllers, registered as net/...
  *   inet      the Internet server (TCP/IP over those), registered as inet
@@ -20,6 +21,10 @@
  * restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
  * Everything starts as root.
+ *
+ * The kernel gives us every device resource (<sys/devres.h>); each
+ * driver gets the part it needs, and the PCI drivers get theirs from the
+ * pci server.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -61,6 +66,36 @@ static const struct spawn_opts driver = {
 };
 static const struct spawn_opts server = { .priority = SPAWN_PRIO_SERVER };
 
+/* A device resource for part of one of ours (or -errno). */
+static int devres(int root, uint64_t base, uint64_t size)
+{
+	return sys_devres_create(root, base, size);
+}
+
+/*
+ * Start a driver (with SPAWN_* flags) that gets the handles h[0..n),
+ * which are ours to close; a negative one means it could not be made.
+ */
+static int start_driver(const char *path, unsigned flags, int *h, int n, int *ep)
+{
+	char *argv[] = { strrchr(path, '/') + 1, NULL };
+	struct spawn_opts o = { .handles = h, .nhandles = n, .flags = flags,
+				.priority = SPAWN_PRIO_DRIVER };
+	int r = 0;
+
+	for (int i = 0; i < n; i++)
+		if (h[i] < 0)
+			r = h[i];
+	if (r < 0)
+		printf("init: cannot start %s: %s\n", path, strerror(-r));
+	else
+		r = start(path, argv, &o, ep);
+	for (int i = 0; i < n; i++)
+		if (h[i] >= 0)
+			sys_handle_close(h[i]);
+	return r;
+}
+
 /* Use the console for our own standard input and output. */
 static void use_console(int console)
 {
@@ -92,13 +127,12 @@ static void boot(void *arg)
 	int console, root, disks;
 
 	/* The console first, so everything after can be seen. */
-	if (start("sbin/console", (char *[]){ "console", NULL }, &driver, &console) >= 0) {
+	if (start_driver("sbin/console", SPAWN_DRIVER, (int[]){ devres(DEVRES_ROOT_IRQ, 4, 1) },
+			 1, &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
-		start("sbin/ps2kbd", (char *[]){ "ps2kbd", NULL },
-		      &(struct spawn_opts){ .handles = &console, .nhandles = 1,
-					    .flags = SPAWN_DRIVER, .priority = SPAWN_PRIO_DRIVER },
-		      NULL);
+		int h[] = { sys_handle_dup(console, 0), devres(DEVRES_ROOT_IRQ, 1, 1) };
+		start_driver("sbin/ps2kbd", SPAWN_DRIVER, h, 2, NULL);
 	}
 
 	if (start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs) >= 0) {
@@ -112,12 +146,25 @@ static void boot(void *arg)
 	if (start("sbin/pipe", (char *[]){ "pipe", NULL }, &server, &pipes) >= 0)
 		ns_add("pipe", 4, pipes);
 
+	/*
+	 * The pci server needs no device privileges, only its resources:
+	 * the configuration ports, memory and I/O space for the drivers'
+	 * registers, and MSI.
+	 */
+	int pci = -1;
+	int pci_res[] = {
+		devres(DEVRES_ROOT_PORT, 0xcf8, 8), sys_handle_dup(DEVRES_ROOT_MEM, 0),
+		devres(DEVRES_ROOT_PORT, 0x1000, 0xf000),
+		devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1),
+	};
+	start_driver("sbin/pci", 0, pci_res, 4, &pci);
+
 	/* Disk drivers register their disks; they announce once that is done. */
-	if (start("sbin/ahci", (char *[]){ "ahci", NULL }, &driver, &disks) >= 0)
+	if (start_driver("sbin/ahci", SPAWN_DRIVER, (int[]){ sys_handle_dup(pci, 0) }, 1, &disks) >= 0)
 		sys_handle_close(disks);
 	int nics;
 	if (initrd_find("sbin/e1000", &len) &&
-	    start("sbin/e1000", (char *[]){ "e1000", NULL }, &driver, &nics) >= 0)
+	    start_driver("sbin/e1000", SPAWN_DRIVER, (int[]){ sys_handle_dup(pci, 0) }, 1, &nics) >= 0)
 		sys_handle_close(nics);
 	int inet;
 	if (initrd_find("sbin/inet", &len) &&

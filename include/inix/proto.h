@@ -137,6 +137,30 @@ struct io_dirent {
 #define SOCK_SETOPT     0x0918  /* w0: level, w1: option, w2: value (times in µs) */
 #define SOCK_GETOPT     0x0919  /* w0: level, w1: option -> w1: value */
 
+/*
+ * PCI (the pci server), for drivers.  PCI_FIND gives out each function
+ * to one driver at a time, until it gives it back with PCI_RELEASE; the
+ * badge of the handle it returns selects the function in the other
+ * requests.  Configuration
+ * space reads are free, but writes reach only the command register and
+ * the function specific registers (0x40 up), so a driver cannot move its
+ * registers or take another function's.  Registers are 1, 2 or 4 bytes
+ * wide, aligned to their width.
+ */
+#define PCI_FIND        0x0a00  /* w0: class, w1: subclass, w2: prog if (-1: any),
+				   w3: first index to look at -> w3: function handle,
+				   w1: vendor | device << 16 | class << 32 |
+				   subclass << 40 | prog if << 48, w2: bus << 16 |
+				   device << 8 | function | index << 32;
+				   -ENOENT if no function is left */
+#define PCI_READ        0x0a01  /* w0: register, w1: width -> w1: value */
+#define PCI_WRITE       0x0a02  /* w0: register, w1: width, w2: value */
+#define PCI_BAR         0x0a03  /* w0: BAR index -> w3: a device resource for it
+				   (memory or I/O ports), w1: address, w2: size */
+#define PCI_MSI         0x0a04  /* w3: endpoint, w0: bits: deliver the function's
+				   interrupt there as a notification, through MSI */
+#define PCI_RELEASE     0x0a05  /* give the function back */
+
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */

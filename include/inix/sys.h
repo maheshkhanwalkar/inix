@@ -85,11 +85,13 @@ static inline long sys_handle_dup(int h, uint64_t badge)
 static inline long sys_endpoint_create(void)
 { return __syscall0(SYS_endpoint_create); }
 
-static inline long sys_irq_bind(int irq, int ep, uint64_t bits)
-{ return __syscall3(SYS_irq_bind, irq, ep, bits); }
+/* Notify ep with 'bits' on an interrupt; res: a DEVRES_IRQ resource covering it. */
+static inline long sys_irq_bind(int res, int irq, int ep, uint64_t bits)
+{ return __syscall4(SYS_irq_bind, res, irq, ep, bits); }
 
-static inline long sys_irq_bind_msi(int ep, uint64_t bits, uint64_t msg[2])
-{ return __syscall3(SYS_irq_bind_msi, ep, bits, (long)msg); }
+/* The same for a new MSI vector (res covers DEVRES_IRQ_MSI); msg: what to program. */
+static inline long sys_irq_bind_msi(int res, int ep, uint64_t bits, uint64_t msg[2])
+{ return __syscall4(SYS_irq_bind_msi, res, ep, bits, (long)msg); }
 
 /* Device resources (<sys/devres.h>). */
 static inline long sys_devres_create(int res, uint64_t base, uint64_t size)

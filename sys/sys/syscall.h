@@ -31,8 +31,8 @@
 #define SYS_ipc_reply       20
 #define SYS_ipc_reply_recv  21
 #define SYS_ipc_notify      22   /* (endpoint, bits) */
-#define SYS_irq_bind        23   /* (isa irq, endpoint, bits)       [driver] */
-#define SYS_irq_bind_msi    24   /* (endpoint, bits, uint64_t msg[2]) [driver] */
+#define SYS_irq_bind        23   /* (resource, isa irq, endpoint, bits) */
+#define SYS_irq_bind_msi    24   /* (resource, endpoint, bits, uint64_t msg[2]) */
 #define SYS_sysinfo         25   /* (struct sysinfo *) */
 #define SYS_klog_read       26   /* (buf, len) -> bytes */
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */

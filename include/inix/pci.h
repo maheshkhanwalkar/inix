@@ -1,6 +1,7 @@
 /*
- * PCI configuration access for user-space drivers (Inix specific).
- * Drivers need the SPAWN_DRIVER privilege, which grants port I/O.
+ * PCI for drivers (Inix specific): the pci server's protocol (PCI_* in
+ * <inix/proto.h>) as calls.  init gives drivers the server as their
+ * handle 1 (PCI_SERVER).
  */
 #ifndef _INIX_PCI_H_
 #define _INIX_PCI_H_
@@ -8,7 +9,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define PCI_SERVER  1
+
 struct pci_dev {
+	int handle;                     /* to the server, for this function */
+	int next;                       /* where pci_find_class goes on from */
 	uint8_t bus, dev, fn;
 	uint16_t vendor, device;
 	uint8_t class, subclass, progif;
@@ -27,23 +32,34 @@ struct pci_dev {
 
 #define PCI_CAP_MSI       0x05
 
+/*
+ * Take the next function after *d with the given class, subclass and
+ * programming interface (-1 matches any) that no driver has, into *d.
+ * Start with a zeroed *d.  Returns false if there is none.
+ *
+ *	struct pci_dev d = { 0 };
+ *	while (pci_find_class(1, 6, 1, &d))
+ *		... d is ours ...
+ */
+bool pci_find_class(int class, int subclass, int progif, struct pci_dev *d);
+
+/* Give a function back (one we cannot drive) and close its handle. */
+void pci_release(struct pci_dev *d);
+
+/* Configuration space; a read that fails gives all ones. */
 uint32_t pci_read32(const struct pci_dev *d, unsigned reg);
 uint16_t pci_read16(const struct pci_dev *d, unsigned reg);
 uint8_t pci_read8(const struct pci_dev *d, unsigned reg);
-void pci_write32(const struct pci_dev *d, unsigned reg, uint32_t v);
-void pci_write16(const struct pci_dev *d, unsigned reg, uint16_t v);
+/* Writes reach only PCI_COMMAND and registers from 0x40 on. */
+int pci_write32(const struct pci_dev *d, unsigned reg, uint32_t v);
+int pci_write16(const struct pci_dev *d, unsigned reg, uint16_t v);
 
 /*
- * Find the n-th (from 0) function with the given class, subclass and
- * programming interface (-1 matches any).  Returns false if there is none.
+ * Map memory BAR i (MAP_UNCACHED, ... from <sys/syscall.h>) and return
+ * its address, storing its size in *size if size is not NULL; NULL if
+ * the function has no such memory BAR.
  */
-bool pci_find_class(int class, int subclass, int progif, int n, struct pci_dev *out);
-
-/* The physical address of memory BAR i (32 or 64 bit), 0 if it is not one. */
-uint64_t pci_bar_mem(const struct pci_dev *d, int i);
-
-/* Offset of capability 'id' in configuration space, 0 if absent. */
-unsigned pci_find_cap(const struct pci_dev *d, uint8_t id);
+volatile void *pci_map_bar(const struct pci_dev *d, int i, int cache, uint64_t *size);
 
 /*
  * Route the function's interrupt to notification 'bits' on endpoint ep

@@ -26,7 +26,8 @@
 #define CFG_XLATE   0x40
 
 #define IRQ_KBD     1
-#define CONSOLE     1           /* handle given to us by init */
+#define CONSOLE     1           /* handles given to us by init */
+#define IRQ_RES     2           /* a resource for IRQ_KBD */
 
 /* Scan code set 1, make codes 0x00-0x58: unshifted and shifted. */
 static const char keymap[0x59] = {
@@ -165,7 +166,7 @@ static void controller_init(void)
 int main(void)
 {
 	int ep = sys_endpoint_create();
-	if (ep < 0 || sys_irq_bind(IRQ_KBD, ep, 1) < 0)
+	if (ep < 0 || sys_irq_bind(IRQ_RES, IRQ_KBD, ep, 1) < 0)
 		return 1;
 	controller_init();
 

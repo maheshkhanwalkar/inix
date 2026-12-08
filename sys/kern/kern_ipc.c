@@ -13,6 +13,7 @@
  * server dies, every caller on that queue fails with EPIPE, and so does
  * every sender queued on the server's endpoints.
  */
+#include <sys/devres.h>
 #include <sys/errno.h>
 #include <sys/intr.h>
 #include <sys/ipc.h>
@@ -376,17 +377,22 @@ static void irq_notify(void *arg)
 		notify(b->ib_ep, b->ib_bits);
 }
 
-/* Find a free binding for an endpoint the caller owns. */
-static struct irq_binding *new_binding(int h, uint64_t bits, int *err)
+/*
+ * Find a free binding for interrupt 'irq' (DEVRES_IRQ_MSI: a new MSI
+ * vector), which resource 'res' must cover, to deliver to endpoint h.
+ * The endpoint need not be ours: the pci server binds for its drivers.
+ * The binding goes when the endpoint dies (see unbind_irqs).
+ */
+static struct irq_binding *new_binding(int res, uint64_t irq, int h, uint64_t bits, int *err)
 {
 	struct endpoint *ep = get_endpoint(h, NULL);
 
-	*err = 0;
-	if (!(curproc->p_flags & P_DRIVER))
-		*err = -EPERM;
-	else if (!ep)
+	*err = devres_check(res, DEVRES_IRQ, irq, 1);
+	if (*err)
+		return NULL;
+	if (!ep)
 		*err = -EBADF;
-	else if (ep->ep_owner != curproc || !bits)
+	else if (!ep->ep_owner || !bits)
 		*err = -EINVAL;
 	if (*err)
 		return NULL;
@@ -400,17 +406,22 @@ static struct irq_binding *new_binding(int h, uint64_t bits, int *err)
 	return NULL;
 }
 
+/* (resource, isa irq, endpoint, bits) */
 long sys_irq_bind(struct trap_frame *f)
 {
 	int err;
-	struct irq_binding *b = new_binding(frame_arg(f, 1), frame_arg(f, 2), &err);
+	uint64_t irq = frame_arg(f, 1);
+	if (irq >= DEVRES_IRQ_MSI)
+		return -EINVAL;
+	struct irq_binding *b = new_binding(frame_arg(f, 0), irq, frame_arg(f, 2),
+					    frame_arg(f, 3), &err);
 	if (!b)
 		return err;
-	int intr = intr_establish_isa(frame_arg(f, 0), irq_notify, b);
+	int intr = intr_establish_isa(irq, irq_notify, b);
 	if (intr < 0)
 		return intr;
 	b->ib_intr = intr;
-	b->ib_ep = get_endpoint(frame_arg(f, 1), NULL);
+	b->ib_ep = get_endpoint(frame_arg(f, 2), NULL);
 	return 0;
 }
 
@@ -419,18 +430,19 @@ long sys_irq_bind_msi(struct trap_frame *f)
 	int err;
 	uint64_t msg[2];
 	uint32_t data;
-	struct irq_binding *b = new_binding(frame_arg(f, 0), frame_arg(f, 1), &err);
+	struct irq_binding *b = new_binding(frame_arg(f, 0), DEVRES_IRQ_MSI, frame_arg(f, 1),
+					    frame_arg(f, 2), &err);
 	if (!b)
 		return err;
 	int intr = intr_establish_msi(irq_notify, b, &msg[0], &data);
 	if (intr < 0)
 		return intr;
 	msg[1] = data;
-	if (copyout(msg, (void *)frame_arg(f, 2), sizeof(msg))) {
+	if (copyout(msg, (void *)frame_arg(f, 3), sizeof(msg))) {
 		intr_disestablish(intr);
 		return -EFAULT;
 	}
 	b->ib_intr = intr;
-	b->ib_ep = get_endpoint(frame_arg(f, 0), NULL);
+	b->ib_ep = get_endpoint(frame_arg(f, 1), NULL);
 	return 0;
 }
