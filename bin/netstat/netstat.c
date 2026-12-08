@@ -1,0 +1,51 @@
+/* netstat: list the sockets. */
+#include <errno.h>
+#include <pwd.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <inix/inet.h>
+
+static const char *const states[] = {
+	"CLOSED", "LISTEN", "SYN_SENT", "SYN_RCVD", "ESTABLISHED", "CLOSE_WAIT",
+	"FIN_WAIT_1", "CLOSING", "LAST_ACK", "FIN_WAIT_2", "TIME_WAIT",
+};
+
+static const char *endpoint(in_addr_t a, in_port_t port, char *buf, size_t len)
+{
+	char p[8] = "*";
+	if (port)
+		snprintf(p, sizeof(p), "%u", ntohs(port));
+	snprintf(buf, len, "%s:%s", inet_ntoa((struct in_addr){ a }), p);
+	return buf;
+}
+
+int main(void)
+{
+	struct inet_sockinfo si;
+	int cursor = 0;
+
+	printf("%-5s %6s %6s %-21s %-21s %-11s %s\n", "Proto", "Recv-Q", "Send-Q", "Local Address",
+	       "Foreign Address", "State", "User");
+	while (inet_socklist(&cursor, &si) == 0) {
+		char l[32], f[32];
+		const char *proto = si.protocol == IPPROTO_TCP ? "tcp"
+				    : si.protocol == IPPROTO_UDP ? "udp" : "icmp";
+		struct passwd *pw = getpwuid(si.uid);
+		char user[16];
+		if (pw)
+			snprintf(user, sizeof(user), "%s", pw->pw_name);
+		else
+			snprintf(user, sizeof(user), "%u", si.uid);
+		printf("%-5s %6u %6u %-21s %-21s %-11s %s\n", proto, si.recvq, si.sendq,
+		       endpoint(si.laddr, si.lport, l, sizeof(l)),
+		       endpoint(si.faddr, si.fport, f, sizeof(f)),
+		       si.type == SOCK_STREAM && si.state >= 0 && si.state <= 10 ? states[si.state] : "",
+		       user);
+	}
+	if (errno != ENOENT) {
+		perror("netstat");
+		return 1;
+	}
+	return 0;
+}

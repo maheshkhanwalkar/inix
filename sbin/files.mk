@@ -12,3 +12,7 @@ PROGS += sbin/shutdown sbin/reboot sbin/poweroff
 sbin/shutdown_SRCS := sbin/shutdown/shutdown.c
 sbin/reboot_SRCS := sbin/reboot/reboot.c
 sbin/poweroff_SRCS := sbin/poweroff/poweroff.c
+
+PROGS-$(CONFIG_SRV_INET) += sbin/ifconfig sbin/route
+sbin/ifconfig_SRCS := sbin/ifconfig/ifconfig.c
+sbin/route_SRCS := sbin/route/route.c
