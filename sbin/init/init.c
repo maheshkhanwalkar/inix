@@ -61,9 +61,6 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 	return r;
 }
 
-static const struct spawn_opts driver = {
-	.flags = SPAWN_DRIVER, .priority = SPAWN_PRIO_DRIVER,
-};
 static const struct spawn_opts server = { .priority = SPAWN_PRIO_SERVER };
 
 /* A device resource for part of one of ours (or -errno). */
@@ -127,16 +124,26 @@ static void boot(void *arg)
 	int console, root, disks;
 
 	/* The console first, so everything after can be seen. */
-	if (start_driver("sbin/console", SPAWN_DRIVER, (int[]){ devres(DEVRES_ROOT_IRQ, 4, 1) },
-			 1, &console) >= 0) {
+	struct sys_bootinfo bi = { 0 };
+	sys_bootinfo(&bi);
+	int con_res[] = {
+		devres(DEVRES_ROOT_IRQ, 4, 1), devres(DEVRES_ROOT_PORT, 0x3f8, 8),
+		bi.fb_phys ? devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) : 0,
+	};
+	if (start_driver("sbin/console", SPAWN_DRIVER, con_res, bi.fb_phys ? 3 : 2,
+			 &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
-		int h[] = { sys_handle_dup(console, 0), devres(DEVRES_ROOT_IRQ, 1, 1) };
-		start_driver("sbin/ps2kbd", SPAWN_DRIVER, h, 2, NULL);
+		int h[] = {
+			sys_handle_dup(console, 0), devres(DEVRES_ROOT_IRQ, 1, 1),
+			devres(DEVRES_ROOT_PORT, 0x60, 1), devres(DEVRES_ROOT_PORT, 0x64, 1),
+		};
+		start_driver("sbin/ps2kbd", 0, h, 4, NULL);
 	}
 
 	if (start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs) >= 0) {
-		if (start("sbin/tarfs", (char *[]){ "tarfs", NULL }, &driver, &root) >= 0)
+		int initrd = devres(DEVRES_ROOT_MEM, bi.initrd_phys, bi.initrd_size);
+		if (start_driver("sbin/tarfs", 0, &initrd, 1, &root) >= 0)
 			mount_root(vfs, root);
 		ns_add("vfs", 3, vfs);
 	}

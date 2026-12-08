@@ -27,7 +27,9 @@
 
 #define IRQ_KBD     1
 #define CONSOLE     1           /* handles given to us by init */
-#define IRQ_RES     2           /* a resource for IRQ_KBD */
+#define IRQ_RES     2           /* resources: IRQ_KBD, */
+#define DATA_RES    3           /* KBD_DATA, */
+#define CMD_RES     4           /* KBD_STATUS and KBD_CMD */
 
 /* Scan code set 1, make codes 0x00-0x58: unshifted and shifted. */
 static const char keymap[0x59] = {
@@ -166,7 +168,8 @@ static void controller_init(void)
 int main(void)
 {
 	int ep = sys_endpoint_create();
-	if (ep < 0 || sys_irq_bind(IRQ_RES, IRQ_KBD, ep, 1) < 0)
+	if (ep < 0 || sys_ioport_enable(DATA_RES) < 0 || sys_ioport_enable(CMD_RES) < 0 ||
+	    sys_irq_bind(IRQ_RES, IRQ_KBD, ep, 1) < 0)
 		return 1;
 	controller_init();
 

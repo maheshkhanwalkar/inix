@@ -18,7 +18,7 @@
 #define SYS_getpid           7   /* () -> pid */
 #define SYS_vm_alloc         8   /* (addr or 0, size, prot) -> addr */
 #define SYS_vm_free          9   /* (addr, size) */
-#define SYS_vm_map_phys     10   /* (paddr, size, cache) -> addr   [driver] */
+#define SYS_vm_map_phys     10   /* (resource, paddr, size, cache) -> addr */
 #define SYS_vm_alloc_dma    11   /* (size, paddr_t *out) -> addr   [driver] */
 #define SYS_spawn           12   /* (image, len, struct spawn_args *) -> handle */
 #define SYS_wait            13   /* (process handle) -> exit status */

@@ -4,6 +4,9 @@
  * At start-up the archive is indexed into a tree of nodes; file data is
  * read straight from the archive, which stays mapped.  Directories that
  * appear only as path prefixes are created implicitly.
+ *
+ * init gives us the initrd as a device resource (our handle 1): the
+ * kernel maps that memory, read-only, for whoever holds it.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -173,15 +176,17 @@ static const struct fs_ops tarfs_ops = {
 	.readdir = t_readdir,
 };
 
+#define INITRD 1                /* handle from init */
+
 int main(void)
 {
-	struct sys_bootinfo bi;
-	if (sys_bootinfo(&bi) < 0 || !bi.initrd_size)
+	struct devres_info di;
+	if (sys_devres_info(INITRD, &di) < 0)
 		return 1;
-	uint64_t off = bi.initrd_phys & 0xfff;
-	long va = sys_vm_map_phys(bi.initrd_phys - off, bi.initrd_size + off, MAP_CACHED);
+	uint64_t off = di.base & 0xfff;
+	long va = sys_vm_map_phys(INITRD, di.base - off, di.size + off, MAP_CACHED);
 	if (va < 0)
 		return 1;
-	index_archive((const char *)va + off, bi.initrd_size);
+	index_archive((const char *)va + off, di.size);
 	fs_serve(&tarfs_ops);
 }

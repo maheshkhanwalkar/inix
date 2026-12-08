@@ -46,9 +46,7 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 	f->ss = GDT_USER_DATA | 3;
 	f->rdi = arg0;
 	f->rsi = arg1;
-	/* Drivers may use I/O ports directly. */
-	if (td->td_proc->p_flags & P_DRIVER)
-		f->rflags |= RFLAGS_IOPL;
+	/* IOPL stays 0: I/O ports go by the TSS bitmap (iomap.c). */
 }
 
 void cpu_idle(void)

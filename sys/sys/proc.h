@@ -67,7 +67,8 @@ struct thread {
 };
 
 /* p_flags */
-#define P_DRIVER   0x1              /* may access devices (I/O ports, MMIO, IRQs) */
+#define P_DRIVER   0x1              /* may have DMA memory and urgent priorities;
+					devices need resources (<sys/devres.h>) */
 #define P_EXITING  0x2              /* exit in progress, threads are dying */
 #define P_ZOMBIE   0x4              /* all threads gone, exit status available */
 

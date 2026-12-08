@@ -8,6 +8,7 @@
  */
 #include <sys/boot.h>
 #include <sys/cons.h>
+#include <sys/devres.h>
 #include <sys/errno.h>
 #include <sys/kernel.h>
 #include <sys/machdep.h>
@@ -102,17 +103,31 @@ static long sys_vm_free(struct trap_frame *f)
 	return vm_unmap(curproc->p_vmspace, ARG(0), ARG(1));
 }
 
+/*
+ * (resource, paddr, size, cache): map device memory that the resource
+ * covers.  Whatever the resource, RAM is not device memory: no process
+ * maps the kernel's memory or another's.  The one exception is the
+ * initrd, which init and tarfs read: that is mapped read-only.
+ */
 static long sys_vm_map_phys(struct trap_frame *f)
 {
 	static const int cache[] = { 0, PMAP_NOCACHE, PMAP_WRITE_COMBINE };
+	paddr_t pa = ARG(1), size = ALIGN_UP(ARG(2), PAGE_SIZE);
+	paddr_t rd = ALIGN_DOWN(boot_info.initrd_phys, PAGE_SIZE);
+	paddr_t rd_end = ALIGN_UP(boot_info.initrd_phys + boot_info.initrd_size, PAGE_SIZE);
+	int prot = VM_PROT_READ | VM_PROT_WRITE;
 	vaddr_t addr = 0;
 
-	if (!is_driver())
-		return -EPERM;
-	if (ARG(2) >= ARRAY_SIZE(cache))
+	if (ARG(3) >= ARRAY_SIZE(cache) || !IS_ALIGNED(pa, PAGE_SIZE) || !size)
 		return -EINVAL;
-	int err = vm_map_phys(curproc->p_vmspace, &addr, ARG(0), ARG(1),
-			      VM_PROT_READ | VM_PROT_WRITE, cache[ARG(2)]);
+	int err = devres_check(ARG(0), DEVRES_MEM, pa, size);
+	if (err)
+		return err;
+	if (pa >= rd && pa < rd_end && size <= rd_end - pa)
+		prot = VM_PROT_READ;
+	else if (vm_phys_is_ram(pa, size))
+		return -EPERM;
+	err = vm_map_phys(curproc->p_vmspace, &addr, pa, size, prot, cache[ARG(3)]);
 	return err ? err : (long)addr;
 }
 

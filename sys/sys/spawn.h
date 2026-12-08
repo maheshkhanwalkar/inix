@@ -5,7 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SPAWN_DRIVER      0x1   /* grant device access (requires it ourselves) */
+#define SPAWN_DRIVER      0x1   /* driver rights: DMA memory, boot information
+				   (requires them ourselves; device access
+				   comes from device resources instead) */
 #define SPAWN_SETPGID     0x2   /* put the child in process group 'pgid' */
 #define SPAWN_MAX_HANDLES 16
 #define SPAWN_MAX_STARTUP (64 * 1024)

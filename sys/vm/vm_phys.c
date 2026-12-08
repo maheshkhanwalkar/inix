@@ -139,6 +139,16 @@ void vm_phys_init(void)
 	printf("vm_phys: %zu MiB RAM, %zu MiB free\n", total_pages >> 8, free_pages >> 8);
 }
 
+bool vm_phys_is_ram(paddr_t pa, size_t size)
+{
+	for (uint32_t i = 0; i < boot_info.mem_count; i++) {
+		const struct boot_mem_range *r = &boot_mem[i];
+		if (counts_as_ram(r->type) && pa < r->base + r->size && r->base < pa + size)
+			return true;
+	}
+	return false;
+}
+
 /*
  * Release the loader's memory once the kernel runs on its own page
  * tables, keeping the kernel image, initrd and bootinfo.

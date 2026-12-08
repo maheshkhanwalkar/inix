@@ -46,8 +46,9 @@ static inline long sys_vm_alloc(void *addr, size_t size, int prot)
 static inline long sys_vm_free(void *addr, size_t size)
 { return __syscall2(SYS_vm_free, (long)addr, size); }
 
-static inline long sys_vm_map_phys(uint64_t paddr, size_t size, int cache)
-{ return __syscall3(SYS_vm_map_phys, paddr, size, cache); }
+/* Map device memory [paddr, paddr + size) (page aligned) that resource res covers. */
+static inline long sys_vm_map_phys(int res, uint64_t paddr, size_t size, int cache)
+{ return __syscall4(SYS_vm_map_phys, res, paddr, size, cache); }
 
 static inline long sys_vm_alloc_dma(size_t size, uint64_t *paddr)
 { return __syscall2(SYS_vm_alloc_dma, size, (long)paddr); }

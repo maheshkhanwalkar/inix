@@ -62,7 +62,7 @@ volatile void *pci_map_bar(const struct pci_dev *d, int i, int cache, uint64_t *
 	struct devres_info di;
 	long va = -1;
 	if (sys_devres_info(res, &di) == 0 && di.type == DEVRES_MEM)
-		va = sys_vm_map_phys(base - off, (len + off + 0xfff) & ~0xfffull, cache);
+		va = sys_vm_map_phys(res, base - off, (len + off + 0xfff) & ~0xfffull, cache);
 	sys_handle_close(res);
 	if (va < 0)
 		return NULL;

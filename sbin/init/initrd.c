@@ -18,7 +18,7 @@ void initrd_init(void)
 	long r;
 
 	if ((r = sys_bootinfo(&bi)) < 0 ||
-	    (r = sys_vm_map_phys(bi.initrd_phys & ~0xffful,
+	    (r = sys_vm_map_phys(DEVRES_ROOT_MEM, bi.initrd_phys & ~0xffful,
 				 bi.initrd_size + (bi.initrd_phys & 0xfff), MAP_CACHED)) < 0) {
 		printf("init: cannot map the initrd: %ld\n", r);
 		return;

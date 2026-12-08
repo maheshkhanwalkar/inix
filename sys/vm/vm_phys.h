@@ -17,6 +17,9 @@ paddr_t vm_phys_alloc(unsigned order);
 paddr_t vm_phys_alloc_zeroed(unsigned order);
 void vm_phys_free(paddr_t pa, unsigned order);
 
+/* Does [pa, pa + size) overlap RAM (the allocator's, or the loader's)? */
+bool vm_phys_is_ram(paddr_t pa, size_t size);
+
 /* Smallest order whose block holds 'bytes'. */
 unsigned vm_phys_order(size_t bytes);
 
