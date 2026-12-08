@@ -5,7 +5,8 @@ kernel handles only address spaces, threads, scheduling, interrupts and
 message passing. Everything else runs as a user process: drivers, file
 systems, the console, the name space and pipes. It boots on x86-64 PCs
 with UEFI firmware, uses every CPU, and runs a shell on a framebuffer
-console. It reads and writes FAT and ext2 file systems on SATA disks.
+console. It reads and writes FAT and ext2 file systems on SATA disks,
+and has users, file permissions and logins.
 
 The goals are code that is simple and well commented, and speed where it
 matters most, which in a microkernel is message passing.
@@ -28,9 +29,13 @@ Then:
 `make run` puts the console on the QEMU window and on your terminal (the
 serial line). Both take input.
 
-Things to try at the prompt:
+Log in as `root` (password `root`) or `user` (password `user`), and
+change the passwords with `passwd`. `adduser` makes more accounts, `su`
+switches user, and `poweroff`, `reboot` or `shutdown -r|-h|-p` end the
+session cleanly (as root). Things to try at the prompt:
 
     ls -l /bin
+    id; ls -l /etc
     cat /data/README
     grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
     ls /bin | grep '^c' | wc -l
@@ -101,12 +106,18 @@ and steals work from others when it runs out. The timer, scheduling and
 TLB shootdowns use the local APIC; ACPI provides the CPUs and the
 interrupt routing.
 
-User code reaches the kernel through about thirty system calls
+User code reaches the kernel through about forty system calls
 (`sys/sys/syscall.h`). Kernel objects (processes, endpoints) are named
 by handles in a per-process table. Every handle carries a *badge*, a
 number its holder cannot change, which the receiver of a message sees.
 New processes are created with `spawn` from an ELF image, not with
 `fork`.
+
+Each process has credentials, a user id, a group and up to 16
+supplementary groups, which it passes on to the processes it spawns.
+The kernel lets only root change them, and does not check them
+otherwise: a server asks the kernel who is calling (`ipc_cred`, by the
+reply token) and decides for itself.
 
 ### Message passing
 
@@ -131,9 +142,12 @@ system call about 35 ns.
 ### The userland
 
 `init` is the first process and also the *name service*, which maps
-names such as `vfs`, `console` or `blk/sd0p1` to handles. A second
-thread of init starts the servers from the initrd, runs `/etc/rc` and
-keeps a shell running on the console.
+names such as `vfs`, `console` or `blk/sd0p1` to handles (only root may
+register them). A second thread of init starts the servers from the
+initrd, runs `/etc/rc` and keeps `login` running on the console. Asked
+by `shutdown` and friends, init unmounts every file system, so each is
+written back and left clean, and then has the kernel restart or power
+off the machine (through ACPI).
 
 The protocols between processes are in `include/inix/proto.h`:
 
@@ -141,15 +155,25 @@ The protocols between processes are in `include/inix/proto.h`:
   and reads and writes go straight to that server. libc turns file
   descriptors into these handles, so `read(2)` is a single IPC call.
 - **The VFS** (`servers/vfs`) keeps the mount table. It resolves a path
-  to a file system and forwards the open; the handle the file system
-  returns goes back to the client.
-- **File systems** are built on libfs, which runs the server loop and
-  keeps the table of open files. A file system implements only node
-  operations: lookup, read, readdir, write, create, and so on. tarfs
-  serves the initrd as the root; msdosfs serves FAT12/16/32; ext2fs
-  serves ext2 read-write and ext3/ext4 read-only.
+  to a file system and forwards the open, with the client's credentials
+  in front of the path; the handle the file system returns goes back to
+  the client. Bind mounts show a directory again elsewhere: `/etc/rc`
+  shows `etc`, `home`, `root` and `tmp` from the data partition in the
+  read-only initrd's root.
+- **File systems** are built on libfs, which runs the server loop, keeps
+  the table of open files and checks permissions (the mode bits and the
+  sticky bit, as in Unix) for all of them alike. A file system
+  implements only node operations: lookup, read, readdir, write, create,
+  and so on. tarfs serves the initrd as the root; msdosfs serves
+  FAT12/16/32; ext2fs serves ext2 read-write and ext3/ext4 read-only.
 - **Block devices** come from the `ahci` driver: one badged handle per
-  disk and per partition (GPT or MBR), registered as `blk/...`.
+  disk and per partition (GPT or MBR), registered as `blk/...`. Only
+  root may read or write them.
+- **Users** are in `/etc/passwd`, `/etc/group` and `/etc/shadow`, with
+  passwords hashed with PBKDF2-SHA256. The authentication server
+  (`servers/authd`) is the only reader of `/etc/shadow`: given the right
+  password it changes the caller's credentials, so `login` and `su`
+  work without set-user-id programs, which Inix does not have.
 - **The console** (`servers/console`) draws on the framebuffer with an
   ANSI terminal emulator, mirrors output to the serial port, and keeps a
   line discipline for input from the keyboard driver and the serial
@@ -181,8 +205,9 @@ userland, is portable C.
 
 This is a hobby system and it has gaps:
 
-- one user, and no permissions beyond read-only mounts;
+- no set-user-id programs (authd does what they are mostly for);
 - no signals: processes are killed by handle;
+- one console, so one login at a time;
 - no symbolic link following;
 - no `df`;
 - no networking and no USB;
