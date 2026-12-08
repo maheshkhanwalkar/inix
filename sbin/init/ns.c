@@ -5,7 +5,9 @@
  * order simple: clients can start before the servers they need.
  *
  * The table is shared with init's boot thread, which registers the
- * servers it starts; a spinlock protects it.
+ * servers it starts; a spinlock protects it.  Only root may register:
+ * clients trust what they look up (the disks, the authentication
+ * server), so a user must not be able to put a name there first.
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -173,14 +175,21 @@ void ns_serve(int ep)
 		key[m.rlen] = '\0';
 
 		switch (IPC_LABEL(m.tag)) {
-		case NS_REGISTER:
+		case NS_REGISTER: {
+			struct ucred cr;
 			if (!(m.tag & IPC_TAG_HANDLE)) {
 				m = (struct ipc_msg){ .w = { -EINVAL } };
+				break;
+			}
+			if (sys_ipc_cred(token, &cr) < 0 || cr.uid != 0) {
+				sys_handle_close(m.w[3]);
+				m = (struct ipc_msg){ .w = { -EPERM } };
 				break;
 			}
 			ns_add(key, m.rlen, m.w[3]);
 			m = (struct ipc_msg){ 0 };
 			break;
+		}
 		case NS_LOOKUP:
 			if (lookup(key, m.w[0], token, &m))
 				token = 0;      /* answered when the name appears */
