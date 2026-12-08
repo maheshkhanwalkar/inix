@@ -320,6 +320,12 @@ int fseek(FILE *f, long off, int whence)
 	return lseek(f->fd, off, whence) < 0 ? -1 : 0;
 }
 
+void rewind(FILE *f)
+{
+	fseek(f, 0, SEEK_SET);
+	clearerr(f);
+}
+
 long ftell(FILE *f)
 {
 	off_t pos = lseek(f->fd, 0, SEEK_CUR);

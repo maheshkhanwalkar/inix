@@ -30,6 +30,7 @@ int fputs(const char *s, FILE *f);
 int ungetc(int c, FILE *f);
 int fseek(FILE *f, long off, int whence);
 long ftell(FILE *f);
+void rewind(FILE *f);
 int feof(FILE *f);
 int ferror(FILE *f);
 void clearerr(FILE *f);
