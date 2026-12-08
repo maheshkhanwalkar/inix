@@ -108,6 +108,10 @@ static inline long sys_setcred(const struct ucred *cr)
 static inline long sys_ipc_cred(uint64_t token, struct ucred *cr)
 { return __syscall2(SYS_ipc_cred, token, (long)cr); }
 
+/* Restart or stop the machine (RB_*, <sys/reboot.h>); root only. */
+static inline long sys_reboot(int how)
+{ return __syscall1(SYS_reboot, how); }
+
 /* Up to 256 random bytes. */
 static inline long sys_getrandom(void *buf, size_t len)
 { return __syscall2(SYS_getrandom, (long)buf, len); }

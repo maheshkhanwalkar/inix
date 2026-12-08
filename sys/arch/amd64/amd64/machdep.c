@@ -1,11 +1,17 @@
-/* x86_64 CPU feature detection and per-CPU control register setup. */
+/*
+ * x86_64 CPU feature detection, per-CPU control register setup and
+ * restarting or powering off the machine.
+ */
 #include <sys/machdep.h>
 #include <sys/cpu.h>
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
 #include <machine/segments.h>
 #include <machine/intr.h>
+#include <machine/pio.h>
+#include <sys/reboot.h>
 #include <dev/acpi/acpivar.h>
+#include <vm/vm_kern.h>
 
 struct cpu_features cpu_features;
 
@@ -115,4 +121,55 @@ bool cpu_random(uint64_t *v)
 uint64_t cpu_counter(void)
 {
 	return rdtsc();
+}
+
+/* Write to an ACPI register in I/O or memory space. */
+static void gas_write(const struct acpi_gas *g, uint8_t v)
+{
+	if (g->space == ACPI_GAS_IO)
+		outb(g->address, v);
+	else if (g->space == ACPI_GAS_MEMORY)
+		*(volatile uint8_t *)vm_map_device(g->address, 1, 0) = v;
+}
+
+/* Enter ACPI sleep state S5 (soft off) through the PM1 control registers. */
+static void acpi_poweroff(void)
+{
+	const struct acpi_fadt *fadt = (const void *)acpi_find_table("FACP", 0);
+	uint8_t typa, typb;
+
+	if (!fadt || !fadt->pm1a_cnt_blk || !acpi_sleep_type("_S5_", &typa, &typb))
+		return;
+	uint16_t v = inw(fadt->pm1a_cnt_blk) & ~(7u << PM1_SLP_TYP_SHIFT);
+	if (fadt->pm1b_cnt_blk)
+		outw(fadt->pm1b_cnt_blk, v | typb << PM1_SLP_TYP_SHIFT | PM1_SLP_EN);
+	outw(fadt->pm1a_cnt_blk, v | typa << PM1_SLP_TYP_SHIFT | PM1_SLP_EN);
+}
+
+/* Try the ways of restarting a PC, from the cleanest to the crudest. */
+static void pc_reset(void)
+{
+	const struct acpi_fadt *fadt = (const void *)acpi_find_table("FACP", 0);
+
+	if (fadt && fadt->hdr.length >= offsetof(struct acpi_fadt, reset_value) + 1 &&
+	    (fadt->flags & FADT_RESET_REG_SUP))
+		gas_write(&fadt->reset_reg, fadt->reset_value);
+	for (int i = 0; i < 1000000; i++)
+		__asm__ volatile("pause");
+	outb(0xcf9, 0x06);              /* PCI reset control: hard reset */
+	outb(0x64, 0xfe);               /* keyboard controller: pulse reset line */
+
+	/* A triple fault: no IDT, then an exception. */
+	struct { uint16_t limit; uint64_t base; } __packed null_idt = { 0, 0 };
+	__asm__ volatile("lidt %0; int3" : : "m"(null_idt));
+}
+
+void cpu_reboot(int how)
+{
+	if (how == RB_POWEROFF)
+		acpi_poweroff();
+	if (how == RB_AUTOBOOT)
+		pc_reset();
+	printf("halted: it is safe to turn the machine off\n");
+	arch_halt();
 }

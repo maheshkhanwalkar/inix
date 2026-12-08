@@ -45,7 +45,8 @@
 #define SYS_ipc_cred        34   /* (reply token, struct ucred *): the caller's */
 #define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
-#define SYS_MAXSYSCALL      37
+#define SYS_reboot          37   /* (RB_* how)                         [root] */
+#define SYS_MAXSYSCALL      38
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

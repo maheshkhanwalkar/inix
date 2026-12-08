@@ -12,6 +12,7 @@
 #include <sys/kernel.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
+#include <sys/reboot.h>
 #include <sys/sched.h>
 #include <sys/spawn.h>
 #include <sys/syscall.h>
@@ -385,6 +386,23 @@ static long sys_ipc_setcred(struct trap_frame *f)
 	return err;
 }
 
+/*
+ * Restart or stop the machine at once.  Whoever calls this has written
+ * back what matters (init unmounts every file system first).
+ */
+static long sys_reboot(struct trap_frame *f)
+{
+	int how = ARG(0);
+
+	if (curproc->p_cred.uid != 0)
+		return -EPERM;
+	if (how != RB_AUTOBOOT && how != RB_HALT && how != RB_POWEROFF)
+		return -EINVAL;
+	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" : how == RB_HALT ? "halting" : "powering off");
+	cpu_halt_others();
+	cpu_reboot(how);
+}
+
 /* kern_random.c */
 long kern_getrandom(void *ubuf, size_t len);
 
@@ -446,6 +464,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_ipc_cred] = sys_ipc_cred,
 	[SYS_ipc_setcred] = sys_ipc_setcred,
 	[SYS_getrandom] = sys_getrandom,
+	[SYS_reboot] = sys_reboot,
 };
 
 /* Called by the machine dependent entry code with the kernel lock held. */

@@ -2,7 +2,8 @@
  * ACPI static table discovery.
  *
  * Inix does not interpret AML; it only reads static tables such as the
- * MADT.  At boot every table listed in the XSDT (or RSDT) is mapped once
+ * MADT, and picks the sleep state values for powering off out of the
+ * DSDT by pattern.  At boot every table listed in the XSDT (or RSDT) is mapped once
  * and remembered, so lookups are a simple scan.
  */
 #include <sys/boot.h>
@@ -75,4 +76,45 @@ const struct acpi_table_header *acpi_find_table(const char sig[4], int index)
 		if (!memcmp(tables[i]->signature, sig, 4) && index-- == 0)
 			return tables[i];
 	return NULL;
+}
+
+/*
+ * Sleep states are named packages in the DSDT, nearly always written as
+ *
+ *   NameOp (08) "_S5_" PackageOp (12) PkgLength NumElements
+ *       SLP_TYPa SLP_TYPb ...
+ *
+ * where each value is a BytePrefix (0A) and a byte, or ZeroOp/OneOp (00,
+ * 01) standing for themselves.  Matching that is far simpler than an AML
+ * interpreter and works on the firmware Inix runs on.
+ */
+bool acpi_sleep_type(const char name[4], uint8_t *typa, uint8_t *typb)
+{
+	const struct acpi_fadt *fadt = (const void *)acpi_find_table("FACP", 0);
+	if (!fadt)
+		return false;
+	paddr_t pa = fadt->hdr.length >= offsetof(struct acpi_fadt, x_dsdt) + 8 && fadt->x_dsdt
+		     ? fadt->x_dsdt : fadt->dsdt;
+	if (!pa)
+		return false;
+	const struct acpi_table_header *dsdt = map_table(pa);
+	const uint8_t *p = (const uint8_t *)dsdt, *end = p + dsdt->length;
+
+	for (p += sizeof(*dsdt) + 1; p + 12 < end; p++) {
+		if (memcmp(p, name, 4) != 0 || !(p[-1] == 0x08 || (p[-1] == '\\' && p[-2] == 0x08)))
+			continue;
+		const uint8_t *q = p + 4;
+		if (*q++ != 0x12)
+			continue;
+		q += (*q >> 6) + 1;     /* PkgLength: 1 to 4 bytes */
+		q++;                    /* NumElements */
+		if (*q == 0x0a)
+			q++;
+		*typa = *q++;
+		if (*q == 0x0a)
+			q++;
+		*typb = *q;
+		return true;
+	}
+	return false;
 }

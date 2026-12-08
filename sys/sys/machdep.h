@@ -40,6 +40,9 @@ void cpu_boot_secondary_processors(void);
 /* Stop all other CPUs (used by panic). */
 void cpu_halt_others(void);
 
+/* Restart, halt or power off (RB_*, <sys/reboot.h>); only other CPUs stopped. */
+void cpu_reboot(int how) __dead;
+
 /* Stop this CPU for good (interrupts disabled). */
 void arch_halt(void) __dead;
 

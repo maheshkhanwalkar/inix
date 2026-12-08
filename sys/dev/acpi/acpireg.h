@@ -89,4 +89,72 @@ struct madt_x2apic {
 #define MADT_LAPIC_ENABLED        0x1
 #define MADT_LAPIC_ONLINE_CAPABLE 0x2
 
+/* Generic address structure: a register in some address space. */
+struct acpi_gas {
+	uint8_t space;              /* ACPI_GAS_* */
+	uint8_t bit_width;
+	uint8_t bit_offset;
+	uint8_t access_size;
+	uint64_t address;
+} __packed;
+
+#define ACPI_GAS_MEMORY 0
+#define ACPI_GAS_IO     1
+
+/* FADT ("FACP"): fixed hardware registers, up to the fields Inix uses. */
+struct acpi_fadt {
+	struct acpi_table_header hdr;
+	uint32_t firmware_ctrl;
+	uint32_t dsdt;
+	uint8_t reserved0;
+	uint8_t pm_profile;
+	uint16_t sci_int;
+	uint32_t smi_cmd;
+	uint8_t acpi_enable;
+	uint8_t acpi_disable;
+	uint8_t s4bios_req;
+	uint8_t pstate_cnt;
+	uint32_t pm1a_evt_blk;
+	uint32_t pm1b_evt_blk;
+	uint32_t pm1a_cnt_blk;      /* I/O port of the PM1a control register */
+	uint32_t pm1b_cnt_blk;
+	uint32_t pm2_cnt_blk;
+	uint32_t pm_tmr_blk;
+	uint32_t gpe0_blk;
+	uint32_t gpe1_blk;
+	uint8_t pm1_evt_len;
+	uint8_t pm1_cnt_len;
+	uint8_t pm2_cnt_len;
+	uint8_t pm_tmr_len;
+	uint8_t gpe0_blk_len;
+	uint8_t gpe1_blk_len;
+	uint8_t gpe1_base;
+	uint8_t cst_cnt;
+	uint16_t p_lvl2_lat;
+	uint16_t p_lvl3_lat;
+	uint16_t flush_size;
+	uint16_t flush_stride;
+	uint8_t duty_offset;
+	uint8_t duty_width;
+	uint8_t day_alrm;
+	uint8_t mon_alrm;
+	uint8_t century;
+	uint16_t iapc_boot_arch;
+	uint8_t reserved1;
+	uint32_t flags;             /* FADT_* */
+	struct acpi_gas reset_reg;  /* (ACPI 2.0+) */
+	uint8_t reset_value;
+	uint16_t arm_boot_arch;
+	uint8_t minor_version;
+	uint64_t x_firmware_ctrl;
+	uint64_t x_dsdt;            /* (ACPI 2.0+) preferred over dsdt */
+} __packed;
+
+#define FADT_RESET_REG_SUP  (1u << 10)
+#define FADT_HW_REDUCED     (1u << 20)
+
+/* PM1 control register bits. */
+#define PM1_SLP_TYP_SHIFT   10
+#define PM1_SLP_EN          (1u << 13)
+
 #endif
