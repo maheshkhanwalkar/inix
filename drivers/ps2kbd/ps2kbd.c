@@ -134,7 +134,8 @@ static void scancode(uint8_t sc)
 		c -= 'a' - 'A';
 	else if (caps && c >= 'A' && c <= 'Z')
 		c += 'a' - 'A';
-	if (ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+	/* Control characters: ^A to ^Z, and ^@ ^[ ^\ ^] ^^ ^_ (^\ is SIGQUIT). */
+	if (ctrl && ((c >= '@' && c <= '_') || (c >= 'a' && c <= 'z')))
 		c &= 0x1f;
 	if (c)
 		emit(&c, 1);

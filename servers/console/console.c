@@ -8,10 +8,13 @@
  *
  * In cooked mode (the default) input is edited a line at a time: echo,
  * backspace, ^U (erase line), ^D (end of file), ^C (discard line); a
- * read returns at most one line.  In raw mode bytes are passed through.
+ * read returns at most one line, and ^C and ^\ send SIGINT and SIGQUIT
+ * to the foreground process group (which the shell sets).  In raw mode
+ * bytes are passed through.
  * Readers that find no input wait: their reply is sent when it arrives.
  */
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -51,6 +54,7 @@ static int pending_eofs;            /* ^D on an empty line: reads return 0 */
 static char line[LINE_MAX];
 static size_t line_len;
 static bool raw;
+static int fg_pgrp;                     /* foreground process group, 0: none */
 static int esc_state;               /* swallowing an escape sequence */
 
 struct reader {
@@ -112,7 +116,16 @@ static size_t readable(size_t max)
 	return n;
 }
 
-/* Answer waiting readers while there is input (or an end of file). */
+static void drop_reader(int i)
+{
+	memmove(readers + i, readers + i + 1, (--nreaders - i) * sizeof(readers[0]));
+}
+
+/*
+ * Answer waiting readers while there is input (or an end of file).  A
+ * reader may have gone away meanwhile (killed, or interrupted by a
+ * signal); then the input stays for the next one.
+ */
 static void serve_readers(void)
 {
 	char buf[INPUT_SIZE];
@@ -121,14 +134,34 @@ static void serve_readers(void)
 		size_t n = readable(readers[0].max);
 		if (n == 0 && pending_eofs == 0)
 			return;
-		if (n == 0)
-			pending_eofs--;
 		for (size_t i = 0; i < n; i++)
-			buf[i] = input[in_tail++ % INPUT_SIZE];
+			buf[i] = input[(in_tail + i) % INPUT_SIZE];
 		struct ipc_msg m = { .w = { n }, .sbuf = buf, .slen = n };
-		ipc_reply(readers[0].token, &m);
-		memmove(readers, readers + 1, --nreaders * sizeof(readers[0]));
+		if (ipc_reply(readers[0].token, &m) == 0) {
+			in_tail += n;
+			if (n == 0)
+				pending_eofs--;
+		}
+		drop_reader(0);
 	}
+}
+
+/* Forget readers that stopped waiting (ipc_cred knows only live callers). */
+static void prune_readers(void)
+{
+	struct ucred cr;
+	for (int i = nreaders - 1; i >= 0; i--)
+		if (sys_ipc_cred(readers[i].token, &cr) < 0)
+			drop_reader(i);
+}
+
+/* ^C and ^\: signal the foreground process group. */
+static void interrupt(int sig, const char *echoed)
+{
+	echo(echoed, 3);
+	line_len = 0;
+	if (fg_pgrp > 0)
+		sys_kill(-fg_pgrp, sig);
 }
 
 /* One byte of keyboard or serial input. */
@@ -177,8 +210,10 @@ static void input_byte(char c)
 		line_len = 0;
 		break;
 	case 0x03:                      /* ^C */
-		echo("^C\n", 3);
-		line_len = 0;
+		interrupt(SIGINT, "^C\n");
+		break;
+	case 0x1c:                      /* ^\ */
+		interrupt(SIGQUIT, "^\\\n");
 		break;
 	default:
 		if ((unsigned char)c >= 0x20 && line_len < LINE_MAX - 1) {
@@ -223,6 +258,8 @@ static void handle(struct ipc_msg *m, uint64_t *token, char *buf)
 		break;
 	}
 	case FILE_READ:
+		if (nreaders == MAX_READERS)
+			prune_readers();
 		if (nreaders == MAX_READERS) {
 			*m = (struct ipc_msg){ .w = { -EAGAIN } };
 			break;
@@ -244,6 +281,11 @@ static void handle(struct ipc_msg *m, uint64_t *token, char *buf)
 		} else if (m->w[0] == IOCTL_TTY_RAW) {
 			raw = m->w[1] != 0;
 			*m = (struct ipc_msg){ 0 };
+		} else if (m->w[0] == IOCTL_TTY_SETPGRP) {
+			fg_pgrp = m->w[1];
+			*m = (struct ipc_msg){ 0 };
+		} else if (m->w[0] == IOCTL_TTY_GETPGRP) {
+			*m = (struct ipc_msg){ .w = { 0, fg_pgrp } };
 		} else {
 			*m = (struct ipc_msg){ .w = { -ENOTTY } };
 		}
