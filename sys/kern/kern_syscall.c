@@ -135,12 +135,16 @@ static long sys_vm_alloc_dma(struct trap_frame *f)
 
 /* ---------------------------------------------------------- processes */
 
-/* Is there a live process in group pgid (to join it)? */
+/*
+ * Is there a process in group pgid (to join it)?  As in POSIX, a group
+ * lasts until its last process is reaped: the first command of a
+ * pipeline may be done before the last is started.
+ */
 static bool pgrp_exists(int pgid)
 {
 	struct proc *p;
 	LIST_FOREACH(p, &allproc, p_list)
-		if (p->p_pgid == pgid && !(p->p_flags & P_ZOMBIE))
+		if (p->p_pgid == pgid && p != &proc0)
 			return true;
 	return false;
 }
