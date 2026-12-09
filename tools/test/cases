@@ -201,3 +201,19 @@ $ df -h /
 ^tarfs initrd .* 100% / \(read-only\)$
 $ df /tmp
 /data/tmp .* /tmp$
+
+== find
+$ mkdir /tmp/fd /tmp/fd/a /tmp/fd/a/b; echo >/tmp/fd/a/x.c; echo >/tmp/fd/a/b/y.c; echo >/tmp/fd/z.h; ln -s a /tmp/fd/l
+$ find /tmp/fd -name '*.c' | wc -l; find /tmp/fd -name 'x*'
+^ *2 *$
+^/tmp/fd/a/x.c$
+$ find /tmp/fd -type d | wc -l; find /tmp/fd -type l
+^ *3 *$
+^/tmp/fd/l$
+$ find /tmp/fd -maxdepth 1 -type f
+^/tmp/fd/z.h$
+$ cd /tmp/fd; find . -name 'y*'; cd /
+^./a/b/y.c$
+$ echo /tmp/fd/*.h
+^/tmp/fd/z.h$
+$ rm /tmp/fd/a/x.c /tmp/fd/a/b/y.c /tmp/fd/z.h /tmp/fd/l; rmdir /tmp/fd/a/b /tmp/fd/a /tmp/fd

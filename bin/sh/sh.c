@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <err.h>
 #include <errno.h>
+#include <fnmatch.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pwd.h>
@@ -218,59 +219,6 @@ static enum tok next(struct lexer *lx)
 
 /* ------------------------------------------------------------ wildcards */
 
-/* Does name match pattern (* ? [set] [!set] [a-z], \\c for c)? */
-static bool wild_match(const char *p, const char *s)
-{
-	for (; *p; p++, s++) {
-		switch (*p) {
-		case '*':
-			while (p[1] == '*')
-				p++;
-			for (const char *t = s;; t++) {
-				if (wild_match(p + 1, t))
-					return true;
-				if (!*t)
-					return false;
-			}
-		case '?':
-			if (!*s)
-				return false;
-			break;
-		case '[': {
-			const char *q = p + 1;
-			bool neg = *q == '!' || *q == '^', in = false;
-			if (neg)
-				q++;
-			for (bool first = true; *q && (first || *q != ']'); q++, first = false) {
-				if (q[1] == '-' && q[2] && q[2] != ']') {
-					in |= *s >= q[0] && *s <= q[2];
-					q += 2;
-				} else {
-					in |= *s == *q;
-				}
-			}
-			if (*q != ']') {        /* no closing bracket: a plain '[' */
-				if (*s != '[')
-					return false;
-				break;
-			}
-			if (!*s || in == neg)
-				return false;
-			p = q;
-			break;
-		}
-		case '\\':
-			if (p[1])
-				p++;
-			/* fall through */
-		default:
-			if (*p != *s)
-				return false;
-		}
-	}
-	return *s == '\0';
-}
-
 static bool has_wild(const char *p, size_t len)
 {
 	for (size_t i = 0; i < len; i++) {
@@ -340,7 +288,7 @@ static void glob_walk(const char *base, const char *rest, struct matches *m)
 		/* Dot files only match a pattern that starts with a dot. */
 		if (e->d_name[0] == '.' && comp[0] != '.')
 			continue;
-		if (!wild_match(comp, e->d_name))
+		if (fnmatch(comp, e->d_name, 0) != 0)
 			continue;
 		if (*next) {
 			if (e->d_type == DT_DIR) {
