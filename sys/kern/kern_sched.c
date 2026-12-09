@@ -181,10 +181,6 @@ void sched_block(void)
 
 void sched_wakeup(struct thread *td)
 {
-	if (td->td_sleeping) {
-		TAILQ_REMOVE(&sleepq, td, td_sleepq);
-		td->td_sleeping = false;
-	}
 	sched_dequeue(td);
 	if (td->td_state == TDS_BLOCKED)
 		sched_add(td);
@@ -198,8 +194,13 @@ void sched_enqueue(struct threadq *q, struct thread *td)
 	TAILQ_INSERT_TAIL(q, td, td_runq);
 }
 
+/* td stops waiting: off its wait queue, and its timeout cancelled. */
 void sched_dequeue(struct thread *td)
 {
+	if (td->td_sleeping) {
+		TAILQ_REMOVE(&sleepq, td, td_sleepq);
+		td->td_sleeping = false;
+	}
 	if (td->td_waitq) {
 		TAILQ_REMOVE(td->td_waitq, td, td_runq);
 		td->td_waitq = NULL;
@@ -257,13 +258,11 @@ int sched_block_to(struct thread *td)
 	return self->td_wait_result;
 }
 
-int sched_sleep(uint64_t ns)
+void sched_timeout(struct thread *td, uint64_t deadline)
 {
-	struct thread *td = curthread, *t;
-	uint64_t now = nanouptime();
+	struct thread *t;
 
-	td->td_wakeup = ns > UINT64_MAX - now ? UINT64_MAX : now + ns;  /* (forever) */
-	td->td_wait_result = 0;
+	td->td_wakeup = deadline;
 	/* Keep the sleep queue sorted by wakeup time. */
 	TAILQ_FOREACH(t, &sleepq, td_sleepq)
 		if (t->td_wakeup > td->td_wakeup)
@@ -274,6 +273,15 @@ int sched_sleep(uint64_t ns)
 		TAILQ_INSERT_TAIL(&sleepq, td, td_sleepq);
 	}
 	td->td_sleeping = true;
+}
+
+int sched_sleep(uint64_t ns)
+{
+	struct thread *td = curthread;
+	uint64_t now = nanouptime();
+
+	td->td_wait_result = 0;
+	sched_timeout(td, ns > UINT64_MAX - now ? UINT64_MAX : now + ns);  /* (forever) */
 	sched_block();
 	return td->td_wait_result;
 }

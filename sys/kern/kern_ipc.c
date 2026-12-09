@@ -17,6 +17,7 @@
 #include <sys/errno.h>
 #include <sys/intr.h>
 #include <sys/ipc.h>
+#include <sys/kernel.h>
 #include <sys/kmem.h>
 #include <sys/kobj.h>
 #include <sys/proc.h>
@@ -200,9 +201,11 @@ static void deliver_notification(struct endpoint *ep, struct trap_frame *df)
 /*
  * Receive on ep into the current thread's registers.  'next' is a thread
  * that was just made ready by a reply: if we have to wait, the processor
- * goes straight to it; otherwise it is simply made runnable.
+ * goes straight to it; otherwise it is simply made runnable.  If nothing
+ * comes by 'deadline' (nanouptime; 0: no limit) it fails with ETIMEDOUT.
  */
-static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *next)
+static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *next,
+		   uint64_t deadline)
 {
 	struct thread *td = curthread, *s;
 	bool got = false;
@@ -233,7 +236,16 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 	}
 
 	/* Nothing there: wait, letting 'next' have the processor. */
+	if (deadline && deadline <= nanouptime()) {
+		if (next)
+			sched_wakeup(next);
+		return -ETIMEDOUT;
+	}
 	sched_enqueue(&ep->ep_receivers, td);
+	if (deadline) {
+		td->td_wait_result = -ETIMEDOUT;        /* unless a message comes */
+		sched_timeout(td, deadline);
+	}
 	if (next)
 		return sched_block_to(next);
 	sched_block();
@@ -309,7 +321,7 @@ long sys_ipc_recv(struct trap_frame *f)
 		return -EBADF;
 	if (ep->ep_owner != curproc)
 		return -EPERM;
-	return do_recv(ep, f, NULL);
+	return do_recv(ep, f, NULL, FRAME_IPC_REPLY_TO(f));
 }
 
 long sys_ipc_reply(struct trap_frame *f)
@@ -337,7 +349,7 @@ long sys_ipc_reply_recv(struct trap_frame *f)
 		return -EPERM;
 	if (FRAME_IPC_REPLY_TO(f))
 		do_reply(FRAME_IPC_REPLY_TO(f), f, &c);
-	return do_recv(ep, f, c);
+	return do_recv(ep, f, c, 0);
 }
 
 static void notify(struct endpoint *ep, uint64_t bits)

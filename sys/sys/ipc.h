@@ -7,7 +7,8 @@
  * memory to the receiver's, and optionally carrying a handle.
  *
  *   call(ep, msg)         send msg and wait for the reply
- *   recv(ep)              wait for a message (owner of ep only)
+ *   recv(ep, deadline)    wait for a message (owner of ep only), until
+ *                         deadline (the clock's ns; 0: no limit)
  *   reply(token, msg)     answer a call; token identifies the caller
  *   reply_recv(token, ep) reply, then wait for the next message
  *   notify(ep, bits)      set bits in ep's notification word, no waiting

@@ -38,6 +38,15 @@ static inline long ipc_recv(int ep, struct ipc_msg *m)
 	return __ipc(SYS_ipc_recv, ep, 0, m);
 }
 
+/*
+ * The same, giving up with -ETIMEDOUT at 'deadline' (sys_clock() time;
+ * one already past: only take what is there).
+ */
+static inline long ipc_recv_until(int ep, uint64_t deadline, struct ipc_msg *m)
+{
+	return __ipc(SYS_ipc_recv, ep, deadline ? deadline : 1, m);
+}
+
 /* Answer the call identified by token. */
 static inline long ipc_reply(uint64_t token, struct ipc_msg *m)
 {
