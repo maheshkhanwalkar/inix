@@ -4,7 +4,9 @@
 #include <sys/kmem.h>
 #include <sys/kobj.h>
 #include <sys/proc.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
+#include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
 #define HANDLE_MAX 4096
@@ -104,4 +106,11 @@ void handle_close_all(struct proc *p)
 	kmem_free(p->p_handles, p->p_nhandles * sizeof(struct handle));
 	p->p_handles = NULL;
 	p->p_nhandles = 0;
+}
+
+/* ---------------------------------------------------- system calls */
+
+long sys_handle_close(struct trap_frame *f)
+{
+	return handle_close(curproc, frame_arg(f, 0));
 }

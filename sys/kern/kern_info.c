@@ -1,0 +1,89 @@
+/*
+ * What the system tells about itself, and handing the machine over:
+ * sysinfo, the boot information for drivers, the boot console, reboot.
+ */
+#include <sys/boot.h>
+#include <sys/cons.h>
+#include <sys/cpu.h>
+#include <sys/errno.h>
+#include <sys/kernel.h>
+#include <sys/machdep.h>
+#include <sys/proc.h>
+#include <sys/reboot.h>
+#include <sys/sysinfo.h>
+#include <sys/sysproto.h>
+#include <sys/systm.h>
+#include <sys/version.h>
+#include <vm/vm_map.h>
+#include <vm/vm_phys.h>
+#include <machine/frame.h>
+#include <lib/libkern/libkern.h>
+
+/* -------------------------------------------------------- information */
+
+long sys_sysinfo(struct trap_frame *f)
+{
+	struct sysinfo si = { 0 };
+	struct vm_phys_stats st;
+
+	vm_phys_stats(&st);
+	si.uptime_ns = nanouptime();
+	si.boot_time = boot_info.boot_time;
+	si.mem_total = st.total_pages * PAGE_SIZE;
+	si.mem_free = st.free_pages * PAGE_SIZE;
+	for (unsigned i = 0; i < cpu_count; i++)
+		si.ncpus += cpus[i].online;
+	si.nprocs = nprocs;
+	si.nthreads = nthreads;
+	si.hz = hz;
+	strlcpy(si.sysname, INIX_NAME, sizeof(si.sysname));
+	strlcpy(si.release, INIX_VERSION, sizeof(si.release));
+	strlcpy(si.machine, CONFIG_ARCH, sizeof(si.machine));
+	return copyout(&si, (void *)frame_arg(f, 0), sizeof(si));
+}
+
+long sys_bootinfo(struct trap_frame *f)
+{
+	struct sys_bootinfo b = {
+		.fb_phys = boot_info.fb.phys,
+		.fb_size = boot_info.fb.size,
+		.fb_width = boot_info.fb.width,
+		.fb_height = boot_info.fb.height,
+		.fb_pitch = boot_info.fb.pitch,
+		.fb_red_shift = boot_info.fb.red_shift,
+		.fb_green_shift = boot_info.fb.green_shift,
+		.fb_blue_shift = boot_info.fb.blue_shift,
+		.initrd_phys = boot_info.initrd_phys,
+		.initrd_size = boot_info.initrd_size,
+	};
+	if (!(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+	return copyout(&b, (void *)frame_arg(f, 0), sizeof(b));
+}
+
+long sys_console_release(struct trap_frame *f)
+{
+	if (!(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+#ifdef CONFIG_FB_CONSOLE
+	fbcon_disable();
+#endif
+	return 0;
+}
+
+/*
+ * Restart or stop the machine at once.  Whoever calls this has written
+ * back what matters (init unmounts every file system first).
+ */
+long sys_reboot(struct trap_frame *f)
+{
+	int how = frame_arg(f, 0);
+
+	if (curproc->p_cred.uid != 0)
+		return -EPERM;
+	if (how != RB_AUTOBOOT && how != RB_HALT && how != RB_POWEROFF)
+		return -EINVAL;
+	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" : how == RB_HALT ? "halting" : "powering off");
+	cpu_halt_others();
+	cpu_reboot(how);
+}

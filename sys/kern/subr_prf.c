@@ -5,10 +5,14 @@
  * and written to every registered console.  A spinlock keeps lines from
  * different CPUs from interleaving.
  */
+#include <sys/errno.h>
 #include <sys/machdep.h>
 #include <sys/cons.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/spinlock.h>
+#include <vm/vm_map.h>
+#include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 #include <lib/libc/format.h>
 
@@ -140,4 +144,23 @@ int snprintf(char *buf, size_t size, const char *fmt, ...)
 	int n = vsnformat(buf, size, fmt, ap);
 	va_end(ap);
 	return n;
+}
+
+/* ---------------------------------------------------- system calls */
+
+long sys_debug_write(struct trap_frame *f)
+{
+	char buf[256];
+	size_t len = MIN(frame_arg(f, 1), sizeof(buf));
+	if (copyin((void *)frame_arg(f, 0), buf, len))
+		return -EFAULT;
+	printf("%.*s", (int)len, buf);
+	return len;
+}
+
+long sys_klog_read(struct trap_frame *f)
+{
+	static char buf[CONFIG_KERNEL_LOG_SIZE];
+	size_t n = klog_read(buf, MIN(frame_arg(f, 1), sizeof(buf)));
+	return copyout(buf, (void *)frame_arg(f, 0), n) ? -EFAULT : (long)n;
 }

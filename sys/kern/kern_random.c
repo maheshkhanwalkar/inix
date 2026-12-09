@@ -9,9 +9,11 @@
  */
 #include <sys/errno.h>
 #include <sys/machdep.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
 #include <vm/vm_map.h>
+#include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
 static uint64_t state;
@@ -41,9 +43,11 @@ static uint64_t random64(void)
 
 #define GETRANDOM_MAX 256
 
-/* Fill a user buffer of at most GETRANDOM_MAX bytes. */
-long kern_getrandom(void *ubuf, size_t len)
+/* getrandom(buf, len): fill a user buffer of at most GETRANDOM_MAX bytes. */
+long sys_getrandom(struct trap_frame *f)
 {
+	void *ubuf = (void *)frame_arg(f, 0);
+	size_t len = frame_arg(f, 1);
 	uint8_t buf[GETRANDOM_MAX];
 
 	if (len > GETRANDOM_MAX)

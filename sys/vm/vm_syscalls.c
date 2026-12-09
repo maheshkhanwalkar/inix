@@ -1,0 +1,75 @@
+/*
+ * The memory system calls: anonymous memory, device memory (with a
+ * device resource) and DMA memory (for drivers).
+ */
+#include <sys/boot.h>
+#include <sys/devres.h>
+#include <sys/errno.h>
+#include <sys/proc.h>
+#include <sys/sysproto.h>
+#include <sys/systm.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
+#include <vm/vm_phys.h>
+#include <machine/frame.h>
+#include <lib/libkern/libkern.h>
+
+/* ------------------------------------------------------------- memory */
+
+long sys_vm_alloc(struct trap_frame *f)
+{
+	vaddr_t addr = frame_arg(f, 0);
+	int prot = frame_arg(f, 2) & (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+	int err = vm_map_anon(curproc->p_vmspace, &addr, frame_arg(f, 1), prot | VM_PROT_READ);
+	return err ? err : (long)addr;
+}
+
+long sys_vm_free(struct trap_frame *f)
+{
+	return vm_unmap(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1));
+}
+
+/*
+ * (resource, paddr, size, cache): map device memory that the resource
+ * covers.  Whatever the resource, RAM is not device memory: no process
+ * maps the kernel's memory or another's.  The one exception is the
+ * initrd, which init and tarfs read: that is mapped read-only.
+ */
+long sys_vm_map_phys(struct trap_frame *f)
+{
+	static const int cache[] = { 0, PMAP_NOCACHE, PMAP_WRITE_COMBINE };
+	paddr_t pa = frame_arg(f, 1), size = ALIGN_UP(frame_arg(f, 2), PAGE_SIZE);
+	paddr_t rd = ALIGN_DOWN(boot_info.initrd_phys, PAGE_SIZE);
+	paddr_t rd_end = ALIGN_UP(boot_info.initrd_phys + boot_info.initrd_size, PAGE_SIZE);
+	int prot = VM_PROT_READ | VM_PROT_WRITE;
+	vaddr_t addr = 0;
+
+	if (frame_arg(f, 3) >= ARRAY_SIZE(cache) || !IS_ALIGNED(pa, PAGE_SIZE) || !size)
+		return -EINVAL;
+	int err = devres_check(frame_arg(f, 0), DEVRES_MEM, pa, size);
+	if (err)
+		return err;
+	if (pa >= rd && pa < rd_end && size <= rd_end - pa)
+		prot = VM_PROT_READ;
+	else if (vm_phys_is_ram(pa, size))
+		return -EPERM;
+	err = vm_map_phys(curproc->p_vmspace, &addr, pa, size, prot, cache[frame_arg(f, 3)]);
+	return err ? err : (long)addr;
+}
+
+long sys_vm_alloc_dma(struct trap_frame *f)
+{
+	vaddr_t addr = 0;
+	paddr_t pa;
+
+	if (!(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+	int err = vm_map_dma(curproc->p_vmspace, &addr, frame_arg(f, 0), &pa);
+	if (err)
+		return err;
+	if (copyout(&pa, (void *)frame_arg(f, 1), sizeof(pa))) {
+		vm_unmap(curproc->p_vmspace, addr, frame_arg(f, 0));
+		return -EFAULT;
+	}
+	return addr;
+}

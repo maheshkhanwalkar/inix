@@ -1,0 +1,83 @@
+/*
+ * The system call handlers (kernel only), by the file they are in.  Each
+ * takes the caller's trap frame and returns the result; kern_syscall.c
+ * maps the numbers of <sys/syscall.h> to them.
+ */
+#ifndef _SYS_SYSPROTO_H_
+#define _SYS_SYSPROTO_H_
+
+struct trap_frame;
+
+/* kern_clock.c */
+long sys_clock(struct trap_frame *f);
+
+/* kern_devres.c */
+long sys_devres_create(struct trap_frame *f);
+long sys_devres_info(struct trap_frame *f);
+long sys_ioport_enable(struct trap_frame *f);
+
+/* kern_exec.c */
+long sys_spawn(struct trap_frame *f);
+
+/* kern_handle.c */
+long sys_handle_close(struct trap_frame *f);
+
+/* kern_info.c */
+long sys_sysinfo(struct trap_frame *f);
+long sys_bootinfo(struct trap_frame *f);
+long sys_console_release(struct trap_frame *f);
+long sys_reboot(struct trap_frame *f);
+
+/* kern_ipc.c */
+long sys_handle_dup(struct trap_frame *f);
+long sys_endpoint_create(struct trap_frame *f);
+long sys_ipc_call(struct trap_frame *f);
+long sys_ipc_recv(struct trap_frame *f);
+long sys_ipc_reply(struct trap_frame *f);
+long sys_ipc_reply_recv(struct trap_frame *f);
+long sys_ipc_notify(struct trap_frame *f);
+long sys_irq_bind(struct trap_frame *f);
+long sys_irq_bind_msi(struct trap_frame *f);
+
+/* kern_proc.c */
+long sys_exit(struct trap_frame *f);
+long sys_getpid(struct trap_frame *f);
+long sys_wait(struct trap_frame *f);
+long sys_proc_kill(struct trap_frame *f);
+long sys_proc_watch(struct trap_frame *f);
+long sys_getpgid(struct trap_frame *f);
+long sys_proc_info(struct trap_frame *f);
+
+/* kern_prot.c */
+long sys_getcred(struct trap_frame *f);
+long sys_setcred(struct trap_frame *f);
+long sys_ipc_cred(struct trap_frame *f);
+long sys_ipc_setcred(struct trap_frame *f);
+
+/* kern_random.c */
+long sys_getrandom(struct trap_frame *f);
+
+/* kern_sig.c */
+long sys_kill(struct trap_frame *f);
+long sys_sigaction(struct trap_frame *f);
+long sys_sigprocmask(struct trap_frame *f);
+long sys_sigreturn(struct trap_frame *f);
+
+/* kern_thread.c */
+long sys_thread_create(struct trap_frame *f);
+long sys_thread_exit(struct trap_frame *f);
+long sys_yield(struct trap_frame *f);
+long sys_sleep(struct trap_frame *f);
+long sys_set_tls(struct trap_frame *f);
+
+/* subr_prf.c */
+long sys_debug_write(struct trap_frame *f);
+long sys_klog_read(struct trap_frame *f);
+
+/* vm/vm_syscalls.c */
+long sys_vm_alloc(struct trap_frame *f);
+long sys_vm_free(struct trap_frame *f);
+long sys_vm_map_phys(struct trap_frame *f);
+long sys_vm_alloc_dma(struct trap_frame *f);
+
+#endif

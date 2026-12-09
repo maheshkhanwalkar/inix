@@ -8,12 +8,18 @@
  */
 #include <sys/errno.h>
 #include <sys/exec_elf.h>
+#include <sys/machdep.h>
 #include <sys/proc.h>
+#include <sys/sched.h>
 #include <sys/spawn.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
+#include <sys/wait.h>
 #include <vm/pmap.h>
 #include <vm/vm.h>
 #include <vm/vm_map.h>
+#include <machine/frame.h>
+#include <lib/libkern/libkern.h>
 
 #define USER_STACK_SIZE (CONFIG_USER_STACK_KB * 1024ul)
 #define MAX_PHDRS 16
@@ -88,4 +94,88 @@ int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 		return err;
 	*sp = top;
 	return 0;
+}
+
+/* ---------------------------------------------------- system calls */
+
+/*
+ * Is there a process in group pgid (to join it)?  As in POSIX, a group
+ * lasts until its last process is reaped: the first command of a
+ * pipeline may be done before the last is started.
+ */
+static bool pgrp_exists(int pgid)
+{
+	struct proc *p;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pgid == pgid && p != &proc0)
+			return true;
+	return false;
+}
+
+long sys_spawn(struct trap_frame *f)
+{
+	struct spawn_args a;
+	int handles[SPAWN_MAX_HANDLES];
+	char name[16];
+	uintptr_t entry, sp;
+	int err;
+
+	if (copyin((void *)frame_arg(f, 2), &a, sizeof(a)))
+		return -EFAULT;
+	if (a.nhandles < 0 || a.nhandles > SPAWN_MAX_HANDLES)
+		return -EINVAL;
+	if (a.nhandles && copyin(a.handles, handles, a.nhandles * sizeof(int)))
+		return -EFAULT;
+	if (copyinstr(a.name, name, sizeof(name)) < 0)
+		strlcpy(name, "?", sizeof(name));
+	if ((a.flags & SPAWN_DRIVER) && !(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+	int prio = a.priority ? a.priority : PRIO_DEFAULT;
+	if (prio < 1 || prio >= NPRIO - 1 || (prio < PRIO_DEFAULT && !(curproc->p_flags & P_DRIVER)))
+		return -EPERM;
+
+	if ((a.flags & SPAWN_SETPGID) && a.pgid && !pgrp_exists(a.pgid))
+		return -EPERM;
+
+	/* Validate the handles before creating anything. */
+	struct kobj *objs[SPAWN_MAX_HANDLES];
+	uint64_t badges[SPAWN_MAX_HANDLES];
+	for (int i = 0; i < a.nhandles; i++)
+		if (!(objs[i] = handle_get(curproc, handles[i], KOBJ_NONE, &badges[i])))
+			return -EBADF;
+
+	struct proc *p = proc_create(name, a.flags & SPAWN_DRIVER ? P_DRIVER : 0);
+	if (!p)
+		return -ENOMEM;
+	if (a.flags & SPAWN_SETPGID)
+		p->p_pgid = a.pgid ? a.pgid : p->p_pid;
+	struct vmspace *src = curproc->p_vmspace;
+	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
+	    (err = exec_setup_stack(p, src, (uintptr_t)a.startup, a.startup_len, &sp)))
+		goto fail;
+	for (int i = 0; i < a.nhandles; i++)
+		if ((err = handle_install(p, objs[i], badges[i])) < 0)
+			goto fail;
+
+	struct thread *td = thread_alloc(p, name, prio);
+	if (!td) {
+		err = -ENOMEM;
+		goto fail;
+	}
+	int h = handle_install(curproc, &p->p_kobj, 0);
+	if (h < 0) {
+		err = h;
+		thread_free(td);      /* also makes p a zombie */
+		return err;
+	}
+	cpu_thread_set_user(td, entry, sp, sp, a.startup_len);
+	sched_add(td);
+	copyout(&p->p_pid, &((struct spawn_args *)frame_arg(f, 2))->pid, sizeof(int));
+	return h;
+
+fail:
+	/* No threads yet: exit and dispose of the process directly. */
+	proc_exit(p, W_EXITCODE(127, 0));
+	proc_zombie(p);
+	return err;
 }

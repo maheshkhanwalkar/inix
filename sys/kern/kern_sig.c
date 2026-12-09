@@ -15,6 +15,7 @@
 #include <sys/proc.h>
 #include <sys/sched.h>
 #include <sys/signalvar.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/wait.h>
 #include <vm/vm_map.h>
@@ -118,8 +119,9 @@ static bool may_signal(const struct proc *p)
  * process we may signal but ourselves, < -1 the process group -pid.
  * Signal 0 checks without sending.
  */
-long kern_kill(int pid, int sig)
+long sys_kill(struct trap_frame *f)
 {
+	int pid = frame_arg(f, 0), sig = frame_arg(f, 1);
 	struct proc *p;
 	int found = 0, sent = 0;
 
@@ -141,8 +143,10 @@ long kern_kill(int pid, int sig)
 	return !found ? -ESRCH : !sent ? -EPERM : 0;
 }
 
-long kern_sigaction(int sig, uintptr_t unew, uintptr_t uold)
+long sys_sigaction(struct trap_frame *f)
 {
+	int sig = frame_arg(f, 0);
+	uintptr_t unew = frame_arg(f, 1), uold = frame_arg(f, 2);
 	struct sigaction *sa, new;
 
 	if (sig <= 0 || sig >= NSIG)
@@ -169,8 +173,10 @@ long kern_sigaction(int sig, uintptr_t unew, uintptr_t uold)
 	return 0;
 }
 
-long kern_sigprocmask(int how, uintptr_t uset, uintptr_t uold)
+long sys_sigprocmask(struct trap_frame *f)
 {
+	int how = frame_arg(f, 0);
+	uintptr_t uset = frame_arg(f, 1), uold = frame_arg(f, 2);
 	struct thread *td = curthread;
 	sigset_t set;
 
@@ -190,7 +196,7 @@ long kern_sigprocmask(int how, uintptr_t uset, uintptr_t uold)
 	return 0;       /* newly unblocked signals are taken in userret() */
 }
 
-long kern_sigreturn(struct trap_frame *f)
+long sys_sigreturn(struct trap_frame *f)
 {
 	sigset_t mask;
 

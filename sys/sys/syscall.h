@@ -46,7 +46,7 @@
 #define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
 #define SYS_reboot          37   /* (RB_* how)                         [root] */
-#define SYS_kill            38   /* (pid, sig): see kern_kill() */
+#define SYS_kill            38   /* (pid, sig): see sys_kill() */
 #define SYS_sigaction       39   /* (sig, const struct sigaction *, struct sigaction *old) */
 #define SYS_sigprocmask     40   /* (how, const sigset_t *, sigset_t *old) */
 #define SYS_sigreturn       41   /* (): only from the restorer, after a handler */

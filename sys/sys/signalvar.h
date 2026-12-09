@@ -20,12 +20,6 @@ bool trapsignal(struct thread *td, int sig);
 /* Take a pending signal, if any, on the way to user mode (userret). */
 void postsig(void);
 
-/* The system calls. */
-long kern_kill(int pid, int sig);
-long kern_sigaction(int sig, uintptr_t unew, uintptr_t uold);
-long kern_sigprocmask(int how, uintptr_t uset, uintptr_t uold);
-long kern_sigreturn(struct trap_frame *f);
-
 /*
  * Machine dependent: make the current thread td run the handler of sig
  * when it returns to user mode, saving its registers and 'mask' on its

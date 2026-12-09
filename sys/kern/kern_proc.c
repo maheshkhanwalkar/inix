@@ -16,8 +16,12 @@
 #include <sys/proc.h>
 #include <sys/sched.h>
 #include <sys/signalvar.h>
+#include <sys/sysinfo.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
+#include <sys/wait.h>
 #include <vm/vm_map.h>
+#include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
 struct proclist allproc = LIST_HEAD_INITIALIZER;
@@ -142,4 +146,98 @@ void proc_free(struct proc *p)
 	nprocs--;
 	cpu_proc_free(p);
 	kmem_free(p, sizeof(*p));
+}
+
+/* ---------------------------------------------------- system calls */
+
+long sys_exit(struct trap_frame *f)
+{
+	proc_exit(curproc, W_EXITCODE((int)frame_arg(f, 0), 0));
+	return 0;       /* the thread dies in userret() */
+}
+
+long sys_getpid(struct trap_frame *f)
+{
+	return curproc->p_pid;
+}
+
+long sys_wait(struct trap_frame *f)
+{
+	struct proc *p = (struct proc *)handle_get(curproc, frame_arg(f, 0), KOBJ_PROC, NULL);
+	if (!p)
+		return -EBADF;
+	while (!(p->p_flags & P_ZOMBIE)) {
+		int err = sched_wait(&p->p_waiters);
+		if (err)
+			return err;
+	}
+	return p->p_status;
+}
+
+/* Kill a process we hold a handle to (its parent, say): no other check. */
+long sys_proc_kill(struct trap_frame *f)
+{
+	struct proc *p = (struct proc *)handle_get(curproc, frame_arg(f, 0), KOBJ_PROC, NULL);
+	if (!p)
+		return -EBADF;
+	proc_exit(p, W_EXITCODE(0, SIGKILL));
+	return 0;
+}
+
+/*
+ * Have the process's death delivered as a notification, so a server
+ * can supervise children while it waits for messages.  One watcher per
+ * process; a new one replaces the old.
+ */
+long sys_proc_watch(struct trap_frame *f)
+{
+	struct proc *p = (struct proc *)handle_get(curproc, frame_arg(f, 0), KOBJ_PROC, NULL);
+	struct kobj *ep = handle_get(curproc, frame_arg(f, 1), KOBJ_ENDPOINT, NULL);
+	if (!p || !ep)
+		return -EBADF;
+	if (p->p_flags & P_ZOMBIE) {
+		ipc_notify_obj(ep, frame_arg(f, 2));
+		return 0;
+	}
+	kobj_ref(ep);
+	if (p->p_watch)
+		kobj_unref(p->p_watch);
+	p->p_watch = ep;
+	p->p_watch_bits = frame_arg(f, 2);
+	return 0;
+}
+
+long sys_getpgid(struct trap_frame *f)
+{
+	struct proc *p = frame_arg(f, 0) ? proc_find(frame_arg(f, 0)) : curproc;
+	return p && !(p->p_flags & P_ZOMBIE) ? p->p_pgid : -ESRCH;
+}
+
+/*
+ * Information about the process with the smallest pid above frame_arg(f, 0);
+ * returns that pid, or 0 if there is none.  Iterating by pid rather than
+ * by list position stays consistent while processes come and go.
+ */
+long sys_proc_info(struct trap_frame *f)
+{
+	struct proc *p, *best = NULL;
+	pid_t after = frame_arg(f, 0);
+
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pid > after && (!best || p->p_pid < best->p_pid))
+			best = p;
+	if (!best)
+		return 0;
+	struct proc_info pi = {
+		.pid = best->p_pid,
+		.ppid = best->p_ppid,
+		.nthreads = best->p_nthreads,
+		.flags = best->p_flags,
+		.mem = best->p_vmspace ? best->p_vmspace->vs_size : 0,
+		.uid = best->p_cred.uid,
+		.gid = best->p_cred.gid,
+		.pgid = best->p_pgid,
+	};
+	strlcpy(pi.name, best->p_name, sizeof(pi.name));
+	return copyout(&pi, (void *)frame_arg(f, 1), sizeof(pi)) ? -EFAULT : best->p_pid;
 }

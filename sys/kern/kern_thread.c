@@ -7,11 +7,13 @@
  * generation count in the upper bits, so a stale tid never matches a
  * thread that later reuses the same slot.
  */
+#include <sys/errno.h>
 #include <sys/kmem.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
 #include <sys/signalvar.h>
+#include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <vm/pmap.h>
 #include <vm/vm.h>
@@ -158,4 +160,41 @@ void userret(void)
 		thread_exit();
 	if (this_cpu()->want_resched)
 		sched_switch();
+}
+
+/* ---------------------------------------------------- system calls */
+
+long sys_thread_create(struct trap_frame *f)
+{
+	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
+	if (!td)
+		return -ENOMEM;
+	td->td_sigmask = curthread->td_sigmask;
+	cpu_thread_set_user(td, frame_arg(f, 0), frame_arg(f, 1), frame_arg(f, 2), 0);
+	sched_add(td);
+	return td->td_tid;
+}
+
+long sys_thread_exit(struct trap_frame *f)
+{
+	thread_exit();
+}
+
+long sys_yield(struct trap_frame *f)
+{
+	sched_yield();
+	return 0;
+}
+
+long sys_sleep(struct trap_frame *f)
+{
+	return sched_sleep(frame_arg(f, 0));     /* -EINTR when a signal (or death) cuts it short */
+}
+
+long sys_set_tls(struct trap_frame *f)
+{
+	if (frame_arg(f, 0) >= USER_TOP)
+		return -EINVAL;
+	cpu_set_tls(curthread, frame_arg(f, 0));
+	return 0;
 }
