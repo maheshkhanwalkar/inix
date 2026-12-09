@@ -49,6 +49,7 @@ session cleanly (as root). Things to try at the prompt:
     sleep 100 &         # then: kill $!
     ifconfig; route; netstat
     ping -c 3 10.0.2.2; host example.com
+    ping -c 3 fec0::2   # IPv6: QEMU's host, through the prefix its router gives
     fetch http://example.com/
     nc -l 80            # with QEMU_NET="-nic user,model=e1000e,hostfwd=tcp::8080-:80",
                         # then on the host: nc localhost 8080
@@ -233,13 +234,20 @@ The protocols between processes are in `include/inix/proto.h`:
   frames in its ring until the Internet server fetches them, many at a
   time with one call.
 - **The Internet server** (`servers/inet`) is TCP/IP: Ethernet, ARP,
-  IPv4, ICMP, UDP, TCP and a DHCP client, all in one process. TCP has
-  round-trip timing, slow start, congestion avoidance, fast retransmit,
-  Nagle, zero window probes, and keeps segments that arrive early. A
-  socket is an open file of the server, so `read`, `write` and `close`
-  work on it; libc adds the BSD socket calls and a resolver
-  (`getaddrinfo`: `/etc/hosts`, then DNS). The commands are `ifconfig`,
-  `route`, `ping`, `host`, `nc`, `fetch` (HTTP) and `netstat`.
+  IPv4 and IPv6, ICMP and ICMPv6, UDP, TCP and a DHCP client, all in one
+  process. IPv6 configures itself: a link-local address, then addresses,
+  the default router and name servers from router advertisements
+  (SLAAC, RDNSS), with neighbour discovery sharing ARP's cache. Above IP
+  every address is 128 bits, IPv4 ones mapped, so TCP and UDP are the
+  same code for both, and an `AF_INET6` socket takes IPv4 too unless
+  `IPV6_V6ONLY` is set. TCP has round-trip timing, slow start,
+  congestion avoidance, fast retransmit, Nagle, zero window probes,
+  path MTU (from ICMP), and keeps segments that arrive early. A socket
+  is an open file of the server, so `read`, `write` and `close` work on
+  it; libc adds the BSD socket calls and a resolver (`getaddrinfo`:
+  `/etc/hosts`, then DNS, A and AAAA). The commands are `ifconfig`,
+  `route`, `ping`, `host`, `nc`, `fetch` (HTTP) and `netstat`, each for
+  either version.
 
 ## Porting
 
@@ -273,9 +281,10 @@ This is a hobby system and it has gaps:
 - one console, so one login at a time;
 - no symbolic link following;
 - no `df`;
-- no IPv6, no IP fragment reassembly, no TCP window scaling (64 KiB in
-  flight per connection), and no `select` or `poll` (`nc` uses two
-  threads);
+- no IP fragment reassembly, no TCP window scaling (64 KiB in flight
+  per connection), and no `select` or `poll` (`nc` uses two threads);
+  IPv6 without duplicate address detection, multicast listener reports
+  (MLD), privacy addresses or DHCPv6, and with one default router;
 - no USB;
 - the console only knows US keyboard layouts;
 - AHCI only for disks and the Intel e1000 family for Ethernet (no NVMe,
