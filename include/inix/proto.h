@@ -105,7 +105,7 @@ struct io_dirent {
 #define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
 #define VFS_RMDIR       0x0305  /* bulk: path */
 #define VFS_RENAME      0x0306  /* bulk: "old\0new" */
-#define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct statfs */
+#define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct statvfs (<sys/statvfs.h>) */
 #define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
 #define VFS_STAT        0x0309  /* bulk: path -> bulk: struct stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */

@@ -193,3 +193,11 @@ $ cat hard
 ^two$
 $ cd /; rm /tmp/ln/rel /tmp/ln/absdir /tmp/ln/chain /tmp/ln/bin /tmp/ln/self /tmp/ln/hard; rmdir /tmp/ln; ls /tmp | grep -c '^ln$'
 ^ *0 *$
+
+== df
+$ df | grep -c '^ext2fs .* /data$'
+^ *1 *$
+$ df -h /
+^tarfs initrd .* 100% / \(read-only\)$
+$ df /tmp
+/data/tmp .* /tmp$

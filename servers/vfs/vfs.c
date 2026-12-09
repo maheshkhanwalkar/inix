@@ -25,6 +25,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/ucred.h>
 
 #define MAX_MOUNTS  32
@@ -203,6 +204,7 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 	static char out[sizeof(struct ucred) + 2 * PATH_MAX];
 	static union {
 		struct stat st;
+		struct statvfs sv;
 		char target[PATH_MAX];  /* of a link */
 	} in;
 
@@ -371,6 +373,7 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 	case VFS_SYMLINK:
 	case VFS_STAT:
 	case VFS_LSTAT:
+	case VFS_STATFS:
 	case VFS_READLINK:
 	case VFS_CHMOD:
 	case VFS_CHOWN:

@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 
 struct fs_node;                         /* defined by each file system */
@@ -68,6 +69,11 @@ struct fs_ops {
 	 * modifies something, so that answered requests are on the disk.
 	 */
 	int (*sync)(void);
+	/*
+	 * Optional: sizes and counts (libfs sets ST_RDONLY without write,
+	 * and the rest is 0 without statfs).
+	 */
+	int (*statfs)(struct statvfs *st);
 	/* Optional: called on unmount (with no files open), before the final sync. */
 	int (*unmount)(void);
 };

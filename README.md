@@ -290,7 +290,6 @@ userland, is portable C.
 This is a hobby system and it has gaps:
 
 - no set-user-id programs (authd does what they are mostly for);
-- no `df`;
 - no IP fragment reassembly, no TCP window scaling (64 KiB in flight
   per connection), and no `select` or `poll` (only `epoll`);
   IPv6 without duplicate address detection, multicast listener reports

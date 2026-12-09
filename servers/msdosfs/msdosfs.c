@@ -1301,11 +1301,30 @@ static int mount_fs(void)
 	return 0;
 }
 
+/* The free count is known on FAT32 (FSInfo); otherwise the FAT is counted once. */
+static int m_statfs(struct statvfs *sv)
+{
+	if (free_count == 0xffffffff) {
+		uint32_t n = 0, v;
+		for (uint32_t c = 2; c < nclusters + 2; c++) {
+			int r = fat_get(c, &v);
+			if (r < 0)
+				return r;
+			n += v == 0;
+		}
+		free_count = n;
+	}
+	sv->f_bsize = sv->f_frsize = cb;
+	sv->f_blocks = nclusters;
+	sv->f_bfree = sv->f_bavail = free_count;
+	return 0;
+}
+
 static struct fs_ops msdosfs_ops = {
 	.lookup = m_lookup, .put = m_put, .stat = m_stat, .read = m_read,
 	.readdir = m_readdir, .write = m_write, .truncate = m_truncate,
 	.create = m_create, .mkdir = m_mkdir, .unlink = m_unlink, .rmdir = m_rmdir,
-	.rename = m_rename, .sync = m_sync,
+	.rename = m_rename, .sync = m_sync, .statfs = m_statfs,
 };
 
 int main(int argc, char **argv)

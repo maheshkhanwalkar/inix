@@ -451,7 +451,8 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 
 	/* The way to each path (a symlink's second string is its target). */
 	int flags = req->w[0];
-	bool follow = label == VFS_STAT || label == VFS_CHMOD || label == VFS_CHOWN ||
+	bool follow = label == VFS_STAT || label == VFS_STATFS || label == VFS_CHMOD ||
+		      label == VFS_CHOWN ||
 		      (label == VFS_OPEN && !(flags & O_NOFOLLOW) &&
 		       (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
 	long err = walk(path, follow, &cr, reply);
@@ -483,6 +484,17 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 		return do_symlink(path, path2, &cr);
 	case VFS_LINK:
 		return do_link(path, path2, &cr);
+	case VFS_STATFS: {
+		static struct statvfs sv;
+		sv = (struct statvfs){ .f_namemax = 255 };
+		int err = ops->statfs ? ops->statfs(&sv) : 0;
+		if (!ops->write)
+			sv.f_flag |= ST_RDONLY;
+		sv.f_flag |= ST_NOSUID;         /* (there is no set-user-id) */
+		reply->sbuf = &sv;
+		reply->slen = sizeof(sv);
+		return err;
+	}
 	case VFS_STAT:
 	case VFS_LSTAT:
 	case VFS_READLINK:

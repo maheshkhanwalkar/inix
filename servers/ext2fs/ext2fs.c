@@ -1522,11 +1522,26 @@ static int e_chown(struct fs_node *n, uid_t uid, gid_t gid)
 	return inode_write(n);
 }
 
+static int e_statfs(struct statvfs *sv)
+{
+	bool is64 = has_incompat(INCOMPAT_64BIT);
+	uint64_t free = sb.free_blocks_lo | (is64 ? (uint64_t)sb.free_blocks_hi << 32 : 0);
+	uint64_t reserved = sb.r_blocks_count_lo | (is64 ? (uint64_t)sb.r_blocks_count_hi << 32 : 0);
+
+	sv->f_bsize = sv->f_frsize = bs;
+	sv->f_blocks = nblocks;
+	sv->f_bfree = free;
+	sv->f_bavail = free > reserved ? free - reserved : 0;
+	sv->f_files = sb.inodes_count;
+	sv->f_ffree = sv->f_favail = sb.free_inodes;
+	return 0;
+}
+
 static struct fs_ops ext2fs_ops = {
 	.lookup = e_lookup, .put = e_put, .stat = e_stat, .read = e_read,
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
-	.rename = e_rename, .symlink = e_symlink, .link = e_link, .chmod = e_chmod, .chown = e_chown, .sync = e_sync,
+	.rename = e_rename, .symlink = e_symlink, .link = e_link, .statfs = e_statfs, .chmod = e_chmod, .chown = e_chown, .sync = e_sync,
 	.unmount = e_unmount,
 };
 

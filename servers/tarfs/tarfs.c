@@ -32,6 +32,7 @@ struct fs_node {
 
 static struct fs_node root = { .name = "", .mode = S_IFDIR | 0755, .ino = 1 };
 static ino_t next_ino = 2;
+static size_t archive_size;
 
 static unsigned long octal(const char *s, size_t n)
 {
@@ -177,11 +178,21 @@ static int t_readdir(struct fs_node *n, uint64_t *cookie, struct fs_dirbuf *b)
 	return 0;
 }
 
+/* The archive's size, all used. */
+static int t_statfs(struct statvfs *sv)
+{
+	sv->f_bsize = sv->f_frsize = 512;
+	sv->f_blocks = (archive_size + 511) / 512;
+	sv->f_files = next_ino - 1;
+	return 0;
+}
+
 static const struct fs_ops tarfs_ops = {
 	.lookup = t_lookup,
 	.stat = t_stat,
 	.read = t_read,
 	.readdir = t_readdir,
+	.statfs = t_statfs,
 };
 
 int main(void)
@@ -194,6 +205,7 @@ int main(void)
 	long va = sys_vm_map_phys(initrd, di.base - off, di.size + off, MAP_CACHED);
 	if (va < 0)
 		return 1;
+	archive_size = di.size;
 	index_archive((const char *)va + off, di.size);
 	fs_serve(&tarfs_ops);
 }

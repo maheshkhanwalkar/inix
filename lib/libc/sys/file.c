@@ -12,6 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -125,7 +126,7 @@ int open(const char *path, int flags, ...)
 }
 
 /* Asked of the VFS by path, so it needs no permission to read the file. */
-static int do_stat(uint32_t label, const char *path, struct stat *st)
+static int do_stat(uint32_t label, const char *path, void *st, size_t size)
 {
 	struct ipc_msg m;
 	char abs[PATH_MAX];
@@ -137,22 +138,28 @@ static int do_stat(uint32_t label, const char *path, struct stat *st)
 	if ((r = __abspath(path, abs)) < 0)
 		return __seterr(r);
 	m = (struct ipc_msg){ .tag = label, .sbuf = abs, .slen = strlen(abs),
-			      .rbuf = st, .rmax = sizeof(*st) };
+			      .rbuf = st, .rmax = size };
 	r = ipc_rpc(vfs, &m);
-	if (r == 0 && m.rlen != sizeof(*st))
+	if (r == 0 && m.rlen != size)
 		r = -EIO;
 	return __seterr(r);
 }
 
 int stat(const char *path, struct stat *st)
 {
-	return do_stat(VFS_STAT, path, st);
+	return do_stat(VFS_STAT, path, st, sizeof(*st));
+}
+
+/* Of the file system holding path. */
+int statvfs(const char *path, struct statvfs *sv)
+{
+	return do_stat(VFS_STATFS, path, sv, sizeof(*sv));
 }
 
 /* A symbolic link itself, not what it leads to. */
 int lstat(const char *path, struct stat *st)
 {
-	return do_stat(VFS_LSTAT, path, st);
+	return do_stat(VFS_LSTAT, path, st, sizeof(*st));
 }
 
 /* A link's target, not terminated; returns its length (at most n). */
