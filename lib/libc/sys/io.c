@@ -64,8 +64,7 @@ int __fd_install(struct ofile *of, int min)
 /* Send a request about an open file; returns the server's w[0] result. */
 static long file_call(struct ofile *of, struct ipc_msg *m)
 {
-	long r = ipc_call(of->handle, m);
-	return r < 0 ? r : (long)m->w[0];
+	return ipc_rpc(of->handle, m);
 }
 
 static void ofile_release(struct ofile *of)
@@ -284,11 +283,11 @@ int pipe(int fds[2])
 		server = 0;
 		return __seterr(r);
 	}
-	if ((r = ipc_call(server, &m)) < 0 || (r = m.w[0]) < 0)
+	if ((r = ipc_rpc(server, &m)) < 0)
 		return __seterr(r);
 	int rh = m.w[3];
 	m = (struct ipc_msg){ .tag = PIPE_WRITER, .w = { m.w[1] } };
-	if ((r = ipc_call(server, &m)) < 0 || (r = m.w[0]) < 0) {
+	if ((r = ipc_rpc(server, &m)) < 0) {
 		m = (struct ipc_msg){ .tag = FILE_CLOSE };
 		ipc_call(rh, &m);
 		sys_handle_close(rh);

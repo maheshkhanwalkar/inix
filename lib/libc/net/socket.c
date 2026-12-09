@@ -36,8 +36,7 @@ static long inet_call(struct ipc_msg *m)
 	int h = inet_server();
 	if (h < 0)
 		return h;
-	long r = ipc_call(h, m);
-	return r < 0 ? r : (long)m->w[0];
+	return ipc_rpc(h, m);
 }
 
 /* A request on socket fd; a file of another server is no socket. */
@@ -48,9 +47,7 @@ static long sock_call(int fd, struct ipc_msg *m)
 		return -EBADF;
 	if (of->type != OF_FILE)
 		return -ENOTSOCK;
-	long r = ipc_call(of->handle, m);
-	if (r == 0)
-		r = m->w[0];
+	long r = ipc_rpc(of->handle, m);
 	return r == -ENOSYS || r == -ESPIPE ? -ENOTSOCK : r;
 }
 

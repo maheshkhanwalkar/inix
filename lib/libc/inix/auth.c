@@ -31,9 +31,9 @@ static long call(uint32_t label, const char *a, const char *b, const char *c)
 		len += n + 1;
 	}
 	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
-	long r = ipc_call(auth, &m);
+	long r = ipc_rpc(auth, &m);
 	explicit_bzero(buf, sizeof(buf));
-	return r < 0 ? r : (long)m.w[0];
+	return r;
 }
 
 int auth_become(const char *user, const char *password)

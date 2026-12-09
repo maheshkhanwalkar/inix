@@ -22,9 +22,7 @@ int bdev_open(struct bdev *d, const char *name)
 	if (h < 0)
 		return h;
 	struct ipc_msg m = { .tag = BLK_INFO };
-	long r = ipc_call(h, &m);
-	if (r == 0)
-		r = m.w[0];
+	long r = ipc_rpc(h, &m);
 	if (r < 0) {
 		sys_handle_close(h);
 		return r;
@@ -52,9 +50,7 @@ static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, 
 			m.rbuf = buf;
 			m.rmax = bytes;
 		}
-		long r = ipc_call(d->handle, &m);
-		if (r == 0)
-			r = m.w[0];
+		long r = ipc_rpc(d->handle, &m);
 		if (r == 0 && !write && m.rlen != bytes)
 			r = -EIO;
 		if (r < 0)
@@ -79,8 +75,7 @@ int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf)
 int bdev_sync(struct bdev *d)
 {
 	struct ipc_msg m = { .tag = BLK_SYNC };
-	long r = ipc_call(d->handle, &m);
-	return r < 0 ? (int)r : (int)m.w[0];
+	return ipc_rpc(d->handle, &m);
 }
 
 /* -------------------------------------------------------------- cache */

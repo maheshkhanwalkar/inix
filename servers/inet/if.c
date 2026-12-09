@@ -86,7 +86,7 @@ static void ether_output(struct netif *ifp, const uint8_t *dst, uint16_t type, s
 	memcpy(eh->src, ifp->info.mac, 6);
 	eh->type = htons(type);
 	struct ipc_msg m = { .tag = NET_SEND, .sbuf = p->data, .slen = p->len };
-	if (ipc_call(ifp->driver, &m) < 0 || (long)m.w[0] < 0) {
+	if (ipc_rpc(ifp->driver, &m) < 0) {
 		ifp->info.dropped++;
 	} else {
 		ifp->info.tx_packets++;
@@ -289,7 +289,7 @@ static void ether_input(struct netif *ifp, uint8_t *data, size_t len)
 static void update_link(struct netif *ifp)
 {
 	struct ipc_msg m = { .tag = NET_INFO };
-	if (ipc_call(ifp->driver, &m) == 0 && (long)m.w[0] >= 0) {
+	if (ipc_rpc(ifp->driver, &m) >= 0) {
 		if (m.w[0])
 			ifp->info.flags |= IFF_RUNNING;
 		else
@@ -306,7 +306,7 @@ void if_poll(int i)
 		return;
 	for (bool first = true;; first = false) {
 		struct ipc_msg m = { .tag = NET_RECV, .rbuf = batch, .rmax = sizeof(batch) };
-		if (ipc_call(ifp->driver, &m) < 0 || (long)m.w[0] < 0)
+		if (ipc_rpc(ifp->driver, &m) < 0)
 			return;
 		if (m.w[1] == 0) {
 			if (first)
@@ -360,7 +360,7 @@ void if_attach_all(int endpoint, uint64_t first_bit)
 			continue;
 		struct netif *ifp = &netifs[nnetifs];
 		struct ipc_msg m = { .tag = NET_INFO };
-		if (ipc_call(h, &m) < 0 || (long)m.w[0] < 0) {
+		if (ipc_rpc(h, &m) < 0) {
 			sys_handle_close(h);
 			continue;
 		}
@@ -375,10 +375,10 @@ void if_attach_all(int endpoint, uint64_t first_bit)
 		int ep = sys_handle_dup(endpoint, BADGE_SERVICE);
 		m = (struct ipc_msg){ .tag = NET_ATTACH | IPC_TAG_HANDLE,
 				      .w = { first_bit << nnetifs, 0, 0, ep } };
-		long r = ep < 0 ? ep : ipc_call(h, &m);
+		long r = ep < 0 ? ep : ipc_rpc(h, &m);
 		if (ep >= 0)
 			sys_handle_close(ep);   /* the driver has its own copy */
-		if (r < 0 || (long)m.w[0] < 0) {
+		if (r < 0) {
 			printf("inet: cannot attach to %s\n", name);
 			sys_handle_close(h);
 			continue;

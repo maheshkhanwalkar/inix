@@ -112,9 +112,7 @@ static void mount_root(int vfs, int root)
 	static const char what[] = "/\0tarfs initrd";
 	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, root },
 			     .sbuf = what, .slen = sizeof(what) - 1 };
-	long r = ipc_call(vfs, &m);
-	if (r == 0)
-		r = m.w[0];
+	long r = ipc_rpc(vfs, &m);
 	if (r < 0)
 		printf("init: cannot mount the root file system: %s\n", strerror(-r));
 }
@@ -211,7 +209,7 @@ static int list_mounts(char paths[][PATH_MAX])
 	for (; n < MAX_MOUNTS; n++) {
 		struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { n }, .rbuf = paths[n],
 				     .rmax = PATH_MAX - 1 };
-		if (ipc_call(vfs, &m) < 0 || (long)m.w[0] < 0)
+		if (ipc_rpc(vfs, &m) < 0)
 			break;
 		paths[n][m.rlen] = '\0';      /* (the path ends at its own '\0') */
 	}
@@ -221,8 +219,7 @@ static int list_mounts(char paths[][PATH_MAX])
 static long force_unmount(const char *path)
 {
 	struct ipc_msg m = { .tag = VFS_UNMOUNT, .w = { 1 }, .sbuf = path, .slen = strlen(path) };
-	long r = ipc_call(vfs, &m);
-	return r < 0 ? r : (long)m.w[0];
+	return ipc_rpc(vfs, &m);
 }
 
 /*

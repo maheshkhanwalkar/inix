@@ -87,8 +87,7 @@ static long vfs_call(uint32_t label, const char *path, uint64_t w0, uint64_t w1,
 	if ((r = __abspath(path, abs)) < 0)
 		return r;
 	*m = (struct ipc_msg){ .tag = label, .w = { w0, w1 }, .sbuf = abs, .slen = strlen(abs) };
-	r = ipc_call(vfs, m);
-	return r < 0 ? r : (long)m->w[0];
+	return ipc_rpc(vfs, m);
 }
 
 static mode_t cmask = 022;
@@ -139,8 +138,8 @@ int stat(const char *path, struct stat *st)
 		return __seterr(r);
 	m = (struct ipc_msg){ .tag = VFS_STAT, .sbuf = abs, .slen = strlen(abs),
 			      .rbuf = st, .rmax = sizeof(*st) };
-	r = ipc_call(vfs, &m);
-	if (r == 0 && (r = m.w[0]) == 0 && m.rlen != sizeof(*st))
+	r = ipc_rpc(vfs, &m);
+	if (r == 0 && m.rlen != sizeof(*st))
 		r = -EIO;
 	return __seterr(r);
 }
@@ -228,8 +227,7 @@ int rename(const char *from, const char *to)
 		return __seterr(vfs);
 	size_t len = strlen(buf) + 1 + strlen(buf + strlen(buf) + 1);
 	struct ipc_msg m = { .tag = VFS_RENAME, .sbuf = buf, .slen = len };
-	r = ipc_call(vfs, &m);
-	return __seterr(r < 0 ? r : (long)m.w[0]);
+	return __seterr(ipc_rpc(vfs, &m));
 }
 
 int mount_bind(const char *path, const char *dir)
@@ -245,8 +243,7 @@ int mount_bind(const char *path, const char *dir)
 	size_t len = strlen(buf) + 1;
 	len += strlen(buf + len);
 	struct ipc_msg m = { .tag = VFS_BIND, .sbuf = buf, .slen = len };
-	r = ipc_call(vfs, &m);
-	return __seterr(r < 0 ? r : (long)m.w[0]);
+	return __seterr(ipc_rpc(vfs, &m));
 }
 
 int mount(const char *path, int fs, const char *what)
@@ -265,8 +262,7 @@ int mount(const char *path, int fs, const char *what)
 		return __seterr(-ENAMETOOLONG);
 	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, fs },
 			     .sbuf = buf, .slen = len };
-	r = ipc_call(vfs, &m);
-	return __seterr(r < 0 ? r : (long)m.w[0]);
+	return __seterr(ipc_rpc(vfs, &m));
 }
 
 int getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)
@@ -277,9 +273,7 @@ int getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)
 	if (vfs < 0)
 		return __seterr(vfs);
 	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i }, .rbuf = buf, .rmax = sizeof(buf) - 1 };
-	long r = ipc_call(vfs, &m);
-	if (r == 0)
-		r = m.w[0];
+	long r = ipc_rpc(vfs, &m);
 	if (r < 0)
 		return __seterr(r);
 	buf[m.rlen] = '\0';

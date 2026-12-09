@@ -13,9 +13,7 @@ int ns_lookup(const char *name, bool wait)
 	if (!__ns_handle)
 		return -ENOENT;
 	struct ipc_msg m = { .tag = NS_LOOKUP, .w = { wait }, .sbuf = name, .slen = strlen(name) };
-	long r = ipc_call(__ns_handle, &m);
-	if (r == 0)
-		r = m.w[0];
+	long r = ipc_rpc(__ns_handle, &m);
 	return r < 0 ? r : (int)m.w[3];
 }
 
@@ -25,8 +23,7 @@ int ns_register(const char *name, int handle)
 		return -ENOENT;
 	struct ipc_msg m = { .tag = NS_REGISTER | IPC_TAG_HANDLE, .w = { 0, 0, 0, handle },
 			     .sbuf = name, .slen = strlen(name) };
-	long r = ipc_call(__ns_handle, &m);
-	return r < 0 ? r : (int)m.w[0];
+	return ipc_rpc(__ns_handle, &m);
 }
 
 int ns_list(int i, char *buf, size_t len)
@@ -36,8 +33,8 @@ int ns_list(int i, char *buf, size_t len)
 	if (len == 0)
 		return -EINVAL;
 	struct ipc_msg m = { .tag = NS_LIST, .w = { i }, .rbuf = buf, .rmax = len - 1 };
-	long r = ipc_call(__ns_handle, &m);
-	if (r < 0 || (r = m.w[0]) < 0)
+	long r = ipc_rpc(__ns_handle, &m);
+	if (r < 0)
 		return r;
 	buf[m.rlen] = '\0';
 	return 0;

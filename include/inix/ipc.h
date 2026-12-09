@@ -21,6 +21,17 @@ static inline long ipc_call(int ep, struct ipc_msg *m)
 	return __ipc(SYS_ipc_call, ep, 0, m);
 }
 
+/*
+ * A request: send m, wait for the reply, which replaces it, and return
+ * the reply's result (w[0], by the convention of <inix/proto.h>), or
+ * the error of the call itself.
+ */
+static inline long ipc_rpc(int ep, struct ipc_msg *m)
+{
+	long r = ipc_call(ep, m);
+	return r < 0 ? r : (long)m->w[0];
+}
+
 /* Wait for a message on an endpoint we own. */
 static inline long ipc_recv(int ep, struct ipc_msg *m)
 {

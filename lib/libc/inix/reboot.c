@@ -7,6 +7,5 @@
 int reboot(int how)
 {
 	struct ipc_msg m = { .tag = INIT_REBOOT, .w = { how } };
-	long r = ipc_call(__ns_handle, &m);     /* no answer if it works */
-	return __seterr(r < 0 ? r : (long)m.w[0]);
+	return __seterr(ipc_rpc(__ns_handle, &m));     /* no answer if it works */
 }
