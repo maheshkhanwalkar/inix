@@ -224,10 +224,12 @@ The protocols between processes are in `include/inix/proto.h`:
   (`servers/authd`) is the only reader of `/etc/shadow`: given the right
   password it changes the caller's credentials, so `login` and `su`
   work without set-user-id programs, which Inix does not have.
-- **The console** (`servers/console`) draws on the framebuffer with an
-  ANSI terminal emulator, mirrors output to the serial port, and keeps a
-  line discipline for input from the keyboard driver and the serial
-  line.
+- **The console** (`servers/console`) has four terminals on the
+  framebuffer, each with an ANSI terminal emulator, a line discipline
+  and a login of its own; Alt-F1 to Alt-F4 switch between them. The
+  first is also the serial line. ^Z stops the foreground job, and the
+  shell's `jobs`, `fg` and `bg` manage them; a background job that
+  reads the terminal is stopped until it is brought to the foreground.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received
@@ -285,9 +287,6 @@ userland, is portable C.
 This is a hobby system and it has gaps:
 
 - no set-user-id programs (authd does what they are mostly for);
-- no stopping and continuing jobs (`SIGSTOP`, ^Z), and calls cut short
-  by a signal are not restarted;
-- one console, so one login at a time;
 - no symbolic link following;
 - no `df`;
 - no IP fragment reassembly, no TCP window scaling (64 KiB in flight
