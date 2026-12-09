@@ -1,0 +1,82 @@
+# The integration tests that 'make test' runs: see tools/test/run.py.
+# They run as root, in order, on a copy of the disk image (-snapshot).
+
+== the system and who we are
+$ uname -a
+^Inix .* amd64
+$ id
+^uid=0\(root\) gid=0\(wheel\)
+$ whoami
+^root$
+
+== the keyboard (ps2kbd)
+% echo typed on the keyboard
+^typed on the keyboard$
+
+== processes
+$ ps
+init
+sh
+$ true; echo $?
+^0$
+$ false; echo $?
+^1$
+
+== pipes
+$ echo hello | wc -c
+^ *6 *$
+$ cat /etc/passwd | grep root | wc -l
+^ *1 *$
+
+== the initrd (tarfs)
+$ ls /sbin
+ init .* vfs
+$ cat /sbin/nothing
+No such file
+
+== mounts and disks
+$ mount
+^/boot +msdosfs blk/sd0p1
+^/data +ext2fs blk/sd0p2
+$ lsblk
+^sd0
+^sd0p1
+^sd0p2
+
+== files on ext2
+$ mkdir /tmp/t && echo one > /tmp/t/a && cat /tmp/t/a
+^one$
+$ mv /tmp/t/a /tmp/t/b && cp /tmp/t/b /tmp/t/c && ls /tmp/t
+^b +c$
+$ rm /tmp/t/b /tmp/t/c && rmdir /tmp/t && ls /tmp/t
+No such file
+
+== files on FAT
+$ echo two > /boot/test.txt && cat /boot/test.txt
+^two$
+$ rm /boot/test.txt && cat /boot/test.txt
+No such file
+
+== signals
+$ sleep 30 &
+$ kill $!; sleep 1; ps | grep -c sleep
+^0$
+
+== users and permissions
+$ su user
+$ id
+^uid=1000\(user\)
+$ ls /root
+Permission denied
+$ kill 1
+not permitted
+$ exit
+$ id
+^uid=0\(root\)
+
+== networking
+$ ping -c 1 127.0.0.1
+bytes from 127.0.0.1
+$ ping -c 1 10.0.2.2
+bytes from 10.0.2.2
+$ netstat

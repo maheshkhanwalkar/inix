@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""
+Integration tests: boot the system in QEMU, log in on the console and run
+the commands of a cases file, checking what they print.
+
+    run.py [--log FILE] [--monitor SOCK] CASES -- QEMU ARGS...
+
+QEMU must have its serial line on stdio (-serial stdio); the console
+reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
+on that socket so a case can also type on the PS/2 keyboard (sendkey).
+
+A cases file is a list of cases:
+
+    == name
+    $ command               typed on the serial line
+    % command               typed on the keyboard
+    expected                a regular expression
+    ...
+
+The expected lines of a command must each match (re.search) a line of
+what it printed, in order.  Lines starting with # are comments.  After
+the last case the system is powered off, which must go cleanly.
+
+Exits 0 if every case passes.
+"""
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+BOOT_TIMEOUT = 120      # seconds, to the login prompt (QEMU may not have KVM)
+TIMEOUT = 30            # seconds, for a command
+# The shell's prompt, user@inix:dir# (or $), at the start of a line.
+# Messages from servers may follow it on the same line.
+PROMPT = re.compile(r'\n[^\n]*@inix:[^\n]*[#$] ')
+ANSI = re.compile(r'\x1b\[[0-9;=?]*[A-Za-z]')
+
+
+class Console:
+    """The system's serial console, and optionally its keyboard."""
+
+    def __init__(self, argv, log, monitor):
+        self.text = ''
+        self.partial = ''       # an escape sequence cut short by a read
+        self.lock = threading.Condition()
+        self.log = open(log, 'w') if log else None
+        self.monitor = monitor
+        self.qemu = subprocess.Popen(argv, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        while True:
+            data = self.qemu.stdout.read1(4096)
+            if not data:
+                break
+            s = data.decode('utf-8', 'replace')
+            if self.log:
+                self.log.write(s)
+                self.log.flush()
+            s = self.partial + s
+            esc = s.rfind('\x1b')
+            if esc >= 0 and not re.match(r'\x1b\[[0-9;=?]*[A-Za-z]', s[esc:]):
+                s, self.partial = s[:esc], s[esc:]
+            else:
+                self.partial = ''
+            with self.lock:
+                self.text += ANSI.sub('', s).replace('\r', '')
+                self.lock.notify_all()
+        with self.lock:
+            self.lock.notify_all()
+
+    def wait(self, pattern, start=0, timeout=TIMEOUT):
+        """Wait for pattern in what was printed from start; the match or None."""
+        end = time.monotonic() + timeout
+        with self.lock:
+            while True:
+                m = re.compile(pattern, re.S).search(self.text, start)
+                if m or self.qemu.poll() is not None:
+                    return m
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self.lock.wait(left)
+
+    def mark(self):
+        with self.lock:
+            return len(self.text)
+
+    def type_serial(self, s):
+        self.qemu.stdin.write(s.encode())
+        self.qemu.stdin.flush()
+
+    def type_keyboard(self, s):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(self.monitor)
+            for c in s:
+                sock.sendall(('sendkey %s\n' % qcode(c)).encode())
+                time.sleep(0.03)
+            time.sleep(0.2)
+
+    def run(self, command, keyboard=False):
+        """Type a command line; what it printed, or None if no prompt came back."""
+        start = self.mark()
+        if keyboard:
+            self.type_keyboard(command + '\n')
+        else:
+            self.type_serial(command + '\r')
+        m = self.wait(PROMPT.pattern, start)
+        if not m:
+            return None
+        out = self.text[start:m.start()].split('\n')
+        return out[1:]          # without our line's echo
+
+    def stop(self):
+        if self.qemu.poll() is None:
+            self.qemu.kill()
+        self.qemu.wait()
+
+
+KEYS = {' ': 'spc', '\n': 'ret', '/': 'slash', '.': 'dot', '-': 'minus', '=': 'equal',
+        ';': 'semicolon', "'": 'apostrophe', ',': 'comma', '|': 'shift-backslash',
+        '>': 'shift-dot', '<': 'shift-comma', '_': 'shift-minus', '&': 'shift-7',
+        '$': 'shift-4', '"': 'shift-apostrophe', '?': 'shift-slash', '*': 'shift-8',
+        '!': 'shift-1', ':': 'shift-semicolon', '+': 'shift-equal', '@': 'shift-2'}
+
+
+def qcode(c):
+    if c in KEYS:
+        return KEYS[c]
+    if c.isupper():
+        return 'shift-' + c.lower()
+    if c.isalnum():
+        return c
+    raise ValueError('cannot type %r on the keyboard' % c)
+
+
+def parse(path):
+    """The cases: [(name, [(command, keyboard, [expected])])]."""
+    cases = []
+    for n, line in enumerate(open(path), 1):
+        line = line.rstrip('\n')
+        if not line.strip() or line.startswith('#'):
+            continue
+        if line.startswith('== '):
+            cases.append((line[3:].strip(), []))
+        elif not cases:
+            sys.exit('%s:%d: expected "== name"' % (path, n))
+        elif line.startswith('$ ') or line.startswith('% '):
+            cases[-1][1].append((line[2:], line[0] == '%', []))
+        elif not cases[-1][1]:
+            sys.exit('%s:%d: expected a command' % (path, n))
+        else:
+            cases[-1][1][-1][2].append(line)
+    return cases
+
+
+def check(out, expected):
+    """The first expected line not found (in order), or None."""
+    i = 0
+    for e in expected:
+        while i < len(out) and not re.search(e, out[i]):
+            i += 1
+        if i == len(out):
+            return e
+        i += 1
+    return None
+
+
+def main():
+    args = sys.argv[1:]
+    log = monitor = None
+    while args and args[0].startswith('--'):
+        opt = args.pop(0)
+        if opt == '--log':
+            log = args.pop(0)
+        elif opt == '--monitor':
+            monitor = args.pop(0)
+        else:
+            break
+    if len(args) < 3 or args[1] != '--':
+        sys.exit(__doc__.strip().split('\n\n')[1])
+    cases, qemu = parse(args[0]), args[2:]
+    if monitor:
+        if os.path.exists(monitor):
+            os.unlink(monitor)
+        qemu += ['-monitor', 'unix:%s,server,nowait' % monitor]
+
+    con = Console(qemu, log, monitor)
+    failed = 0
+    try:
+        if not con.wait(r'login: ', timeout=BOOT_TIMEOUT):
+            print('FAIL boot: no login prompt')
+            return 1
+        con.type_serial('root\r')
+        con.wait(r'Password:')
+        con.type_serial('root\r')
+        if not con.wait(PROMPT.pattern):
+            print('FAIL login: no shell prompt')
+            return 1
+
+        for name, commands in cases:
+            why = None
+            for command, keyboard, expected in commands:
+                if keyboard and not monitor:
+                    why = 'no QEMU monitor for the keyboard'
+                    break
+                out = con.run(command, keyboard)
+                if out is None:
+                    why = '"%s" did not finish' % command
+                    break
+                missing = check(out, expected)
+                if missing:
+                    why = '"%s": no line matches /%s/; it printed:\n%s' % (
+                        command, missing, '\n'.join('    | ' + l for l in out))
+                    break
+            print('ok   %s' % name if not why else 'FAIL %s: %s' % (name, why))
+            failed += why is not None
+
+        start = con.mark()
+        con.type_serial('poweroff\r')
+        if not con.wait(r'powering off', start) or con.qemu.wait(timeout=TIMEOUT) is None:
+            print('FAIL poweroff')
+            failed += 1
+        else:
+            print('ok   poweroff')
+        if re.search(r'panic', con.text):
+            print('FAIL the kernel panicked')
+            failed += 1
+    except subprocess.TimeoutExpired:
+        print('FAIL poweroff: the machine did not stop')
+        failed += 1
+    finally:
+        con.stop()
+
+    total = len(cases) + 1
+    print('%d of %d passed' % (total - min(failed, total), total))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -34,9 +34,16 @@ ifneq ($(DATA_MIB),0)
 endif
 	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners
 
-.PHONY: image run
+.PHONY: image run test
 image: $(IMAGE)
 all: $(IMAGE)
 
 run: $(IMAGE) $(QEMU_DEPS)
 	$(QEMU) $(QEMU_FLAGS)
+
+# Boot without a display and run tools/test/cases on the console; the
+# disk image is left as it was (-snapshot).  The console output is in
+# $(O)/test.log.
+test: $(IMAGE) $(QEMU_DEPS)
+	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
+		tools/test/cases -- $(QEMU) $(QEMU_FLAGS) -display none -snapshot
