@@ -217,3 +217,9 @@ $ cd /tmp/fd; find . -name 'y*'; cd /
 $ echo /tmp/fd/*.h
 ^/tmp/fd/z.h$
 $ rm /tmp/fd/a/x.c /tmp/fd/a/b/y.c /tmp/fd/z.h /tmp/fd/l; rmdir /tmp/fd/a/b /tmp/fd/a /tmp/fd
+
+== more (not to a terminal: a copy)
+$ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2 | grep -c '^/tmp/m'
+^one$
+^ *2 *$
+$ rm /tmp/m1 /tmp/m2
