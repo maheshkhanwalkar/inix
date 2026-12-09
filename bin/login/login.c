@@ -1,18 +1,26 @@
 /*
- * login: sign a user in on the terminal.
+ * login: sign a user in on a terminal.
+ *
+ *   login [-t terminal]
  *
  * Asks for a name and a password until they match (authd checks them
  * and makes this process the user), then runs the user's shell as a
- * login shell in their home directory.  init starts login on the
- * console again whenever it exits.
+ * login shell in their home directory.  -t takes the console's terminal
+ * (1 for Alt-F1, ...) as standard input and output; without it, login
+ * uses those it was given.  init keeps a login on each terminal,
+ * starting another whenever one exits.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <inix/auth.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
@@ -42,14 +50,47 @@ static int session(const struct passwd *pw)
 	return 0;
 }
 
-int main(void)
+/* Make the console's terminal t (from 0) our standard input and output. */
+static int use_terminal(int t)
+{
+	int console = ns_lookup("console", false);
+	struct ipc_msg m = { .tag = CON_OPEN, .w = { t } };
+	long r = console < 0 ? console : ipc_rpc(console, &m);
+	if (console >= 0)
+		sys_handle_close(console);
+	if (r < 0 || !(m.tag & IPC_TAG_HANDLE))
+		return r < 0 ? r : -EPROTO;
+	int fd = handle_open(m.w[3], O_RDWR);
+	if (fd < 0)
+		return fd;
+	for (int i = 0; i < 3; i++)
+		if (fd != i)
+			dup2(fd, i);
+	if (fd > 2)
+		close(fd);
+	return 0;
+}
+
+int main(int argc, char **argv)
 {
 	char name[64];
 	struct sysinfo si;
+	int term = 0;
 
+	if (argc == 3 && strcmp(argv[1], "-t") == 0) {
+		term = atoi(argv[2]);
+		if (term < 1 || use_terminal(term - 1) < 0)
+			return 2;
+	} else if (argc != 1) {
+		fprintf(stderr, "usage: login [-t terminal]\n");
+		return 2;
+	}
 	sys_sysinfo(&si);
 	tcsetpgrp(0, getpgrp());        /* ^C here ends login; init starts another */
-	printf("\n%s %s (%s, console)\n\n", si.sysname, si.release, si.machine);
+	if (term)
+		printf("\n%s %s (%s, terminal %d)\n\n", si.sysname, si.release, si.machine, term);
+	else
+		printf("\n%s %s (%s, console)\n\n", si.sysname, si.release, si.machine);
 	for (;;) {
 		printf("login: ");
 		fflush(stdout);

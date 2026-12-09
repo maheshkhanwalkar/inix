@@ -4,6 +4,7 @@
  * Takes IRQ 1, reads scan codes from the i8042 controller and turns them
  * into the bytes a terminal would send (ASCII, control characters, and
  * ESC [ sequences for cursor keys), which go to the console, our handle 1.
+ * Alt-F1 to Alt-F12 ask the console to show terminal 0 to 11.
  * The controller translates to scan code set 1, as PC firmware leaves it.
  */
 #include <stdbool.h>
@@ -51,10 +52,13 @@ static const char keymap_shift[0x59] = {
 #define SC_RSHIFT   0x36
 #define SC_LALT     0x38
 #define SC_CAPS     0x3a
+#define SC_F1       0x3b        /* to F10, 0x44 */
+#define SC_F11      0x57
+#define SC_F12      0x58
 #define SC_RELEASE  0x80
 #define SC_EXTENDED 0xe0
 
-static bool shift, ctrl, caps, extended;
+static bool shift, ctrl, alt, caps, extended;
 
 /* Bytes for the console, sent in batches. */
 static char out[24];
@@ -105,7 +109,9 @@ static void scancode(uint8_t sc)
 
 	if (extended) {
 		extended = false;
-		if (release) {
+		if (sc == SC_LALT) {
+			alt = !release;         /* (the right Alt) */
+		} else if (release) {
 			if (sc == SC_LCTRL)
 				ctrl = false;
 		} else {
@@ -122,13 +128,23 @@ static void scancode(uint8_t sc)
 		ctrl = !release;
 		return;
 	case SC_LALT:
+		alt = !release;
 		return;
 	case SC_CAPS:
 		if (!release)
 			caps = !caps;
 		return;
 	}
-	if (release || sc >= sizeof(keymap))
+	if (release)
+		return;
+	if (alt && ((sc >= SC_F1 && sc < SC_F1 + 10) || sc == SC_F11 || sc == SC_F12)) {
+		flush();                /* (what was typed goes where it was typed) */
+		struct ipc_msg m = { .tag = CON_SWITCH,
+				     .w = { sc >= SC_F11 ? 10 + sc - SC_F11 : sc - SC_F1 } };
+		ipc_call(console, &m);
+		return;
+	}
+	if (sc >= sizeof(keymap))
 		return;
 
 	char c = shift ? keymap_shift[sc] : keymap[sc];

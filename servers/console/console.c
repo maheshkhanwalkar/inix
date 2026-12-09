@@ -1,27 +1,30 @@
 /*
- * console: the system console.
+ * console: the system console's terminals.
  *
- * Output is drawn on the framebuffer (vt.c) and copied to the first
- * serial port; input comes from keyboard drivers (CON_INPUT messages)
- * and from the serial port.  Every handle to the console is the same
- * terminal, speaking the file protocol.
+ * With a framebuffer there are NTERMS terminals, each a screen of its
+ * own (vt.c), one shown at a time: Alt-F1 to Alt-F4 switch (CON_SWITCH,
+ * from the keyboard driver), and keyboard input (CON_INPUT) goes to the
+ * one shown.  Terminal 0 is also copied to the first serial port, and
+ * takes its input; without a framebuffer it is the only one.  A handle's
+ * badge says which terminal it is (CON_OPEN gives one); each speaks the
+ * file protocol.
  *
  * In cooked mode (the default) input is edited a line at a time: echo,
  * backspace, ^U (erase line), ^D (end of file), ^C (discard line); a
  * read returns at most one line, and ^C, ^\ and ^Z send SIGINT, SIGQUIT
- * and SIGTSTP to the foreground process group (which the shell sets).
- * In raw mode bytes are passed through.
+ * and SIGTSTP to the terminal's foreground process group (which the
+ * shell sets).  In raw mode bytes are passed through.
  * Readers that find no input wait: their reply is sent when it arrives.
  * Only the foreground process group reads: others are sent SIGTTIN
  * (which stops them) and their reads wait until they are foreground.
- * For poll the console is always writable, and readable when a read
+ * For epoll a terminal is always writable, and readable when a read
  * would not wait.
  */
 #include <errno.h>
-#include <sys/epoll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/stat.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -45,32 +48,42 @@
 
 #define NOTIFY_SERIAL 0x1
 
+#define NTERMS      4
+#define BADGE_TERM  2       /* + terminal number */
 #define INPUT_SIZE  4096
 #define LINE_MAX    256
 #define MAX_READERS 32
-
-static bool have_fb;
-
-/* Input that is ready to be read: a ring buffer. */
-static char input[INPUT_SIZE];
-static size_t in_head, in_tail;     /* read at tail, write at head */
-static int pending_eofs;            /* ^D on an empty line: reads return 0 */
-
-/* The line being edited (cooked mode). */
-static char line[LINE_MAX];
-static size_t line_len;
-static bool raw;
-static int fg_pgrp;                     /* foreground process group, 0: none */
-static int esc_state;               /* swallowing an escape sequence */
 
 struct reader {
 	uint64_t token;
 	size_t max;
 	int pgid;                       /* the reader's process group */
 };
-static struct reader readers[MAX_READERS];
-static int nreaders;
-static struct watchers watchers;        /* pollers */
+
+struct term {
+	struct vt *vt;                  /* its screen; NULL: none (serial only) */
+
+	/* Input that is ready to be read: a ring buffer. */
+	char input[INPUT_SIZE];
+	size_t in_head, in_tail;        /* read at tail, write at head */
+	int pending_eofs;               /* ^D on an empty line: reads return 0 */
+
+	/* The line being edited (cooked mode). */
+	char line[LINE_MAX];
+	size_t line_len;
+	bool raw;
+	int esc_state;                  /* swallowing an escape sequence */
+	int fg_pgrp;                    /* foreground process group, 0: none */
+
+	struct reader readers[MAX_READERS];
+	int nreaders;
+	struct watchers watchers;       /* pollers */
+};
+
+static struct term terms[NTERMS];
+static int nterms = 1;                  /* (NTERMS with a framebuffer) */
+static int shown;                       /* the terminal on the screen */
+static int endpoint;
 
 /* ---------------------------------------------------------------- output */
 
@@ -81,58 +94,65 @@ static void serial_putc(char c)
 	outb(COM1 + COM_THR, c);
 }
 
-static void output(const char *buf, size_t len)
+static void output(struct term *t, const char *buf, size_t len)
 {
-	for (size_t i = 0; i < len; i++) {
-		if (buf[i] == '\n')
-			serial_putc('\r');
-		serial_putc(buf[i]);
+	if (t == &terms[0]) {
+		for (size_t i = 0; i < len; i++) {
+			if (buf[i] == '\n')
+				serial_putc('\r');
+			serial_putc(buf[i]);
+		}
 	}
-	if (have_fb)
-		vt_write(buf, len);
+	if (t->vt)
+		vt_write(t->vt, buf, len);
 }
 
-static void echo(const char *s, size_t len)
+static void flush(struct term *t)
 {
-	output(s, len);
-	if (have_fb)
-		vt_flush();
+	if (t->vt)
+		vt_flush(t->vt);
+}
+
+static void echo(struct term *t, const char *s, size_t len)
+{
+	output(t, s, len);
+	flush(t);
 }
 
 /* ----------------------------------------------------------------- input */
 
-static size_t input_count(void)
+static size_t input_count(const struct term *t)
 {
-	return in_head - in_tail;
+	return t->in_head - t->in_tail;
 }
 
-static void input_push(const char *s, size_t len)
+static void input_push(struct term *t, const char *s, size_t len)
 {
-	for (size_t i = 0; i < len && input_count() < INPUT_SIZE; i++)
-		input[in_head++ % INPUT_SIZE] = s[i];
+	for (size_t i = 0; i < len && input_count(t) < INPUT_SIZE; i++)
+		t->input[t->in_head++ % INPUT_SIZE] = s[i];
 }
 
 /* How much one read may take now: in cooked mode, up to the end of a line. */
-static size_t readable(size_t max)
+static size_t readable(const struct term *t, size_t max)
 {
-	size_t n = 0, avail = input_count();
+	size_t n = 0, avail = input_count(t);
 	while (n < avail && n < max) {
-		char c = input[(in_tail + n++) % INPUT_SIZE];
-		if (!raw && c == '\n')
+		char c = t->input[(t->in_tail + n++) % INPUT_SIZE];
+		if (!t->raw && c == '\n')
 			break;
 	}
 	return n;
 }
 
 /* May this reader have input now? */
-static bool foreground(const struct reader *r)
+static bool foreground(const struct term *t, const struct reader *r)
 {
-	return fg_pgrp <= 0 || r->pgid == fg_pgrp;
+	return t->fg_pgrp <= 0 || r->pgid == t->fg_pgrp;
 }
 
-static void drop_reader(int i)
+static void drop_reader(struct term *t, int i)
 {
-	memmove(readers + i, readers + i + 1, (--nreaders - i) * sizeof(readers[0]));
+	memmove(t->readers + i, t->readers + i + 1, (--t->nreaders - i) * sizeof(t->readers[0]));
 }
 
 /*
@@ -140,112 +160,112 @@ static void drop_reader(int i)
  * reader may have gone away meanwhile (killed, or interrupted by a
  * signal); then the input stays for the next one.
  */
-static void serve_readers(void)
+static void serve_readers(struct term *t)
 {
 	char buf[INPUT_SIZE];
 
-	for (int r = 0; r < nreaders;) {
-		if (!foreground(&readers[r])) {
+	for (int r = 0; r < t->nreaders;) {
+		if (!foreground(t, &t->readers[r])) {
 			r++;            /* (it waits) */
 			continue;
 		}
-		size_t n = readable(readers[r].max);
-		if (n == 0 && pending_eofs == 0)
+		size_t n = readable(t, t->readers[r].max);
+		if (n == 0 && t->pending_eofs == 0)
 			return;
 		for (size_t i = 0; i < n; i++)
-			buf[i] = input[(in_tail + i) % INPUT_SIZE];
+			buf[i] = t->input[(t->in_tail + i) % INPUT_SIZE];
 		struct ipc_msg m = { .w = { n }, .sbuf = buf, .slen = n };
-		if (ipc_reply(readers[r].token, &m) == 0) {
-			in_tail += n;
+		if (ipc_reply(t->readers[r].token, &m) == 0) {
+			t->in_tail += n;
 			if (n == 0)
-				pending_eofs--;
+				t->pending_eofs--;
 		}
-		drop_reader(r);
+		drop_reader(t, r);
 	}
 }
 
-/* What poll sees (once serve_readers has run). */
-static unsigned ready(void)
+/* What epoll sees (once serve_readers has run). */
+static unsigned ready(const struct term *t)
 {
-	return EPOLLOUT | (input_count() || pending_eofs ? EPOLLIN : 0);
+	return EPOLLOUT | (input_count(t) || t->pending_eofs ? EPOLLIN : 0);
 }
 
 /* Forget readers that stopped waiting (ipc_cred knows only live callers). */
-static void prune_readers(void)
+static void prune_readers(struct term *t)
 {
 	struct ucred cr;
-	for (int i = nreaders - 1; i >= 0; i--)
-		if (sys_ipc_cred(readers[i].token, &cr) < 0)
-			drop_reader(i);
+	for (int i = t->nreaders - 1; i >= 0; i--)
+		if (sys_ipc_cred(t->readers[i].token, &cr) < 0)
+			drop_reader(t, i);
 }
 
-/* ^C and ^\: signal the foreground process group. */
-static void interrupt(int sig, const char *echoed)
+/* ^C, ^\ and ^Z: signal the foreground process group. */
+static void interrupt(struct term *t, int sig, const char *echoed)
 {
-	echo(echoed, 3);
-	line_len = 0;
-	if (fg_pgrp > 0)
-		sys_kill(-fg_pgrp, sig);
+	echo(t, echoed, 3);
+	t->line_len = 0;
+	if (t->fg_pgrp > 0)
+		sys_kill(-t->fg_pgrp, sig);
 }
 
 /* One byte of keyboard or serial input. */
-static void input_byte(char c)
+static void input_byte(struct term *t, char c)
 {
-	if (raw) {
-		input_push(&c, 1);
+	if (t->raw) {
+		input_push(t, &c, 1);
 		return;
 	}
 	/* Cooked mode does not edit with cursor keys: drop escape sequences. */
-	if (esc_state) {
-		if (esc_state == 1)
-			esc_state = c == '[' ? 2 : 0;
+	if (t->esc_state) {
+		if (t->esc_state == 1)
+			t->esc_state = c == '[' ? 2 : 0;
 		else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '~')
-			esc_state = 0;
+			t->esc_state = 0;
 		return;
 	}
 	switch (c) {
 	case '\033':
-		esc_state = 1;
+		t->esc_state = 1;
 		break;
 	case '\r':
 	case '\n':
-		line[line_len++] = '\n';
-		echo("\n", 1);
-		input_push(line, line_len);
-		line_len = 0;
+		t->line[t->line_len++] = '\n';
+		echo(t, "\n", 1);
+		input_push(t, t->line, t->line_len);
+		t->line_len = 0;
 		break;
 	case '\b':
 	case 0x7f:
-		if (line_len > 0) {
-			line_len--;
-			echo("\b \b", 3);
+		if (t->line_len > 0) {
+			t->line_len--;
+			echo(t, "\b \b", 3);
 		}
 		break;
 	case 0x15:                      /* ^U */
-		while (line_len > 0) {
-			line_len--;
-			echo("\b \b", 3);
+		while (t->line_len > 0) {
+			t->line_len--;
+			echo(t, "\b \b", 3);
 		}
 		break;
 	case 0x04:                      /* ^D */
-		if (line_len == 0)
-			pending_eofs++;
-		input_push(line, line_len);
-		line_len = 0;
+		if (t->line_len == 0)
+			t->pending_eofs++;
+		input_push(t, t->line, t->line_len);
+		t->line_len = 0;
 		break;
 	case 0x03:                      /* ^C */
-		interrupt(SIGINT, "^C\n");
+		interrupt(t, SIGINT, "^C\n");
 		break;
 	case 0x1c:                      /* ^\ */
-		interrupt(SIGQUIT, "^\\\n");
+		interrupt(t, SIGQUIT, "^\\\n");
 		break;
 	case 0x1a:                      /* ^Z */
-		interrupt(SIGTSTP, "^Z\n");
+		interrupt(t, SIGTSTP, "^Z\n");
 		break;
 	default:
-		if ((unsigned char)c >= 0x20 && line_len < LINE_MAX - 1) {
-			line[line_len++] = c;
-			echo(&c, 1);
+		if ((unsigned char)c >= 0x20 && t->line_len < LINE_MAX - 1) {
+			t->line[t->line_len++] = c;
+			echo(t, &c, 1);
 		}
 		break;
 	}
@@ -254,73 +274,65 @@ static void input_byte(char c)
 static void serial_input(void)
 {
 	while (inb(COM1 + COM_LSR) & LSR_DR)
-		input_byte(inb(COM1 + COM_RBR));
+		input_byte(&terms[0], inb(COM1 + COM_RBR));
 }
 
 /* ------------------------------------------------------------- requests */
 
-static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+/* A request on one of the terminals (an open file). */
+static long term_request(struct term *t, struct ipc_msg *req, const char *buf,
+			 struct ipc_msg *reply)
 {
 	switch (IPC_LABEL(req->tag)) {
-	case IPC_LABEL_NOTIFY:
-		if (req->w[0] & NOTIFY_SERIAL)
-			serial_input();
-		return 0;
-	case CON_INPUT: {
-		size_t n = req->w[0] < 24 ? req->w[0] : 24;
-		char bytes[24];
-		memcpy(bytes, &req->w[1], sizeof(bytes));
-		for (size_t i = 0; i < n; i++)
-			input_byte(bytes[i]);
-		return 0;
-	}
 	case FILE_WRITE:
-		output(buf, req->rlen);
-		if (have_fb)
-			vt_flush();
+		output(t, buf, req->rlen);
+		flush(t);
 		return req->rlen;
 	case FILE_READ: {
 		struct ucred cr;
 		int pid = sys_ipc_cred(req->token, &cr);
 		if (pid < 0)
 			return SERVER_DEFER;    /* gone already */
-		if (nreaders == MAX_READERS)
-			prune_readers();
-		if (nreaders == MAX_READERS)
+		if (t->nreaders == MAX_READERS)
+			prune_readers(t);
+		if (t->nreaders == MAX_READERS)
 			return -EAGAIN;
 		struct reader r = { req->token, req->w[1] < INPUT_SIZE ? req->w[1] : INPUT_SIZE,
 				    sys_getpgid(pid) };
-		if (!foreground(&r))
+		if (!foreground(t, &r))
 			sys_kill(-r.pgid, SIGTTIN);     /* a background job: stop it */
-		readers[nreaders++] = r;
+		t->readers[t->nreaders++] = r;
 		return SERVER_DEFER;    /* answered by serve_readers() */
 	}
 	case FILE_POLL:
-		return server_poll(&watchers, req, ready());
+		return server_poll(&t->watchers, req, ready(t));
 	case FILE_STAT: {
-		static struct stat st = { .st_mode = S_IFCHR | 0620, .st_blksize = 1024 };
-		reply->sbuf = &st;
-		reply->slen = sizeof(st);
+		static struct stat st[NTERMS];
+		struct stat *s = &st[t - terms];
+		*s = (struct stat){ .st_mode = S_IFCHR | 0620, .st_blksize = 1024,
+				    .st_rdev = t - terms };
+		reply->sbuf = s;
+		reply->slen = sizeof(*s);
 		return 0;
 	}
 	case FILE_IOCTL:
 		switch (req->w[0]) {
 		case IOCTL_TTY_SIZE: {
 			int cols = 80, rows = 25;
-			if (have_fb)
+			if (t->vt)
 				vt_size(&cols, &rows);
 			reply->w[1] = cols;
 			reply->w[2] = rows;
 			return 0;
 		}
 		case IOCTL_TTY_RAW:
-			raw = req->w[1] != 0;
+			t->raw = req->w[1] != 0;
 			return 0;
 		case IOCTL_TTY_SETPGRP:
-			fg_pgrp = req->w[1];
+			t->fg_pgrp = req->w[1];
 			return 0;
 		case IOCTL_TTY_GETPGRP:
-			reply->w[1] = fg_pgrp;
+			reply->w[1] = t->fg_pgrp;
 			return 0;
 		default:
 			return -ENOTTY;
@@ -334,16 +346,63 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 	}
 }
 
+static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+{
+	uint64_t n = req->w[0];
+
+	switch (IPC_LABEL(req->tag)) {
+	case IPC_LABEL_NOTIFY:
+		if (req->w[0] & NOTIFY_SERIAL)
+			serial_input();
+		return 0;
+	case CON_INPUT: {
+		size_t len = n < 24 ? n : 24;
+		char bytes[24];
+		memcpy(bytes, &req->w[1], sizeof(bytes));
+		for (size_t i = 0; i < len; i++)
+			input_byte(&terms[shown], bytes[i]);
+		return 0;
+	}
+	case CON_SWITCH:
+		if (n >= (uint64_t)nterms)
+			return -EINVAL;
+		shown = n;
+		vt_show(terms[n].vt);
+		return 0;
+	case CON_TERMS:
+		return nterms;
+	case CON_OPEN: {
+		if (n >= (uint64_t)nterms)
+			return -ENXIO;
+		int h = sys_handle_dup(endpoint, BADGE_TERM + n);
+		if (h < 0)
+			return h;
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[3] = h;
+		return 0;
+	}
+	}
+	/* The service handle is terminal 0. */
+	uint64_t t = req->badge >= BADGE_TERM ? req->badge - BADGE_TERM : 0;
+	if (t >= (uint64_t)nterms)
+		return -EBADF;
+	return term_request(&terms[t], req, buf, reply);
+}
+
 /* Each message may have brought input that waiting readers (or pollers) can have. */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	long r = console_request(req, buf, reply);
-	serve_readers();
-	if (watchers.first && (ready() & EPOLLIN))
-		server_wake(&watchers, ready());
+	for (int i = 0; i < nterms; i++) {
+		struct term *t = &terms[i];
+		serve_readers(t);
+		if (t->watchers.first && (ready(t) & EPOLLIN))
+			server_wake(&t->watchers, ready(t));
+	}
 	return r;
 }
 
+/* With a framebuffer, NTERMS terminals on it; terminal 0 shows what the kernel has said. */
 static void init_framebuffer(void)
 {
 	struct sys_bootinfo bi;
@@ -361,21 +420,26 @@ static void init_framebuffer(void)
 	};
 	if (vt_init(&fb) < 0)
 		return;
-	have_fb = true;
+	for (int i = 0; i < NTERMS; i++)
+		if (!(terms[i].vt = vt_new()))
+			break;
+	if (!terms[0].vt)
+		return;
+	nterms = terms[NTERMS - 1].vt ? NTERMS : 1;
 	sys_console_release();      /* the kernel stops drawing */
 
 	/* Start with what the kernel has said so far. */
 	static char klog[32768];
 	long n = sys_klog_read(klog, sizeof(klog));
 	if (n > 0)
-		vt_write(klog, n);
-	vt_flush();
+		vt_write(terms[0].vt, klog, n);
+	vt_show(terms[0].vt);
 }
 
 int main(void)
 {
 	static char buf[IPC_MAX_BULK];
-	int ep = sys_endpoint_create();
+	endpoint = sys_endpoint_create();
 
 	/* init gives us device resources: "serial", "irq" and "framebuffer". */
 	if (sys_ioport_enable(startup_handle("serial")) < 0)
@@ -383,11 +447,11 @@ int main(void)
 	init_framebuffer();
 
 	/* Serial input interrupts. */
-	if (sys_irq_bind(startup_handle("irq"), IRQ_COM1, ep, NOTIFY_SERIAL) == 0) {
+	if (sys_irq_bind(startup_handle("irq"), IRQ_COM1, endpoint, NOTIFY_SERIAL) == 0) {
 		outb(COM1 + COM_MCR, inb(COM1 + COM_MCR) | MCR_OUT2);
 		outb(COM1 + COM_IER, 0x01);     /* data available */
 		serial_input();
 	}
-	server_announce(ep);
-	server_run(ep, buf, sizeof(buf), request);
+	server_announce(endpoint);
+	server_run(endpoint, buf, sizeof(buf), request);
 }

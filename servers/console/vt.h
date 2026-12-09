@@ -1,4 +1,4 @@
-/* A text terminal drawn on a linear framebuffer (vt.c). */
+/* Text terminals drawn on a linear framebuffer, one at a time (vt.c). */
 #ifndef _CONSOLE_VT_H_
 #define _CONSOLE_VT_H_
 
@@ -11,9 +11,13 @@ struct fb {
 	uint8_t red_shift, green_shift, blue_shift;
 };
 
+struct vt;
+
 int vt_init(const struct fb *fb);
-void vt_write(const char *buf, size_t len);    /* interprets ANSI escapes */
-void vt_flush(void);                           /* draw what changed */
+struct vt *vt_new(void);                       /* a terminal; the first is shown */
+void vt_write(struct vt *v, const char *buf, size_t len);  /* interprets ANSI escapes */
+void vt_flush(struct vt *v);                   /* draw what changed, if shown */
+void vt_show(struct vt *v);                    /* put v on the screen */
 void vt_size(int *cols, int *rows);
 
 #endif

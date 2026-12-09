@@ -16,9 +16,9 @@
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps login running on the console.  On INIT_REBOOT (from
- * shutdown, reboot or poweroff) it unmounts every file system and then
- * restarts or stops the machine.  Servers come from the
+ * and then keeps login running on each of the console's terminals.  On
+ * INIT_REBOOT (from shutdown, reboot or poweroff) it unmounts every file
+ * system and then restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
  * Everything starts as root.
  *
@@ -120,9 +120,49 @@ static void mount_root(int vfs, int root)
 		printf("init: cannot mount the root file system: %s\n", strerror(-r));
 }
 
+/*
+ * Keep login (which runs the user's shell) on each of the console's
+ * terminals.  The kernel tells an endpoint of ours when one exits, with
+ * the terminal's bit, and another is started; one that failed to start
+ * is tried again after five seconds.
+ */
+static void keep_logins(int console)
+{
+	struct ipc_msg m = { .tag = CON_TERMS };
+	long n = console >= 0 ? ipc_rpc(console, &m) : 1;
+	n = n < 1 ? 1 : n > 64 ? 64 : n;
+	int ep = sys_endpoint_create();
+	uint64_t start_now = n == 64 ? ~0ull : (1ull << n) - 1, failed = 0;
+
+	for (;;) {
+		for (uint64_t b = start_now; b; b &= b - 1) {
+			int t = __builtin_ctzll(b);
+			char num[4];
+			snprintf(num, sizeof(num), "%d", t + 1);
+			int login = start("bin/login", (char *[]){ "login", "-t", num, NULL },
+					  &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
+			if (login < 0 || ep < 0 || sys_proc_watch(login, ep, 1ull << t) < 0)
+				failed |= 1ull << t;
+			if (login >= 0)
+				sys_handle_close(login);
+		}
+		start_now = 0;
+		long r = ep < 0 ? -ETIMEDOUT
+		     : failed ? ipc_recv_until(ep, sys_clock() + 5000000000ull, &m) : ipc_recv(ep, &m);
+		if (r == 0 && IPC_LABEL(m.tag) == IPC_LABEL_NOTIFY) {
+			start_now = m.w[0];
+		} else if (r == -ETIMEDOUT) {
+			if (ep < 0)
+				sys_sleep(5000000000ull);
+			start_now = failed;
+			failed = 0;
+		}
+	}
+}
+
 static void boot(void *arg)
 {
-	int console, root, disks;
+	int console = -1, root, disks;
 
 	/* The console first, so everything after can be seen. */
 	struct sys_bootinfo bi = { 0 };
@@ -197,16 +237,7 @@ static void boot(void *arg)
 			proc_wait(rc);
 	}
 
-	/* Keep login on the console (it runs the user's shell). */
-	for (;;) {
-		int login = start("bin/login", (char *[]){ "login", NULL },
-				  &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
-		if (login < 0) {
-			sys_sleep(5000000000ull);
-			continue;
-		}
-		proc_wait(login);
-	}
+	keep_logins(console);
 }
 
 /*

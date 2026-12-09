@@ -186,7 +186,14 @@ struct io_dirent {
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
 #define PIPE_WRITER     0x0601  /* w0: pipe id -> w3: write end handle */
 
-/* Console input from keyboard (and other input) drivers. */
-#define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes */
+/*
+ * The console: terminals 0 to n - 1, each a badged handle (2 + t); the
+ * service handle is terminal 0 too.  Terminal 0 is also the serial line.
+ */
+#define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes, for the terminal
+                                   on the screen (from keyboard drivers) */
+#define CON_SWITCH      0x0501  /* w0: terminal: show it (Alt-F1...) */
+#define CON_OPEN        0x0502  /* w0: terminal -> w3: a handle to it (an open file) */
+#define CON_TERMS       0x0503  /* -> w0: how many terminals there are */
 
 #endif
