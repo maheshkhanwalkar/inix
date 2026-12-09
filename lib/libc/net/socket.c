@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <inix/inet.h>
 #include <inix/ipc.h>
@@ -276,4 +277,28 @@ int inet_socklist(int *cursor, struct inet_sockinfo *si)
 		return __seterr(r);
 	*cursor = m.w[1];
 	return 0;
+}
+
+/* ---------------------------------------------- interfaces (<net/if.h>) */
+
+unsigned if_nametoindex(const char *name)
+{
+	struct inet_if f;
+	for (int i = 0; inet_iflist(i, &f) == 0; i++)
+		if (strncmp(f.name, name, sizeof(f.name)) == 0)
+			return i + 1;
+	errno = ENXIO;
+	return 0;
+}
+
+char *if_indextoname(unsigned index, char *name)
+{
+	struct inet_if f;
+	if (index == 0 || inet_iflist(index - 1, &f) < 0) {
+		errno = ENXIO;
+		return NULL;
+	}
+	memcpy(name, f.name, IF_NAMESIZE);
+	name[IF_NAMESIZE - 1] = '\0';
+	return name;
 }

@@ -1,7 +1,8 @@
 /*
  * Sockets.  The Internet server (inet) implements them; to programs a
  * socket is a file descriptor, so read, write and close work on it too.
- * Only the Internet family (AF_INET) exists.
+ * The Internet families exist: AF_INET (IPv4) and AF_INET6 (IPv6, and
+ * IPv4 too unless IPV6_V6ONLY is set).
  */
 #ifndef _SYS_SOCKET_H_
 #define _SYS_SOCKET_H_
@@ -26,8 +27,10 @@ struct sockaddr_storage {
 
 #define AF_UNSPEC       0
 #define AF_INET         2
+#define AF_INET6        28
 #define PF_UNSPEC       AF_UNSPEC
 #define PF_INET         AF_INET
+#define PF_INET6        AF_INET6
 
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
