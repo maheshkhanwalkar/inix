@@ -29,6 +29,11 @@ Then:
 `make run` puts the console on the QEMU window and on your terminal (the
 serial line). Both take input.
 
+`make test` boots the system without a window, logs in and runs the
+commands in `tools/test/cases` (files on each file system, pipes,
+signals, users, the keyboard, networking), checking what they print.
+It works on a snapshot, so the disk image is left as it was.
+
 Log in as `root` (password `root`) or `user` (password `user`), and
 change the passwords with `passwd`. `adduser` makes more accounts, `su`
 switches user, and `poweroff`, `reboot` or `shutdown -r|-h|-p` end the
@@ -60,8 +65,9 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the kernel: SMP and the CPU limit, the clock rate, the time slice, the
   thread limit, stack sizes, the framebuffer console, assertions;
 - the loader: the preferred screen resolution;
-- the userland: the keyboard, SATA and Ethernet drivers, the FAT and
-  ext2 file systems, pipes, networking;
+- the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard,
+  SATA and Ethernet drivers, the FAT and ext2 file systems, pipes,
+  networking;
 - the disk image: the sizes of the EFI system partition and of the ext2
   data partition.
 
@@ -95,7 +101,8 @@ The layout follows the BSDs:
     etc/                configuration files for the root file system
     share/mk/           build system fragments
     share/data/         initial contents of the data partition
-    tools/              host tools: kconfig, image building, font conversion
+    tools/              host tools: kconfig, image building, font
+                        conversion, the integration tests (test/)
 
 The build is a single non-recursive make. Every component adds a
 `files.mk` fragment, so make sees the whole dependency graph.
@@ -118,11 +125,13 @@ TLB shootdowns use the local APIC; ACPI provides the CPUs and the
 interrupt routing.
 
 User code reaches the kernel through about forty system calls
-(`sys/sys/syscall.h`). Kernel objects (processes, endpoints, device
+(`sys/sys/syscall.h`), each handled next to what it works on
+(`sys/sys/sysproto.h` says where). Kernel objects (processes, endpoints, device
 resources) are named by handles in a per-process table. Every handle carries a *badge*, a
 number its holder cannot change, which the receiver of a message sees.
 New processes are created with `spawn` from an ELF image, not with
-`fork`.
+`fork`. The parent chooses the handles the child starts with and names
+them; the child finds them with `startup_handle("name")`.
 
 Drivers are user processes and reach their devices only through
 *device resources* (`sys/sys/devres.h`): kernel objects for a range of
