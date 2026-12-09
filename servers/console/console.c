@@ -8,10 +8,12 @@
  *
  * In cooked mode (the default) input is edited a line at a time: echo,
  * backspace, ^U (erase line), ^D (end of file), ^C (discard line); a
- * read returns at most one line, and ^C and ^\ send SIGINT and SIGQUIT
- * to the foreground process group (which the shell sets).  In raw mode
- * bytes are passed through.
+ * read returns at most one line, and ^C, ^\ and ^Z send SIGINT, SIGQUIT
+ * and SIGTSTP to the foreground process group (which the shell sets).
+ * In raw mode bytes are passed through.
  * Readers that find no input wait: their reply is sent when it arrives.
+ * Only the foreground process group reads: others are sent SIGTTIN
+ * (which stops them) and their reads wait until they are foreground.
  * For poll the console is always writable, and readable when a read
  * would not wait.
  */
@@ -64,6 +66,7 @@ static int esc_state;               /* swallowing an escape sequence */
 struct reader {
 	uint64_t token;
 	size_t max;
+	int pgid;                       /* the reader's process group */
 };
 static struct reader readers[MAX_READERS];
 static int nreaders;
@@ -121,6 +124,12 @@ static size_t readable(size_t max)
 	return n;
 }
 
+/* May this reader have input now? */
+static bool foreground(const struct reader *r)
+{
+	return fg_pgrp <= 0 || r->pgid == fg_pgrp;
+}
+
 static void drop_reader(int i)
 {
 	memmove(readers + i, readers + i + 1, (--nreaders - i) * sizeof(readers[0]));
@@ -135,19 +144,23 @@ static void serve_readers(void)
 {
 	char buf[INPUT_SIZE];
 
-	while (nreaders > 0) {
-		size_t n = readable(readers[0].max);
+	for (int r = 0; r < nreaders;) {
+		if (!foreground(&readers[r])) {
+			r++;            /* (it waits) */
+			continue;
+		}
+		size_t n = readable(readers[r].max);
 		if (n == 0 && pending_eofs == 0)
 			return;
 		for (size_t i = 0; i < n; i++)
 			buf[i] = input[(in_tail + i) % INPUT_SIZE];
 		struct ipc_msg m = { .w = { n }, .sbuf = buf, .slen = n };
-		if (ipc_reply(readers[0].token, &m) == 0) {
+		if (ipc_reply(readers[r].token, &m) == 0) {
 			in_tail += n;
 			if (n == 0)
 				pending_eofs--;
 		}
-		drop_reader(0);
+		drop_reader(r);
 	}
 }
 
@@ -226,6 +239,9 @@ static void input_byte(char c)
 	case 0x1c:                      /* ^\ */
 		interrupt(SIGQUIT, "^\\\n");
 		break;
+	case 0x1a:                      /* ^Z */
+		interrupt(SIGTSTP, "^Z\n");
+		break;
 	default:
 		if ((unsigned char)c >= 0x20 && line_len < LINE_MAX - 1) {
 			line[line_len++] = c;
@@ -263,15 +279,22 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 		if (have_fb)
 			vt_flush();
 		return req->rlen;
-	case FILE_READ:
+	case FILE_READ: {
+		struct ucred cr;
+		int pid = sys_ipc_cred(req->token, &cr);
+		if (pid < 0)
+			return SERVER_DEFER;    /* gone already */
 		if (nreaders == MAX_READERS)
 			prune_readers();
 		if (nreaders == MAX_READERS)
 			return -EAGAIN;
-		readers[nreaders++] = (struct reader){
-			req->token, req->w[1] < INPUT_SIZE ? req->w[1] : INPUT_SIZE
-		};
+		struct reader r = { req->token, req->w[1] < INPUT_SIZE ? req->w[1] : INPUT_SIZE,
+				    sys_getpgid(pid) };
+		if (!foreground(&r))
+			sys_kill(-r.pgid, SIGTTIN);     /* a background job: stop it */
+		readers[nreaders++] = r;
 		return SERVER_DEFER;    /* answered by serve_readers() */
+	}
 	case FILE_POLL:
 		return server_poll(&watchers, req, ready());
 	case FILE_STAT: {

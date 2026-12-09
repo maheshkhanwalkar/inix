@@ -59,7 +59,10 @@ No such file
 
 == signals
 $ sleep 30 &
-$ kill $!; sleep 1; ps | grep -c sleep
+$ kill $!; sleep 1
+Terminated	sleep 30
+# (reaped once the shell has said so, before the prompt)
+$ ps | grep -c sleep
 ^0$
 
 == users and permissions
@@ -151,3 +154,18 @@ $ route add -inet6 default fe80::2%en0; route
 == epoll
 $ /tests/epolltest
 ^epolltest: 0 failed$
+
+== signals: interrupted calls, stopping and continuing
+$ /tests/sigtest
+^sigtest: 0 failed$
+
+== job control
+$ sleep 30 &
+$ kill -STOP $!; sleep 1; jobs
+Stopped \(signal\)	sleep 30
+$ kill -CONT $!; jobs
+Running	sleep 30
+$ kill $!; sleep 1; jobs
+Terminated	sleep 30
+$ jobs | wc -l
+^ *0 *$

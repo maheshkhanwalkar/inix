@@ -10,7 +10,11 @@
  *   cmd &                               run without waiting ($! is its pid)
  *   # comment
  *
- * Builtins: cd, pwd, exit, export, unset, set, source (.), help.
+ * Builtins: cd, pwd, exit, export, unset, set, source (.), help, and
+ * for job control jobs, fg and bg.  An interactive shell runs each
+ * pipeline as a job, a process group of its own: ^Z stops the one in the
+ * foreground, "fg %2" brings job 2 back, "bg" continues the last one in
+ * the background.
  * Other commands are looked up in $PATH and spawned.  "sh file" runs a
  * script; "sh -c 'cmds'" runs a string; "sh -l" is a login shell, which
  * shows /etc/motd first.
@@ -380,9 +384,15 @@ static void add_word(struct lexer *lx, int *argc, char **argv)
 /* ------------------------------------------------------------- builtins */
 
 static int run_file(const char *path);
+static int job_builtin(int argc, char **argv, bool *handled);
+static bool stopped_jobs(void);
+static void hangup_jobs(void);
 
 static int builtin(int argc, char **argv, bool *handled)
 {
+	int r = job_builtin(argc, argv, handled);
+	if (*handled)
+		return r;
 	*handled = true;
 	if (strcmp(argv[0], "cd") == 0) {
 		const char *dir = argc > 1 ? argv[1] : getenv("HOME");
@@ -400,6 +410,13 @@ static int builtin(int argc, char **argv, bool *handled)
 		return 0;
 	}
 	if (strcmp(argv[0], "exit") == 0) {
+		static bool warned;
+		if (stopped_jobs() && !warned) {
+			warned = true;          /* (exit again to leave them) */
+			warnx("there are stopped jobs");
+			return 1;
+		}
+		hangup_jobs();
 		exit(argc > 1 ? atoi(argv[1]) : last_status);
 	}
 	if (strcmp(argv[0], "export") == 0) {
@@ -431,7 +448,7 @@ static int builtin(int argc, char **argv, bool *handled)
 		return run_file(argv[1]);
 	}
 	if (strcmp(argv[0], "help") == 0) {
-		puts("Builtins: cd pwd exit export unset set source help\n"
+		puts("Builtins: cd pwd exit export unset set source help jobs fg bg\n"
 		     "Syntax: cmd args < in > out >> append 2> err ; && || &\n"
 		     "Commands are in /bin and /sbin; try ls /bin.");
 		return 0;
@@ -551,11 +568,207 @@ static int job_status(int status)
 	return 128 + sig;
 }
 
+/* ----------------------------------------------------------------- jobs */
+
+/*
+ * Jobs, for an interactive shell: each pipeline is a process group of
+ * its own, which is the terminal's foreground group while the shell
+ * waits for it, so that ^C and ^Z reach it and not the shell.  The table
+ * keeps the jobs running in the background or stopped, numbered from 1.
+ */
+#define MAX_JOBS 16
+
+struct job {
+	int pgid;                       /* 0: a free slot */
+	int nprocs;
+	int procs[MAX_PIPELINE];        /* process handles; -1 once it is done */
+	int status;                     /* the last process's, once it is done */
+	bool stopped;
+	char text[80];                  /* the command, for messages */
+};
+
+static struct job jobs[MAX_JOBS];
+static int current = -1;                /* the job fg and bg take by default */
+
+static int new_job(struct command *cmds, int n, int *procs, int pgid)
+{
+	for (int i = 0; i < MAX_JOBS; i++) {
+		struct job *j = &jobs[i];
+		if (j->pgid)
+			continue;
+		*j = (struct job){ .pgid = pgid, .nprocs = n };
+		memcpy(j->procs, procs, n * sizeof(*procs));
+		for (int c = 0; c < n; c++)
+			for (int w = 0; w < cmds[c].argc; w++)
+				snprintf(j->text + strlen(j->text), sizeof(j->text) - strlen(j->text),
+					 "%s%s", c && !w ? " | " : w ? " " : "", cmds[c].argv[w]);
+		return i;
+	}
+	return -1;
+}
+
+static void free_job(int i)
+{
+	for (int p = 0; p < jobs[i].nprocs; p++)
+		if (jobs[i].procs[p] >= 0)
+			sys_handle_close(jobs[i].procs[p]);
+	jobs[i].pgid = 0;
+	if (current == i)
+		current = -1;
+}
+
+/*
+ * Wait for job i's processes (WNOHANG: only see what has happened).
+ * Returns 1 once all are done, 0 if one stopped (it is marked so),
+ * -1 if some still run.
+ */
+static int poll_job(int i, int options)
+{
+	struct job *j = &jobs[i];
+	for (int p = 0; p < j->nprocs; p++) {
+		if (j->procs[p] < 0)
+			continue;
+		long r;
+		while ((r = sys_wait(j->procs[p], options | WUNTRACED | WCONTINUED)) == -EINTR ||
+		       (r >= 0 && WIFCONTINUED(r)))
+			if (r > 0)
+				j->stopped = false;     /* (by someone's SIGCONT) */
+		if (r == -EAGAIN)
+			return -1;
+		if (r >= 0 && WIFSTOPPED(r)) {
+			j->stopped = true;
+			j->status = r;
+			current = i;
+			return 0;
+		}
+		sys_handle_close(j->procs[p]);
+		j->procs[p] = -1;
+		if (p == j->nprocs - 1)
+			j->status = r < 0 ? 0 : r;
+	}
+	return 1;
+}
+
+/* Wait for job i in the foreground; returns its status (see job_status). */
+static int wait_job(int i)
+{
+	struct job *j = &jobs[i];
+	tcsetpgrp(0, j->pgid);
+	int done;
+	/*
+	 * A job that read the terminal before it was given it was stopped
+	 * as a background one (SIGTTIN): it is not, so it goes on.
+	 */
+	while (!(done = poll_job(i, 0)) &&
+	       (WSTOPSIG(j->status) == SIGTTIN || WSTOPSIG(j->status) == SIGTTOU)) {
+		j->stopped = false;
+		kill(-j->pgid, SIGCONT);
+	}
+	tcsetpgrp(0, getpgrp());
+	if (!done) {
+		printf("[%d]+  %s\t%s\n", i + 1, strsignal(WSTOPSIG(j->status)), j->text);
+		return 128 + WSTOPSIG(j->status);
+	}
+	int status = job_status(j->status);
+	free_job(i);
+	return status;
+}
+
+/* Before a prompt: say which background jobs have finished or stopped. */
+static void report_jobs(void)
+{
+	for (int i = 0; i < MAX_JOBS; i++) {
+		struct job *j = &jobs[i];
+		bool was_stopped = j->stopped;
+		if (!j->pgid)
+			continue;
+		int r = poll_job(i, WNOHANG);
+		if (r == 0 && !was_stopped) {
+			printf("[%d]+  %s\t%s\n", i + 1, strsignal(WSTOPSIG(j->status)), j->text);
+		} else if (r == 1) {
+			if (WIFSIGNALED(j->status))
+				printf("[%d]   %s\t%s\n", i + 1, strsignal(WTERMSIG(j->status)), j->text);
+			else if (WEXITSTATUS(j->status))
+				printf("[%d]   Exit %d\t%s\n", i + 1, WEXITSTATUS(j->status), j->text);
+			else
+				printf("[%d]   Done\t%s\n", i + 1, j->text);
+			free_job(i);
+		}
+	}
+}
+
+static bool stopped_jobs(void)
+{
+	for (int i = 0; i < MAX_JOBS; i++)
+		if (jobs[i].pgid && jobs[i].stopped)
+			return true;
+	return false;
+}
+
+/* Leaving: stopped jobs would stay stopped for ever, so end them. */
+static void hangup_jobs(void)
+{
+	for (int i = 0; i < MAX_JOBS; i++) {
+		if (jobs[i].pgid && jobs[i].stopped) {
+			kill(-jobs[i].pgid, SIGHUP);
+			kill(-jobs[i].pgid, SIGCONT);
+		}
+	}
+}
+
+/* "%n", "n" or nothing (the current job): a job's index, or -1. */
+static int which_job(int argc, char **argv)
+{
+	int i = current;
+	if (argc > 1)
+		i = atoi(argv[1] + (argv[1][0] == '%')) - 1;
+	else if (i < 0)
+		for (int k = MAX_JOBS - 1; k >= 0 && i < 0; k--)
+			if (jobs[k].pgid)
+				i = k;          /* the newest */
+	if (i < 0 || i >= MAX_JOBS || !jobs[i].pgid) {
+		warnx("%s: no such job", argv[0]);
+		return -1;
+	}
+	return i;
+}
+
+static int job_builtin(int argc, char **argv, bool *handled)
+{
+	*handled = true;
+	if (strcmp(argv[0], "jobs") == 0) {
+		report_jobs();
+		for (int i = 0; i < MAX_JOBS; i++)
+			if (jobs[i].pgid)
+				printf("[%d]%c  %s\t%s\n", i + 1, i == current ? '+' : ' ',
+				       jobs[i].stopped ? strsignal(WSTOPSIG(jobs[i].status)) : "Running",
+				       jobs[i].text);
+		return 0;
+	}
+	bool fg = strcmp(argv[0], "fg") == 0;
+	if (fg || strcmp(argv[0], "bg") == 0) {
+		int i = interactive ? which_job(argc, argv) : -1;
+		if (i < 0)
+			return 1;
+		struct job *j = &jobs[i];
+		if (fg)
+			printf("%s\n", j->text);
+		else
+			printf("[%d]  %s &\n", i + 1, j->text);
+		j->stopped = false;
+		current = i;
+		if (fg)
+			tcsetpgrp(0, j->pgid);  /* (before it runs, to read the terminal) */
+		kill(-j->pgid, SIGCONT);
+		return fg ? wait_job(i) : 0;
+	}
+	*handled = false;
+	return 0;
+}
+
 /*
  * Run a pipeline; returns the status of its last command.  An
- * interactive shell makes the pipeline a process group and, unless it
- * runs in the background, the terminal's foreground group while it
- * runs, so that ^C reaches it and not the shell or background jobs.
+ * interactive shell makes it a job (see above).
  */
 static int run_pipeline(struct command *cmds, int n, bool bg)
 {
@@ -581,11 +794,14 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 		close(prev);
 	if (bg && pgid)
 		last_background = pgid;
-	if (interactive && pgid) {
-		if (bg)
-			printf("[%d]\n", pgid);        /* what to kill it by */
-		else
-			tcsetpgrp(0, pgid);
+
+	int job = interactive && pgid ? new_job(cmds, n, procs, pgid) : -1;
+	if (job >= 0) {
+		if (!bg)
+			return wait_job(job);
+		printf("[%d] %d\n", job + 1, pgid);
+		current = job;
+		return 0;
 	}
 	for (int i = 0; i < n; i++) {
 		if (procs[i] < 0)
@@ -597,8 +813,6 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 		else
 			proc_wait(procs[i]);
 	}
-	if (interactive && pgid && !bg)
-		tcsetpgrp(0, getpgrp());
 	return status;
 }
 
@@ -691,6 +905,7 @@ static void run_stream(FILE *in)
 	for (;;) {
 		if (interactive) {
 			static char user[32];
+			report_jobs();
 			char cwd[PATH_MAX];
 			if (!*user) {   /* the prompt shows who we are */
 				struct passwd *pw = getpwuid(getuid());
@@ -766,6 +981,9 @@ int main(int argc, char **argv)
 		sigaction(SIGINT, &sa, NULL);
 		signal(SIGQUIT, SIG_IGN);
 		signal(SIGTERM, SIG_IGN);
+		signal(SIGTSTP, SIG_IGN);       /* (^Z stops jobs, not the shell) */
+		signal(SIGTTIN, SIG_IGN);
+		signal(SIGTTOU, SIG_IGN);
 		tcsetpgrp(0, getpgrp());
 	}
 	run_stream(stdin);
