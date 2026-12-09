@@ -10,6 +10,10 @@
  * requests go on with the client's credentials, as the kernel reports
  * them, in front of the path, and the file system checks permissions.
  * Only root may mount and unmount.
+ *
+ * Symbolic links are followed here, since one may lead to another file
+ * system: a file system that meets one answers FS_FOLLOW, and the
+ * request is sent again with the path going through the link's target.
  */
 #include <errno.h>
 #include <limits.h>
@@ -23,7 +27,8 @@
 #include <sys/stat.h>
 #include <sys/ucred.h>
 
-#define MAX_MOUNTS 32
+#define MAX_MOUNTS  32
+#define SYMLOOP_MAX 16          /* links followed for one request */
 
 /*
  * A mount table entry is a file system or a bind: a directory of
@@ -58,9 +63,10 @@ static bool below(const char *path, const struct mount *mp)
 
 /*
  * Find the file system for path.  rel (PATH_MAX bytes) gets the path
- * within it; *top is set if path is a mount point itself.
+ * within it; *rest is the part of path below the mount point ("": path
+ * is a mount point itself).
  */
-static struct mount *resolve(const char *path, char *rel, bool *top)
+static struct mount *resolve(const char *path, char *rel, const char **rest)
 {
 	struct mount *best = NULL;
 
@@ -70,16 +76,16 @@ static struct mount *resolve(const char *path, char *rel, bool *top)
 			best = &mounts[i];
 	if (!best)
 		return NULL;
-	const char *rest = path + best->len;
-	while (*rest == '/')
-		rest++;
-	*top = *rest == '\0';
+	const char *r = path + best->len;
+	while (*r == '/')
+		r++;
+	*rest = r;
 	if (!best->under) {
-		strlcpy(rel, rest, PATH_MAX);
+		strlcpy(rel, r, PATH_MAX);
 		return best;
 	}
-	const char *sep = *best->sub && *rest ? "/" : "";
-	if ((size_t)snprintf(rel, PATH_MAX, "%s%s%s", best->sub, sep, rest) >= PATH_MAX)
+	const char *sep = *best->sub && *r ? "/" : "";
+	if ((size_t)snprintf(rel, PATH_MAX, "%s%s%s", best->sub, sep, r) >= PATH_MAX)
 		return NULL;
 	return best->under;
 }
@@ -131,17 +137,17 @@ static long do_bind(char *buf, size_t len, const struct ucred *cr)
 {
 	char *path = buf, *target = buf + strlen(buf) + 1, sub[PATH_MAX];
 	struct ipc_msg req = { 0 }, reply;
-	bool top;
+	const char *rest;
 	long err;
 
 	if (target >= buf + len)
 		return -EINVAL;
-	struct mount *under = resolve(target, sub, &top);
+	struct mount *under = resolve(target, sub, &rest);
 	if (!under)
 		return -ENOENT;
-	/* It must be a directory the caller can reach. */
+	/* It must be a directory the caller can reach, named without symbolic links. */
 	if ((err = forward(under, VFS_STAT, sub, strlen(sub), &req, cr, &reply)) < 0)
-		return err;
+		return err == FS_FOLLOW ? -ELOOP : err;
 	if (reply.slen != sizeof(struct stat) || !S_ISDIR(((const struct stat *)reply.sbuf)->st_mode))
 		return -ENOTDIR;
 
@@ -195,7 +201,10 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 		    const struct ipc_msg *req, const struct ucred *cr, struct ipc_msg *reply)
 {
 	static char out[sizeof(struct ucred) + 2 * PATH_MAX];
-	static struct stat in;
+	static union {
+		struct stat st;
+		char target[PATH_MAX];  /* of a link */
+	} in;
 
 	memcpy(out, cr, sizeof(*cr));
 	memcpy(out + sizeof(*cr), rel, rellen);
@@ -211,35 +220,125 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 	return reply->w[0];
 }
 
-static long rename_request(char *buf, size_t len, const struct ucred *cr,
-			   struct ipc_msg *reply)
+/* Make an absolute path canonical in place: no ".", "..", or repeated slashes. */
+static void canonical(char *path)
 {
-	char *from = buf, *to = buf + strlen(buf) + 1;
-	static char rfrom[PATH_MAX], rto[PATH_MAX], rel[2 * PATH_MAX];
-	bool top_from, top_to;
+	char *in = path, *out = path;
 
-	if (to >= buf + len)
+	while (*in) {
+		while (*in == '/')
+			in++;
+		size_t n = strcspn(in, "/");
+		if (n == 0 || (n == 1 && in[0] == '.')) {
+			/* nothing */
+		} else if (n == 2 && in[0] == '.' && in[1] == '.') {
+			while (out > path && *--out != '/')
+				;
+		} else {
+			*out++ = '/';
+			memmove(out, in, n);
+			out += n;
+		}
+		in += n;
+	}
+	if (out == path)
+		*out++ = '/';
+	*out = '\0';
+}
+
+/*
+ * Make path go through a symbolic link's target: the link is the
+ * component 'after' components from the end of path, and at most
+ * 'below' from the end are in the link's file system.  A relative
+ * target is in the link's directory.
+ */
+static long follow(char *path, size_t below, const char *target, size_t tlen, size_t after)
+{
+	char joined[2 * PATH_MAX + 2];
+	size_t end = strlen(path);
+
+	if (after >= below || tlen == 0)
+		return -ENOENT;     /* (a link in a bound directory's own path) */
+	for (size_t i = 0; i < after; i++) {
+		while (path[end - 1] != '/')
+			end--;
+		end--;
+	}
+	size_t dir = end;
+	while (path[dir - 1] != '/')
+		dir--;
+	if (target[0] == '/')
+		dir = 0;
+	if ((size_t)snprintf(joined, sizeof(joined), "%.*s/%.*s%s", (int)dir, path,
+			     (int)tlen, target, path + end) >= PATH_MAX)
+		return -ENAMETOOLONG;
+	canonical(joined);
+	strcpy(path, joined);
+	return 0;
+}
+
+static size_t components(const char *rel)
+{
+	size_t n = *rel != '\0';
+	for (; *rel; rel++)
+		n += *rel == '/';
+	return n;
+}
+
+/*
+ * A request about one path, or two for rename and link (in one file
+ * system); symlink's second string, the target, goes along as it is.
+ * Links on the way are followed until the file system answers.
+ */
+static long path_request(uint32_t label, char *buf, size_t len, const struct ipc_msg *req,
+			 const struct ucred *cr, struct ipc_msg *reply)
+{
+	static char path[2][PATH_MAX], rel[2][PATH_MAX], out[2 * PATH_MAX];
+	bool two = label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK;
+	int npaths = two && label != VFS_SYMLINK ? 2 : 1;
+	bool changes_dir = label == VFS_MKDIR || label == VFS_RMDIR || label == VFS_UNLINK ||
+			   label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK;
+	const char *second = buf + strlen(buf) + 1;
+	struct mount *mp[2];
+	const char *rest[2];
+
+	if (two && second > buf + len)
 		return -EINVAL;
-	struct mount *a = resolve(from, rfrom, &top_from), *b = resolve(to, rto, &top_to);
-	if (!a || !b)
-		return -ENOENT;
-	if (top_from || top_to)
-		return -EBUSY;
-	if (a != b)
-		return -EXDEV;
-	size_t n1 = strlen(rfrom) + 1, n2 = strlen(rto);
-	memcpy(rel, rfrom, n1);
-	memcpy(rel + n1, rto, n2);
-	struct ipc_msg req = { 0 };
-	return forward(a, VFS_RENAME, rel, n1 + n2, &req, cr, reply);
+	if (strlcpy(path[0], buf, PATH_MAX) >= PATH_MAX ||
+	    (two && strlcpy(path[1], second, PATH_MAX) >= PATH_MAX))
+		return -ENAMETOOLONG;
+	for (int hops = 0;; hops++) {
+		for (int i = 0; i < npaths; i++) {
+			if (!(mp[i] = resolve(path[i], rel[i], &rest[i])))
+				return -ENOENT;
+			if (changes_dir && !*rest[i])
+				return -EBUSY;      /* the mount point itself */
+		}
+		if (npaths == 2 && mp[0] != mp[1])
+			return -EXDEV;
+		/* rel[0], and the second path or the target after a '\0'. */
+		size_t n = strlen(rel[0]);
+		memcpy(out, rel[0], n);
+		if (two) {
+			out[n++] = '\0';
+			n += strlcpy(out + n, npaths == 2 ? rel[1] : path[1], sizeof(out) - n);
+		}
+		long r = forward(mp[0], label, out, n, req, cr, reply);
+		if (r != FS_FOLLOW)
+			return r;
+		if (hops == SYMLOOP_MAX)
+			return -ELOOP;
+		int i = reply->w[2] < (uint64_t)npaths ? reply->w[2] : 0;
+		if ((r = follow(path[i], components(rest[i]), reply->sbuf, reply->slen,
+				reply->w[1])) < 0)
+			return r;
+	}
 }
 
 static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 			struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
-	static char rel[PATH_MAX];
-	bool top;
 
 	buf[req->rlen] = '\0';
 	switch (label) {
@@ -268,21 +367,18 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 		return -ENOENT;
 	}
 	case VFS_RENAME:
-		return rename_request(buf, req->rlen, cr, reply);
+	case VFS_LINK:
+	case VFS_SYMLINK:
 	case VFS_STAT:
+	case VFS_LSTAT:
+	case VFS_READLINK:
 	case VFS_CHMOD:
 	case VFS_CHOWN:
 	case VFS_OPEN:
 	case VFS_MKDIR:
 	case VFS_RMDIR:
-	case VFS_UNLINK: {
-		struct mount *mp = resolve(buf, rel, &top);
-		if (!mp)
-			return -ENOENT;
-		if (top && (label == VFS_MKDIR || label == VFS_RMDIR || label == VFS_UNLINK))
-			return -EBUSY;      /* the mount point itself */
-		return forward(mp, label, rel, strlen(rel), req, cr, reply);
-	}
+	case VFS_UNLINK:
+		return path_request(label, buf, req->rlen, req, cr, reply);
 	default:
 		return -ENOSYS;
 	}

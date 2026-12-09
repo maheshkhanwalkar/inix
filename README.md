@@ -204,13 +204,16 @@ The protocols between processes are in `include/inix/proto.h`:
   in front of the path; the handle the file system returns goes back to
   the client. Bind mounts show a directory again elsewhere: `/etc/rc`
   shows `etc`, `home`, `root` and `tmp` from the data partition in the
-  read-only initrd's root.
+  read-only initrd's root. Symbolic links are followed here too, so
+  one may lead to another file system: a file system that meets a link
+  on a path hands its target back to the VFS, which asks again.
 - **File systems** are built on libfs, which runs the server loop, keeps
   the table of open files and checks permissions (the mode bits and the
   sticky bit, as in Unix) for all of them alike. A file system
   implements only node operations: lookup, read, readdir, write, create,
   and so on. tarfs serves the initrd as the root; msdosfs serves
-  FAT12/16/32; ext2fs serves ext2 read-write and ext3/ext4 read-only.
+  FAT12/16/32; ext2fs serves ext2 read-write (with symbolic and hard
+  links) and ext3/ext4 read-only.
 - **PCI** (`servers/pci`) owns the PCI configuration space. It gives
   each function to one driver, which may write only the command
   register and the function specific registers, and it makes the device
@@ -287,7 +290,6 @@ userland, is portable C.
 This is a hobby system and it has gaps:
 
 - no set-user-id programs (authd does what they are mostly for);
-- no symbolic link following;
 - no `df`;
 - no IP fragment reassembly, no TCP window scaling (64 KiB in flight
   per connection), and no `select` or `poll` (only `epoll`);
@@ -297,6 +299,9 @@ This is a hobby system and it has gaps:
 - the console only knows US keyboard layouts;
 - AHCI only for disks and the Intel e1000 family for Ethernet (no NVMe,
   no virtio);
+- libc makes paths canonical before the VFS sees them, so `..` after a
+  symbolic link to a directory goes back where the path came from, as
+  in a shell, not to the target's parent;
 - no IOMMU, so a driver that uses DMA can still reach all of memory
   through its device.
 

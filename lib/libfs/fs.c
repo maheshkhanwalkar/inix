@@ -154,49 +154,76 @@ static int stat_parent(const char *path, struct stat *st)
 	return err;
 }
 
+/* Read link n's target into a static buffer (not terminated); returns its length. */
+static ssize_t read_link(struct fs_node *n, const struct stat *st, const char **target)
+{
+	static char buf[PATH_MAX];
+
+	if (st->st_size <= 0 || st->st_size >= PATH_MAX)
+		return -ENAMETOOLONG;
+	*target = buf;
+	return ops->read(n, 0, buf, st->st_size);
+}
+
 /*
- * Check search permission in each directory on the way to path: the
- * root, "a" and "a/b" for "a/b/c".  Each is looked up from the root
- * again, which is simple and cheap with the file systems' caches.
+ * Walk a path as a request goes: through each directory on the way (the
+ * root, "a" and "a/b" for "a/b/c"), which cr must be allowed to search,
+ * and to the node at the end if 'follow'.  A symbolic link met ends the
+ * request here: the answer is FS_FOLLOW, for the VFS to go on with (see
+ * <inix/proto.h>).  Each directory is looked up from the root again,
+ * which is simple and cheap with the file systems' caches.
  */
-static int may_search(const char *path, const struct ucred *cr)
+static int walk(const char *path, bool follow, const struct ucred *cr, struct ipc_msg *reply)
 {
 	char dir[PATH_MAX];
 	struct fs_node *n;
 	struct stat st;
-	size_t len = 0;
+	size_t len = 0;                 /* path[0, len) is where we are */
 
-	if (cr->uid == 0 || !*path)
-		return 0;
 	for (;;) {
+		bool end = path[len] == '\0';
+		if (end && (!follow || len == 0))
+			return 0;
 		if (len >= sizeof(dir))
 			return -ENAMETOOLONG;
 		memcpy(dir, path, len);
 		dir[len] = '\0';
 		int err = lookup_stat(dir, &n, &st);
 		if (err)
-			return err;
+			return end && err == -ENOENT ? 0 : err;  /* (the request will say) */
+		if (S_ISLNK(st.st_mode)) {
+			const char *target;
+			ssize_t r = read_link(n, &st, &target);
+			put(n);
+			if (r < 0)
+				return r;
+			reply->sbuf = target;
+			reply->slen = r;
+			reply->w[1] = 0;
+			for (const char *p = path + len; *p; p++)
+				reply->w[1] += *p == '/';       /* the components after it */
+			return FS_FOLLOW;
+		}
 		put(n);
+		if (end)
+			return 0;
 		if (!S_ISDIR(st.st_mode))
 			return -ENOTDIR;
 		if ((err = may(&st, cr, MAY_EXEC)))
 			return err;
 		const char *slash = strchr(path + len + (len > 0), '/');
-		if (!slash)
-			return 0;
-		len = slash - path;
+		len = slash ? (size_t)(slash - path) : strlen(path);
 	}
 }
 
 /*
  * May cr add or remove the entry 'path' in its directory?  That takes
- * write and search permission there.  Returns the directory's stat.
+ * write and search permission there (and on the way: see walk).
+ * Returns the directory's stat.
  */
 static int may_change_dir(const char *path, const struct ucred *cr, struct stat *dir)
 {
-	int err = may_search(path, cr);
-	if (err == 0)
-		err = stat_parent(path, dir);
+	int err = stat_parent(path, dir);
 	if (err == 0)
 		err = may(dir, cr, MAY_WRITE | MAY_EXEC);
 	return err;
@@ -236,12 +263,8 @@ static long do_open(const char *path, int flags, mode_t mode, const struct ucred
 	struct fs_node *n;
 	struct stat st, dir;
 	int acc = flags & O_ACCMODE;
-	int err = may_search(path, cr);
 	bool created = false;
-
-	if (err)
-		return err;
-	err = ops->lookup(path, &n);
+	int err = ops->lookup(path, &n);
 	if (err == -ENOENT && (flags & O_CREAT)) {
 		if (!ops->create)
 			return -EROFS;
@@ -257,6 +280,10 @@ static long do_open(const char *path, int flags, mode_t mode, const struct ucred
 		return err;
 	if ((err = ops->stat(n, &st)))
 		goto fail;
+	if (S_ISLNK(st.st_mode)) {
+		err = -ELOOP;                   /* (O_NOFOLLOW) */
+		goto fail;
+	}
 	if ((flags & O_DIRECTORY) && !S_ISDIR(st.st_mode)) {
 		err = -ENOTDIR;
 		goto fail;
@@ -309,6 +336,36 @@ static long do_mkdir(const char *path, mode_t mode, const struct ucred *cr)
 	return ops->mkdir(path, mode, cr->uid, dir.st_gid);
 }
 
+static long do_symlink(const char *path, const char *target, const struct ucred *cr)
+{
+	struct stat dir;
+	int err;
+
+	if (!ops->symlink)
+		return -EROFS;
+	if (!*target)
+		return -ENOENT;
+	if ((err = may_change_dir(path, cr, &dir)))
+		return err;
+	return ops->symlink(path, target, cr->uid, dir.st_gid);
+}
+
+static long do_link(const char *from, const char *to, const struct ucred *cr)
+{
+	struct fs_node *n;
+	struct stat st, dir;
+	int err;
+
+	if (!ops->link)
+		return -EROFS;
+	if ((err = may_change_dir(to, cr, &dir)) || (err = lookup_stat(from, &n, &st)))
+		return err;
+	put(n);
+	if (S_ISDIR(st.st_mode))
+		return -EPERM;
+	return ops->link(from, to);
+}
+
 static long do_rename(const char *from, const char *to, const struct ucred *cr)
 {
 	int err;
@@ -319,7 +376,7 @@ static long do_rename(const char *from, const char *to, const struct ucred *cr)
 	return ops->rename(from, to);
 }
 
-/* stat, chmod and chown look the node up after checking the way there. */
+/* stat, readlink, chmod and chown: of the node at path. */
 static long do_attr(const struct ipc_msg *req, const char *path, const struct ucred *cr,
 		    struct ipc_msg *reply)
 {
@@ -327,15 +384,26 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct uc
 	struct fs_node *n;
 	uid_t uid = req->w[0];
 	gid_t gid = req->w[1];
-	int err = may_search(path, cr);
+	long err = lookup_stat(path, &n, &st);
 
-	if (err || (err = lookup_stat(path, &n, &st)))
+	if (err)
 		return err;
 	switch (IPC_LABEL(req->tag)) {
 	case VFS_STAT:
+	case VFS_LSTAT:
 		reply->sbuf = &st;
 		reply->slen = sizeof(st);
 		break;
+	case VFS_READLINK: {
+		const char *target;
+		if (!S_ISLNK(st.st_mode))
+			err = -EINVAL;
+		else if ((err = read_link(n, &st, &target)) >= 0) {
+			reply->sbuf = target;
+			reply->slen = err;
+		}
+		break;
+	}
 	case VFS_CHMOD:
 		/* The owner and root may change the mode. */
 		if (cr->uid != 0 && cr->uid != st.st_uid)
@@ -367,14 +435,35 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct uc
  */
 static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 {
+	uint32_t label = IPC_LABEL(req->tag);
 	struct ucred cr;
-	char *path = buf + sizeof(cr), *path2;
+	char *path = buf + sizeof(cr), *path2 = NULL;
 
 	if (req->rlen < sizeof(cr))
 		return -EINVAL;
 	memcpy(&cr, buf, sizeof(cr));
 	buf[req->rlen] = '\0';
-	switch (IPC_LABEL(req->tag)) {
+	if (label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK) {
+		path2 = path + strlen(path) + 1;
+		if (path2 > buf + req->rlen)
+			return -EINVAL;
+	}
+
+	/* The way to each path (a symlink's second string is its target). */
+	int flags = req->w[0];
+	bool follow = label == VFS_STAT || label == VFS_CHMOD || label == VFS_CHOWN ||
+		      (label == VFS_OPEN && !(flags & O_NOFOLLOW) &&
+		       (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
+	long err = walk(path, follow, &cr, reply);
+	reply->w[2] = 0;
+	if (err == 0 && path2 && label != VFS_SYMLINK) {
+		err = walk(path2, false, &cr, reply);
+		reply->w[2] = 1;
+	}
+	if (err)
+		return err;
+
+	switch (label) {
 	case VFS_OPEN:
 		return do_open(path, req->w[0], req->w[1], &cr, reply);
 	case VFS_MKDIR:
@@ -389,11 +478,14 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 		return ops->rmdir ? ops->rmdir(path) : -EROFS;
 	}
 	case VFS_RENAME:
-		path2 = path + strlen(path) + 1;
-		if (path2 > buf + req->rlen)
-			return -EINVAL;
 		return do_rename(path, path2, &cr);
+	case VFS_SYMLINK:
+		return do_symlink(path, path2, &cr);
+	case VFS_LINK:
+		return do_link(path, path2, &cr);
 	case VFS_STAT:
+	case VFS_LSTAT:
+	case VFS_READLINK:
 	case VFS_CHMOD:
 	case VFS_CHOWN:
 		return do_attr(req, path, &cr, reply);
@@ -481,7 +573,7 @@ static bool modifies(const struct ipc_msg *req)
 	case VFS_OPEN:
 		return req->badge == BADGE_SERVICE && (req->w[0] & (O_CREAT | O_TRUNC));
 	case VFS_MKDIR: case VFS_UNLINK: case VFS_RMDIR: case VFS_RENAME:
-	case VFS_CHMOD: case VFS_CHOWN:
+	case VFS_SYMLINK: case VFS_LINK: case VFS_CHMOD: case VFS_CHOWN:
 		return req->badge == BADGE_SERVICE;
 	case FILE_WRITE: case FILE_TRUNCATE:
 		return req->badge != BADGE_SERVICE;

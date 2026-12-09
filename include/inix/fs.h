@@ -13,6 +13,10 @@
  * New nodes belong to the caller and to the group of their directory,
  * as on BSD.
  *
+ * A symbolic link is a node of type S_IFLNK: read gives its target.
+ * libfs finds the links on each path and leaves following them to the
+ * VFS, so operations are only given paths without links on the way.
+ *
  * Optional operations may be NULL, which makes them fail with EROFS
  * (modifications), EPERM (chmod, chown) or ENOSYS.
  */
@@ -55,6 +59,8 @@ struct fs_ops {
 	int (*unlink)(const char *path);
 	int (*rmdir)(const char *path);
 	int (*rename)(const char *from, const char *to);
+	int (*symlink)(const char *path, const char *target, uid_t uid, gid_t gid);
+	int (*link)(const char *from, const char *to);         /* never a directory */
 	int (*chmod)(struct fs_node *node, mode_t mode);       /* mode & 07777 */
 	int (*chown)(struct fs_node *node, uid_t uid, gid_t gid);
 	/*

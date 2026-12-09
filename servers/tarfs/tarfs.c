@@ -3,7 +3,8 @@
  *
  * At start-up the archive is indexed into a tree of nodes; file data is
  * read straight from the archive, which stays mapped.  Directories that
- * appear only as path prefixes are created implicitly.
+ * appear only as path prefixes are created implicitly.  Symbolic links
+ * are kept (their target is in the header); hard links are not.
  *
  * init gives us the initrd as a device resource ("initrd"): the kernel
  * maps that memory, read-only, for whoever holds it.
@@ -117,12 +118,17 @@ static void index_archive(const char *p, size_t size)
 			n = walk(path, true, S_IFDIR | perm);
 		else if (type == '0' || type == '\0')
 			n = walk(path, true, S_IFREG | perm);
+		else if (type == '2')
+			n = walk(path, true, S_IFLNK | perm);
 		if (n) {
-			n->mode = (n->mode & S_IFMT) | perm;
+			n->mode = (n->mode & S_IFMT) | (S_ISLNK(n->mode) ? 0777 : perm);
 			n->mtime = octal(p + 136, 12);
 			if (S_ISREG(n->mode)) {
 				n->data = p + 512;
 				n->size = p + 512 + len <= end ? len : 0;
+			} else if (S_ISLNK(n->mode)) {
+				n->data = p + 157;      /* the link's target */
+				n->size = strnlen(n->data, 100);
 			}
 		}
 		p += 512 + ((len + 511) & ~(size_t)511);
@@ -163,7 +169,8 @@ static int t_readdir(struct fs_node *n, uint64_t *cookie, struct fs_dirbuf *b)
 		return -ENOTDIR;
 	for (; *cookie < n->nchildren; (*cookie)++) {
 		struct fs_node *c = n->children[*cookie];
-		if (!fs_dirbuf_add(b, c->ino, S_ISDIR(c->mode) ? DT_DIR : DT_REG,
+		unsigned type = S_ISDIR(c->mode) ? DT_DIR : S_ISLNK(c->mode) ? DT_LNK : DT_REG;
+		if (!fs_dirbuf_add(b, c->ino, type,
 				   c->name, strlen(c->name)))
 			break;
 	}

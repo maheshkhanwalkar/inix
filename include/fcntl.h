@@ -12,6 +12,7 @@
 #define O_TRUNC     0x0200
 #define O_APPEND    0x0400
 #define O_DIRECTORY 0x10000
+#define O_NOFOLLOW  0x20000     /* the last component may not be a symbolic link */
 
 int open(const char *path, int flags, ...);
 

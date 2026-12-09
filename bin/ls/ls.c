@@ -2,6 +2,8 @@
  * ls: list directory contents.
  *   -l  long format    -a  include dot files    -1  one per line
  * Output is in columns on a terminal, one name per line otherwise.
+ * Symbolic links are listed as themselves (with their target, in the
+ * long format); one named as an argument is followed, unless -l.
  */
 #include <dirent.h>
 #include <err.h>
@@ -18,6 +20,7 @@
 
 struct entry {
 	char *name;
+	char *path;                 /* to read a link's target */
 	struct stat st;
 };
 
@@ -83,6 +86,8 @@ static void print_name(const struct entry *e)
 {
 	if (color && S_ISDIR(e->st.st_mode))
 		printf("\033[1;34m%s\033[0m", e->name);
+	else if (color && S_ISLNK(e->st.st_mode))
+		printf("\033[1;36m%s\033[0m", e->name);
 	else if (color && S_ISREG(e->st.st_mode) && (e->st.st_mode & 0111))
 		printf("\033[1;32m%s\033[0m", e->name);
 	else
@@ -102,6 +107,10 @@ static void print_long(const struct entry *e)
 	       user_name(e->st.st_uid), group_name(e->st.st_gid), (long)e->st.st_size,
 	       months[tm.tm_mon], tm.tm_mday, tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
 	print_name(e);
+	char target[PATH_MAX];
+	ssize_t n;
+	if (S_ISLNK(e->st.st_mode) && (n = readlink(e->path, target, sizeof(target) - 1)) >= 0)
+		printf(" -> %.*s", (int)n, target);
 	putchar('\n');
 }
 
@@ -153,20 +162,22 @@ static void list_dir(const char *path)
 			cap = cap ? cap * 2 : 64;
 			v = realloc(v, cap * sizeof(*v));
 		}
+		char full[PATH_MAX];
+		snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
 		v[n].name = strdup(de->d_name);
+		v[n].path = strdup(full);
 		memset(&v[n].st, 0, sizeof(v[n].st));
-		v[n].st.st_mode = de->d_type == DT_DIR ? S_IFDIR : S_IFREG;
-		if (opt_long || color) {
-			char full[PATH_MAX];
-			snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
-			stat(full, &v[n].st);
-		}
+		v[n].st.st_mode = de->d_type == DT_DIR ? S_IFDIR : de->d_type == DT_LNK ? S_IFLNK : S_IFREG;
+		if (opt_long || color)
+			lstat(full, &v[n].st);
 		n++;
 	}
 	closedir(d);
 	print_entries(v, n);
-	for (size_t i = 0; i < n; i++)
+	for (size_t i = 0; i < n; i++) {
 		free(v[i].name);
+		free(v[i].path);
+	}
 	free(v);
 }
 
@@ -192,7 +203,7 @@ int main(int argc, char **argv)
 	}
 	for (int first = i; i < argc; i++) {
 		struct stat st;
-		if (stat(argv[i], &st) < 0) {
+		if ((opt_long ? lstat : stat)(argv[i], &st) < 0) {
 			warn("%s", argv[i]);
 			status = 1;
 			continue;
@@ -202,7 +213,7 @@ int main(int argc, char **argv)
 				printf("%s%s:\n", i > first ? "\n" : "", argv[i]);
 			list_dir(argv[i]);
 		} else {
-			struct entry e = { argv[i], st };
+			struct entry e = { argv[i], argv[i], st };
 			print_entries(&e, 1);
 		}
 	}

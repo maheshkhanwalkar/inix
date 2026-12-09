@@ -87,6 +87,16 @@ struct io_dirent {
  * of the path; file systems check permissions against them.  They can
  * trust them because only the VFS holds a handle to their service.
  * Mounting and unmounting are for root only.
+ *
+ * Symbolic links are followed by the VFS, so that a link may lead to
+ * another file system.  A file system that meets one on a path answers
+ * FS_FOLLOW, with the link's target as bulk data, in w1 how many
+ * components of the path come after the link, and in w2 which path of
+ * the request it was on (0, or 1 for the second of rename and link).
+ * The VFS puts the target in the link's place and asks again.  Links
+ * on the way to a node are always followed, and the last component is
+ * followed by open (unless O_NOFOLLOW, or O_CREAT with O_EXCL), stat,
+ * chmod and chown.
  */
 #define VFS_OPEN        0x0300  /* bulk: path, w0: flags, w1: mode -> w3: file handle */
 #define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle */
@@ -101,6 +111,12 @@ struct io_dirent {
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
 #define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too */
+#define VFS_LSTAT       0x030d  /* bulk: path -> bulk: struct stat (of a link itself) */
+#define VFS_READLINK    0x030e  /* bulk: path -> w0: length, bulk: a link's target */
+#define VFS_SYMLINK     0x030f  /* bulk: "path\0target": make a symbolic link */
+#define VFS_LINK        0x0310  /* bulk: "old\0new": another name for old (a hard link) */
+
+#define FS_FOLLOW       (-512)  /* (an answer, not an error: see above) */
 
 /*
  * Authentication (authd).  Strings are '\0'-separated in the bulk data.

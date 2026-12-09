@@ -169,3 +169,27 @@ $ kill $!; sleep 1; jobs
 Terminated	sleep 30
 $ jobs | wc -l
 ^ *0 *$
+
+== symbolic and hard links
+$ mkdir /tmp/ln; echo one >/tmp/ln/f; cd /tmp/ln; ln -s f rel; ln -s /tmp/ln absdir; ln -s rel chain; ln -s /bin bin; ln -s self self
+$ ls -l /tmp/ln | grep -c '^l'
+^ *5 *$
+$ ls -l rel
+-> f$
+$ cat chain absdir/rel; ls bin/sh
+^one$
+^bin/sh$
+$ cat self
+Too many levels of symbolic links
+$ echo two >chain; cat f
+^two$
+$ ln f hard; stat hard | grep -c 'Links: 2'
+^ *1 *$
+$ ln -sf f rel; cat rel
+^two$
+$ rm f; cat rel
+No such file or directory
+$ cat hard
+^two$
+$ cd /; rm /tmp/ln/rel /tmp/ln/absdir /tmp/ln/chain /tmp/ln/bin /tmp/ln/self /tmp/ln/hard; rmdir /tmp/ln; ls /tmp | grep -c '^ln$'
+^ *0 *$

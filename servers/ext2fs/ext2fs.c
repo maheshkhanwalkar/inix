@@ -1220,6 +1220,63 @@ static int e_mkdir(const char *path, mode_t mode, uid_t uid, gid_t gid)
 	return r;
 }
 
+static int e_unlink(const char *path);
+
+/*
+ * A symbolic link.  A target shorter than the block map is kept in it
+ * (a "fast" link, with no blocks), a longer one in a block.
+ */
+static int e_symlink(const char *path, const char *target, uid_t uid, gid_t gid)
+{
+	size_t len = strlen(target);
+	struct fs_node *n;
+	int r;
+
+	if (len >= bs)
+		return -ENAMETOOLONG;
+	if ((r = make_node(path, S_IFLNK | 0777, uid, gid, &n)) < 0)
+		return r;
+	if (len < sizeof(n->in.block))
+		memcpy(n->in.block, target, len);
+	else
+		r = file_io(n, 0, (char *)target, len, true);
+	set_isize(&n->in, len);
+	if (r == 0)
+		r = inode_write(n);
+	e_put(n);
+	if (r < 0)
+		e_unlink(path);
+	return r;
+}
+
+/* Another name for a node (not a directory: libfs checks). */
+static int e_link(const char *from, const char *to)
+{
+	struct fs_node *dir, *n;
+	const char *name;
+	size_t len;
+	struct entry e;
+	uint32_t ino;
+	int r = resolve(from, &ino);
+
+	if (r < 0 || !(n = node_get(ino, &r)))
+		return r;
+	if (n->in.links_count >= 65000)
+		r = -EMLINK;
+	else if ((r = resolve_parent(to, &dir, &name, &len)) == 0) {
+		if ((r = dir_find(dir, name, len, &e)) != -ENOENT)
+			r = r == 0 ? -EEXIST : r;
+		else if ((r = dir_add(dir, name, len, ino, mode_to_ft(n->in.mode))) >= 0) {
+			n->in.links_count++;
+			n->in.ctime = now();
+			r = inode_write(n);
+		}
+		e_put(dir);
+	}
+	e_put(n);
+	return r;
+}
+
 /* Drop one link of an inode (its entry already removed). */
 static int unlink_inode(struct fs_node *n)
 {
@@ -1469,7 +1526,7 @@ static struct fs_ops ext2fs_ops = {
 	.lookup = e_lookup, .put = e_put, .stat = e_stat, .read = e_read,
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
-	.rename = e_rename, .chmod = e_chmod, .chown = e_chown, .sync = e_sync,
+	.rename = e_rename, .symlink = e_symlink, .link = e_link, .chmod = e_chmod, .chown = e_chown, .sync = e_sync,
 	.unmount = e_unmount,
 };
 

@@ -125,7 +125,7 @@ int open(const char *path, int flags, ...)
 }
 
 /* Asked of the VFS by path, so it needs no permission to read the file. */
-int stat(const char *path, struct stat *st)
+static int do_stat(uint32_t label, const char *path, struct stat *st)
 {
 	struct ipc_msg m;
 	char abs[PATH_MAX];
@@ -136,12 +136,41 @@ int stat(const char *path, struct stat *st)
 		return __seterr(vfs);
 	if ((r = __abspath(path, abs)) < 0)
 		return __seterr(r);
-	m = (struct ipc_msg){ .tag = VFS_STAT, .sbuf = abs, .slen = strlen(abs),
+	m = (struct ipc_msg){ .tag = label, .sbuf = abs, .slen = strlen(abs),
 			      .rbuf = st, .rmax = sizeof(*st) };
 	r = ipc_rpc(vfs, &m);
 	if (r == 0 && m.rlen != sizeof(*st))
 		r = -EIO;
 	return __seterr(r);
+}
+
+int stat(const char *path, struct stat *st)
+{
+	return do_stat(VFS_STAT, path, st);
+}
+
+/* A symbolic link itself, not what it leads to. */
+int lstat(const char *path, struct stat *st)
+{
+	return do_stat(VFS_LSTAT, path, st);
+}
+
+/* A link's target, not terminated; returns its length (at most n). */
+ssize_t readlink(const char *path, char *buf, size_t n)
+{
+	struct ipc_msg m;
+	char abs[PATH_MAX];
+	int vfs = __vfs_handle();
+	long r;
+
+	if (vfs < 0)
+		return __seterr(vfs);
+	if ((r = __abspath(path, abs)) < 0)
+		return __seterr(r);
+	m = (struct ipc_msg){ .tag = VFS_READLINK, .sbuf = abs, .slen = strlen(abs),
+			      .rbuf = buf, .rmax = n };
+	r = ipc_rpc(vfs, &m);
+	return r < 0 ? __seterr(r) : (ssize_t)m.rlen;
 }
 
 int chmod(const char *path, mode_t mode)
@@ -183,11 +212,6 @@ int access(const char *path, int mode)
 	return (bits & mode & 7) == (unsigned)(mode & 7) ? 0 : __seterr(-EACCES);
 }
 
-int lstat(const char *path, struct stat *st)
-{
-	return stat(path, st);
-}
-
 int mkdir(const char *path, mode_t mode)
 {
 	struct ipc_msg m;
@@ -214,36 +238,48 @@ int remove(const char *path)
 	return unlink(path);
 }
 
-int rename(const char *from, const char *to)
+/* A request with two strings: a path and b (a path too, unless a symlink's target). */
+static int two_strings(uint32_t label, const char *a, const char *b, bool b_is_path)
 {
 	char buf[2 * PATH_MAX];
 	long r;
-
-	if ((r = __abspath(from, buf)) < 0 ||
-	    (r = __abspath(to, buf + strlen(buf) + 1)) < 0)
-		return __seterr(r);
 	int vfs = __vfs_handle();
+
 	if (vfs < 0)
 		return __seterr(vfs);
-	size_t len = strlen(buf) + 1 + strlen(buf + strlen(buf) + 1);
-	struct ipc_msg m = { .tag = VFS_RENAME, .sbuf = buf, .slen = len };
+	if ((r = __abspath(a, buf)) < 0)
+		return __seterr(r);
+	size_t len = strlen(buf) + 1;
+	if (b_is_path)
+		r = __abspath(b, buf + len);
+	else if (strlcpy(buf + len, b, PATH_MAX) >= PATH_MAX)
+		r = -ENAMETOOLONG;
+	if (r < 0)
+		return __seterr(r);
+	len += strlen(buf + len);
+	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
 	return __seterr(ipc_rpc(vfs, &m));
+}
+
+int rename(const char *from, const char *to)
+{
+	return two_strings(VFS_RENAME, from, to, true);
+}
+
+int link(const char *old, const char *new)
+{
+	return two_strings(VFS_LINK, old, new, true);
+}
+
+/* The target is kept as it is given: a relative one is from the link's directory. */
+int symlink(const char *target, const char *path)
+{
+	return two_strings(VFS_SYMLINK, path, target, false);
 }
 
 int mount_bind(const char *path, const char *dir)
 {
-	char buf[2 * PATH_MAX];
-	long r;
-	int vfs = __vfs_handle();
-
-	if (vfs < 0)
-		return __seterr(vfs);
-	if ((r = __abspath(path, buf)) < 0 || (r = __abspath(dir, buf + strlen(buf) + 1)) < 0)
-		return __seterr(r);
-	size_t len = strlen(buf) + 1;
-	len += strlen(buf + len);
-	struct ipc_msg m = { .tag = VFS_BIND, .sbuf = buf, .slen = len };
-	return __seterr(ipc_rpc(vfs, &m));
+	return two_strings(VFS_BIND, path, dir, true);
 }
 
 int mount(const char *path, int fs, const char *what)
