@@ -56,8 +56,9 @@ static inline long sys_vm_alloc_dma(size_t size, uint64_t *paddr)
 static inline long sys_spawn(const void *image, size_t len, const struct spawn_args *a)
 { return __syscall3(SYS_spawn, (long)image, len, (long)a); }
 
-static inline long sys_wait(int proc)
-{ return __syscall1(SYS_wait, proc); }
+/* The process's status once it exits (options: WNOHANG, WUNTRACED; <sys/wait.h>). */
+static inline long sys_wait(int proc, int options)
+{ return __syscall2(SYS_wait, proc, options); }
 
 /* Kill a process we hold a handle to (no permission check: the handle is it). */
 static inline long sys_proc_kill(int proc)

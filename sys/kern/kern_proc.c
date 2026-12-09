@@ -57,6 +57,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
+	TAILQ_INIT(&p->p_stopq);
 	TAILQ_INIT(&p->p_callers);
 	LIST_INIT(&p->p_endpoints);
 	strlcpy(p->p_name, name, sizeof(p->p_name));
@@ -161,17 +162,34 @@ long sys_getpid(struct trap_frame *f)
 	return curproc->p_pid;
 }
 
+/*
+ * wait(proc, options): the status once the process has exited, or with
+ * WUNTRACED once it has stopped, with WCONTINUED once continued (each
+ * reported once); WNOHANG fails with EAGAIN rather than wait.
+ */
 long sys_wait(struct trap_frame *f)
 {
 	struct proc *p = (struct proc *)handle_get(curproc, frame_arg(f, 0), KOBJ_PROC, NULL);
+	int options = frame_arg(f, 1);
 	if (!p)
 		return -EBADF;
-	while (!(p->p_flags & P_ZOMBIE)) {
+	for (;;) {
+		if (p->p_flags & P_ZOMBIE)
+			return p->p_status;
+		if ((options & WUNTRACED) && (p->p_flags & P_STOPNOTE)) {
+			p->p_flags &= ~P_STOPNOTE;
+			return W_STOPCODE(p->p_stopsig);
+		}
+		if ((options & WCONTINUED) && (p->p_flags & P_CONTNOTE)) {
+			p->p_flags &= ~P_CONTNOTE;
+			return 0xffff;
+		}
+		if (options & WNOHANG)
+			return -EAGAIN;
 		int err = sched_wait(&p->p_waiters);
 		if (err)
 			return err;
 	}
-	return p->p_status;
 }
 
 /* Kill a process we hold a handle to (its parent, say): no other check. */

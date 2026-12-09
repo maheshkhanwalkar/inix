@@ -2,13 +2,22 @@
  * Signals (see <sys/signal.h> for the model).
  *
  * A signal sent to a process is either acted on at once, when its
- * action is to terminate the process (SIGKILL always is), or marked
- * pending.  A pending signal is taken by a thread on its way back to
- * user mode (userret), if it does not block it; a thread waiting in the
- * kernel is woken with EINTR so that this happens soon.  Catching one
- * means building a frame on the user stack (cpu_sendsig) that runs the
- * handler and, when it returns, the C library's restorer, which calls
- * sigreturn to resume where the thread was (cpu_sigreturn).
+ * action is to terminate or stop the process (SIGKILL and SIGSTOP
+ * always are), or marked pending.  A pending signal is taken by a thread
+ * on its way back to user mode (userret), if it does not block it; a
+ * thread waiting in the kernel is woken with EINTR so that this happens
+ * soon.  Catching one means building a frame on the user stack
+ * (cpu_sendsig) that runs the handler and, when it returns, the C
+ * library's restorer, which calls sigreturn to resume where the thread
+ * was (cpu_sigreturn).
+ *
+ * A stopped process's threads wait in userret, on p_stopq, as they come
+ * to it: those running are made to, those waiting in the kernel are left
+ * to finish what they wait for (so that stopping interrupts nothing).
+ *
+ * The system calls that wait for something other processes do (IPC
+ * calls, wait) and are interrupted are made again (td_restart) if the
+ * handler asks for it with SA_RESTART, or if no handler ran at all.
  */
 #include <sys/errno.h>
 #include <sys/machdep.h>
@@ -23,11 +32,56 @@
 #include <machine/vmparam.h>
 
 #define sigbit(sig) ((sigset_t)1 << (sig))
+#define UNCATCHABLE (sigbit(SIGKILL) | sigbit(SIGSTOP))
+#define STOPS       (sigbit(SIGSTOP) | sigbit(SIGTSTP) | sigbit(SIGTTIN) | sigbit(SIGTTOU))
+#define HARMLESS    (sigbit(SIGCHLD) | sigbit(SIGCONT) | sigbit(SIGWINCH))
 
-/* Does the default action of sig terminate the process? */
-static bool kills(int sig)
+/* Does sig, if not caught, do nothing (its default action, or ignored)? */
+static bool ignored(const struct proc *p, int sig)
 {
-	return sig != SIGCHLD;
+	void (*h)(int) = p->p_sigacts[sig].sa_handler;
+	return !(UNCATCHABLE & sigbit(sig)) &&
+	       (h == SIG_IGN || (h == SIG_DFL && (HARMLESS & sigbit(sig))));
+}
+
+/* The default action of a signal that does something: stop, or terminate. */
+static void act(struct proc *p, int sig)
+{
+	if (STOPS & sigbit(sig))
+		proc_stop(p, sig);
+	else
+		proc_exit(p, W_EXITCODE(0, sig));
+}
+
+/*
+ * Stop p.  Its threads running on other processors are sent through
+ * userret, where they wait; the parent can see it (wait with WUNTRACED)
+ * and gets SIGCHLD.
+ */
+void proc_stop(struct proc *p, int sig)
+{
+	struct thread *td;
+
+	if (p->p_flags & (P_STOPPED | P_EXITING))
+		return;
+	p->p_flags = (p->p_flags & ~P_CONTNOTE) | P_STOPPED | P_STOPNOTE;
+	p->p_stopsig = sig;
+	LIST_FOREACH(td, &p->p_threads, td_plist)
+		if (td->td_state == TDS_RUNNING && td->td_cpu != this_cpu())
+			cpu_send_resched(td->td_cpu);
+	sched_wake_all(&p->p_waiters, 0);
+	struct proc *parent = proc_find(p->p_ppid);
+	if (parent && !(parent->p_sigacts[SIGCHLD].sa_flags & SA_NOCLDSTOP))
+		psignal(parent, SIGCHLD);
+}
+
+static void proc_continue(struct proc *p)
+{
+	if (!(p->p_flags & P_STOPPED))
+		return;
+	p->p_flags = (p->p_flags & ~(P_STOPPED | P_STOPNOTE)) | P_CONTNOTE;
+	sched_wake_all(&p->p_stopq, 0);
+	sched_wake_all(&p->p_waiters, 0);
 }
 
 /* A thread of p that does not block sig, the current one if it can. */
@@ -49,12 +103,18 @@ void psignal(struct proc *p, int sig)
 
 	if (p == &proc0 || (p->p_flags & (P_EXITING | P_ZOMBIE)))
 		return;
-	if (sig != SIGKILL && (sa->sa_handler == SIG_IGN ||
-			       (sa->sa_handler == SIG_DFL && !kills(sig))))
+	/* Continuing cancels stopping, and the other way round. */
+	if (sig == SIGCONT) {
+		proc_continue(p);
+		p->p_sigpending &= ~STOPS;
+	} else if (STOPS & sigbit(sig)) {
+		p->p_sigpending &= ~sigbit(SIGCONT);
+	}
+	if (ignored(p, sig))
 		return;
 	struct thread *td = taker(p, sig);
-	if (sig == SIGKILL || (sa->sa_handler == SIG_DFL && td)) {
-		proc_exit(p, W_EXITCODE(0, sig));
+	if ((UNCATCHABLE & sigbit(sig)) || (sa->sa_handler == SIG_DFL && td)) {
+		act(p, sig);
 		return;
 	}
 	p->p_sigpending |= sigbit(sig);
@@ -87,12 +147,17 @@ void postsig(void)
 	struct sigaction *sa = &p->p_sigacts[sig];
 	p->p_sigpending &= ~sigbit(sig);
 
-	if (sa->sa_handler == SIG_IGN)
+	if (ignored(p, sig))
 		return;
 	if (sa->sa_handler == SIG_DFL) {
-		if (kills(sig))
-			proc_exit(p, W_EXITCODE(0, sig));
+		act(p, sig);
 		return;
+	}
+	/* An interrupted call is made again after the handler, if it asks. */
+	if (td->td_restart) {
+		if (sa->sa_flags & SA_RESTART)
+			frame_restart(td->td_frame, td->td_restart);
+		td->td_restart = 0;
 	}
 	if (cpu_sendsig(td, sig, sa, td->td_sigmask) < 0) {
 		proc_exit(p, W_EXITCODE(0, SIGSEGV));   /* no room on its stack */
@@ -100,7 +165,7 @@ void postsig(void)
 	}
 	if (!(sa->sa_flags & SA_NODEFER))
 		td->td_sigmask |= sigbit(sig);
-	td->td_sigmask = (td->td_sigmask | sa->sa_mask) & ~sigbit(SIGKILL);
+	td->td_sigmask = (td->td_sigmask | sa->sa_mask) & ~UNCATCHABLE;
 	if (sa->sa_flags & SA_RESETHAND)
 		sa->sa_handler = SIG_DFL;
 }
@@ -158,17 +223,17 @@ long sys_sigaction(struct trap_frame *f)
 		return 0;
 	if (copyin((void *)unew, &new, sizeof(new)))
 		return -EFAULT;
-	if (sig == SIGKILL)
+	if (UNCATCHABLE & sigbit(sig))
 		return -EINVAL;
 	/* The kernel jumps to these: they must be user addresses. */
 	if (new.sa_handler != SIG_DFL && new.sa_handler != SIG_IGN &&
 	    ((uintptr_t)new.sa_handler >= USER_TOP || !new.sa_restorer ||
 	     (uintptr_t)new.sa_restorer >= USER_TOP))
 		return -EINVAL;
-	new.sa_mask &= ~sigbit(SIGKILL);
+	new.sa_mask &= ~UNCATCHABLE;
 	*sa = new;
 	/* Signals now ignored are dropped, even if they are pending. */
-	if (new.sa_handler == SIG_IGN || (new.sa_handler == SIG_DFL && !kills(sig)))
+	if (ignored(curproc, sig))
 		curproc->p_sigpending &= ~sigbit(sig);
 	return 0;
 }
@@ -192,7 +257,7 @@ long sys_sigprocmask(struct trap_frame *f)
 	case SIG_SETMASK: td->td_sigmask = set; break;
 	default: return -EINVAL;
 	}
-	td->td_sigmask &= ~sigbit(SIGKILL);
+	td->td_sigmask &= ~UNCATCHABLE;
 	return 0;       /* newly unblocked signals are taken in userret() */
 }
 
@@ -204,6 +269,6 @@ long sys_sigreturn(struct trap_frame *f)
 		proc_exit(curproc, W_EXITCODE(0, SIGSEGV));
 		return -EFAULT;
 	}
-	curthread->td_sigmask = mask & ~sigbit(SIGKILL);
+	curthread->td_sigmask = mask & ~UNCATCHABLE;
 	return frame_syscall_num(f);    /* = the restored rax, the call's result */
 }

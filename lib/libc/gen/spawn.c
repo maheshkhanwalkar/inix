@@ -203,7 +203,7 @@ int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
 int proc_wait(int proc)
 {
 	long r;
-	while ((r = sys_wait(proc)) == -EINTR)
+	while ((r = sys_wait(proc, 0)) == -EINTR)
 		;                       /* a signal came: keep waiting */
 	sys_handle_close(proc);
 	return r;

@@ -14,6 +14,8 @@ const char *const sys_signame[NSIG] = {
 	[SIGTRAP] = "TRAP", [SIGABRT] = "ABRT", [SIGBUS] = "BUS", [SIGFPE] = "FPE",
 	[SIGKILL] = "KILL", [SIGUSR1] = "USR1", [SIGSEGV] = "SEGV", [SIGUSR2] = "USR2",
 	[SIGPIPE] = "PIPE", [SIGALRM] = "ALRM", [SIGTERM] = "TERM", [SIGCHLD] = "CHLD",
+	[SIGCONT] = "CONT", [SIGSTOP] = "STOP", [SIGTSTP] = "TSTP", [SIGTTIN] = "TTIN",
+	[SIGTTOU] = "TTOU", [SIGWINCH] = "WINCH",
 };
 
 static const char *const descriptions[NSIG] = {
@@ -23,6 +25,9 @@ static const char *const descriptions[NSIG] = {
 	[SIGUSR1] = "User defined signal 1", [SIGSEGV] = "Segmentation fault",
 	[SIGUSR2] = "User defined signal 2", [SIGPIPE] = "Broken pipe",
 	[SIGALRM] = "Alarm clock", [SIGTERM] = "Terminated", [SIGCHLD] = "Child exited",
+	[SIGCONT] = "Continued", [SIGSTOP] = "Stopped (signal)", [SIGTSTP] = "Stopped",
+	[SIGTTIN] = "Stopped (tty input)", [SIGTTOU] = "Stopped (tty output)",
+	[SIGWINCH] = "Window size changes",
 };
 
 char *strsignal(int sig)
@@ -55,10 +60,10 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
 	return __seterr(sys_sigaction(sig, act, old));
 }
 
-/* BSD semantics: the handler stays installed. */
+/* BSD semantics: the handler stays installed, and interrupted calls are made again. */
 sighandler_t signal(int sig, sighandler_t handler)
 {
-	struct sigaction sa = { .sa_handler = handler }, old;
+	struct sigaction sa = { .sa_handler = handler, .sa_flags = SA_RESTART }, old;
 	return sigaction(sig, &sa, &old) < 0 ? SIG_ERR : old.sa_handler;
 }
 

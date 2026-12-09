@@ -90,7 +90,8 @@ int main(int argc, char **argv)
 		perror("ping: socket");
 		return 2;
 	}
-	signal(SIGINT, on_interrupt);
+	struct sigaction sa = { .sa_handler = on_interrupt };  /* (interrupting, not SA_RESTART) */
+	sigaction(SIGINT, &sa, NULL);
 	printf("PING %s (%s): %ld data bytes\n", host, name((struct sockaddr *)&to, tolen), size);
 
 	static uint8_t out[1500], in[1500];

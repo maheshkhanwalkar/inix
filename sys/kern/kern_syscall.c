@@ -8,6 +8,7 @@
  * pointer from user space goes through copyin()/copyout().
  */
 #include <sys/errno.h>
+#include <sys/proc.h>
 #include <sys/syscall.h>
 #include <sys/sysproto.h>
 #include <machine/frame.h>
@@ -63,10 +64,22 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_ioport_enable] = sys_ioport_enable,
 };
 
+/*
+ * Calls that may be made again when a signal interrupts them (see
+ * kern_sig.c): those that wait for another process.  Not sleeping, whose
+ * caller would sleep all over again.
+ */
+static bool restartable(uint64_t num)
+{
+	return num == SYS_ipc_call || num == SYS_wait;
+}
+
 /* Called by the machine dependent entry code with the kernel lock held. */
 void syscall_dispatch(struct trap_frame *f)
 {
 	uint64_t num = frame_syscall_num(f);
 	syscall_fn fn = num < SYS_MAXSYSCALL ? sysent[num] : NULL;
-	frame_set_retval(f, fn ? fn(f) : -ENOSYS);
+	long r = fn ? fn(f) : -ENOSYS;
+	frame_set_retval(f, r);
+	curthread->td_restart = r == -EINTR && restartable(num) ? num : 0;
 }

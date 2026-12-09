@@ -57,6 +57,7 @@ struct thread {
 	TAILQ_ENTRY(thread) td_sleepq;
 	bool td_sleeping;
 	bool td_killed;                 /* exit at the next return to user */
+	uint32_t td_restart;            /* the system call to make again (EINTR), or 0 */
 	sigset_t td_sigmask;            /* signals this thread blocks */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
@@ -71,6 +72,9 @@ struct thread {
 					devices need resources (<sys/devres.h>) */
 #define P_EXITING  0x2              /* exit in progress, threads are dying */
 #define P_ZOMBIE   0x4              /* all threads gone, exit status available */
+#define P_STOPPED  0x8              /* stopped (SIGSTOP...): threads wait in userret */
+#define P_STOPNOTE 0x10             /* a stop not yet reported by SYS_wait */
+#define P_CONTNOTE 0x20             /* a continue not yet reported by SYS_wait */
 
 struct proc {
 	struct kobj p_kobj;             /* must be first: processes are kernel objects */
@@ -85,6 +89,8 @@ struct proc {
 	struct handle *p_handles;
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
+	struct threadq p_stopq;         /* our threads, while we are stopped */
+	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct ucred p_cred;            /* who the process acts for */
 	int p_pgid;                     /* process group (for signals) */

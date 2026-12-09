@@ -20,6 +20,9 @@ bool trapsignal(struct thread *td, int sig);
 /* Take a pending signal, if any, on the way to user mode (userret). */
 void postsig(void);
 
+/* Stop a process (as SIGSTOP would): its threads wait in userret. */
+void proc_stop(struct proc *p, int sig);
+
 /*
  * Machine dependent: make the current thread td run the handler of sig
  * when it returns to user mode, saving its registers and 'mask' on its

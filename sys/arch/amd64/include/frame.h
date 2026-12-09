@@ -65,6 +65,17 @@ static inline uint64_t frame_arg(const struct trap_frame *f, int n)
 #define frame_set_retval(f, v)  ((f)->rax = (uint64_t)(v))
 
 /*
+ * Make the system call 'num' that returned through f again: back over
+ * the syscall instruction (2 bytes), with its number (its arguments are
+ * still in their registers).
+ */
+static inline void frame_restart(struct trap_frame *f, uint64_t num)
+{
+	f->rax = num;
+	f->rip -= 2;
+}
+
+/*
  * IPC message registers (see <sys/ipc.h> for the user view).  The
  * machine independent IPC code only uses these accessors.
  */

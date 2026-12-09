@@ -40,6 +40,7 @@ void thread_init(void)
 	proc0.p_kobj.ko_refs = 1;
 	LIST_INIT(&proc0.p_threads);
 	TAILQ_INIT(&proc0.p_waiters);
+	TAILQ_INIT(&proc0.p_stopq);
 	TAILQ_INIT(&proc0.p_callers);
 	LIST_INIT(&proc0.p_endpoints);
 }
@@ -150,14 +151,29 @@ void thread_exit(void)
 	panic("thread_exit: zombie %s was rescheduled", td->td_name);
 }
 
-/* Work to do before returning to user mode. */
+/*
+ * Work to do before returning to user mode: take a signal, die, or wait
+ * while the process is stopped (taking signals that come meanwhile).  A
+ * system call interrupted with no handler run is made again.
+ */
 void userret(void)
 {
-	if (!curthread->td_killed &&
-	    (curthread->td_proc->p_sigpending & ~curthread->td_sigmask))
-		postsig();              /* may terminate the process */
-	if (curthread->td_killed)
-		thread_exit();
+	struct thread *td = curthread;
+	struct proc *p = td->td_proc;
+
+	for (;;) {
+		if (!td->td_killed && (p->p_sigpending & ~td->td_sigmask))
+			postsig();      /* may terminate or stop the process */
+		if (td->td_killed)
+			thread_exit();
+		if (!(p->p_flags & P_STOPPED))
+			break;
+		sched_wait(&p->p_stopq);        /* until SIGCONT, or death */
+	}
+	if (td->td_restart) {
+		frame_restart(td->td_frame, td->td_restart);
+		td->td_restart = 0;
+	}
 	if (this_cpu()->want_resched)
 		sched_switch();
 }

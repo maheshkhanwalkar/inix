@@ -360,13 +360,19 @@ void so_collect(void)
 	}
 }
 
+/* Is the caller still waiting (not dead, nor interrupted to call again)? */
+static bool alive(uint64_t token)
+{
+	struct ucred cr;
+	return sys_ipc_cred(token, &cr) >= 0;
+}
+
 /* Callers that died while waiting: forget their requests. */
 static void prune_queue(struct waiter **q)
 {
-	struct ucred cr;
 	while (*q) {
 		struct waiter *w = *q;
-		if (sys_ipc_cred(w->token, &cr) < 0) {
+		if (!alive(w->token)) {
 			*q = w->next;
 			free(w);
 		} else {
@@ -616,8 +622,16 @@ void so_wakeup(struct socket *so)
 			free(w);
 		}
 	}
+	/*
+	 * (Callers gone take nothing: a connection or data given to a call
+	 * that is to be made again would be lost or sent twice.)
+	 */
 	while (so->acceptors && so->accq) {
 		struct waiter *w = dequeue(&so->acceptors);
+		if (!alive(w->token)) {
+			free(w);
+			continue;
+		}
 		m = (struct ipc_msg){ 0 };
 		accept_one(so, w->token, &m);
 		ipc_reply(w->token, &m);
@@ -638,6 +652,10 @@ void so_wakeup(struct socket *so)
 	}
 	while (so->writers) {
 		struct waiter *w = so->writers;
+		if (!alive(w->token)) {
+			free(dequeue(&so->writers));
+			continue;
+		}
 		long r = tcp_write(so, w->data, w->len, false);
 		if (r == -EAGAIN)
 			break;

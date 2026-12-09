@@ -9,9 +9,11 @@
  * Reads with nothing to read wait, unless no writer is left (end of
  * file).  Writes wait until the whole message fits; with no reader left
  * they fail with EPIPE.  Waiting requests are answered as soon as the
- * other side makes progress or goes away.  For poll, the read end is
- * ready with data (or no writer), the write end with room for PIPE_BUF
- * bytes (or no reader).
+ * other side makes progress or goes away.  A waiting caller may have
+ * gone (interrupted by a signal, to make the call again, or killed):
+ * then its read takes nothing and its write puts nothing in.  For epoll,
+ * the read end is ready with data (or no writer), the write end with
+ * room for PIPE_BUF bytes (or no reader).
  */
 #include <errno.h>
 #include <limits.h>
@@ -69,10 +71,17 @@ static void enqueue(struct waiting **q, struct waiting *w)
 	*q = w;
 }
 
-static void reply(uint64_t token, long result, const void *data, size_t len)
+static long reply(uint64_t token, long result, const void *data, size_t len)
 {
 	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
-	ipc_reply(token, &m);
+	return ipc_reply(token, &m);
+}
+
+/* Is the caller still waiting for this answer? */
+static bool alive(uint64_t token)
+{
+	struct ucred cr;
+	return sys_ipc_cred(token, &cr) >= 0;
 }
 
 /* Answer whatever waiting requests can be answered now. */
@@ -88,17 +97,21 @@ static void progress(struct pipe *p)
 			struct waiting *w = p->rq;
 			size_t n = used(p) < w->len ? used(p) : w->len;
 			for (size_t i = 0; i < n; i++)
-				out[i] = p->buf[p->tail++ % PIPE_SIZE];
-			reply(w->token, n, out, n);
+				out[i] = p->buf[(p->tail + i) % PIPE_SIZE];
+			if (reply(w->token, n, out, n) == 0) {
+				p->tail += n;
+				moved |= n > 0;
+			}
 			p->rq = w->next;
 			free(w);
-			moved |= n > 0;
 		}
 		/* Writers: whole messages, or EPIPE once the readers are gone. */
 		while (p->wq && (p->readers == 0 || PIPE_SIZE - used(p) >= p->wq->len)) {
 			struct waiting *w = p->wq;
 			if (p->readers == 0) {
 				reply(w->token, -EPIPE, NULL, 0);
+			} else if (!alive(w->token)) {
+				/* gone: the data goes nowhere */
 			} else {
 				for (size_t i = 0; i < w->len; i++)
 					p->buf[p->head++ % PIPE_SIZE] = w->data[i];
