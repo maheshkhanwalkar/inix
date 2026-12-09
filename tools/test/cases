@@ -96,3 +96,54 @@ $ netstat | grep 777 | grep -c LISTEN
 ^0$
 $ netstat | grep -c udp
 ^0$
+
+== IPv6: addresses and routes
+$ ifconfig en0
+inet6 fe80::5054:ff:fe12:3456%en0 prefixlen 64$
+inet6 fec0::5054:ff:fe12:3456 prefixlen 64 autoconf
+$ ifconfig lo0
+inet6 ::1 prefixlen 128
+$ route
+^fec0::/64 +- +en0
+^default +fe80::2%en0 +en0 +\(advertised
+$ host localhost
+has address 127.0.0.1
+has IPv6 address ::1
+
+== IPv6: ping
+$ ping -c 1 ::1
+bytes from ::1:
+$ ping -c 1 fec0::2
+bytes from fec0::2:
+$ ping -c 1 fe80::2%en0
+bytes from fe80::2%en0:
+$ ping -6 -c 1 localhost
+bytes from ::1:
+
+== IPv6: TCP and UDP, dual-stack and not
+$ touch /tmp/empty
+# A listener takes IPv4 too (mapped), unless -6 says not.
+$ nc -l 7779 < /tmp/empty > /tmp/dual &
+$ sleep 1; echo v4 to a dual-stack listener | nc -4 127.0.0.1 7779; sleep 1; cat /tmp/dual
+^v4 to a dual-stack listener$
+$ nc -6 -l 7780 < /tmp/empty > /tmp/tcp6 &
+$ sleep 1; echo nothing | nc -4 127.0.0.1 7780
+Connection refused
+$ echo over tcp6 | nc ::1 7780; sleep 1; cat /tmp/tcp6
+^over tcp6$
+$ sleep 3 | nc -6 -u -l 7781 > /tmp/udp6 &
+$ sleep 1; echo over udp6 | nc -u ::1 7781; sleep 3; cat /tmp/udp6
+^over udp6$
+$ netstat | grep 7780
+^tcp6 .*\[::1\]:7780 .*TIME_WAIT
+$ rm /tmp/empty /tmp/dual /tmp/tcp6 /tmp/udp6
+
+== IPv6: addresses and the router set by hand
+$ ifconfig en0 inet6 2001:db8::5/64; ifconfig en0
+inet6 2001:db8::5 prefixlen 64 manual
+$ ping -c 1 2001:db8::5
+bytes from 2001:db8::5:
+$ ifconfig en0 -inet6 2001:db8::5; ifconfig en0 | grep -c 2001
+^0$
+$ route add -inet6 default fe80::2%en0; route
+^default +fe80::2%en0 +en0$

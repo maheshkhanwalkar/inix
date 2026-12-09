@@ -14,7 +14,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	for (int i = 1; i < argc; i++) {
-		struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM,
+		struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM,
 					  .ai_flags = AI_CANONNAME }, *res;
 		int gai = getaddrinfo(argv[i], NULL, &hints, &res);
 		if (gai) {
@@ -25,9 +25,13 @@ int main(int argc, char **argv)
 		const char *canon = res->ai_canonname ? res->ai_canonname : argv[i];
 		if (strcasecmp(canon, argv[i]) != 0)
 			printf("%s is an alias for %s.\n", argv[i], canon);
-		for (struct addrinfo *ai = res; ai; ai = ai->ai_next)
-			printf("%s has address %s\n", canon,
-			       inet_ntoa(((struct sockaddr_in *)ai->ai_addr)->sin_addr));
+		for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+			char addr[NI_MAXHOST];
+			getnameinfo(ai->ai_addr, ai->ai_addrlen, addr, sizeof(addr), NULL, 0,
+				    NI_NUMERICHOST);
+			printf("%s has %saddress %s\n", canon,
+			       ai->ai_family == AF_INET6 ? "IPv6 " : "", addr);
+		}
 		freeaddrinfo(res);
 	}
 	return status;

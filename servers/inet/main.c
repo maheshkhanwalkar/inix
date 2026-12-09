@@ -127,16 +127,20 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 		nameservers[1] = conf.dns[1];
 		nameservers6[0] = conf.dns6[0];
 		nameservers6[1] = conf.dns6[1];
-		/* A default router set by hand: a link-local one needs its interface. */
-		if (!addr_eq(&conf.gateway6, &router6) || conf.gateway6_if != (router6_if ? if_index(router6_if) : 0)) {
+		/*
+		 * The IPv6 default router: none (::), one set by hand (its
+		 * lifetime IN6_FOREVER; on an interface, being link-local), or
+		 * else as it is.
+		 */
+		if (addr_unspec(&conf.gateway6)) {
+			router6 = in6addr_any;
+			router6_if = NULL;
+		} else if (conf.gateway6_left == IN6_FOREVER) {
 			struct netif *ifp = if_byindex(conf.gateway6_if);
-			if (addr_unspec(&conf.gateway6)) {
-				router6_if = NULL;
-			} else if (!ifp || ifp->driver < 0) {
+			if (!ifp || ifp->driver < 0)
 				return -EINVAL;
-			}
 			router6 = conf.gateway6;
-			router6_if = addr_unspec(&conf.gateway6) ? NULL : ifp;
+			router6_if = ifp;
 			router6_expires = 0;
 		}
 		return 0;

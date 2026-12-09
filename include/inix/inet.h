@@ -53,7 +53,11 @@ struct inet_if {
 struct inet_conf {
 	in_addr_t gateway;          /* the default route, 0 for none */
 	in_addr_t dns[2];           /* name servers DHCP gave us, 0 for none */
-	/* IPv6: the default router (link-local) and its interface (index). */
+	/*
+	 * IPv6: the default router (link-local) and its interface (index).
+	 * INET_SETCONF sets it by hand with gateway6_left IN6_FOREVER,
+	 * removes it with ::, and otherwise leaves it.
+	 */
 	struct in6_addr gateway6;
 	uint32_t gateway6_if;
 	uint32_t gateway6_left;     /* seconds the router's advertisement holds;

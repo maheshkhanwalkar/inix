@@ -1,8 +1,11 @@
 /*
  * nc: connect standard input and output to a TCP or UDP peer.
  *
- *   nc [-u] [-v] host port      connect
- *   nc -l [-u] [-v] port        wait for one connection (or datagram)
+ *   nc [-4 | -6] [-u] [-v] host port      connect
+ *   nc -l [-4 | -6] [-u] [-v] port        wait for one connection (or datagram)
+ *
+ * It connects to the host's addresses in turn until one answers, and
+ * listens on IPv6 and IPv4 both; -4 and -6 keep it to one.
  *
  * What comes in goes to standard output; standard input goes out.  At
  * the end of standard input a TCP connection is shut down for writing.
@@ -20,6 +23,7 @@
 #include <inix/thread.h>
 
 static bool udp, verbose;
+static int family = AF_UNSPEC;
 static int input_done, peer_done, exiting;     /* (atomics: two threads) */
 
 /* The second of the two directions to finish ends the program. */
@@ -58,9 +62,9 @@ static void receiver(void *arg)
 	finished(&peer_done, &input_done, n < 0);
 }
 
-static int open_socket(void)
+static int open_socket(int af)
 {
-	int s = socket(AF_INET, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
+	int s = socket(af, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
 	if (s < 0) {
 		perror("nc: socket");
 		exit(1);
@@ -68,32 +72,63 @@ static int open_socket(void)
 	return s;
 }
 
+/* An address as text. */
+static const char *name(const struct sockaddr *sa, socklen_t len)
+{
+	static char buf[NI_MAXHOST];
+	if (getnameinfo(sa, len, buf, sizeof(buf), NULL, 0, NI_NUMERICHOST) != 0)
+		strcpy(buf, "?");
+	return buf;
+}
+
 static int dial(const char *host, const char *port)
 {
-	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM };
+	struct addrinfo hints = { .ai_family = family,
+				  .ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM };
 	struct addrinfo *res;
 	int gai = getaddrinfo(host, port, &hints, &res);
 	if (gai)
 		errx(1, "%s: %s", host, gai_strerror(gai));
-	int s = open_socket();
-	if (connect(s, res->ai_addr, res->ai_addrlen) < 0)
-		err(1, "connect to %s port %s", host, port);
-	if (verbose)
-		fprintf(stderr, "Connected to %s (%s) port %s\n", host,
-			inet_ntoa(((struct sockaddr_in *)res->ai_addr)->sin_addr), port);
+	int s = -1;
+	for (struct addrinfo *ai = res; ai && s < 0; ai = ai->ai_next) {
+		s = open_socket(ai->ai_family);
+		if (connect(s, ai->ai_addr, ai->ai_addrlen) < 0) {
+			warn("connect to %s port %s", name(ai->ai_addr, ai->ai_addrlen), port);
+			close(s);
+			s = -1;
+		} else if (verbose) {
+			fprintf(stderr, "Connected to %s (%s) port %s\n", host,
+				name(ai->ai_addr, ai->ai_addrlen), port);
+		}
+	}
 	freeaddrinfo(res);
+	if (s < 0)
+		exit(1);
 	return s;
 }
 
 static int await(const char *port)
 {
 	int one = 1;
-	struct sockaddr_in sin = { .sin_family = AF_INET, .sin_port = htons(atoi(port)) };
-	int s = open_socket();
+	struct sockaddr_storage local = { 0 };
+	socklen_t locallen;
+	if (family == AF_INET) {
+		struct sockaddr_in *sin = (struct sockaddr_in *)&local;
+		*sin = (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = htons(atoi(port)) };
+		locallen = sizeof(*sin);
+	} else {
+		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&local;
+		*sin6 = (struct sockaddr_in6){ .sin6_family = AF_INET6, .sin6_port = htons(atoi(port)) };
+		locallen = sizeof(*sin6);
+	}
+	int s = open_socket(local.ss_family);
 	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-	if (bind(s, (struct sockaddr *)&sin, sizeof(sin)) < 0)
+	int v6only = family == AF_INET6;        /* (otherwise IPv4 too) */
+	if (local.ss_family == AF_INET6)
+		setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only));
+	if (bind(s, (struct sockaddr *)&local, locallen) < 0)
 		err(1, "port %s", port);
-	struct sockaddr_in peer;
+	struct sockaddr_storage peer;
 	socklen_t len = sizeof(peer);
 	if (udp) {
 		/* The first datagram decides who the peer is. */
@@ -112,15 +147,19 @@ static int await(const char *port)
 		close(s);
 		s = c;
 	}
-	if (verbose)
-		fprintf(stderr, "Connection from %s port %u\n", inet_ntoa(peer.sin_addr),
-			ntohs(peer.sin_port));
+	if (verbose) {
+		char serv[NI_MAXSERV];
+		getnameinfo((struct sockaddr *)&peer, len, NULL, 0, serv, sizeof(serv), NI_NUMERICSERV);
+		fprintf(stderr, "Connection from %s port %s\n", name((struct sockaddr *)&peer, len),
+			serv);
+	}
 	return s;
 }
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: nc [-u] [-v] host port\n       nc -l [-u] [-v] port\n");
+	fprintf(stderr, "usage: nc [-4 | -6] [-u] [-v] host port\n"
+			"       nc -l [-4 | -6] [-u] [-v] port\n");
 	return 2;
 }
 
@@ -129,8 +168,10 @@ int main(int argc, char **argv)
 	bool listening = false;
 	int c;
 
-	while ((c = getopt(argc, argv, "luv")) != -1) {
+	while ((c = getopt(argc, argv, "46luv")) != -1) {
 		switch (c) {
+		case '4': family = AF_INET; break;
+		case '6': family = AF_INET6; break;
 		case 'l': listening = true; break;
 		case 'u': udp = true; break;
 		case 'v': verbose = true; break;

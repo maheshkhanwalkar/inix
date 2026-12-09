@@ -1,7 +1,8 @@
 /*
  * ping: send ICMP echo requests and report the replies.
- *   ping [-c count] [-i seconds] [-s size] host
- * ^C stops it and shows the statistics.
+ *   ping [-4 | -6] [-c count] [-i seconds] [-s size] host
+ * The host's first address is pinged, IPv4 or IPv6 (ICMPv6) as it is;
+ * -4 and -6 choose.  ^C stops it and shows the statistics.
  */
 #include <err.h>
 #include <errno.h>
@@ -38,17 +39,28 @@ static void print_ms(uint64_t us)
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ping [-c count] [-i seconds] [-s size] host\n");
+	fprintf(stderr, "usage: ping [-4 | -6] [-c count] [-i seconds] [-s size] host\n");
 	return 2;
+}
+
+/* An address as text. */
+static const char *name(const struct sockaddr *sa, socklen_t len)
+{
+	static char buf[NI_MAXHOST];
+	if (getnameinfo(sa, len, buf, sizeof(buf), NULL, 0, NI_NUMERICHOST) != 0)
+		strcpy(buf, "?");
+	return buf;
 }
 
 int main(int argc, char **argv)
 {
 	long count = -1, interval = 1, size = 56;
-	int c;
+	int c, family = AF_UNSPEC;
 
-	while ((c = getopt(argc, argv, "c:i:s:")) != -1) {
+	while ((c = getopt(argc, argv, "46c:i:s:")) != -1) {
 		switch (c) {
+		case '4': family = AF_INET; break;
+		case '6': family = AF_INET6; break;
 		case 'c': count = atol(optarg); break;
 		case 'i': interval = atol(optarg); break;
 		case 's': size = atol(optarg); break;
@@ -60,22 +72,26 @@ int main(int argc, char **argv)
 		return usage();
 	const char *host = argv[optind];
 
-	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *res;
+	struct addrinfo hints = { .ai_family = family, .ai_socktype = SOCK_DGRAM }, *res;
 	int gai = getaddrinfo(host, NULL, &hints, &res);
 	if (gai) {
 		warnx("%s: %s", host, gai_strerror(gai));
 		return 2;
 	}
-	struct sockaddr_in to = *(struct sockaddr_in *)res->ai_addr;
+	struct sockaddr_storage to;
+	socklen_t tolen = res->ai_addrlen;
+	memcpy(&to, res->ai_addr, tolen);
 	freeaddrinfo(res);
+	bool v6 = to.ss_family == AF_INET6;
+	uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;     /* ICMPv6's or ICMP's */
 
-	int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+	int fd = socket(to.ss_family, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
 	if (fd < 0) {
 		perror("ping: socket");
 		return 2;
 	}
 	signal(SIGINT, on_interrupt);
-	printf("PING %s (%s): %ld data bytes\n", host, inet_ntoa(to.sin_addr), size);
+	printf("PING %s (%s): %ld data bytes\n", host, name((struct sockaddr *)&to, tolen), size);
 
 	static uint8_t out[1500], in[1500];
 	long sent = 0, received = 0;
@@ -85,8 +101,8 @@ int main(int argc, char **argv)
 		memset(out, 0, 8 + size);
 		for (long i = sizeof(*e); i < 8 + size; i++)
 			out[i] = i;
-		*e = (struct echo){ .type = 8, .seq = htons(seq), .sent = sys_clock() };
-		if (sendto(fd, out, 8 + size, 0, (struct sockaddr *)&to, sizeof(to)) < 0) {
+		*e = (struct echo){ .type = echo, .seq = htons(seq), .sent = sys_clock() };
+		if (sendto(fd, out, 8 + size, 0, (struct sockaddr *)&to, tolen) < 0) {
 			perror("ping: sendto");
 		} else {
 			sent++;
@@ -99,7 +115,7 @@ int main(int argc, char **argv)
 				break;
 			struct timeval tv = { (due - now) / 1000000000, (due - now) % 1000000000 / 1000 };
 			setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-			struct sockaddr_in from;
+			struct sockaddr_storage from;
 			socklen_t fromlen = sizeof(from);
 			ssize_t n = recvfrom(fd, in, sizeof(in), 0, (struct sockaddr *)&from, &fromlen);
 			if (n < 0) {
@@ -108,15 +124,15 @@ int main(int argc, char **argv)
 				continue;
 			}
 			struct echo *r = (struct echo *)in;
-			if ((size_t)n < sizeof(*r) || r->type != 0)
+			if ((size_t)n < sizeof(*r) || r->type != reply)
 				continue;
 			uint64_t us = (sys_clock() - r->sent) / 1000;
 			received++;
 			total += us;
 			min = us < min ? us : min;
 			max = us > max ? us : max;
-			printf("%zd bytes from %s: icmp_seq=%u time=", n, inet_ntoa(from.sin_addr),
-			       ntohs(r->seq));
+			printf("%zd bytes from %s: icmp_seq=%u time=", n,
+			       name((struct sockaddr *)&from, fromlen), ntohs(r->seq));
 			print_ms(us);
 			printf(" ms\n");
 		}

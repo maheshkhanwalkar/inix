@@ -1,6 +1,7 @@
 /*
  * fetch: get a file over HTTP.
  *   fetch [-q] [-o file] http://host[:port]/path
+ * The host may be an IPv6 address in brackets: http://[fec0::2]:8080/.
  * Writes it to standard output, or the file.  Follows redirections.
  */
 #include <err.h>
@@ -19,6 +20,7 @@ static bool quiet;
 
 struct url {
 	char host[256], port[8], path[1024];
+	bool bracketed;                 /* an IPv6 address, written [...] */
 };
 
 static bool parse_url(const char *s, struct url *u)
@@ -28,12 +30,13 @@ static bool parse_url(const char *s, struct url *u)
 		return false;
 	}
 	s += 7;
-	size_t hl = strcspn(s, ":/");
-	if (hl == 0 || hl >= sizeof(u->host))
+	u->bracketed = *s == '[';
+	size_t hl = u->bracketed ? strcspn(++s, "]") : strcspn(s, ":/");
+	if (hl == 0 || hl >= sizeof(u->host) || (u->bracketed && s[hl] != ']'))
 		return false;
 	memcpy(u->host, s, hl);
 	u->host[hl] = '\0';
-	s += hl;
+	s += hl + u->bracketed;
 	strcpy(u->port, "80");
 	if (*s == ':') {
 		size_t pl = strcspn(++s, "/");
@@ -49,18 +52,23 @@ static bool parse_url(const char *s, struct url *u)
 
 static int dial(const struct url *u)
 {
-	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res;
+	struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM }, *res;
 	int gai = getaddrinfo(u->host, u->port, &hints, &res);
 	if (gai) {
 		warnx("%s: %s", u->host, gai_strerror(gai));
 		return -1;
 	}
-	int s = socket(AF_INET, SOCK_STREAM, 0);
-	if (s < 0 || connect(s, res->ai_addr, res->ai_addrlen) < 0) {
-		warn("%s port %s", u->host, u->port);
-		freeaddrinfo(res);
-		return -1;
+	/* Each address in turn, until one answers. */
+	int s = -1;
+	for (struct addrinfo *ai = res; ai && s < 0; ai = ai->ai_next) {
+		s = socket(ai->ai_family, SOCK_STREAM, 0);
+		if (s >= 0 && connect(s, ai->ai_addr, ai->ai_addrlen) < 0) {
+			close(s);
+			s = -1;
+		}
 	}
+	if (s < 0)
+		warn("%s port %s", u->host, u->port);
 	freeaddrinfo(res);
 	return s;
 }
@@ -76,8 +84,9 @@ static int get(const struct url *u, int out, char *location, size_t loclen, uint
 	if (s < 0)
 		return -1;
 	int n = snprintf(req, sizeof(req),
-			 "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: fetch (Inix)\r\n"
-			 "Accept: */*\r\nConnection: close\r\n\r\n", u->path, u->host);
+			 "GET %s HTTP/1.0\r\nHost: %s%s%s\r\nUser-Agent: fetch (Inix)\r\n"
+			 "Accept: */*\r\nConnection: close\r\n\r\n", u->path,
+			 u->bracketed ? "[" : "", u->host, u->bracketed ? "]" : "");
 	if (write(s, req, n) != n) {
 		perror("fetch");
 		close(s);

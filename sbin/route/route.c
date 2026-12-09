@@ -135,6 +135,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "route: %s: not an address%%interface\n", args[3]);
 			return 2;
 		}
+		conf.gateway6_left = IN6_FOREVER;       /* (by hand) */
 	} else if (v6) {
 		conf.gateway6 = in6addr_any;
 		conf.gateway6_if = 0;
