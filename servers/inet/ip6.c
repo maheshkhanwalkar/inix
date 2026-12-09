@@ -405,7 +405,14 @@ static void push_lladdr(struct pkt *p, uint8_t type, const uint8_t *mac)
 /* Ask who has target (through its solicited-node address). */
 void nd6_solicit(struct netif *ifp, const struct in6_addr *target)
 {
-	const struct in6_addr *src = link_local(ifp);
+	/*
+	 * From the address we would send to target from (RFC 4861 7.2.2:
+	 * that of the packet waiting), so the answer finds that address
+	 * already known: some neighbours (QEMU's) drop their reply to an
+	 * address they have not resolved.
+	 */
+	struct in6_addr from;
+	const struct in6_addr *src = ip6_source(target, ifp, &from) ? &from : link_local(ifp);
 	struct pkt *p;
 	if (!src || !(p = pkt_alloc()))
 		return;
