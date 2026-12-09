@@ -11,6 +11,7 @@
 #include <string.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 #include <machine/pio.h>
 
@@ -26,10 +27,8 @@
 #define CFG_XLATE   0x40
 
 #define IRQ_KBD     1
-#define CONSOLE     1           /* handles given to us by init */
-#define IRQ_RES     2           /* resources: IRQ_KBD, */
-#define DATA_RES    3           /* KBD_DATA, */
-#define CMD_RES     4           /* KBD_STATUS and KBD_CMD */
+
+static int console;
 
 /* Scan code set 1, make codes 0x00-0x58: unshifted and shifted. */
 static const char keymap[0x59] = {
@@ -67,7 +66,7 @@ static void flush(void)
 		return;
 	struct ipc_msg m = { .tag = CON_INPUT, .w = { nout } };
 	memcpy(&m.w[1], out, nout);
-	ipc_call(CONSOLE, &m);
+	ipc_call(console, &m);
 	nout = 0;
 }
 
@@ -168,8 +167,11 @@ static void controller_init(void)
 int main(void)
 {
 	int ep = sys_endpoint_create();
-	if (ep < 0 || sys_ioport_enable(DATA_RES) < 0 || sys_ioport_enable(CMD_RES) < 0 ||
-	    sys_irq_bind(IRQ_RES, IRQ_KBD, ep, 1) < 0)
+	/* From init: the console, and device resources for our ports and IRQ. */
+	console = startup_handle("console");
+	if (ep < 0 || console < 0 || sys_ioport_enable(startup_handle("data")) < 0 ||
+	    sys_ioport_enable(startup_handle("command")) < 0 ||
+	    sys_irq_bind(startup_handle("irq"), IRQ_KBD, ep, 1) < 0)
 		return 1;
 	controller_init();
 

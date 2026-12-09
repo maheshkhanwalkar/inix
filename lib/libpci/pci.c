@@ -2,12 +2,22 @@
 #include <inix/ipc.h>
 #include <inix/pci.h>
 #include <inix/proto.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
+
+/* The server, from init. */
+static int server(void)
+{
+	static int h;
+	if (!h)
+		h = startup_handle("pci");
+	return h;
+}
 
 bool pci_find_class(int class, int subclass, int progif, struct pci_dev *d)
 {
 	struct ipc_msg m = { .tag = PCI_FIND, .w = { class, subclass, progif, d->next } };
-	if (ipc_rpc(PCI_SERVER, &m) < 0)
+	if (ipc_rpc(server(), &m) < 0)
 		return false;
 	*d = (struct pci_dev){
 		.handle = m.w[3],

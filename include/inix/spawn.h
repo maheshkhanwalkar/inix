@@ -4,8 +4,14 @@
 
 #include <stddef.h>
 
+/* A handle for the child, which finds it by name with startup_handle(). */
+struct spawn_handle {
+	const char *name;
+	int handle;
+};
+
 struct spawn_opts {
-	const int *handles;     /* handles[i] becomes the child's handle i + 1 */
+	const struct spawn_handle *handles;     /* copied to the child */
 	int nhandles;
 	unsigned flags;         /* SPAWN_* from <sys/spawn.h> */
 	int priority;           /* 0: default */
@@ -26,6 +32,9 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 /* The same for an executable file; spawnvp searches $PATH for 'file'. */
 int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts);
 int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts);
+
+/* A handle our parent passed us by name, or -ENOENT. */
+int startup_handle(const char *name);
 
 /*
  * Wait for a process to exit (through signals), close its handle and return

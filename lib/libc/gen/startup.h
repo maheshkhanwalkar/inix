@@ -4,9 +4,10 @@
  * top of the child's stack; only libc interprets it.
  *
  *   struct startup_hdr
- *   struct startup_fd    fds[nfds]
- *   uint32_t             argv[argc], envp[envc]   (offsets of strings)
- *   char                 strings[]                (and the cwd)
+ *   struct startup_fd      fds[nfds]
+ *   struct startup_handle  handles[nhandles]
+ *   uint32_t               argv[argc], envp[envc]   (offsets of strings)
+ *   char                   strings[]                (and handle names, the cwd)
  *
  * All offsets are relative to the start of the block, so it can be
  * built anywhere and moved without fixups.  Handle numbers are the
@@ -17,17 +18,25 @@
 
 #include <stdint.h>
 
-#define STARTUP_MAGIC 0x32505453u   /* "STP2" */
+#define STARTUP_MAGIC 0x33505453u   /* "STP3" */
 
 struct startup_hdr {
 	uint32_t magic;
 	uint32_t argc;
 	uint32_t envc;
 	uint32_t nfds;
-	int32_t ns;             /* handle to the name service, or 0 */
-	int32_t boot;           /* handle to announce ourselves on (servers), or 0 */
+	uint32_t nhandles;
 	uint32_t cwd;           /* offset of the working directory */
-	uint32_t reserved;
+};
+
+/*
+ * A handle passed by name (see startup_handle() in <inix/spawn.h>).
+ * libc passes "ns", the name service, and "boot", for a server to
+ * announce itself on; the parent adds its own.
+ */
+struct startup_handle {
+	uint32_t name;          /* offset of the name */
+	int32_t handle;
 };
 
 /* An open file descriptor handed down to the child. */

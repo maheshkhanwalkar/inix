@@ -1,15 +1,13 @@
 /*
  * PCI for drivers (Inix specific): the pci server's protocol (PCI_* in
  * <inix/proto.h>) as calls.  init gives drivers the server as their
- * handle 1 (PCI_SERVER).
+ * startup handle "pci".
  */
 #ifndef _INIX_PCI_H_
 #define _INIX_PCI_H_
 
 #include <stdbool.h>
 #include <stdint.h>
-
-#define PCI_SERVER  1
 
 struct pci_dev {
 	int handle;                     /* to the server, for this function */

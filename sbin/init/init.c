@@ -33,6 +33,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
+#include <sys/param.h>
 #include <sys/reboot.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -70,10 +71,12 @@ static int devres(int root, uint64_t base, uint64_t size)
 }
 
 /*
- * Start a driver (with SPAWN_* flags) that gets the handles h[0..n),
- * which are ours to close; a negative one means it could not be made.
+ * Start a driver (with SPAWN_* flags) that gets the named handles
+ * h[0..n), which are ours to close; a negative one means it could not
+ * be made.
  */
-static int start_driver(const char *path, unsigned flags, int *h, int n, int *ep)
+static int start_driver(const char *path, unsigned flags, const struct spawn_handle *h,
+			int n, int *ep)
 {
 	char *argv[] = { strrchr(path, '/') + 1, NULL };
 	struct spawn_opts o = { .handles = h, .nhandles = n, .flags = flags,
@@ -81,15 +84,15 @@ static int start_driver(const char *path, unsigned flags, int *h, int n, int *ep
 	int r = 0;
 
 	for (int i = 0; i < n; i++)
-		if (h[i] < 0)
-			r = h[i];
+		if (h[i].handle < 0)
+			r = h[i].handle;
 	if (r < 0)
 		printf("init: cannot start %s: %s\n", path, strerror(-r));
 	else
 		r = start(path, argv, &o, ep);
 	for (int i = 0; i < n; i++)
-		if (h[i] >= 0)
-			sys_handle_close(h[i]);
+		if (h[i].handle >= 0)
+			sys_handle_close(h[i].handle);
 	return r;
 }
 
@@ -124,23 +127,27 @@ static void boot(void *arg)
 	/* The console first, so everything after can be seen. */
 	struct sys_bootinfo bi = { 0 };
 	sys_bootinfo(&bi);
-	int con_res[] = {
-		devres(DEVRES_ROOT_IRQ, 4, 1), devres(DEVRES_ROOT_PORT, 0x3f8, 8),
-		bi.fb_phys ? devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) : 0,
+	struct spawn_handle con[] = {
+		{ "irq", devres(DEVRES_ROOT_IRQ, 4, 1) },
+		{ "serial", devres(DEVRES_ROOT_PORT, 0x3f8, 8) },
+		{ "framebuffer", bi.fb_phys ? devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) : 0 },
 	};
-	if (start_driver("sbin/console", SPAWN_DRIVER, con_res, bi.fb_phys ? 3 : 2,
-			 &console) >= 0) {
+	if (start_driver("sbin/console", SPAWN_DRIVER, con, bi.fb_phys ? 3 : 2, &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
-		int h[] = {
-			sys_handle_dup(console, 0), devres(DEVRES_ROOT_IRQ, 1, 1),
-			devres(DEVRES_ROOT_PORT, 0x60, 1), devres(DEVRES_ROOT_PORT, 0x64, 1),
+		struct spawn_handle kbd[] = {
+			{ "console", sys_handle_dup(console, 0) },
+			{ "irq", devres(DEVRES_ROOT_IRQ, 1, 1) },
+			{ "data", devres(DEVRES_ROOT_PORT, 0x60, 1) },
+			{ "command", devres(DEVRES_ROOT_PORT, 0x64, 1) },
 		};
-		start_driver("sbin/ps2kbd", 0, h, 4, NULL);
+		start_driver("sbin/ps2kbd", 0, kbd, nitems(kbd), NULL);
 	}
 
 	if (start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs) >= 0) {
-		int initrd = devres(DEVRES_ROOT_MEM, bi.initrd_phys, bi.initrd_size);
+		struct spawn_handle initrd = {
+			"initrd", devres(DEVRES_ROOT_MEM, bi.initrd_phys, bi.initrd_size)
+		};
 		if (start_driver("sbin/tarfs", 0, &initrd, 1, &root) >= 0)
 			mount_root(vfs, root);
 		ns_add("vfs", 3, vfs);
@@ -157,20 +164,24 @@ static void boot(void *arg)
 	 * registers, and MSI.
 	 */
 	int pci = -1;
-	int pci_res[] = {
-		devres(DEVRES_ROOT_PORT, 0xcf8, 8), sys_handle_dup(DEVRES_ROOT_MEM, 0),
-		devres(DEVRES_ROOT_PORT, 0x1000, 0xf000),
-		devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1),
+	struct spawn_handle pci_res[] = {
+		{ "config", devres(DEVRES_ROOT_PORT, 0xcf8, 8) },
+		{ "memory", sys_handle_dup(DEVRES_ROOT_MEM, 0) },
+		{ "io", devres(DEVRES_ROOT_PORT, 0x1000, 0xf000) },
+		{ "msi", devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1) },
 	};
-	start_driver("sbin/pci", 0, pci_res, 4, &pci);
+	start_driver("sbin/pci", 0, pci_res, nitems(pci_res), &pci);
 
 	/* Disk drivers register their disks; they announce once that is done. */
-	if (start_driver("sbin/ahci", SPAWN_DRIVER, (int[]){ sys_handle_dup(pci, 0) }, 1, &disks) >= 0)
+	struct spawn_handle to_pci = { "pci", sys_handle_dup(pci, 0) };
+	if (start_driver("sbin/ahci", SPAWN_DRIVER, &to_pci, 1, &disks) >= 0)
 		sys_handle_close(disks);
 	int nics;
-	if (initrd_find("sbin/e1000", &len) &&
-	    start_driver("sbin/e1000", SPAWN_DRIVER, (int[]){ sys_handle_dup(pci, 0) }, 1, &nics) >= 0)
-		sys_handle_close(nics);
+	if (initrd_find("sbin/e1000", &len)) {
+		to_pci.handle = sys_handle_dup(pci, 0);
+		if (start_driver("sbin/e1000", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
+			sys_handle_close(nics);
+	}
 	int inet;
 	if (initrd_find("sbin/inet", &len) &&
 	    start("sbin/inet", (char *[]){ "inet", NULL }, &server, &inet) >= 0)

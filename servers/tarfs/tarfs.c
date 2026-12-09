@@ -5,8 +5,8 @@
  * read straight from the archive, which stays mapped.  Directories that
  * appear only as path prefixes are created implicitly.
  *
- * init gives us the initrd as a device resource (our handle 1): the
- * kernel maps that memory, read-only, for whoever holds it.
+ * init gives us the initrd as a device resource ("initrd"): the kernel
+ * maps that memory, read-only, for whoever holds it.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <inix/fs.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 
 struct fs_node {
@@ -176,15 +177,14 @@ static const struct fs_ops tarfs_ops = {
 	.readdir = t_readdir,
 };
 
-#define INITRD 1                /* handle from init */
-
 int main(void)
 {
+	int initrd = startup_handle("initrd");
 	struct devres_info di;
-	if (sys_devres_info(INITRD, &di) < 0)
+	if (sys_devres_info(initrd, &di) < 0)
 		return 1;
 	uint64_t off = di.base & 0xfff;
-	long va = sys_vm_map_phys(INITRD, di.base - off, di.size + off, MAP_CACHED);
+	long va = sys_vm_map_phys(initrd, di.base - off, di.size + off, MAP_CACHED);
 	if (va < 0)
 		return 1;
 	index_archive((const char *)va + off, di.size);

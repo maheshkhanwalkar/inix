@@ -5,12 +5,12 @@
  * drivers, each to one driver (see PCI_* in <inix/proto.h>).  A driver
  * gets device resources for its function's registers (the BARs) and
  * its interrupt through us, so it needs no rights of its own beyond a
- * handle to us; we hold, from init (in our handles 1 to 4):
+ * handle to us; we hold device resources from init:
  *
- *   CFG_PORTS   the configuration ports, 0xcf8 to 0xcff
- *   MEM         physical memory, to make resources for memory BARs
- *   IO_SPACE    the I/O ports devices may use, for I/O BARs
- *   MSI         the right to allocate message signalled interrupts
+ *   "config"    the configuration ports, 0xcf8 to 0xcff
+ *   "memory"    physical memory, to make resources for memory BARs
+ *   "io"        the I/O ports devices may use, for I/O BARs
+ *   "msi"       the right to allocate message signalled interrupts
  *
  * Configuration space goes through the legacy mechanism #1 ports: write
  * the function's address to CONFIG_ADDRESS (0xcf8), then access the
@@ -29,13 +29,11 @@
 #include <inix/pci.h>
 #include <inix/proto.h>
 #include <inix/server.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 #include <machine/pio.h>
 
-#define CFG_PORTS   1                   /* handles from init */
-#define MEM         2
-#define IO_SPACE    3
-#define MSI         4
+static int memory, io_space, msi;      /* our resources (above) */
 
 #define CONFIG_ADDRESS 0xcf8
 #define CONFIG_DATA    0xcfc
@@ -207,7 +205,7 @@ static long get_bar(const struct func *f, unsigned i, struct ipc_msg *reply)
 	int r = bar(f, i, &io, &base, &size);
 	if (r < 0)
 		return r;
-	long h = sys_devres_create(io ? IO_SPACE : MEM, base, size);
+	long h = sys_devres_create(io ? io_space : memory, base, size);
 	if (h < 0)
 		return h;
 	reply->tag = IPC_TAG_HANDLE;
@@ -239,7 +237,7 @@ static long enable_msi(const struct func *f, int ep, uint64_t bits)
 		return -ENODEV;
 
 	uint64_t msg[2];
-	long r = sys_irq_bind_msi(MSI, ep, bits, msg);
+	long r = sys_irq_bind_msi(msi, ep, bits, msg);
 	if (r < 0)
 		return r;
 	/* Message address and data; the layout depends on 64-bit support. */
@@ -300,7 +298,10 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 
 int main(void)
 {
-	if (sys_ioport_enable(CFG_PORTS) < 0) {
+	memory = startup_handle("memory");
+	io_space = startup_handle("io");
+	msi = startup_handle("msi");
+	if (sys_ioport_enable(startup_handle("config")) < 0) {
 		printf("pci: no access to the configuration space\n");
 		return 1;
 	}

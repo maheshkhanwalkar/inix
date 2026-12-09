@@ -34,8 +34,9 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 {
 	static const struct spawn_opts none;
 	int handles[SPAWN_MAX_HANDLES];
+	struct spawn_handle named[SPAWN_MAX_HANDLES];
 	struct startup_fd fds[NSTDFDS];
-	int argc = 0, envc = 0, nfds = 0, nhandles = 0;
+	int argc = 0, envc = 0, nfds = 0, nhandles = 0, nnamed = 0;
 	size_t strsize = strlen(__cwd) + 1;
 
 	if (!opts)
@@ -48,21 +49,21 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		strsize += strlen(envp[envc++]) + 1;
 
 	/*
-	 * The child's handles: the caller's extras first (so they are 1..n),
-	 * then the boot handle, the name service and our descriptors 0-2.
+	 * The child's handles: those passed by name (the caller's, the boot
+	 * handle, the name service), then our descriptors 0-2.  The child's
+	 * handle numbers start at 1, in this order.
 	 */
 	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - NSTDFDS - 2)
 		return -EINVAL;
 	for (int i = 0; i < opts->nhandles; i++)
-		handles[nhandles++] = opts->handles[i];
-	int boot = 0, ns = 0;
-	if (opts->boot) {
-		handles[nhandles++] = opts->boot;
-		boot = nhandles;
-	}
-	if (__ns_handle) {
-		handles[nhandles++] = __ns_handle;
-		ns = nhandles;
+		named[nnamed++] = opts->handles[i];
+	if (opts->boot)
+		named[nnamed++] = (struct spawn_handle){ "boot", opts->boot };
+	if (__ns_handle)
+		named[nnamed++] = (struct spawn_handle){ "ns", __ns_handle };
+	for (int i = 0; i < nnamed; i++) {
+		handles[nhandles++] = named[i].handle;
+		strsize += strlen(named[i].name) + 1;
 	}
 	for (int fd = 0; fd < NSTDFDS; fd++) {
 		struct ofile *of = __fd_get(fd);
@@ -77,7 +78,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		nfds++;
 	}
 
-	size_t offs_at = sizeof(struct startup_hdr) + nfds * sizeof(struct startup_fd);
+	size_t named_at = sizeof(struct startup_hdr) + nfds * sizeof(struct startup_fd);
+	size_t offs_at = named_at + nnamed * sizeof(struct startup_handle);
 	size_t str_at = offs_at + (argc + envc) * sizeof(uint32_t);
 	size_t total = str_at + strsize;
 	char *block = malloc(total);
@@ -86,10 +88,17 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 
 	struct startup_hdr *h = (struct startup_hdr *)block;
 	*h = (struct startup_hdr){ .magic = STARTUP_MAGIC, .argc = argc, .envc = envc,
-				   .nfds = nfds, .ns = ns, .boot = boot };
+				   .nfds = nfds, .nhandles = nnamed };
 	memcpy(h + 1, fds, nfds * sizeof(fds[0]));
-	uint32_t *offs = (uint32_t *)(block + offs_at);
+	struct startup_handle *sh = (struct startup_handle *)(block + named_at);
 	size_t pos = str_at;
+	for (int i = 0; i < nnamed; i++) {
+		size_t n = strlen(named[i].name) + 1;
+		memcpy(block + pos, named[i].name, n);
+		sh[i] = (struct startup_handle){ .name = pos, .handle = i + 1 };
+		pos += n;
+	}
+	uint32_t *offs = (uint32_t *)(block + offs_at);
 	for (int i = 0; i <= argc + envc; i++) {
 		const char *s = i < argc ? argv[i] : i < argc + envc ? envp[i - argc] : __cwd;
 		size_t n = strlen(s) + 1;

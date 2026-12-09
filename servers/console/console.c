@@ -21,6 +21,7 @@
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 #include <machine/pio.h>
 #include "vt.h"
@@ -36,9 +37,6 @@
 #define LSR_THRE    0x20    /* transmitter empty */
 #define MCR_OUT2    0x08    /* routes the UART interrupt to the PIC/IOAPIC */
 #define IRQ_COM1    4
-#define IRQ_RES     1       /* handles from init, resources for: IRQ_COM1, */
-#define COM1_RES    2       /* the COM1 ports, */
-#define FB_RES      3       /* the framebuffer, if there is one */
 
 #define NOTIFY_SERIAL 0x1
 
@@ -315,7 +313,8 @@ static void init_framebuffer(void)
 
 	if (sys_bootinfo(&bi) < 0 || !bi.fb_phys || bi.fb_pitch < bi.fb_width * 4)
 		return;     /* no framebuffer (or not 32 bits per pixel): serial only */
-	long va = sys_vm_map_phys(FB_RES, bi.fb_phys, bi.fb_size, MAP_WRITE_COMBINE);
+	long va = sys_vm_map_phys(startup_handle("framebuffer"), bi.fb_phys, bi.fb_size,
+				  MAP_WRITE_COMBINE);
 	if (va < 0)
 		return;
 	struct fb fb = {
@@ -341,12 +340,13 @@ int main(void)
 	static char buf[IPC_MAX_BULK];
 	int ep = sys_endpoint_create();
 
-	if (sys_ioport_enable(COM1_RES) < 0)
+	/* init gives us device resources: "serial", "irq" and "framebuffer". */
+	if (sys_ioport_enable(startup_handle("serial")) < 0)
 		return 1;
 	init_framebuffer();
 
 	/* Serial input interrupts. */
-	if (sys_irq_bind(IRQ_RES, IRQ_COM1, ep, NOTIFY_SERIAL) == 0) {
+	if (sys_irq_bind(startup_handle("irq"), IRQ_COM1, ep, NOTIFY_SERIAL) == 0) {
 		outb(COM1 + COM_MCR, inb(COM1 + COM_MCR) | MCR_OUT2);
 		outb(COM1 + COM_IER, 0x01);     /* data available */
 		serial_input();
