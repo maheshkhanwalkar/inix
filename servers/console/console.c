@@ -235,75 +235,78 @@ static void serial_input(void)
 
 /* ------------------------------------------------------------- requests */
 
-static void handle(struct ipc_msg *m, uint64_t *token, char *buf)
+static long console_request(const struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
 {
-	switch (IPC_LABEL(m->tag)) {
+	switch (IPC_LABEL(req->tag)) {
 	case IPC_LABEL_NOTIFY:
-		if (m->w[0] & NOTIFY_SERIAL)
+		if (req->w[0] & NOTIFY_SERIAL)
 			serial_input();
-		*token = 0;
-		break;
+		return 0;
 	case CON_INPUT: {
-		size_t n = m->w[0] < 24 ? m->w[0] : 24;
+		size_t n = req->w[0] < 24 ? req->w[0] : 24;
 		char bytes[24];
-		memcpy(bytes, &m->w[1], sizeof(bytes));
+		memcpy(bytes, &req->w[1], sizeof(bytes));
 		for (size_t i = 0; i < n; i++)
 			input_byte(bytes[i]);
-		*m = (struct ipc_msg){ 0 };
-		break;
+		return 0;
 	}
-	case FILE_WRITE: {
-		size_t n = m->rlen;
-		output(buf, n);
+	case FILE_WRITE:
+		output(buf, req->rlen);
 		if (have_fb)
 			vt_flush();
-		*m = (struct ipc_msg){ .w = { n } };
-		break;
-	}
+		return req->rlen;
 	case FILE_READ:
 		if (nreaders == MAX_READERS)
 			prune_readers();
-		if (nreaders == MAX_READERS) {
-			*m = (struct ipc_msg){ .w = { -EAGAIN } };
-			break;
-		}
-		readers[nreaders++] = (struct reader){ *token, m->w[1] < INPUT_SIZE ? m->w[1] : INPUT_SIZE };
-		*token = 0;             /* answered by serve_readers() */
-		break;
+		if (nreaders == MAX_READERS)
+			return -EAGAIN;
+		readers[nreaders++] = (struct reader){
+			req->token, req->w[1] < INPUT_SIZE ? req->w[1] : INPUT_SIZE
+		};
+		return SERVER_DEFER;    /* answered by serve_readers() */
 	case FILE_STAT: {
 		static struct stat st = { .st_mode = S_IFCHR | 0620, .st_blksize = 1024 };
-		*m = (struct ipc_msg){ .sbuf = &st, .slen = sizeof(st) };
-		break;
+		reply->sbuf = &st;
+		reply->slen = sizeof(st);
+		return 0;
 	}
 	case FILE_IOCTL:
-		if (m->w[0] == IOCTL_TTY_SIZE) {
+		switch (req->w[0]) {
+		case IOCTL_TTY_SIZE: {
 			int cols = 80, rows = 25;
 			if (have_fb)
 				vt_size(&cols, &rows);
-			*m = (struct ipc_msg){ .w = { 0, cols, rows } };
-		} else if (m->w[0] == IOCTL_TTY_RAW) {
-			raw = m->w[1] != 0;
-			*m = (struct ipc_msg){ 0 };
-		} else if (m->w[0] == IOCTL_TTY_SETPGRP) {
-			fg_pgrp = m->w[1];
-			*m = (struct ipc_msg){ 0 };
-		} else if (m->w[0] == IOCTL_TTY_GETPGRP) {
-			*m = (struct ipc_msg){ .w = { 0, fg_pgrp } };
-		} else {
-			*m = (struct ipc_msg){ .w = { -ENOTTY } };
+			reply->w[1] = cols;
+			reply->w[2] = rows;
+			return 0;
 		}
-		break;
+		case IOCTL_TTY_RAW:
+			raw = req->w[1] != 0;
+			return 0;
+		case IOCTL_TTY_SETPGRP:
+			fg_pgrp = req->w[1];
+			return 0;
+		case IOCTL_TTY_GETPGRP:
+			reply->w[1] = fg_pgrp;
+			return 0;
+		default:
+			return -ENOTTY;
+		}
 	case FILE_CLOSE:
 	case FILE_DUP:
 	case FILE_SYNC:
-		*m = (struct ipc_msg){ 0 };
-		break;
+		return 0;
 	default:
-		if (m->tag & IPC_TAG_HANDLE)
-			sys_handle_close(m->w[3]);
-		*m = (struct ipc_msg){ .w = { -ENOSYS } };
-		break;
+		return -ENOSYS;
 	}
+}
+
+/* Each message may have brought input that waiting readers can have. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	long r = console_request(req, buf, reply);
+	serve_readers();
+	return r;
 }
 
 static void init_framebuffer(void)
@@ -349,19 +352,5 @@ int main(void)
 		serial_input();
 	}
 	server_announce(ep);
-
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
-	for (;;) {
-		m.rbuf = buf;
-		m.rmax = sizeof(buf);
-		if (ipc_reply_recv(token, ep, &m) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		handle(&m, &token, buf);
-		serve_readers();
-	}
+	server_run(ep, buf, sizeof(buf), request);
 }

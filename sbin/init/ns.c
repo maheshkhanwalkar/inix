@@ -16,6 +16,7 @@
 #include <string.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/sys.h>
 #include "init.h"
 
@@ -103,18 +104,22 @@ void ns_add(const char *name, size_t len, int handle)
 	release();
 }
 
-/* Returns true if the reply must wait (the token was kept). */
-static bool lookup(const char *key, bool wait, uint64_t token, struct ipc_msg *m)
+/* A handle to the named service in the reply, or SERVER_DEFER until it appears. */
+static long lookup(const char *key, bool wait, uint64_t token, struct ipc_msg *reply)
 {
-	bool deferred = false;
+	long r = 0;
 
 	acquire();
 	struct name *n = find(key);
 	if (n) {
 		/* A copy, since the name may be replaced before we reply. */
 		int h = sys_handle_dup(n->handle, 0);
-		*m = h < 0 ? (struct ipc_msg){ .w = { h } }
-			   : (struct ipc_msg){ .tag = IPC_TAG_HANDLE, .w = { 0, 0, 0, h } };
+		if (h < 0) {
+			r = h;
+		} else {
+			reply->tag = IPC_TAG_HANDLE;
+			reply->w[3] = h;
+		}
 	} else if (wait) {
 		struct waiter *w = calloc(1, sizeof(*w));
 		if (w) {
@@ -122,95 +127,72 @@ static bool lookup(const char *key, bool wait, uint64_t token, struct ipc_msg *m
 			w->token = token;
 			w->next = waiters;
 			waiters = w;
-			deferred = true;
+			r = SERVER_DEFER;
 		} else {
-			*m = (struct ipc_msg){ .w = { -ENOMEM } };
+			r = -ENOMEM;
 		}
 	} else {
-		*m = (struct ipc_msg){ .w = { -ENOENT } };
+		r = -ENOENT;
 	}
 	release();
-	return deferred;
+	return r;
 }
 
 /* The i-th name (in no particular order), for listings. */
-static void list(uint64_t i, struct ipc_msg *m, char *out)
+static long list(uint64_t i, struct ipc_msg *reply)
 {
-	*m = (struct ipc_msg){ .w = { -ENOENT } };
+	static char out[NAME_MAX_LEN];
+	long r = -ENOENT;
+
 	acquire();
 	for (struct name *n = names; n; n = n->next) {
 		if (i-- == 0) {
 			strcpy(out, n->name);
-			*m = (struct ipc_msg){ .sbuf = out, .slen = strlen(out) };
+			reply->sbuf = out;
+			reply->slen = strlen(out);
+			r = 0;
 			break;
 		}
 	}
 	release();
+	return r;
+}
+
+static bool caller_is_root(uint64_t token)
+{
+	struct ucred cr;
+	return sys_ipc_cred(token, &cr) >= 0 && cr.uid == 0;
+}
+
+/* Names come as bulk data, which we terminate. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	char *key = buf;
+
+	if (req->tag & IPC_TAG_TRUNCATED)
+		return -ENAMETOOLONG;
+	key[req->rlen] = '\0';
+	switch (IPC_LABEL(req->tag)) {
+	case NS_REGISTER:
+		if (!caller_is_root(req->token))
+			return -EPERM;
+		if (!(req->tag & IPC_TAG_HANDLE))
+			return -EINVAL;
+		ns_add(key, req->rlen, server_take_handle(req));
+		return 0;
+	case NS_LOOKUP:
+		return lookup(key, req->w[0], req->token, reply);
+	case NS_LIST:
+		return list(req->w[0], reply);
+	case INIT_REBOOT:
+		return caller_is_root(req->token) ? shutdown_system(req->w[0]) : -EPERM;
+	default:
+		return -ENOSYS;
+	}
 }
 
 void ns_serve(int ep)
 {
-	struct ipc_msg m = { 0 };
-	char key[NAME_MAX_LEN], out[NAME_MAX_LEN];
-	uint64_t token = 0;
-
-	for (;;) {
-		/* A handle sent with the reply is ours to close once it went out. */
-		int sent = token && (m.tag & IPC_TAG_HANDLE) ? (int)m.w[3] : 0;
-		m.rbuf = key;
-		m.rmax = sizeof(key) - 1;
-		long r = ipc_reply_recv(token, ep, &m);
-		if (sent)
-			sys_handle_close(sent);
-		if (r < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		if (m.tag & IPC_TAG_TRUNCATED) {
-			if (m.tag & IPC_TAG_HANDLE)
-				sys_handle_close(m.w[3]);
-			m = (struct ipc_msg){ .w = { -ENAMETOOLONG } };
-			continue;
-		}
-		key[m.rlen] = '\0';
-
-		switch (IPC_LABEL(m.tag)) {
-		case NS_REGISTER: {
-			struct ucred cr;
-			if (!(m.tag & IPC_TAG_HANDLE)) {
-				m = (struct ipc_msg){ .w = { -EINVAL } };
-				break;
-			}
-			if (sys_ipc_cred(token, &cr) < 0 || cr.uid != 0) {
-				sys_handle_close(m.w[3]);
-				m = (struct ipc_msg){ .w = { -EPERM } };
-				break;
-			}
-			ns_add(key, m.rlen, m.w[3]);
-			m = (struct ipc_msg){ 0 };
-			break;
-		}
-		case NS_LOOKUP:
-			if (lookup(key, m.w[0], token, &m))
-				token = 0;      /* answered when the name appears */
-			break;
-		case NS_LIST:
-			list(m.w[0], &m, out);
-			break;
-		case INIT_REBOOT: {
-			struct ucred cr;
-			long r = sys_ipc_cred(token, &cr) < 0 || cr.uid != 0 ? -EPERM
-								     : shutdown_system(m.w[0]);
-			m = (struct ipc_msg){ .w = { r } };
-			break;
-		}
-		default:
-			if (m.tag & IPC_TAG_HANDLE)
-				sys_handle_close(m.w[3]);
-			m = (struct ipc_msg){ .w = { -ENOSYS } };
-			break;
-		}
-	}
+	static char key[NAME_MAX_LEN];
+	server_run(ep, key, sizeof(key) - 1, request);
 }

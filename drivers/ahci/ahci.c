@@ -366,6 +366,17 @@ static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_
 	}
 }
 
+/* Requests on a disk or partition: the badge is 2 + its index. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	(void)buf;                      /* dma_buf: blk_request knows it */
+	if (req->badge < 2 || req->badge - 2 >= (uint64_t)ndevices)
+		return -EBADF;
+	if (IPC_LABEL(req->tag) != BLK_INFO && !caller_is_root(req->token))
+		return -EPERM;
+	return blk_request(&devices[req->badge - 2], req, reply);
+}
+
 int main(void)
 {
 	struct pci_dev dev = { 0 };
@@ -394,24 +405,5 @@ int main(void)
 	if (server_announce(ep) < 0)
 		return 1;
 
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
-	for (;;) {
-		if (server_reply_recv(token, ep, &m, dma_buf, BUF_SIZE) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		struct ipc_msg req = m;
-		m = (struct ipc_msg){ 0 };
-		if (req.tag & IPC_TAG_HANDLE)
-			sys_handle_close(req.w[3]);
-		if (req.badge < 2 || req.badge - 2 >= (uint64_t)ndevices)
-			m.w[0] = -EBADF;
-		else if (IPC_LABEL(req.tag) != BLK_INFO && !caller_is_root(token))
-			m.w[0] = -EPERM;
-		else
-			m.w[0] = blk_request(&devices[req.badge - 2], &req, &m);
-	}
+	server_run(ep, dma_buf, BUF_SIZE, request);
 }

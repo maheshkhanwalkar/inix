@@ -101,7 +101,7 @@ static long set_password(const char *user, const char *hash)
 	return r;
 }
 
-static long request(const struct ipc_msg *req, char *buf, uint64_t token)
+static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 {
 	char *f[MAX_FIELDS] = { 0 };
 	struct ucred cr;
@@ -144,31 +144,26 @@ static long request(const struct ipc_msg *req, char *buf, uint64_t token)
 	return -EACCES;
 }
 
+/* Bulk data: NUL separated strings, which we terminate. */
+static long request(struct ipc_msg *req, void *data, struct ipc_msg *reply)
+{
+	char *buf = data;
+
+	(void)reply;
+	if (req->tag & IPC_TAG_HANDLE)
+		return -EINVAL;
+	buf[req->rlen] = '\0';
+	long r = check(req, buf, req->token);
+	explicit_bzero(buf, req->rlen);         /* passwords */
+	return r;
+}
+
 int main(void)
 {
 	static char buf[1024];
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
 	int ep = sys_endpoint_create();
 
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
-	for (;;) {
-		if (server_reply_recv(token, ep, &m, buf, sizeof(buf) - 1) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		struct ipc_msg req = m;
-		m = (struct ipc_msg){ 0 };
-		if (req.tag & IPC_TAG_HANDLE) {
-			sys_handle_close(req.w[3]);
-			m.w[0] = -EINVAL;
-			continue;
-		}
-		buf[req.rlen] = '\0';
-		m.w[0] = request(&req, buf, token);
-		explicit_bzero(buf, sizeof(buf));
-	}
+	server_run(ep, buf, sizeof(buf) - 1, request);
 }

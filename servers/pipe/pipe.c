@@ -134,100 +134,80 @@ static long writer(uint64_t id, struct ipc_msg *m)
 	return 0;
 }
 
-/* A request on an end of a pipe.  Returns false if the reply waits. */
-static bool end_request(struct pipe *p, bool write_end, const struct ipc_msg *req,
-			const char *data, struct ipc_msg *m, uint64_t token)
+/* A request on an end of a pipe. */
+static long end_request(struct pipe *p, bool write_end, const struct ipc_msg *req,
+			const char *data, struct ipc_msg *m)
 {
 	static struct stat st = { .st_mode = S_IFIFO | 0600, .st_blksize = PIPE_SIZE };
 	struct waiting *w;
 
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ:
-		if (write_end) {
-			m->w[0] = -EBADF;
-			return true;
-		}
-		if (!(w = malloc(sizeof(*w)))) {
-			m->w[0] = -ENOMEM;
-			return true;
-		}
-		w->token = token;
+		if (write_end)
+			return -EBADF;
+		if (!(w = malloc(sizeof(*w))))
+			return -ENOMEM;
+		w->token = req->token;
 		w->len = req->w[1] < PIPE_SIZE ? req->w[1] : PIPE_SIZE;
 		enqueue(&p->rq, w);
 		progress(p);
-		return false;
+		return SERVER_DEFER;
 	case FILE_WRITE:
-		if (!write_end) {
-			m->w[0] = -EBADF;
-			return true;
-		}
-		if (!(w = malloc(sizeof(*w) + req->rlen))) {
-			m->w[0] = -ENOMEM;
-			return true;
-		}
-		w->token = token;
+		if (!write_end)
+			return -EBADF;
+		if (!(w = malloc(sizeof(*w) + req->rlen)))
+			return -ENOMEM;
+		w->token = req->token;
 		w->len = req->rlen;
 		memcpy(w->data, data, req->rlen);
 		enqueue(&p->wq, w);
 		progress(p);
-		return false;
+		return SERVER_DEFER;
 	case FILE_STAT:
 		m->sbuf = &st;
 		m->slen = sizeof(st);
-		return true;
+		return 0;
 	case FILE_DUP:
 		write_end ? p->writers++ : p->readers++;
-		return true;
+		return 0;
 	case FILE_CLOSE:
 		write_end ? p->writers-- : p->readers--;
 		progress(p);
-		return true;
+		return 0;
 	case FILE_IOCTL:
-		m->w[0] = -ENOTTY;
-		return true;
+		return -ENOTTY;
 	default:
-		m->w[0] = -ESPIPE;
-		return true;
+		return -ESPIPE;
 	}
+}
+
+/* Badges: BADGE_SERVICE, or 2 + 2 * pipe + 1 for its write end. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	if (req->tag & IPC_TAG_HANDLE)
+		return -EINVAL;
+	if (req->badge == BADGE_SERVICE) {
+		switch (IPC_LABEL(req->tag)) {
+		case PIPE_CREATE:
+			return create(reply);
+		case PIPE_WRITER:
+			return writer(req->w[0], reply);
+		default:
+			return -ENOSYS;
+		}
+	}
+	uint64_t id = (req->badge - 2) / 2;
+	if (req->badge < 2 || id >= MAX_PIPES || !pipes[id].used)
+		return -EBADF;
+	return end_request(&pipes[id], req->badge & 1, req, buf, reply);
 }
 
 int main(void)
 {
 	static char buf[IPC_MAX_BULK];
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
 
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		return 1;
-	for (;;) {
-		if (server_reply_recv(token, endpoint, &m, buf, sizeof(buf)) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		struct ipc_msg req = m;
-		m = (struct ipc_msg){ 0 };
-		if (req.tag & IPC_TAG_HANDLE) {
-			sys_handle_close(req.w[3]);
-			m.w[0] = -EINVAL;
-			continue;
-		}
-		if (req.badge == BADGE_SERVICE) {
-			switch (IPC_LABEL(req.tag)) {
-			case PIPE_CREATE: m.w[0] = create(&m); break;
-			case PIPE_WRITER: m.w[0] = writer(req.w[0], &m); break;
-			default: m.w[0] = -ENOSYS; break;
-			}
-			continue;
-		}
-		uint64_t id = (req.badge - 2) / 2;
-		if (req.badge < 2 || id >= MAX_PIPES || !pipes[id].used) {
-			m.w[0] = -EBADF;
-			continue;
-		}
-		if (!end_request(&pipes[id], req.badge & 1, &req, buf, &m, token))
-			token = 0;      /* answered later */
-	}
+	server_run(endpoint, buf, sizeof(buf), request);
 }

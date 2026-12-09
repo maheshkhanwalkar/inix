@@ -257,12 +257,15 @@ static long enable_msi(const struct func *f, int ep, uint64_t bits)
 	return 0;
 }
 
-static long request(int ep, const struct ipc_msg *req, struct ipc_msg *reply)
+static int endpoint;
+
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
+	(void)buf;
 	uint64_t i = (req->badge & 0xffff) - BADGE_FUNC;
 
 	if (req->badge == BADGE_SERVICE)
-		return IPC_LABEL(req->tag) == PCI_FIND ? find(ep, req, reply) : -ENOSYS;
+		return IPC_LABEL(req->tag) == PCI_FIND ? find(endpoint, req, reply) : -ENOSYS;
 	if (req->badge < BADGE_FUNC || i >= (uint64_t)nfuncs)
 		return -EBADF;
 	struct func *f = &funcs[i];
@@ -286,7 +289,7 @@ static long request(int ep, const struct ipc_msg *req, struct ipc_msg *reply)
 	case PCI_MSI:
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		return enable_msi(f, req->w[3], req->w[0]);
+		return enable_msi(f, req->w[3], req->w[0]);  /* (the loop closes w[3]) */
 	case PCI_RELEASE:
 		f->claimed = false;
 		return 0;
@@ -297,28 +300,13 @@ static long request(int ep, const struct ipc_msg *req, struct ipc_msg *reply)
 
 int main(void)
 {
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
-
 	if (sys_ioport_enable(CFG_PORTS) < 0) {
 		printf("pci: no access to the configuration space\n");
 		return 1;
 	}
 	scan();
-	int ep = sys_endpoint_create();
-	if (ep < 0 || server_announce(ep) < 0)
+	endpoint = sys_endpoint_create();
+	if (endpoint < 0 || server_announce(endpoint) < 0)
 		return 1;
-	for (;;) {
-		if (server_reply_recv(token, ep, &m, NULL, 0) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		struct ipc_msg req = m;
-		token = req.token;
-		m = (struct ipc_msg){ 0 };
-		m.w[0] = request(ep, &req, &m);
-		if (req.tag & IPC_TAG_HANDLE)
-			sys_handle_close(req.w[3]);
-	}
+	server_run(endpoint, NULL, 0, request);
 }

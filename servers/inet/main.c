@@ -131,12 +131,65 @@ static struct socket *badge_socket(uint64_t badge)
 	return so && so->gen == badge >> 16 && !so->closed ? so : NULL;
 }
 
-/* Answer at once, rather than together with the next receive. */
-static void reply_now(uint64_t token, struct ipc_msg *m)
+/* A request from a client: on the service, or on a socket. */
+static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *reply)
 {
-	ipc_reply(token, m);
-	if (m->tag & IPC_TAG_HANDLE)
-		sys_handle_close(m->w[3]);
+	struct ucred cr;
+	struct socket *so;
+	bool deferred = false;
+	long r;
+
+	int32_t pid = sys_ipc_cred(req->token, &cr);
+	if (pid < 0)
+		return SERVER_DEFER;            /* the caller is gone already */
+	caller_uid = cr.uid;
+	if (req->badge == BADGE_SERVICE) {
+		r = service(req, buf, reply, pid);
+	} else if ((so = badge_socket(req->badge))) {
+		so_note_holder(so, pid);
+		r = so_request(so, req, buf, reply, req->token, &deferred);
+	} else {
+		r = -EBADF;
+	}
+	return deferred ? SERVER_DEFER : r;
+}
+
+/* Notifications (timers, interfaces) and requests. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	long r = 0;
+
+	now_ms = sys_clock() / 1000000;
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & NOTIFY_TICK)
+			tick();
+		for (int i = 1; i < nnetifs; i++)
+			if (req->w[0] & (NOTIFY_IF << i))
+				if_poll(i);
+	} else {
+		r = client_request(req, buf, reply);
+	}
+
+	/*
+	 * Acknowledgements due, and what we sent ourselves.  Delivering
+	 * that may answer other requests, which reuse the reply buffers:
+	 * so this request is answered first.
+	 */
+	tcp_flush();
+	if (if_loopback_pending()) {
+		if (req->token && r != SERVER_DEFER) {
+			reply->w[0] = r;
+			ipc_reply(req->token, reply);
+			if (reply->tag & IPC_TAG_HANDLE)
+				sys_handle_close(reply->w[3]);
+		}
+		r = SERVER_DEFER;
+		do {
+			if_drain_loopback();
+			tcp_flush();
+		} while (if_loopback_pending());
+	}
+	return r;
 }
 
 int main(void)
@@ -151,66 +204,5 @@ int main(void)
 		dhcp_start(&netifs[i]);
 	if (thread_create(ticker, NULL, 16384) < 0 || server_announce(endpoint) < 0)
 		return 1;
-
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
-	for (;;) {
-		if (server_reply_recv(token, endpoint, &m, buf, sizeof(buf)) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		now_ms = sys_clock() / 1000000;
-		token = m.token;
-		struct ipc_msg req = m;
-		m = (struct ipc_msg){ 0 };
-
-		if (IPC_LABEL(req.tag) == IPC_LABEL_NOTIFY) {
-			token = 0;
-			if (req.w[0] & NOTIFY_TICK)
-				tick();
-			for (int i = 1; i < nnetifs; i++)
-				if (req.w[0] & (NOTIFY_IF << i))
-					if_poll(i);
-		} else {
-			struct ucred cr;
-			int32_t pid = sys_ipc_cred(token, &cr);
-			if (req.tag & IPC_TAG_HANDLE)
-				sys_handle_close(req.w[3]);     /* we take none */
-			if (pid < 0) {
-				token = 0;              /* the caller is gone already */
-				continue;
-			}
-			caller_uid = cr.uid;
-			struct socket *so;
-			bool deferred = false;
-			if (req.badge == BADGE_SERVICE) {
-				m.w[0] = service(&req, buf, &m, pid);
-			} else if ((so = badge_socket(req.badge))) {
-				so_note_holder(so, pid);
-				m.w[0] = so_request(so, &req, buf, &m, token, &deferred);
-			} else {
-				m.w[0] = -EBADF;
-			}
-			if (deferred)
-				token = 0;      /* answered later */
-		}
-
-		/*
-		 * Acknowledgements due, and what we sent ourselves.  Delivering
-		 * that may answer other requests, which reuse the reply buffers:
-		 * so this request is answered first.
-		 */
-		tcp_flush();
-		if (if_loopback_pending()) {
-			if (token)
-				reply_now(token, &m);
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			do {
-				if_drain_loopback();
-				tcp_flush();
-			} while (if_loopback_pending());
-		}
-	}
+	server_run(endpoint, buf, sizeof(buf), request);
 }

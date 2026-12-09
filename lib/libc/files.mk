@@ -15,6 +15,7 @@ libc-y := \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
 	lib/libc/inix/reboot.c \
+	lib/libc/inix/server.c \
 	lib/libc/inix/thread.c \
 	lib/libc/net/inet.c \
 	lib/libc/net/resolv.c \

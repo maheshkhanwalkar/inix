@@ -1,4 +1,4 @@
-/* Name service and server start-up helpers (see <inix/server.h>). */
+/* The name service and starting servers (see <inix/server.h>). */
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,34 +58,6 @@ int handle_open(int handle, int flags)
 		return -1;
 	}
 	return fd;
-}
-
-long server_reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max)
-{
-	int sent = token && (m->tag & IPC_TAG_HANDLE) ? (int)m->w[3] : 0;
-	m->rbuf = buf;
-	m->rmax = max;
-	m->sbuf = token ? m->sbuf : NULL;
-	m->slen = token ? m->slen : 0;
-	long r = ipc_reply_recv(token, ep, m);
-	if (sent)
-		sys_handle_close(sent);
-	return r;
-}
-
-int server_announce(int ep)
-{
-	if (!__boot_handle)
-		return -ENOENT;
-	int h = sys_handle_dup(ep, BADGE_SERVICE);
-	if (h < 0)
-		return h;
-	struct ipc_msg m = { .tag = SRV_ANNOUNCE | IPC_TAG_HANDLE, .w = { 0, 0, 0, h } };
-	long r = ipc_call(__boot_handle, &m);
-	sys_handle_close(h);
-	sys_handle_close(__boot_handle);
-	__boot_handle = 0;
-	return r;
 }
 
 int spawn_server(const void *image, size_t len, char *const argv[],

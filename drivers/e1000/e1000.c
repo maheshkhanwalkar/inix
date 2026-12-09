@@ -254,7 +254,8 @@ static void service(struct nic *n)
 		ipc_notify(n->client, n->client_bits);
 }
 
-static long request(struct nic *n, struct ipc_msg *req, uint8_t *buf, struct ipc_msg *reply)
+static long nic_request(struct nic *n, struct ipc_msg *req, uint8_t *buf,
+			struct ipc_msg *reply)
 {
 	switch (IPC_LABEL(req->tag)) {
 	case NET_INFO: {
@@ -267,15 +268,13 @@ static long request(struct nic *n, struct ipc_msg *req, uint8_t *buf, struct ipc
 	}
 	case NET_ATTACH: {
 		struct ucred cr;
+		if (sys_ipc_cred(req->token, &cr) < 0 || cr.uid != 0)
+			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		if (sys_ipc_cred(req->token, &cr) < 0 || cr.uid != 0) {
-			sys_handle_close(req->w[3]);
-			return -EPERM;
-		}
 		if (n->client)
 			sys_handle_close(n->client);
-		n->client = req->w[3];
+		n->client = server_take_handle(req);
 		n->client_bits = req->w[0];
 		service(n);
 		return 0;
@@ -289,10 +288,22 @@ static long request(struct nic *n, struct ipc_msg *req, uint8_t *buf, struct ipc
 		return 0;
 	}
 	default:
-		if (req->tag & IPC_TAG_HANDLE)
-			sys_handle_close(req->w[3]);
 		return -ENOSYS;
 	}
+}
+
+/* Interrupts (one notification bit per controller) and requests (badge 2 + its index). */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		for (int i = 0; i < nnics; i++)
+			if (req->w[0] & (NOTIFY_IRQ << i))
+				service(&nics[i]);
+		return 0;
+	}
+	if (req->badge < 2 || req->badge - 2 >= (uint64_t)nnics)
+		return -EBADF;
+	return nic_request(&nics[req->badge - 2], req, buf, reply);
 }
 
 /* Controllers without MSI: look at every clock tick. */
@@ -352,30 +363,5 @@ int main(void)
 	if (server_announce(endpoint) < 0)
 		return 1;
 
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
-	for (;;) {
-		if (server_reply_recv(token, endpoint, &m, buf, sizeof(buf)) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		struct ipc_msg req = m;
-		m = (struct ipc_msg){ 0 };
-		if (IPC_LABEL(req.tag) == IPC_LABEL_NOTIFY) {
-			for (int i = 0; i < nnics; i++)
-				if (req.w[0] & (NOTIFY_IRQ << i))
-					service(&nics[i]);
-			token = 0;
-			continue;
-		}
-		if (req.badge < 2 || req.badge - 2 >= (uint64_t)nnics) {
-			if (req.tag & IPC_TAG_HANDLE)
-				sys_handle_close(req.w[3]);
-			m.w[0] = -EBADF;
-			continue;
-		}
-		m.w[0] = request(&nics[req.badge - 2], &req, buf, &m);
-	}
+	server_run(endpoint, buf, sizeof(buf), request);
 }

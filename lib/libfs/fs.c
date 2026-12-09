@@ -489,54 +489,52 @@ static bool modifies(const struct ipc_msg *req)
 	}
 }
 
+/* Write everything back and go, unless files are open (and the unmount is not forced). */
+static long do_unmount(const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	long r = open_files() && req->w[0] != 1 ? -EBUSY : ops->unmount ? ops->unmount() : 0;
+	if (r == 0 && ops->sync)
+		r = ops->sync();
+	if (r == 0)
+		r = bsync();
+	if (r == 0) {
+		reply->w[0] = 0;
+		ipc_reply(req->token, reply);
+		exit(0);
+	}
+	return r;
+}
+
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	struct open_file *f;
+	long r;
+
+	if (req->tag & IPC_TAG_HANDLE)
+		return -EINVAL;                 /* we never take handles */
+	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
+		return do_unmount(req, reply);
+	if (req->badge == BADGE_SERVICE)
+		r = path_request(req, buf, reply);
+	else if ((f = file_get(req->badge)))
+		r = file_request(f, req, buf, reply);
+	else
+		r = -EBADF;
+	if (ops->sync && modifies(req)) {
+		int err = ops->sync();
+		if (err < 0 && r >= 0)
+			r = err;
+	}
+	return r;
+}
+
 void fs_serve(const struct fs_ops *fs_ops)
 {
 	static char buf[IPC_MAX_BULK + 1];
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
 
 	ops = fs_ops;
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		exit(1);
-
-	for (;;) {
-		if (server_reply_recv(token, endpoint, &m, buf, IPC_MAX_BULK) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-
-		struct ipc_msg req = m;
-		struct open_file *f;
-		m = (struct ipc_msg){ 0 };
-		if (req.tag & IPC_TAG_HANDLE) {
-			sys_handle_close(req.w[3]);     /* we never take handles */
-			m.w[0] = -EINVAL;
-		} else if (req.badge == BADGE_SERVICE && IPC_LABEL(req.tag) == VFS_UNMOUNT) {
-			/* Write everything back and go, unless files are open (and not forced). */
-			long r = open_files() && req.w[0] != 1 ? -EBUSY : ops->unmount ? ops->unmount() : 0;
-			if (r == 0 && ops->sync)
-				r = ops->sync();
-			if (r == 0)
-				r = bsync();
-			m.w[0] = r;
-			if (r == 0) {
-				ipc_reply(token, &m);
-				exit(0);
-			}
-		} else if (req.badge == BADGE_SERVICE) {
-			m.w[0] = path_request(&req, buf, &m);
-		} else if ((f = file_get(req.badge))) {
-			m.w[0] = file_request(f, &req, buf, &m);
-		} else {
-			m.w[0] = -EBADF;
-		}
-		if (ops->sync && modifies(&req)) {
-			int r = ops->sync();
-			if (r < 0 && (long)m.w[0] >= 0)
-				m.w[0] = r;
-		}
-	}
+	server_run(endpoint, buf, IPC_MAX_BULK, request);
 }

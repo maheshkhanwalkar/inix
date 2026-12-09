@@ -2,6 +2,7 @@
 #ifndef _INIX_SERVER_H_
 #define _INIX_SERVER_H_
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,12 +33,34 @@ int spawn_server(const void *image, size_t len, char *const argv[],
 		 const struct spawn_opts *opts, int *ep);
 
 /*
- * A server's main loop step: reply to 'token' (if not 0) with *m, then
- * wait for the next message on ep, received into buf.  A handle sent
- * with the reply (IPC_TAG_HANDLE) is closed once it is on its way, so
- * replies move handles rather than copy them.
+ * The server loop: receive each message on ep, with up to max bytes of
+ * bulk data into buf, and hand it to fn, which fills in the reply (all
+ * zero to start with) and returns the result for its w[0]:
+ *
+ *	static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+ *	{
+ *		switch (IPC_LABEL(req->tag)) { ... }
+ *	}
+ *	...
+ *	server_run(ep, buf, sizeof(buf), request);
+ *
+ * Notifications come the same way, with token 0 and label
+ * IPC_LABEL_NOTIFY; nothing is sent back for them.
+ *
+ * - A handle sent with the request is closed afterwards, unless fn
+ *   keeps it with server_take_handle().
+ * - A handle sent with the reply (IPC_TAG_HANDLE, w[3]) is closed once
+ *   it is on its way, so replies move handles rather than copy them.
+ * - fn returns SERVER_DEFER to answer later, itself, with
+ *   ipc_reply(req->token, ...).
  */
-long server_reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max);
+#define SERVER_DEFER LONG_MIN
+
+typedef long server_fn(struct ipc_msg *req, void *buf, struct ipc_msg *reply);
+void server_run(int ep, void *buf, size_t max, server_fn *fn) __attribute__((noreturn));
+/* Keep the handle sent with req: returns it, or -EBADF if none came. */
+int server_take_handle(struct ipc_msg *req);
+
 
 /* The same, for a server in an executable file. */
 int spawnv_server(const char *path, char *const argv[], const struct spawn_opts *opts, int *ep);

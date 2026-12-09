@@ -234,8 +234,8 @@ static long rename_request(char *buf, size_t len, const struct ucred *cr,
 	return forward(a, VFS_RENAME, rel, n1 + n2, &req, cr, reply);
 }
 
-static long request(struct ipc_msg *req, char *buf, const struct ucred *cr,
-		    struct ipc_msg *reply)
+static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
+			struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
 	static char rel[PATH_MAX];
@@ -244,13 +244,11 @@ static long request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 	buf[req->rlen] = '\0';
 	switch (label) {
 	case VFS_MOUNT:
+		if (cr->uid != 0)
+			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		if (cr->uid != 0) {
-			sys_handle_close(req->w[3]);
-			return -EPERM;
-		}
-		return do_mount(buf, req->rlen, req->w[3]);
+		return do_mount(buf, req->rlen, server_take_handle(req));
 	case VFS_UNMOUNT:
 		return cr->uid == 0 ? do_unmount(buf, req->w[0] == 1) : -EPERM;
 	case VFS_BIND:
@@ -286,43 +284,28 @@ static long request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 		return forward(mp, label, rel, strlen(rel), req, cr, reply);
 	}
 	default:
-		if (req->tag & IPC_TAG_HANDLE)
-			sys_handle_close(req->w[3]);
 		return -ENOSYS;
 	}
+}
+
+/* Every request is on behalf of its caller, whose credentials go along. */
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	struct ucred cr;
+
+	if (sys_ipc_cred(req->token, &cr) < 0)
+		return -ESRCH;
+	if (req->tag & IPC_TAG_TRUNCATED)
+		return -ENAMETOOLONG;
+	return vfs_request(req, buf, &cr, reply);
 }
 
 int main(void)
 {
 	static char buf[2 * PATH_MAX + 1];
-	struct ipc_msg m = { 0 };
-	uint64_t token = 0;
 	int ep = sys_endpoint_create();
 
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
-	for (;;) {
-		if (server_reply_recv(token, ep, &m, buf, sizeof(buf) - 1) < 0) {
-			token = 0;
-			m = (struct ipc_msg){ 0 };
-			continue;
-		}
-		token = m.token;
-		struct ipc_msg req = m;
-		struct ucred cr;
-		m = (struct ipc_msg){ 0 };
-		if (sys_ipc_cred(token, &cr) < 0) {
-			if (req.tag & IPC_TAG_HANDLE)
-				sys_handle_close(req.w[3]);
-			m.w[0] = -ESRCH;
-			continue;
-		}
-		if (req.tag & IPC_TAG_TRUNCATED) {
-			if (req.tag & IPC_TAG_HANDLE)
-				sys_handle_close(req.w[3]);
-			m.w[0] = -ENAMETOOLONG;
-			continue;
-		}
-		m.w[0] = request(&req, buf, &cr, &m);
-	}
+	server_run(ep, buf, sizeof(buf) - 1, request);
 }
