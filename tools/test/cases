@@ -147,3 +147,7 @@ $ ifconfig en0 -inet6 2001:db8::5; ifconfig en0 | grep -c 2001
 ^0$
 $ route add -inet6 default fe80::2%en0; route
 ^default +fe80::2%en0 +en0$
+
+== epoll
+$ /tests/epolltest
+^epolltest: 0 failed$

@@ -17,6 +17,7 @@
  * gone (so_collect, every second).
  */
 #include <errno.h>
+#include <sys/epoll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,6 +195,7 @@ static void unlisten(struct socket *so)
 
 void so_free(struct socket *so)
 {
+	server_unwatch(&so->watch);
 	fail_all(&so->readers, -EBADF);
 	fail_all(&so->writers, -EBADF);
 	fail_all(&so->acceptors, -EBADF);
@@ -214,6 +216,7 @@ void so_free(struct socket *so)
 static void so_close(struct socket *so)
 {
 	so->closed = true;
+	server_unwatch(&so->watch);
 	fail_all(&so->readers, -EBADF);
 	fail_all(&so->writers, -EBADF);
 	fail_all(&so->acceptors, -EBADF);
@@ -576,6 +579,27 @@ static long send_dgram(struct socket *so, const void *words, const uint8_t *data
 
 static void accept_one(struct socket *l, uint64_t token, struct ipc_msg *reply);
 
+/*
+ * What poll sees: whether a read (or accept) and a write would go
+ * without waiting, an error, and the end.  Requests already waiting are
+ * served first, so with readers queued it is not readable.
+ */
+static unsigned so_ready(struct socket *so)
+{
+	unsigned ev;
+	if (so->type == SOCK_STREAM)
+		ev = tcp_poll(so);
+	else
+		ev = (so->dq ? EPOLLIN : 0) | EPOLLOUT;
+	if (so->error)
+		ev |= EPOLLERR | EPOLLIN;
+	if (so->rd_shut)
+		ev |= EPOLLIN;
+	if (so->readers || so->acceptors)
+		ev &= ~EPOLLIN;
+	return ev;
+}
+
 void so_wakeup(struct socket *so)
 {
 	struct ipc_msg m;
@@ -621,6 +645,8 @@ void so_wakeup(struct socket *so)
 		reply_now(w->token, r);
 		free(w);
 	}
+	if (so->watch.first)
+		server_wake(&so->watch, so_ready(so));
 }
 
 /* ------------------------------------------------------------- requests */
@@ -780,7 +806,7 @@ static long so_getopt(struct socket *so, uint64_t level, uint64_t opt, uint64_t 
 	return -ENOPROTOOPT;
 }
 
-long so_request(struct socket *so, const struct ipc_msg *req, const uint8_t *data,
+long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		struct ipc_msg *reply, uint64_t token, bool *deferred)
 {
 	bool stream = so->type == SOCK_STREAM;
@@ -896,6 +922,8 @@ long so_request(struct socket *so, const struct ipc_msg *req, const uint8_t *dat
 			put_addr(so, &so->laddr, so->lport, so->scope, &reply->w[1]);
 		}
 		return 0;
+	case FILE_POLL:
+		return server_poll(&so->watch, req, so_ready(so));
 	case SOCK_SETOPT:
 		return so_setopt(so, req->w[0], req->w[1], req->w[2]);
 	case SOCK_GETOPT:

@@ -9,9 +9,13 @@
  * Reads with nothing to read wait, unless no writer is left (end of
  * file).  Writes wait until the whole message fits; with no reader left
  * they fail with EPIPE.  Waiting requests are answered as soon as the
- * other side makes progress or goes away.
+ * other side makes progress or goes away.  For poll, the read end is
+ * ready with data (or no writer), the write end with room for PIPE_BUF
+ * bytes (or no reader).
  */
 #include <errno.h>
+#include <limits.h>
+#include <sys/epoll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -36,12 +40,26 @@ struct pipe {
 	char *buf;                      /* ring buffer */
 	size_t head, tail;              /* write at head, read at tail */
 	struct waiting *rq, *wq;        /* waiting readers and writers, FIFO */
+	struct watchers rwatch, wwatch; /* pollers of each end */
 };
 
 static struct pipe pipes[MAX_PIPES];
 static int endpoint;
 
 static size_t used(struct pipe *p) { return p->head - p->tail; }
+
+/* What poll sees at each end. */
+static unsigned read_ready(struct pipe *p)
+{
+	return (used(p) && !p->rq ? EPOLLIN : 0) | (p->writers ? 0 : EPOLLHUP);
+}
+
+static unsigned write_ready(struct pipe *p)
+{
+	if (!p->readers)
+		return EPOLLERR;
+	return !p->wq && PIPE_SIZE - used(p) >= PIPE_BUF ? EPOLLOUT : 0;
+}
 
 static void enqueue(struct waiting **q, struct waiting *w)
 {
@@ -92,7 +110,11 @@ static void progress(struct pipe *p)
 		}
 	} while (moved);
 
+	server_wake(&p->rwatch, read_ready(p));
+	server_wake(&p->wwatch, write_ready(p));
 	if (p->readers == 0 && p->writers == 0) {
+		server_unwatch(&p->rwatch);
+		server_unwatch(&p->wwatch);
 		free(p->buf);
 		*p = (struct pipe){ 0 };
 	}
@@ -135,7 +157,7 @@ static long writer(uint64_t id, struct ipc_msg *m)
 }
 
 /* A request on an end of a pipe. */
-static long end_request(struct pipe *p, bool write_end, const struct ipc_msg *req,
+static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 			const char *data, struct ipc_msg *m)
 {
 	static struct stat st = { .st_mode = S_IFIFO | 0600, .st_blksize = PIPE_SIZE };
@@ -167,6 +189,10 @@ static long end_request(struct pipe *p, bool write_end, const struct ipc_msg *re
 		m->sbuf = &st;
 		m->slen = sizeof(st);
 		return 0;
+	case FILE_POLL:
+		if (write_end)
+			return server_poll(&p->wwatch, req, write_ready(p));
+		return server_poll(&p->rwatch, req, read_ready(p));
 	case FILE_DUP:
 		write_end ? p->writers++ : p->readers++;
 		return 0;
@@ -184,8 +210,6 @@ static long end_request(struct pipe *p, bool write_end, const struct ipc_msg *re
 /* Badges: BADGE_SERVICE, or 2 + 2 * pipe + 1 for its write end. */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (req->tag & IPC_TAG_HANDLE)
-		return -EINVAL;
 	if (req->badge == BADGE_SERVICE) {
 		switch (IPC_LABEL(req->tag)) {
 		case PIPE_CREATE:

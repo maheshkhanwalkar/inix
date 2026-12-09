@@ -7,33 +7,25 @@
  * It connects to the host's addresses in turn until one answers, and
  * listens on IPv6 and IPv4 both; -4 and -6 keep it to one.
  *
- * What comes in goes to standard output; standard input goes out.  At
- * the end of standard input a TCP connection is shut down for writing.
- * nc ends once the peer has closed its side too, or as soon as it does
- * if standard input is a terminal (nobody is typing to a closed peer).
+ * What comes in goes to standard output; standard input goes out, epoll
+ * saying which has something.  At the end of standard input a TCP
+ * connection is shut down for writing.  nc ends once the peer has closed
+ * its side too, or as soon as it does if standard input is a terminal
+ * (nobody is typing to a closed peer).
  */
 #include <err.h>
+#include <errno.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
-#include <inix/thread.h>
 
 static bool udp, verbose;
 static int family = AF_UNSPEC;
-static int input_done, peer_done, exiting;     /* (atomics: two threads) */
-
-/* The second of the two directions to finish ends the program. */
-static void finished(int *flag, int *other, int status)
-{
-	__atomic_store_n(flag, 1, __ATOMIC_SEQ_CST);
-	if ((__atomic_load_n(other, __ATOMIC_SEQ_CST) || (flag == &peer_done && isatty(0))) &&
-	    !__atomic_exchange_n(&exiting, 1, __ATOMIC_SEQ_CST))
-		exit(status);
-}
 
 /* Write all of buf, as long as fd takes it. */
 static bool write_all(int fd, const char *buf, size_t n)
@@ -48,18 +40,52 @@ static bool write_all(int fd, const char *buf, size_t n)
 	return true;
 }
 
-/* The socket to standard output, until the peer closes. */
-static void receiver(void *arg)
+/*
+ * Standard input to s and s to standard output, until both are done
+ * (or the peer is, reading from a terminal).  Returns the exit status.
+ */
+static int relay(int s)
 {
-	int s = (int)(long)arg;
 	static char buf[16384];
-	ssize_t n;
-	while ((n = recv(s, buf, sizeof(buf), 0)) > 0)
-		if (!write_all(1, buf, n))
-			break;
-	if (n < 0 && verbose)
-		warn(NULL);
-	finished(&peer_done, &input_done, n < 0);
+	struct epoll_event ev[2];
+	bool tty = isatty(0), input = true, peer = true;
+	int ep = epoll_create1(0);
+
+	for (int i = 0; i < 2; i++) {
+		int fd = i ? s : 0;
+		ev[0] = (struct epoll_event){ .events = EPOLLIN, .data.fd = fd };
+		if (ep < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev[0]) < 0)
+			err(1, "epoll");
+	}
+	for (;;) {
+		int n = epoll_wait(ep, ev, 2, -1);
+		if (n < 0 && errno != EINTR)
+			err(1, "epoll_wait");
+		for (int i = 0; i < n; i++) {
+			if (ev[i].data.fd == s) {
+				ssize_t r = recv(s, buf, sizeof(buf), 0);
+				if (r > 0 && write_all(1, buf, r))
+					continue;
+				if (r < 0 && verbose)
+					warn(NULL);
+				if (!input || tty)
+					return r < 0;
+				peer = false;           /* the peer is done */
+				epoll_ctl(ep, EPOLL_CTL_DEL, s, NULL);
+			} else {
+				ssize_t r = read(0, buf, sizeof(buf));
+				if (r > 0 && write_all(s, buf, r))
+					continue;
+				if (udp)
+					return 0;
+				shutdown(s, SHUT_WR);   /* our input is done */
+				if (!peer)
+					return 0;
+				input = false;
+				epoll_ctl(ep, EPOLL_CTL_DEL, 0, NULL);
+			}
+		}
+	}
 }
 
 static int open_socket(int af)
@@ -181,20 +207,5 @@ int main(int argc, char **argv)
 	if (argc - optind != (listening ? 1 : 2))
 		return usage();
 	int s = listening ? await(argv[optind]) : dial(argv[optind], argv[optind + 1]);
-
-	if (thread_create(receiver, (void *)(long)s, 0) < 0) {
-		perror("nc");
-		return 1;
-	}
-	static char buf[16384];
-	ssize_t n;
-	while ((n = read(0, buf, sizeof(buf))) > 0)
-		if (!write_all(s, buf, n))
-			break;
-	if (udp)
-		exit(0);
-	shutdown(s, SHUT_WR);
-	finished(&input_done, &peer_done, 0);
-	for (;;)
-		pause();                /* the receiver ends us when the peer is done */
+	return relay(s);
 }

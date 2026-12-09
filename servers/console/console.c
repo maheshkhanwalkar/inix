@@ -12,8 +12,11 @@
  * to the foreground process group (which the shell sets).  In raw mode
  * bytes are passed through.
  * Readers that find no input wait: their reply is sent when it arrives.
+ * For poll the console is always writable, and readable when a read
+ * would not wait.
  */
 #include <errno.h>
+#include <sys/epoll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +67,7 @@ struct reader {
 };
 static struct reader readers[MAX_READERS];
 static int nreaders;
+static struct watchers watchers;        /* pollers */
 
 /* ---------------------------------------------------------------- output */
 
@@ -145,6 +149,12 @@ static void serve_readers(void)
 		}
 		drop_reader(0);
 	}
+}
+
+/* What poll sees (once serve_readers has run). */
+static unsigned ready(void)
+{
+	return EPOLLOUT | (input_count() || pending_eofs ? EPOLLIN : 0);
 }
 
 /* Forget readers that stopped waiting (ipc_cred knows only live callers). */
@@ -233,7 +243,7 @@ static void serial_input(void)
 
 /* ------------------------------------------------------------- requests */
 
-static long console_request(const struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
 {
 	switch (IPC_LABEL(req->tag)) {
 	case IPC_LABEL_NOTIFY:
@@ -262,6 +272,8 @@ static long console_request(const struct ipc_msg *req, const char *buf, struct i
 			req->token, req->w[1] < INPUT_SIZE ? req->w[1] : INPUT_SIZE
 		};
 		return SERVER_DEFER;    /* answered by serve_readers() */
+	case FILE_POLL:
+		return server_poll(&watchers, req, ready());
 	case FILE_STAT: {
 		static struct stat st = { .st_mode = S_IFCHR | 0620, .st_blksize = 1024 };
 		reply->sbuf = &st;
@@ -299,11 +311,13 @@ static long console_request(const struct ipc_msg *req, const char *buf, struct i
 	}
 }
 
-/* Each message may have brought input that waiting readers can have. */
+/* Each message may have brought input that waiting readers (or pollers) can have. */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	long r = console_request(req, buf, reply);
 	serve_readers();
+	if (watchers.first && (ready() & EPOLLIN))
+		server_wake(&watchers, ready());
 	return r;
 }
 

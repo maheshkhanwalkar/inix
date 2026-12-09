@@ -18,6 +18,7 @@
  * data stays in the send ring until acknowledged.
  */
 #include <errno.h>
+#include <sys/epoll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inix/sys.h>
@@ -112,6 +113,38 @@ size_t tcp_readable(const struct socket *so)
 size_t tcp_unsent(const struct socket *so)
 {
 	return so->tcb ? so->tcb->sb_len : 0;
+}
+
+/*
+ * For poll: EPOLLIN if a read would not wait (data, their FIN, or the
+ * end), EPOLLOUT if a write would not (room for SB_LOWAT bytes, or it
+ * would fail), EPOLLHUP when both directions are done.  Connecting is
+ * neither; a listener is readable with connections to accept.
+ */
+unsigned tcp_poll(const struct socket *so)
+{
+	struct tcb *tp = so->tcb;
+	if (!tp)
+		return EPOLLIN | EPOLLOUT | EPOLLHUP;      /* never connected, or gone */
+	switch (tp->state) {
+	case TCPS_LISTEN:
+		return so->accq ? EPOLLIN : 0;
+	case TCPS_SYN_SENT:
+	case TCPS_SYN_RECEIVED:
+		return 0;
+	case TCPS_CLOSED:
+		return EPOLLIN | EPOLLOUT | EPOLLHUP;
+	default:
+		break;
+	}
+	unsigned ev = tp->rb_len || tp->fin_rcvd ? EPOLLIN : 0;
+	bool sending = !tp->fin_queued && (tp->state == TCPS_ESTABLISHED ||
+					   tp->state == TCPS_CLOSE_WAIT);
+	if (!sending || SB_SIZE - tp->sb_len >= SB_LOWAT)
+		ev |= EPOLLOUT;
+	if (tp->fin_rcvd && !sending)
+		ev |= EPOLLHUP;
+	return ev;
 }
 
 /* A closed socket that is no listener's: nobody will read from it. */

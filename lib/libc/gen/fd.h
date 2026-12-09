@@ -12,16 +12,20 @@
 
 #include <sys/types.h>
 
+struct epoll;
+
 #define FD_MAX 64
 
 enum ofile_type {
 	OF_KLOG = 1,            /* write only: the kernel log */
 	OF_FILE = 2,            /* served over IPC */
+	OF_EPOLL = 3,           /* an epoll instance (sys/poll.c); handle: its endpoint */
 };
 
 struct ofile {
 	enum ofile_type type;
 	int handle;
+	struct epoll *epoll;    /* OF_EPOLL */
 	unsigned flags;         /* O_* | OF_* */
 	off_t offset;
 	int refs;               /* descriptors pointing here */
@@ -38,6 +42,7 @@ void __fd_close_all(void);
 int __vfs_handle(void);
 int __abspath(const char *path, char *out);   /* out: PATH_MAX bytes */
 long __seterr(long r);                         /* r < 0: errno = -r, return -1 */
+void __epoll_free(struct epoll *e);
 
 /* Read a whole file into malloc'ed memory (spawn.c). */
 int __read_file(const char *path, void **data, size_t *len);

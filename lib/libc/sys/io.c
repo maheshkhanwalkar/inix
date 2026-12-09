@@ -75,6 +75,8 @@ static void ofile_release(struct ofile *of)
 		struct ipc_msg m = { .tag = FILE_CLOSE };
 		ipc_call(of->handle, &m);
 		sys_handle_close(of->handle);
+	} else if (of->type == OF_EPOLL) {
+		__epoll_free(of->epoll);
 	}
 	free(of);
 }
@@ -103,6 +105,8 @@ ssize_t pread(int fd, void *buf, size_t n, off_t off)
 		return __seterr(-EBADF);
 	if (of->type == OF_KLOG)
 		return 0;       /* the kernel log has no input */
+	if (of->type != OF_FILE)
+		return __seterr(-EINVAL);
 	if ((of->flags & O_ACCMODE) == O_WRONLY)
 		return __seterr(-EBADF);
 	if (n > IPC_MAX_BULK)
@@ -128,6 +132,8 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 
 	if (!of)
 		return __seterr(-EBADF);
+	if (of->type == OF_EPOLL)
+		return __seterr(-EINVAL);
 	if (of->type == OF_KLOG) {
 		while (done < n) {
 			long r = sys_debug_write((const char *)buf + done, n - done);

@@ -67,8 +67,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	}
 	for (int fd = 0; fd < NSTDFDS; fd++) {
 		struct ofile *of = __fd_get(fd);
-		if (!of)
-			continue;
+		if (!of || of->type == OF_EPOLL)
+			continue;               /* (an epoll instance is ours alone) */
 		fds[nfds] = (struct startup_fd){ .fd = fd, .type = of->type,
 						 .flags = of->flags, .offset = of->offset };
 		if (of->type == OF_FILE) {

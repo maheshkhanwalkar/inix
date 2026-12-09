@@ -47,6 +47,21 @@
 #define FILE_SYNC       0x0206
 #define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results */
 #define FILE_DUP        0x0208  /* another process got a copy: one more FILE_CLOSE to come */
+#define FILE_POLL       0x0209  /* w0: EPOLL* events (| POLL_EDGE), w1: bits, w2: watcher,
+                                   w3: endpoint (with bits) -> w0: the events ready */
+
+/*
+ * FILE_POLL: which of the events (<sys/epoll.h>: EPOLLIN, EPOLLOUT, and
+ * always EPOLLERR and EPOLLHUP) have happened.  With bits, and none
+ * has, the server also watches the
+ * file for the caller and, the first time one happens, sends the bits
+ * to the endpoint as a notification (once: the watch is then gone).
+ * 'watcher' names the caller's watch on this file: a new FILE_POLL
+ * replaces it, one without bits just removes it.  POLL_EDGE watches even
+ * when events are ready, for the next thing to happen.  A server that
+ * does not understand FILE_POLL has files that never wait.
+ */
+#define POLL_EDGE       0x10000
 
 /* FILE_IOCTL requests. */
 #define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */

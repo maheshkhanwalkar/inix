@@ -61,6 +61,26 @@ void server_run(int ep, void *buf, size_t max, server_fn *fn) __attribute__((nor
 /* Keep the handle sent with req: returns it, or -EBADF if none came. */
 int server_take_handle(struct ipc_msg *req);
 
+/*
+ * Readiness (FILE_POLL, for epoll).  A server keeps a struct watchers
+ * for each thing a reader or writer can wait for, and:
+ *
+ * - answers FILE_POLL with server_poll(), giving the EPOLL* events that
+ *   are ready now (EPOLLIN: a read would not wait, EPOLLOUT: a write);
+ * - calls server_wake() whenever they may have changed: wherever it
+ *   answers requests that waited, and when data or a peer arrives or
+ *   goes.  Waking too often costs a little; too seldom hangs a poller;
+ * - calls server_unwatch() when the thing goes away.
+ */
+struct watch;
+struct watchers {
+	struct watch *first;
+};
+
+long server_poll(struct watchers *ws, struct ipc_msg *req, unsigned ready);
+void server_wake(struct watchers *ws, unsigned ready);
+void server_unwatch(struct watchers *ws);
+
 
 /* The same, for a server in an executable file. */
 int spawnv_server(const char *path, char *const argv[], const struct spawn_opts *opts, int *ep);

@@ -18,6 +18,7 @@ libc-y := \
 	lib/libc/inix/reboot.c \
 	lib/libc/inix/server.c \
 	lib/libc/inix/thread.c \
+	lib/libc/inix/watch.c \
 	lib/libc/net/inet.c \
 	lib/libc/net/resolv.c \
 	lib/libc/net/socket.c \
@@ -32,6 +33,7 @@ libc-y := \
 	lib/libc/sys/cred.c \
 	lib/libc/sys/file.c \
 	lib/libc/sys/io.c \
+	lib/libc/sys/epoll.c \
 	lib/libc/sys/random.c \
 	lib/libc/sys/signal.c \
 	lib/libc/arch/$(MACHINE)/sigreturn.S

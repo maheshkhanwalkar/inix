@@ -26,6 +26,7 @@
 #include <netinet/in.h>
 #include <inix/inet.h>
 #include <inix/ipc.h>
+#include <inix/server.h>
 
 #define TICK_MS     10
 
@@ -320,6 +321,7 @@ struct socket {
 
 	/* Requests waiting to be answered, oldest first. */
 	struct waiter *readers, *writers, *acceptors, *connector;
+	struct watchers watch;          /* pollers */
 
 	/* TCP. */
 	struct tcb *tcb;
@@ -346,7 +348,7 @@ void so_tick(void);
 void so_prune(void);                    /* drop requests of callers that died */
 
 /* Requests on a socket (badge) and to the service; see main.c. */
-long so_request(struct socket *so, const struct ipc_msg *req, const uint8_t *data,
+long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		struct ipc_msg *reply, uint64_t token, bool *deferred);
 long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int endpoint,
 	       struct ipc_msg *reply);
@@ -381,6 +383,7 @@ long tcp_write(struct socket *so, const uint8_t *data, size_t len, bool force);
 size_t tcp_readable(const struct socket *so);
 size_t tcp_unsent(const struct socket *so);
 int tcp_state(const struct socket *so);
+unsigned tcp_poll(const struct socket *so);     /* POLL* events (see so_ready) */
 void tcp_icmp_error(struct socket *so, int err);
 void tcp_mtu(struct socket *so, size_t mtu);   /* the path takes no more (ICMP said) */
 void tcp_free(struct socket *so);

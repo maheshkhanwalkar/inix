@@ -9,6 +9,7 @@
  * was opened for, as in Unix.
  */
 #include <errno.h>
+#include <sys/epoll.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -510,6 +511,8 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	struct open_file *f;
 	long r;
 
+	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)
+		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
 	if (req->tag & IPC_TAG_HANDLE)
 		return -EINVAL;                 /* we never take handles */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)

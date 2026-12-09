@@ -248,6 +248,15 @@ The protocols between processes are in `include/inix/proto.h`:
   `/etc/hosts`, then DNS, A and AAAA). The commands are `ifconfig`,
   `route`, `ping`, `host`, `nc`, `fetch` (HTTP) and `netstat`, each for
   either version.
+- **Waiting for several files** is `epoll`. Only a file's server knows
+  whether it is ready, so libc asks it (`FILE_POLL`), and the server
+  keeps a one-shot watch that sends a notification to the epoll
+  instance's endpoint when the file becomes ready; each descriptor has
+  its own bit. Watches stay armed between waits, so a wait costs IPC
+  only for files that fired or were just reported. Level- and
+  edge-triggered and one-shot all work. Pipes, the console and sockets
+  can be watched; disk files are always ready. `poll` and `select` are
+  not there, but could be a thin libc layer over it.
 
 ## Porting
 
@@ -282,7 +291,7 @@ This is a hobby system and it has gaps:
 - no symbolic link following;
 - no `df`;
 - no IP fragment reassembly, no TCP window scaling (64 KiB in flight
-  per connection), and no `select` or `poll` (`nc` uses two threads);
+  per connection), and no `select` or `poll` (only `epoll`);
   IPv6 without duplicate address detection, multicast listener reports
   (MLD), privacy addresses or DHCPv6, and with one default router;
 - no USB;

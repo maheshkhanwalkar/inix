@@ -58,6 +58,7 @@ include sbin/files.mk
 include bin/files.mk
 include servers/files.mk
 include drivers/files.mk
+include tools/test/files.mk
 PROGS += $(PROGS-y)
 
 define user-prog
