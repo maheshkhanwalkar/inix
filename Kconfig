@@ -63,4 +63,9 @@ endmenu
 
 source "sys/Kconfig"
 source "sys/stand/efiboot/Kconfig"
+menu "Userland"
+source "drivers/Kconfig"
+source "servers/Kconfig"
+endmenu
+
 source "share/Kconfig"

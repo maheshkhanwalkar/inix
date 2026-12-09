@@ -8,10 +8,11 @@ sbin/umount_SRCS := sbin/umount/umount.c
 PROGS += sbin/adduser
 sbin/adduser_SRCS := sbin/adduser/adduser.c
 
+# One program under three names (the initrd has no links).
 PROGS += sbin/shutdown sbin/reboot sbin/poweroff
 sbin/shutdown_SRCS := sbin/shutdown/shutdown.c
-sbin/reboot_SRCS := sbin/reboot/reboot.c
-sbin/poweroff_SRCS := sbin/poweroff/poweroff.c
+sbin/reboot_SRCS := sbin/shutdown/shutdown.c
+sbin/poweroff_SRCS := sbin/shutdown/shutdown.c
 
 PROGS-$(CONFIG_SRV_INET) += sbin/ifconfig sbin/route
 sbin/ifconfig_SRCS := sbin/ifconfig/ifconfig.c

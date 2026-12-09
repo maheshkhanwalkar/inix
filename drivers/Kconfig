@@ -1,0 +1,22 @@
+# Drivers (drivers/files.mk): each is a program in the initrd.
+
+config DRV_PS2KBD
+	bool "PS/2 keyboard driver (ps2kbd)"
+	default y
+	help
+	  Keyboard input for the console.  Without it the console still
+	  takes input from the serial line.
+
+config DRV_AHCI
+	bool "SATA disk driver (ahci)"
+	default y
+	help
+	  Serves SATA disks on AHCI controllers, and their GPT or MBR
+	  partitions, as blk/sd0, blk/sd0p1, ...
+
+config DRV_E1000
+	bool "Intel Ethernet driver (e1000)"
+	default y
+	help
+	  The 8254x and 82574 Gigabit Ethernet controllers (QEMU's e1000
+	  and e1000e), registered as net/en0, ...

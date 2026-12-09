@@ -64,6 +64,7 @@ define user-prog
 $(1)_DEST ?= $(1)
 $(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(O)/lib/libc.a
 $(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
+	@mkdir -p $$(dir $$@)
 	@echo "  LD      $$@"
 	$(Q)$(LD) -nostdlib -static -z noexecstack -T $(USER_LDS) -o $$@ \
 		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
