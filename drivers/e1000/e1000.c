@@ -39,6 +39,7 @@
 #define  INT_RXT0    (1u << 7)          /* frame received */
 #define REG_RCTL     0x0100
 #define  RCTL_EN     (1u << 1)
+#define  RCTL_MPE    (1u << 4)          /* accept all multicast */
 #define  RCTL_BAM    (1u << 15)         /* accept broadcast */
 #define  RCTL_SECRC  (1u << 26)         /* strip the FCS */
 #define REG_TCTL     0x0400
@@ -171,7 +172,11 @@ static bool nic_init(struct nic *n, const struct pci_dev *dev)
 		n->rx[i] = (struct rx_desc){ .addr = bufpa + (uint64_t)i * BUF_SIZE };
 	wr(n, REG_RDH, 0);
 	wr(n, REG_RDT, NRX - 1);
-	wr(n, REG_RCTL, RCTL_EN | RCTL_BAM | RCTL_SECRC);     /* 2048-byte buffers */
+	/*
+	 * 2048-byte buffers.  Multicast frames all come in (IPv6 neighbour
+	 * discovery needs them); inet keeps those for groups it is in.
+	 */
+	wr(n, REG_RCTL, RCTL_EN | RCTL_MPE | RCTL_BAM | RCTL_SECRC);
 
 	/* Transmit ring. */
 	if (!(n->tx = dma(NTX * sizeof(struct tx_desc), &pa)))

@@ -362,6 +362,32 @@ void tcp_icmp_error(struct socket *so, int err)
 		tcp_drop(so->tcb, err);         /* (later: let retransmission sort it out) */
 }
 
+/*
+ * The path to the peer takes at most mtu bytes: send smaller segments,
+ * and what is outstanding again at once (it was dropped, not lost to
+ * congestion).
+ */
+void tcp_mtu(struct socket *so, size_t mtu)
+{
+	struct tcb *tp = so->tcb;
+	size_t ip = addr_is4(&so->faddr) ? sizeof(struct ip_hdr) : sizeof(struct ip6_hdr);
+	size_t least = addr_is4(&so->faddr) ? 576 : 1280;      /* what every path takes */
+
+	if (!tp)
+		return;
+	if (mtu < least)
+		mtu = least;
+	uint32_t mss = mtu - ip - sizeof(struct tcp_hdr);
+	if (mss >= tp->mss)
+		return;
+	tp->mss = mss;
+	if (tp->state >= TCPS_ESTABLISHED && tp->snd_una != tp->snd_max) {
+		tp->snd_nxt = tp->snd_una;
+		tp->timing = false;
+		tcp_output(tp, false);
+	}
+}
+
 void tcp_usrclosed(struct socket *so)
 {
 	struct tcb *tp = so->tcb;

@@ -385,6 +385,7 @@ void if_attach_all(int endpoint, uint64_t first_bit)
 	lo->info.mtu = 1500;
 	lo->info.addr = htonl(INADDR_LOOPBACK);
 	lo->info.mask = htonl(0xff000000);
+	lo->info.addr6[0] = (struct inet_if6){ .addr = in6addr_loopback, .plen = 128 };
 	lo->driver = -1;
 
 	char name[64];

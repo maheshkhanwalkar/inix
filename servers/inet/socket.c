@@ -1021,14 +1021,17 @@ void icmp_echo_input(const struct ip_rcv *r, const uint8_t *data, size_t len)
 }
 
 void so_icmp_error(uint8_t proto, const struct in6_addr *dst, uint16_t sport, uint16_t dport,
-		   int err)
+		   int err, size_t mtu)
 {
 	for (int i = 0; i < MAX_SOCKETS; i++) {
 		struct socket *so = sockets[i];
 		if (!so || so->proto != proto || so->lport != sport || !addr_eq(&so->faddr, dst) ||
 		    so->fport != dport)
 			continue;
-		if (proto == IPPROTO_TCP) {
+		if (!err) {
+			if (proto == IPPROTO_TCP)
+				tcp_mtu(so, mtu);       /* (datagrams: the sender keeps within it) */
+		} else if (proto == IPPROTO_TCP) {
 			tcp_icmp_error(so, err);
 		} else if (so->connected) {
 			so->error = err;        /* the next receive reports it */

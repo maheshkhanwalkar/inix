@@ -15,6 +15,22 @@
 #define IFF_RUNNING     0x4     /* the link is up */
 #define IFF_DHCP        0x8     /* the address comes from DHCP */
 
+/* An IPv6 address of an interface. */
+struct inet_if6 {
+	struct in6_addr addr;       /* :: for an empty slot */
+	uint8_t plen;               /* prefix length */
+	uint8_t flags;              /* IN6_IFF_* */
+	uint8_t pad[2];
+	uint32_t valid;             /* seconds it stays; IN6_FOREVER: always */
+};
+
+#define IN6_IFF_AUTOCONF 0x1    /* made from a router's prefix (SLAAC) */
+#define IN6_IFF_ONLINK   0x2    /* the prefix is on the link: no router needed */
+#define IN6_IFF_MANUAL   0x4    /* set by hand (ifconfig) */
+#define IN6_FOREVER      0xffffffff
+
+#define INET_IF_ADDRS6  4
+
 struct inet_if {
 	char name[8];
 	uint32_t flags;             /* IFF_* */
@@ -26,11 +42,23 @@ struct inet_if {
 	uint64_t tx_packets, tx_bytes;
 	uint64_t dropped;           /* frames not sent: ring full, no route, ... */
 	uint64_t lease;             /* seconds left of the DHCP lease (0: none) */
+	/*
+	 * IPv6: the link-local address, those made from router
+	 * advertisements and those set by hand.  INET_IFSET replaces the
+	 * ones set by hand with those flagged so here.
+	 */
+	struct inet_if6 addr6[INET_IF_ADDRS6];
 };
 
 struct inet_conf {
 	in_addr_t gateway;          /* the default route, 0 for none */
 	in_addr_t dns[2];           /* name servers DHCP gave us, 0 for none */
+	/* IPv6: the default router (link-local) and its interface (index). */
+	struct in6_addr gateway6;
+	uint32_t gateway6_if;
+	uint32_t gateway6_left;     /* seconds the router's advertisement holds;
+				       IN6_FOREVER: set by hand */
+	struct in6_addr dns6[2];    /* name servers router advertisements gave us */
 };
 
 /* TCP states, as netstat shows them. */

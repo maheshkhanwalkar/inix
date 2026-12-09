@@ -45,6 +45,7 @@ static void tick(void)
 	tcp_tick();
 	nd_tick();
 	dhcp_tick();
+	ip6_tick();
 	so_tick();
 	if (now_ms - last >= 1000) {
 		last = now_ms;
@@ -62,6 +63,7 @@ static long set_interface(const struct inet_if *want)
 		if (ifp->driver < 0)
 			return -EPERM;          /* the loopback stays as it is */
 		ifp->info.flags = (ifp->info.flags & ~IFF_UP) | (want->flags & IFF_UP);
+		ip6_set_manual(ifp, want->addr6);
 		if (want->flags & IFF_DHCP) {
 			dhcp_start(ifp);
 		} else {
@@ -89,6 +91,10 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 			return -ENOENT;
 		info = netifs[req->w[0]].info;
 		info.lease = dhcp_lease_left(&netifs[req->w[0]]);
+		for (int i = 0; i < INET_IF_ADDRS6; i++) {
+			uint64_t at = netifs[req->w[0]].addr6_expires[i];
+			info.addr6[i].valid = !at ? IN6_FOREVER : at > now_ms ? (at - now_ms) / 1000 : 0;
+		}
 		reply->sbuf = &info;
 		reply->slen = sizeof(info);
 		return 0;
@@ -100,7 +106,13 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 		memcpy(&info, data, sizeof(info));
 		return set_interface(&info);
 	case INET_CONF:
-		conf = (struct inet_conf){ .gateway = gateway, .dns = { nameservers[0], nameservers[1] } };
+		conf = (struct inet_conf){
+			.gateway = gateway, .dns = { nameservers[0], nameservers[1] },
+			.gateway6 = router6, .gateway6_if = router6_if ? if_index(router6_if) : 0,
+			.dns6 = { nameservers6[0], nameservers6[1] },
+			.gateway6_left = !router6_if ? 0 : !router6_expires ? IN6_FOREVER
+				       : router6_expires > now_ms ? (router6_expires - now_ms) / 1000 : 0,
+		};
 		reply->sbuf = &conf;
 		reply->slen = sizeof(conf);
 		return 0;
@@ -113,6 +125,20 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 		gateway = conf.gateway;
 		nameservers[0] = conf.dns[0];
 		nameservers[1] = conf.dns[1];
+		nameservers6[0] = conf.dns6[0];
+		nameservers6[1] = conf.dns6[1];
+		/* A default router set by hand: a link-local one needs its interface. */
+		if (!addr_eq(&conf.gateway6, &router6) || conf.gateway6_if != (router6_if ? if_index(router6_if) : 0)) {
+			struct netif *ifp = if_byindex(conf.gateway6_if);
+			if (addr_unspec(&conf.gateway6)) {
+				router6_if = NULL;
+			} else if (!ifp || ifp->driver < 0) {
+				return -EINVAL;
+			}
+			router6 = conf.gateway6;
+			router6_if = addr_unspec(&conf.gateway6) ? NULL : ifp;
+			router6_expires = 0;
+		}
 		return 0;
 	case INET_SOCKLIST:
 		return so_list(req->w[0], reply, &si);
@@ -200,8 +226,10 @@ int main(void)
 		return 1;
 	now_ms = sys_clock() / 1000000;
 	if_attach_all(endpoint, NOTIFY_IF);
-	for (int i = 1; i < nnetifs; i++)
+	for (int i = 1; i < nnetifs; i++) {
 		dhcp_start(&netifs[i]);
+		ip6_start(&netifs[i]);
+	}
 	if (thread_create(ticker, NULL, 16384) < 0 || server_announce(endpoint) < 0)
 		return 1;
 	server_run(endpoint, buf, sizeof(buf), request);

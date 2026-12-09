@@ -136,6 +136,7 @@ struct icmp_hdr {
 #define  ICMP_UNREACH_HOST 1
 #define  ICMP_UNREACH_PROTO 2
 #define  ICMP_UNREACH_PORT 3
+#define  ICMP_UNREACH_NEEDFRAG 4        /* "don't fragment" but too big */
 #define ICMP_ECHO      8
 #define ICMP_TIMXCEED  11
 
@@ -175,9 +176,13 @@ struct tcp_hdr {
 
 /* An interface's index (as sin6_scope_id has it) is its place in netifs, from 1. */
 struct netif {
-	struct inet_if info;            /* name, flags, address, statistics */
+	struct inet_if info;            /* name, flags, addresses, statistics */
 	int driver;                     /* handle to the driver; -1 for the loopback */
 	struct dhcp *dhcp;              /* the DHCP client's state, if it runs */
+	/* IPv6 (ip6.c). */
+	uint64_t addr6_expires[INET_IF_ADDRS6];  /* ms; 0: never */
+	int rs_left;                    /* router solicitations still to send */
+	uint64_t rs_next;               /* when the next is due */
 };
 
 extern struct netif netifs[MAX_IFS];
@@ -259,6 +264,15 @@ bool ip4_ours(in_addr_t a);
 void icmp_error(const uint8_t *ip_packet, size_t len, uint8_t type, uint8_t code);
 
 /* IPv6 (ip6.c). */
+extern struct in6_addr router6;         /* default router (link-local); :: for none */
+extern struct netif *router6_if;
+extern uint64_t router6_expires;        /* ms; 0: never (set by hand) */
+extern struct in6_addr nameservers6[2]; /* from router advertisements */
+
+void ip6_start(struct netif *ifp);      /* a link-local address; ask for routers */
+void ip6_tick(void);
+/* Replace the addresses set by hand with those in want (INET_IFSET). */
+void ip6_set_manual(struct netif *ifp, const struct inet_if6 *want);
 void ip6_input(struct netif *ifp, uint8_t *data, size_t len);
 int ip6_output(struct pkt *p, const struct in6_addr *src, const struct in6_addr *dst,
 	       uint8_t proto, struct netif *via);
@@ -343,9 +357,12 @@ void so_collect(void);                  /* close sockets whose holders all died 
 void udp_input(const struct ip_rcv *r, uint8_t *data, size_t len);
 /* An echo reply (ICMP or ICMPv6) for the ping sockets. */
 void icmp_echo_input(const struct ip_rcv *r, const uint8_t *data, size_t len);
-/* A destination said what we sent could not be delivered. */
+/*
+ * A destination said what we sent could not be delivered: err, or with
+ * err 0, that the path's MTU is mtu.
+ */
 void so_icmp_error(uint8_t proto, const struct in6_addr *dst, uint16_t sport, uint16_t dport,
-		   int err);
+		   int err, size_t mtu);
 int udp_output(const struct in6_addr *src, uint16_t sport, const struct in6_addr *dst,
 	       uint16_t dport, const void *data, size_t len, struct netif *via);
 
@@ -365,6 +382,7 @@ size_t tcp_readable(const struct socket *so);
 size_t tcp_unsent(const struct socket *so);
 int tcp_state(const struct socket *so);
 void tcp_icmp_error(struct socket *so, int err);
+void tcp_mtu(struct socket *so, size_t mtu);   /* the path takes no more (ICMP said) */
 void tcp_free(struct socket *so);
 
 /* ---------------------------------------------------------------- DHCP */

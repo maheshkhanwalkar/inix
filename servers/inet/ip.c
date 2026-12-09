@@ -278,8 +278,13 @@ static void icmp_input(const struct ip_rcv *r, uint8_t *data, size_t len)
 		int err = ic->code == ICMP_UNREACH_PORT || ic->code == ICMP_UNREACH_PROTO
 				  ? -ECONNREFUSED
 			  : ic->code == ICMP_UNREACH_NET ? -ENETUNREACH : -EHOSTUNREACH;
+		size_t mtu = 0;
+		if (ic->code == ICMP_UNREACH_NEEDFRAG) {
+			err = 0;                /* too big for the path: the MTU is in seq */
+			mtu = ntohs(ic->seq);
+		}
 		struct in6_addr dst = addr_from4(orig->dst);
-		so_icmp_error(orig->proto, &dst, sport, dport, err);
+		so_icmp_error(orig->proto, &dst, sport, dport, err, mtu);
 		break;
 	}
 	}
