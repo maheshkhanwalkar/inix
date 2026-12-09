@@ -113,10 +113,9 @@ static void send_msg(struct netif *ifp, int type)
 	if (len < 300)
 		len = 300;                      /* (BOOTP's minimum) */
 
-	if (d->state == RENEWING)
-		udp_output(ifp->info.addr, 68, d->server, 67, &msg, len, NULL);
-	else
-		udp_output(have_addr ? ifp->info.addr : 0, 68, INADDR_BROADCAST, 67, &msg, len, ifp);
+	struct in6_addr src = addr_from4(have_addr || d->state == RENEWING ? ifp->info.addr : 0);
+	struct in6_addr dst = addr_from4(d->state == RENEWING ? d->server : INADDR_BROADCAST);
+	udp_output(&src, 68, &dst, 67, &msg, len, d->state == RENEWING ? NULL : ifp);
 }
 
 static void restart(struct netif *ifp)

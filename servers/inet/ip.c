@@ -1,11 +1,12 @@
 /*
- * IPv4: checking and dispatching what comes in, routing and sending what
- * goes out, and ICMP (answering pings, and reporting and taking note of
- * errors).
+ * IP: what the protocols above it call, for either version, and IPv4:
+ * checking and dispatching what comes in, routing and sending what goes
+ * out, and ICMP (answering pings, and reporting and taking note of
+ * errors).  IPv6 is in ip6.c.
  *
- * Routing is by interface subnets, then the default gateway.  We send
- * with "don't fragment" and drop fragments that come in: TCP keeps its
- * segments within the MTU, and UDP may not send more than fits.
+ * IPv4 routing is by interface subnets, then the default gateway.  We
+ * send with "don't fragment" and drop fragments that come in: TCP keeps
+ * its segments within the MTU, and UDP may not send more than fits.
  */
 #include <errno.h>
 #include <string.h>
@@ -50,23 +51,84 @@ uint16_t cksum_fold(uint32_t sum)
 	return ~sum & 0xffff;
 }
 
-/* The TCP and UDP pseudo header. */
-uint32_t cksum_pseudo(in_addr_t src, in_addr_t dst, uint8_t proto, size_t len)
+uint32_t cksum_pseudo(const struct in6_addr *src, const struct in6_addr *dst, uint8_t proto,
+		      size_t len)
 {
-	uint16_t w[2] = { htons(proto), htons(len) };
-	uint32_t sum = cksum_add(0, &src, 4);
-	sum = cksum_add(sum, &dst, 4);
-	return cksum_add(sum, w, 4);
+	if (addr_is4(dst)) {
+		uint16_t w[2] = { htons(proto), htons(len) };
+		uint32_t sum = cksum_add(0, &src->s6_addr32[3], 4);
+		sum = cksum_add(sum, &dst->s6_addr32[3], 4);
+		return cksum_add(sum, w, 4);
+	}
+	/* IPv6 (RFC 8200): a 32-bit length, three zero bytes, the protocol. */
+	uint16_t w[4] = { htons(len >> 16), htons(len), 0, htons(proto) };
+	uint32_t sum = cksum_add(0, src, 16);
+	sum = cksum_add(sum, dst, 16);
+	return cksum_add(sum, w, 8);
 }
 
-/* -------------------------------------------------------------- routing */
+/* ------------------------------------------------------- either version */
+
+int ip_output(struct pkt *p, const struct in6_addr *src, const struct in6_addr *dst,
+	      uint8_t proto, struct netif *via)
+{
+	if (addr_is4(dst))
+		return ip4_output(p, addr_4(src), addr_4(dst), proto, via);
+	return ip6_output(p, src, dst, proto, via);
+}
+
+bool ip_source(const struct in6_addr *dst, struct netif *via, struct in6_addr *src)
+{
+	if (!addr_is4(dst))
+		return ip6_source(dst, via, src);
+	in_addr_t a = ip4_source(addr_4(dst), via);
+	*src = addr_from4(a);
+	return a || addr_4(dst) == INADDR_BROADCAST;
+}
+
+size_t ip_mtu(const struct in6_addr *dst, struct netif *via)
+{
+	if (!addr_is4(dst))
+		return ip6_mtu(dst, via);
+	in_addr_t nexthop;
+	struct netif *ifp = via ? via : ip4_route(addr_4(dst), &nexthop);
+	return ifp ? ifp->info.mtu : 576;
+}
+
+bool ip_ours(const struct in6_addr *a)
+{
+	return addr_is4(a) ? ip4_ours(addr_4(a)) : ip6_ours(a);
+}
+
+bool ip_multicast(const struct in6_addr *a)
+{
+	return addr_is4(a) ? ip4_broadcast(addr_4(a)) : IN6_IS_ADDR_MULTICAST(a);
+}
+
+void ip_port_unreachable(const struct ip_rcv *r)
+{
+	if (addr_is4(&r->dst))
+		icmp_error(r->packet, r->len, ICMP_UNREACH, ICMP_UNREACH_PORT);
+	else
+		icmp6_error(r, ICMP6_DST_UNREACH, ICMP6_DST_UNREACH_NOPORT, 0);
+}
+
+void ip_input(struct netif *ifp, uint8_t *data, size_t len)
+{
+	if (len && data[0] >> 4 == 6)
+		ip6_input(ifp, data, len);
+	else
+		ip4_input(ifp, data, len);
+}
+
+/* ---------------------------------------------------------- IPv4 routing */
 
 static bool is_loopback_net(in_addr_t a)
 {
 	return (ntohl(a) >> 24) == 127;
 }
 
-bool ip_ours(in_addr_t a)
+bool ip4_ours(in_addr_t a)
 {
 	if (is_loopback_net(a))
 		return true;
@@ -76,7 +138,7 @@ bool ip_ours(in_addr_t a)
 	return false;
 }
 
-bool ip_broadcast(in_addr_t a)
+bool ip4_broadcast(in_addr_t a)
 {
 	if (a == INADDR_BROADCAST)
 		return true;
@@ -88,10 +150,10 @@ bool ip_broadcast(in_addr_t a)
 	return false;
 }
 
-struct netif *ip_route(in_addr_t dst, in_addr_t *nexthop)
+struct netif *ip4_route(in_addr_t dst, in_addr_t *nexthop)
 {
 	*nexthop = dst;
-	if (ip_ours(dst))
+	if (ip4_ours(dst))
 		return &netifs[0];          /* to ourselves: the loopback */
 	if (dst == INADDR_BROADCAST) {
 		for (int i = 1; i < nnetifs; i++)
@@ -116,10 +178,10 @@ struct netif *ip_route(in_addr_t dst, in_addr_t *nexthop)
 	return NULL;
 }
 
-in_addr_t ip_source(in_addr_t dst)
+in_addr_t ip4_source(in_addr_t dst, struct netif *via)
 {
 	in_addr_t nexthop;
-	struct netif *ifp = ip_route(dst, &nexthop);
+	struct netif *ifp = via ? via : ip4_route(dst, &nexthop);
 	if (!ifp)
 		return 0;
 	if (ifp == &netifs[0])
@@ -127,12 +189,12 @@ in_addr_t ip_source(in_addr_t dst)
 	return ifp->info.addr;
 }
 
-/* --------------------------------------------------------------- output */
+/* --------------------------------------------------------- IPv4 output */
 
-int ip_output(struct pkt *p, in_addr_t src, in_addr_t dst, uint8_t proto, struct netif *via)
+int ip4_output(struct pkt *p, in_addr_t src, in_addr_t dst, uint8_t proto, struct netif *via)
 {
 	in_addr_t nexthop = dst;
-	struct netif *ifp = via ? via : ip_route(dst, &nexthop);
+	struct netif *ifp = via ? via : ip4_route(dst, &nexthop);
 
 	if (!ifp) {
 		pkt_free(p);
@@ -147,7 +209,8 @@ int ip_output(struct pkt *p, in_addr_t src, in_addr_t dst, uint8_t proto, struct
 			       .off = htons(IP_DF), .ttl = 64, .proto = proto,
 			       .src = src ? src : ifp->info.addr, .dst = dst };
 	ip->sum = cksum_fold(cksum_add(0, ip, sizeof(*ip)));
-	if_output(ifp, nexthop, p);
+	struct in6_addr hop = addr_from4(nexthop);
+	if_output(ifp, &hop, p);
 	return 0;
 }
 
@@ -160,8 +223,8 @@ void icmp_error(const uint8_t *packet, size_t len, uint8_t type, uint8_t code)
 	size_t hl = (ip->vhl & 15) * 4;
 
 	/* Never about ICMP errors, broadcasts or fragments after the first. */
-	if (ip_broadcast(ip->dst) || (ntohs(ip->off) & IP_OFFMASK) || !ip->src ||
-	    ip_broadcast(ip->src))
+	if (ip4_broadcast(ip->dst) || (ntohs(ip->off) & IP_OFFMASK) || !ip->src ||
+	    ip4_broadcast(ip->src))
 		return;
 	if (ip->proto == IPPROTO_ICMP && len >= hl + 1 &&
 	    packet[hl] != ICMP_ECHO && packet[hl] != ICMP_ECHOREPLY)
@@ -174,19 +237,18 @@ void icmp_error(const uint8_t *packet, size_t len, uint8_t type, uint8_t code)
 	struct icmp_hdr *ic = pkt_push(p, sizeof(*ic));
 	*ic = (struct icmp_hdr){ .type = type, .code = code };
 	ic->sum = cksum_fold(cksum_add(0, p->data, p->len));
-	ip_output(p, ip_source(ip->src), ip->src, IPPROTO_ICMP, NULL);
+	ip4_output(p, ip4_source(ip->src, NULL), ip->src, IPPROTO_ICMP, NULL);
 }
 
-static void icmp_input(struct netif *ifp, const struct ip_hdr *ip, uint8_t *data, size_t len)
+static void icmp_input(const struct ip_rcv *r, uint8_t *data, size_t len)
 {
 	struct icmp_hdr *ic = (struct icmp_hdr *)data;
 
-	(void)ifp;
 	if (len < sizeof(*ic) || cksum_fold(cksum_add(0, data, len)) != 0)
 		return;
 	switch (ic->type) {
 	case ICMP_ECHO: {
-		if (ip_broadcast(ip->dst))
+		if (r->multicast)
 			return;
 		struct pkt *p = pkt_alloc();
 		if (!p || len > PKT_SIZE - PKT_HEADROOM) {
@@ -194,15 +256,15 @@ static void icmp_input(struct netif *ifp, const struct ip_hdr *ip, uint8_t *data
 				pkt_free(p);
 			return;
 		}
-		struct icmp_hdr *r = memcpy(pkt_push(p, len), data, len);
-		r->type = ICMP_ECHOREPLY;
-		r->sum = 0;
-		r->sum = cksum_fold(cksum_add(0, r, len));
-		ip_output(p, ip->dst, ip->src, IPPROTO_ICMP, NULL);
+		struct icmp_hdr *e = memcpy(pkt_push(p, len), data, len);
+		e->type = ICMP_ECHOREPLY;
+		e->sum = 0;
+		e->sum = cksum_fold(cksum_add(0, e, len));
+		ip4_output(p, addr_4(&r->dst), addr_4(&r->src), IPPROTO_ICMP, NULL);
 		break;
 	}
 	case ICMP_ECHOREPLY:
-		icmp_echo_input(ip, data, len);
+		icmp_echo_input(r, data, len);
 		break;
 	case ICMP_UNREACH: {
 		/* The packet we sent: its IP header and the ports after it. */
@@ -216,15 +278,16 @@ static void icmp_input(struct netif *ifp, const struct ip_hdr *ip, uint8_t *data
 		int err = ic->code == ICMP_UNREACH_PORT || ic->code == ICMP_UNREACH_PROTO
 				  ? -ECONNREFUSED
 			  : ic->code == ICMP_UNREACH_NET ? -ENETUNREACH : -EHOSTUNREACH;
-		so_icmp_error(orig->proto, orig->dst, sport, dport, err);
+		struct in6_addr dst = addr_from4(orig->dst);
+		so_icmp_error(orig->proto, &dst, sport, dport, err);
 		break;
 	}
 	}
 }
 
-/* ---------------------------------------------------------------- input */
+/* ---------------------------------------------------------- IPv4 input */
 
-void ip_input(struct netif *ifp, uint8_t *data, size_t len)
+void ip4_input(struct netif *ifp, uint8_t *data, size_t len)
 {
 	struct ip_hdr *ip = (struct ip_hdr *)data;
 	size_t hl, total;
@@ -234,22 +297,25 @@ void ip_input(struct netif *ifp, uint8_t *data, size_t len)
 	    cksum_fold(cksum_add(0, ip, hl)) != 0)
 		return;
 	/* Ours, a broadcast, or anything while DHCP looks for an address. */
-	if (!ip_ours(ip->dst) && !ip_broadcast(ip->dst) && ifp->info.addr)
+	bool bcast = ip4_broadcast(ip->dst);
+	if (!ip4_ours(ip->dst) && !bcast && ifp->info.addr)
 		return;
 	if (ntohs(ip->off) & (IP_MF | IP_OFFMASK))
 		return;                     /* a fragment: not reassembled */
 
+	struct ip_rcv r = { .ifp = ifp, .src = addr_from4(ip->src), .dst = addr_from4(ip->dst),
+			    .multicast = bcast, .packet = data, .len = total };
 	uint8_t *payload = data + hl;
 	size_t plen = total - hl;
 	switch (ip->proto) {
 	case IPPROTO_ICMP:
-		icmp_input(ifp, ip, payload, plen);
+		icmp_input(&r, payload, plen);
 		break;
 	case IPPROTO_UDP:
-		udp_input(ifp, ip, payload, plen);
+		udp_input(&r, payload, plen);
 		break;
 	case IPPROTO_TCP:
-		tcp_input(ip, payload, plen);
+		tcp_input(&r, payload, plen);
 		break;
 	default:
 		icmp_error(data, total, ICMP_UNREACH, ICMP_UNREACH_PROTO);

@@ -80,3 +80,19 @@ bytes from 127.0.0.1
 $ ping -c 1 10.0.2.2
 bytes from 10.0.2.2
 $ netstat
+
+== TCP and UDP over the loopback
+$ touch /tmp/empty
+$ nc -l 7777 < /tmp/empty > /tmp/tcp &
+$ sleep 1; echo over tcp | nc 127.0.0.1 7777; sleep 1; cat /tmp/tcp
+^over tcp$
+# (UDP nc ends with its input: keep the listener's open for a while)
+$ sleep 3 | nc -u -l 7778 > /tmp/udp &
+$ sleep 1; echo over udp | nc -u 127.0.0.1 7778; sleep 3; cat /tmp/udp
+^over udp$
+$ rm /tmp/empty /tmp/tcp /tmp/udp; netstat | grep 777
+TIME_WAIT
+$ netstat | grep 777 | grep -c LISTEN
+^0$
+$ netstat | grep -c udp
+^0$

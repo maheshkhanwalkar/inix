@@ -11,7 +11,10 @@
  * It is single threaded but for a ticker thread that wakes it every
  * TICK_MS.  Received frames are parsed where they lie; packets to send
  * are built in struct pkt, headers pushed in front of the payload.
- * Addresses are kept in network byte order (in_addr_t), ports and
+ *
+ * Above the IP layer every address is an IPv6 one (struct in6_addr),
+ * IPv4 addresses mapped (::ffff:a.b.c.d), so sockets, TCP and UDP work
+ * the same for either.  Addresses are in network byte order, ports and
  * sequence numbers in host order.
  */
 #ifndef _INET_H_
@@ -25,6 +28,37 @@
 #include <inix/ipc.h>
 
 #define TICK_MS     10
+
+/* ----------------------------------------------------------- addresses */
+
+static inline bool addr_eq(const struct in6_addr *a, const struct in6_addr *b)
+{
+	return IN6_ARE_ADDR_EQUAL(a, b);
+}
+
+static inline bool addr_is4(const struct in6_addr *a)
+{
+	return IN6_IS_ADDR_V4MAPPED(a);
+}
+
+static inline bool addr_unspec(const struct in6_addr *a)
+{
+	return IN6_IS_ADDR_UNSPECIFIED(a);
+}
+
+/* The IPv4 address of a mapped one. */
+static inline in_addr_t addr_4(const struct in6_addr *a)
+{
+	return a->s6_addr32[3];
+}
+
+static inline struct in6_addr addr_from4(in_addr_t a)
+{
+	struct in6_addr r = { 0 };
+	r.s6_addr32[2] = htonl(0xffff);
+	r.s6_addr32[3] = a;
+	return r;
+}
 
 extern uint64_t now_ms;                 /* milliseconds since boot, at the latest message */
 extern int endpoint;                    /* ours */
@@ -63,8 +97,12 @@ struct ether_hdr {
 	uint16_t type;
 } __attribute__((packed));
 
-#define ETHERTYPE_IP  0x0800
-#define ETHERTYPE_ARP 0x0806
+#define ETHERTYPE_IP   0x0800
+#define ETHERTYPE_ARP  0x0806
+#define ETHERTYPE_IPV6 0x86dd
+
+#define ARP_REQUEST 1
+#define ARP_REPLY   2
 
 struct ip_hdr {
 	uint8_t vhl;                    /* version 4, header length in words */
@@ -78,6 +116,13 @@ struct ip_hdr {
 #define IP_DF      0x4000               /* don't fragment */
 #define IP_MF      0x2000               /* more fragments */
 #define IP_OFFMASK 0x1fff
+
+struct ip6_hdr {
+	uint32_t vtcfl;                 /* version 6, traffic class, flow label */
+	uint16_t plen;                  /* payload length */
+	uint8_t next, hlim;             /* next header, hop limit */
+	struct in6_addr src, dst;
+} __attribute__((packed));
 
 struct icmp_hdr {
 	uint8_t type, code;
@@ -93,6 +138,18 @@ struct icmp_hdr {
 #define  ICMP_UNREACH_PORT 3
 #define ICMP_ECHO      8
 #define ICMP_TIMXCEED  11
+
+#define ICMP6_DST_UNREACH          1
+#define  ICMP6_DST_UNREACH_NOROUTE 0
+#define  ICMP6_DST_UNREACH_ADMIN   1
+#define  ICMP6_DST_UNREACH_ADDR    3
+#define  ICMP6_DST_UNREACH_NOPORT  4
+#define ICMP6_PACKET_TOO_BIG       2
+#define ICMP6_TIME_EXCEEDED        3
+#define ICMP6_PARAM_PROB           4
+#define  ICMP6_PARAMPROB_NEXTHEADER 1
+#define ICMP6_ECHO_REQUEST         128
+#define ICMP6_ECHO_REPLY           129
 
 struct udp_hdr {
 	uint16_t sport, dport, len, sum;
@@ -116,6 +173,7 @@ struct tcp_hdr {
 
 #define MAX_IFS 8
 
+/* An interface's index (as sin6_scope_id has it) is its place in netifs, from 1. */
 struct netif {
 	struct inet_if info;            /* name, flags, address, statistics */
 	int driver;                     /* handle to the driver; -1 for the loopback */
@@ -127,11 +185,26 @@ extern int nnetifs;
 
 void if_attach_all(int endpoint, uint64_t first_bit);   /* find net/... and the loopback */
 void if_poll(int i);                    /* notification for interface i: fetch frames */
-void if_output(struct netif *ifp, in_addr_t nexthop, struct pkt *p);  /* p: IP packet */
+void if_output(struct netif *ifp, const struct in6_addr *nexthop, struct pkt *p);  /* p: IP */
 void if_drain_loopback(void);           /* deliver what was sent to ourselves */
 bool if_loopback_pending(void);
 void if_configure(struct netif *ifp, in_addr_t addr, in_addr_t mask);
-void arp_tick(void);
+void nd_tick(void);                     /* the neighbour cache: ask again, forget */
+/* A neighbour's hardware address; a new entry only if 'create'. */
+void nd_learn(struct netif *ifp, const struct in6_addr *addr, const uint8_t *mac, bool create);
+void nd6_solicit(struct netif *ifp, const struct in6_addr *addr);      /* (ip6.c) */
+void ether_output(struct netif *ifp, const uint8_t *dst, uint16_t type, struct pkt *p);
+
+static inline uint32_t if_index(const struct netif *ifp)
+{
+	return ifp - netifs + 1;
+}
+
+/* The interface with an index; NULL for 0 or one that does not exist. */
+static inline struct netif *if_byindex(uint32_t index)
+{
+	return index >= 1 && index <= (uint32_t)nnetifs ? &netifs[index - 1] : NULL;
+}
 
 /* ------------------------------------------------------------------ IP */
 
@@ -140,22 +213,59 @@ extern in_addr_t nameservers[2];        /* from DHCP */
 
 uint32_t cksum_add(uint32_t sum, const void *data, size_t len);
 uint16_t cksum_fold(uint32_t sum);
-uint32_t cksum_pseudo(in_addr_t src, in_addr_t dst, uint8_t proto, size_t len);
+/* The pseudo header of TCP, UDP and ICMPv6: IPv4's or IPv6's, as the addresses are. */
+uint32_t cksum_pseudo(const struct in6_addr *src, const struct in6_addr *dst, uint8_t proto,
+		      size_t len);
 
-void ip_input(struct netif *ifp, uint8_t *data, size_t len);
+/* A packet that came in, as the protocols above IP see it. */
+struct ip_rcv {
+	struct netif *ifp;              /* where it came in */
+	struct in6_addr src, dst;
+	bool multicast;                 /* to a broadcast or multicast address */
+	const uint8_t *packet;          /* the whole IP packet, to quote in an ICMP error */
+	size_t len;
+};
+
+void ip_input(struct netif *ifp, uint8_t *data, size_t len);   /* IPv4 or IPv6 */
 /*
  * Send p (the transport header and payload) from src to dst.  'via' forces
- * an interface (DHCP, broadcasts); otherwise the route decides.  Takes p.
- * Returns 0 or a negative errno.
+ * an interface (DHCP, broadcasts, link-local addresses); otherwise the
+ * route decides.  Takes p.  Returns 0 or a negative errno.
  */
-int ip_output(struct pkt *p, in_addr_t src, in_addr_t dst, uint8_t proto, struct netif *via);
-/* The interface (and next hop) for dst; NULL if unreachable. */
-struct netif *ip_route(in_addr_t dst, in_addr_t *nexthop);
-/* Our address to send to dst from (0 if unreachable). */
-in_addr_t ip_source(in_addr_t dst);
-bool ip_ours(in_addr_t a);              /* an address of one of our interfaces */
-bool ip_broadcast(in_addr_t a);         /* limited or one of our subnets' broadcast */
+int ip_output(struct pkt *p, const struct in6_addr *src, const struct in6_addr *dst,
+	      uint8_t proto, struct netif *via);
+/* Our address to send to dst from (through via, if not NULL); false if unreachable. */
+bool ip_source(const struct in6_addr *dst, struct netif *via, struct in6_addr *src);
+/* The MTU towards dst; the least every link has if unreachable. */
+size_t ip_mtu(const struct in6_addr *dst, struct netif *via);
+bool ip_ours(const struct in6_addr *a);         /* an address of one of our interfaces */
+bool ip_multicast(const struct in6_addr *a);    /* IPv4 broadcast, or IPv6 multicast */
+bool ip4_broadcast(in_addr_t a);        /* limited or one of our subnets' broadcast */
+/* The interface to answer r through: its own, if the sender is link-local. */
+static inline struct netif *rcv_via(const struct ip_rcv *r)
+{
+	return IN6_IS_ADDR_LINKLOCAL(&r->src) ? r->ifp : NULL;
+}
+
+/* Tell the sender of r that its port is closed. */
+void ip_port_unreachable(const struct ip_rcv *r);
+
+/* IPv4 (ip.c). */
+void ip4_input(struct netif *ifp, uint8_t *data, size_t len);
+int ip4_output(struct pkt *p, in_addr_t src, in_addr_t dst, uint8_t proto, struct netif *via);
+struct netif *ip4_route(in_addr_t dst, in_addr_t *nexthop);    /* NULL if unreachable */
+in_addr_t ip4_source(in_addr_t dst, struct netif *via);         /* 0 if unreachable */
+bool ip4_ours(in_addr_t a);
 void icmp_error(const uint8_t *ip_packet, size_t len, uint8_t type, uint8_t code);
+
+/* IPv6 (ip6.c). */
+void ip6_input(struct netif *ifp, uint8_t *data, size_t len);
+int ip6_output(struct pkt *p, const struct in6_addr *src, const struct in6_addr *dst,
+	       uint8_t proto, struct netif *via);
+bool ip6_source(const struct in6_addr *dst, struct netif *via, struct in6_addr *src);
+size_t ip6_mtu(const struct in6_addr *dst, struct netif *via);
+bool ip6_ours(const struct in6_addr *a);
+void icmp6_error(const struct ip_rcv *r, uint8_t type, uint8_t code, uint32_t param);
 
 /* ------------------------------------------------------------- sockets */
 
@@ -164,7 +274,7 @@ struct tcb;
 
 struct dgram {                          /* a received datagram */
 	struct dgram *next;
-	uint64_t from;                  /* address word (see <inix/inet.h>) */
+	struct inet_addr from;
 	size_t len;
 	uint8_t data[];
 };
@@ -179,7 +289,10 @@ struct socket {
 	int32_t holders[MAX_HOLDERS];   /* processes that used it (see main.c) */
 	uint32_t uid;
 
-	in_addr_t laddr, faddr;         /* local and foreign address */
+	int family;                     /* AF_INET or AF_INET6 */
+	bool v6only;                    /* AF_INET6 without IPv4 (IPV6_V6ONLY) */
+	struct in6_addr laddr, faddr;   /* local (:: for any) and foreign address */
+	uint32_t scope;                 /* the interface, for link-local ones; 0: any */
 	uint16_t lport, fport;
 	bool bound, connected;
 	int error;                      /* pending error (SO_ERROR), negative */
@@ -204,11 +317,14 @@ struct socket {
 #define MAX_SOCKETS 256
 extern struct socket *sockets[MAX_SOCKETS];
 
-struct socket *so_alloc(int type, int proto);   /* NULL if the table is full */
+struct socket *so_alloc(int type, int proto, int family);   /* NULL if the table is full */
 void so_free(struct socket *so);
 uint64_t so_badge(const struct socket *so);
-uint64_t so_addrword(in_addr_t addr, uint16_t port);
 uint16_t so_ephemeral_port(int proto);
+/* Does a socket of so's family take packets to (or send them to) a? */
+bool so_family_ok(const struct socket *so, const struct in6_addr *a);
+/* The interface a socket must send through (link-local peers); NULL: the route's. */
+struct netif *so_via(const struct socket *so);
 
 /* Answer what can be answered: readers, writers, acceptors, the connector. */
 void so_wakeup(struct socket *so);
@@ -218,20 +334,24 @@ void so_prune(void);                    /* drop requests of callers that died */
 /* Requests on a socket (badge) and to the service; see main.c. */
 long so_request(struct socket *so, const struct ipc_msg *req, const uint8_t *data,
 		struct ipc_msg *reply, uint64_t token, bool *deferred);
-long so_create(int type, int proto, uint32_t uid, int32_t pid, int endpoint, struct ipc_msg *reply);
+long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int endpoint,
+	       struct ipc_msg *reply);
 long so_list(uint64_t index, struct ipc_msg *reply, struct inet_sockinfo *si);
 void so_note_holder(struct socket *so, int32_t pid);
 void so_collect(void);                  /* close sockets whose holders all died */
 
-void udp_input(struct netif *ifp, const struct ip_hdr *ip, uint8_t *data, size_t len);
-void icmp_echo_input(const struct ip_hdr *ip, const uint8_t *data, size_t len);
-void so_icmp_error(uint8_t proto, in_addr_t dst, uint16_t sport, uint16_t dport, int err);
-int udp_output(in_addr_t src, uint16_t sport, in_addr_t dst, uint16_t dport,
-	       const void *data, size_t len, struct netif *via);
+void udp_input(const struct ip_rcv *r, uint8_t *data, size_t len);
+/* An echo reply (ICMP or ICMPv6) for the ping sockets. */
+void icmp_echo_input(const struct ip_rcv *r, const uint8_t *data, size_t len);
+/* A destination said what we sent could not be delivered. */
+void so_icmp_error(uint8_t proto, const struct in6_addr *dst, uint16_t sport, uint16_t dport,
+		   int err);
+int udp_output(const struct in6_addr *src, uint16_t sport, const struct in6_addr *dst,
+	       uint16_t dport, const void *data, size_t len, struct netif *via);
 
 /* ----------------------------------------------------------------- TCP */
 
-void tcp_input(const struct ip_hdr *ip, uint8_t *data, size_t len);
+void tcp_input(const struct ip_rcv *r, uint8_t *data, size_t len);
 void tcp_tick(void);
 void tcp_flush(void);                   /* send the acknowledgements due */
 int tcp_connect(struct socket *so);

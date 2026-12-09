@@ -46,27 +46,31 @@ struct inet_conf {
 #define TCPS_FIN_WAIT_2   9
 #define TCPS_TIME_WAIT    10
 
+/*
+ * An address as the protocol carries it, in three words: an IPv6
+ * address (IPv4 ones mapped, ::ffff:a.b.c.d), the port, the family
+ * (AF_INET or AF_INET6; AF_UNSPEC for none) and, for a link-local
+ * address, the interface (as sin6_scope_id).  The server answers with
+ * the family of the socket.
+ */
+struct inet_addr {
+	struct in6_addr addr;
+	in_port_t port;
+	uint16_t family;
+	uint32_t scope;
+};
+_Static_assert(sizeof(struct inet_addr) == 24, "an address is three words");
+
 struct inet_sockinfo {
 	int32_t type;               /* SOCK_STREAM or SOCK_DGRAM */
 	int32_t protocol;           /* IPPROTO_* */
 	int32_t state;              /* TCPS_* (TCP only) */
 	uint32_t uid;               /* who made it */
-	in_addr_t laddr, faddr;
+	int32_t family;             /* AF_INET or AF_INET6 */
 	in_port_t lport, fport;
+	struct in6_addr laddr, faddr;   /* (IPv4 ones mapped) */
 	uint32_t recvq, sendq;      /* bytes waiting to be read, and to be sent or acknowledged */
 };
-
-/* An address in a protocol word, and back. */
-static inline uint64_t inet_word(const struct sockaddr_in *sin)
-{
-	return sin->sin_addr.s_addr | (uint64_t)sin->sin_port << 32;
-}
-
-static inline void inet_unword(uint64_t w, struct sockaddr_in *sin)
-{
-	*sin = (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = (in_port_t)(w >> 32),
-				     .sin_addr = { (in_addr_t)w } };
-}
 
 /* Asking the server (libc).  Each returns 0 or -1 with errno set. */
 int inet_iflist(int i, struct inet_if *ifp);    /* ENOENT past the last */

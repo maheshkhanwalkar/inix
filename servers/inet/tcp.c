@@ -170,11 +170,10 @@ void tcp_free(struct socket *so)
 }
 
 /* Our MSS: what fits the interface towards the peer. */
-static uint32_t our_mss(in_addr_t dst)
+static uint32_t our_mss(const struct socket *so)
 {
-	in_addr_t nexthop;
-	struct netif *ifp = ip_route(dst, &nexthop);
-	return (ifp ? ifp->info.mtu : 576) - sizeof(struct ip_hdr) - sizeof(struct tcp_hdr);
+	size_t ip = addr_is4(&so->faddr) ? sizeof(struct ip_hdr) : sizeof(struct ip6_hdr);
+	return ip_mtu(&so->faddr, so_via(so)) - ip - sizeof(struct tcp_hdr);
 }
 
 /* Acknowledge at the end of the batch (unless data takes it along first). */
@@ -226,7 +225,7 @@ static void tcp_send(struct tcb *tp, uint32_t seq, uint8_t flags, size_t off, si
 	}
 	size_t optlen = 0;
 	if (flags & TH_SYN) {
-		uint32_t mss = our_mss(so->faddr);
+		uint32_t mss = our_mss(so);
 		uint8_t *o = pkt_push(p, 4);
 		o[0] = 2;               /* maximum segment size */
 		o[1] = 4;
@@ -240,13 +239,13 @@ static void tcp_send(struct tcb *tp, uint32_t seq, uint8_t flags, size_t off, si
 				.seq = htonl(seq), .ack = htonl(flags & TH_ACK ? tp->rcv_nxt : 0),
 				.off = (sizeof(*th) + optlen) / 4 << 4, .flags = flags,
 				.win = htons(win) };
-	th->sum = cksum_fold(cksum_add(cksum_pseudo(so->laddr, so->faddr, IPPROTO_TCP, p->len),
+	th->sum = cksum_fold(cksum_add(cksum_pseudo(&so->laddr, &so->faddr, IPPROTO_TCP, p->len),
 				       p->data, p->len));
 	if (flags & TH_ACK) {
 		tp->rcv_adv = tp->rcv_nxt + win;
 		tp->ack_due = false;
 	}
-	ip_output(p, so->laddr, so->faddr, IPPROTO_TCP, NULL);
+	ip_output(p, &so->laddr, &so->faddr, IPPROTO_TCP, so_via(so));
 }
 
 /*
@@ -311,9 +310,9 @@ static void tcp_output(struct tcb *tp, bool ack)
 }
 
 /* A reset for a segment that has no connection. */
-static void tcp_reset(const struct ip_hdr *ip, const struct tcp_hdr *th, size_t plen)
+static void tcp_reset(const struct ip_rcv *rcv, const struct tcp_hdr *th, size_t plen)
 {
-	if ((th->flags & TH_RST) || ip_broadcast(ip->dst))
+	if ((th->flags & TH_RST) || rcv->multicast)
 		return;
 	struct pkt *p = pkt_alloc();
 	if (!p)
@@ -328,9 +327,9 @@ static void tcp_reset(const struct ip_hdr *ip, const struct tcp_hdr *th, size_t 
 		r->ack = htonl(ntohl(th->seq) + len);
 		r->flags = TH_RST | TH_ACK;
 	}
-	r->sum = cksum_fold(cksum_add(cksum_pseudo(ip->dst, ip->src, IPPROTO_TCP, p->len),
+	r->sum = cksum_fold(cksum_add(cksum_pseudo(&rcv->dst, &rcv->src, IPPROTO_TCP, p->len),
 				      p->data, p->len));
-	ip_output(p, ip->dst, ip->src, IPPROTO_TCP, NULL);
+	ip_output(p, &rcv->dst, &rcv->src, IPPROTO_TCP, rcv_via(rcv));
 }
 
 /* ---------------------------------------------------------- closing */
@@ -564,7 +563,7 @@ static uint32_t parse_mss(const uint8_t *opt, size_t len)
 
 static void set_mss(struct tcb *tp, uint32_t peer)
 {
-	tp->mss = umax(64, umin(peer, our_mss(tp->so->faddr)));
+	tp->mss = umax(64, umin(peer, our_mss(tp->so)));
 	tp->cwnd = umin(4 * tp->mss, umax(2 * tp->mss, 4380));     /* RFC 3390 */
 }
 
@@ -643,23 +642,25 @@ static void ooo_drain(struct tcb *tp)
 }
 
 /* A SYN for a listener: a new connection in SYN_RECEIVED. */
-static void listen_input(struct socket *l, const struct ip_hdr *ip, const struct tcp_hdr *th,
+static void listen_input(struct socket *l, const struct ip_rcv *r, const struct tcp_hdr *th,
 			 const uint8_t *opt, size_t optlen, size_t plen)
 {
 	if (th->flags & TH_RST)
 		return;
 	if (th->flags & TH_ACK) {
-		tcp_reset(ip, th, plen);
+		tcp_reset(r, th, plen);
 		return;
 	}
-	if (!(th->flags & TH_SYN) || l->pending >= l->backlog || ip_broadcast(ip->dst))
+	if (!(th->flags & TH_SYN) || l->pending >= l->backlog || r->multicast)
 		return;
-	struct socket *c = so_alloc(SOCK_STREAM, IPPROTO_TCP);
+	struct socket *c = so_alloc(SOCK_STREAM, IPPROTO_TCP, l->family);
 	if (!c)
 		return;
-	c->laddr = ip->dst;
+	c->v6only = l->v6only;
+	c->laddr = r->dst;
 	c->lport = l->lport;
-	c->faddr = ip->src;
+	c->faddr = r->src;
+	c->scope = rcv_via(r) ? if_index(r->ifp) : 0;
 	c->fport = ntohs(th->sport);
 	c->bound = c->connected = true;
 	c->closed = true;                       /* until accepted */
@@ -782,7 +783,7 @@ static bool ack_input(struct tcb *tp, uint32_t seq, uint32_t ack, uint32_t win, 
 	return true;
 }
 
-static struct socket *lookup(const struct ip_hdr *ip, uint16_t sport, uint16_t dport)
+static struct socket *lookup(const struct ip_rcv *r, uint16_t sport, uint16_t dport)
 {
 	struct socket *listener = NULL;
 	for (int i = 0; i < MAX_SOCKETS; i++) {
@@ -791,24 +792,25 @@ static struct socket *lookup(const struct ip_hdr *ip, uint16_t sport, uint16_t d
 			continue;
 		int st = so->tcb->state;
 		if (st == TCPS_LISTEN) {
-			if (!so->laddr || so->laddr == ip->dst)
+			if (so_family_ok(so, &r->dst) &&
+			    (addr_unspec(&so->laddr) || addr_eq(&so->laddr, &r->dst)))
 				listener = so;
-		} else if (st != TCPS_CLOSED && so->fport == sport && so->faddr == ip->src &&
-			   so->laddr == ip->dst) {
+		} else if (st != TCPS_CLOSED && so->fport == sport && addr_eq(&so->faddr, &r->src) &&
+			   addr_eq(&so->laddr, &r->dst)) {
 			return so;
 		}
 	}
 	return listener;
 }
 
-void tcp_input(const struct ip_hdr *ip, uint8_t *data, size_t len)
+void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 {
 	struct tcp_hdr *th = (struct tcp_hdr *)data;
 	size_t hl;
 
 	if (len < sizeof(*th) || (hl = (th->off >> 4) * 4) < sizeof(*th) || hl > len)
 		return;
-	if (cksum_fold(cksum_add(cksum_pseudo(ip->src, ip->dst, IPPROTO_TCP, len), data, len)))
+	if (cksum_fold(cksum_add(cksum_pseudo(&ip->src, &ip->dst, IPPROTO_TCP, len), data, len)))
 		return;
 	const uint8_t *opt = data + sizeof(*th);
 	size_t optlen = hl - sizeof(*th);

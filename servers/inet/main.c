@@ -43,7 +43,7 @@ static void tick(void)
 	static uint64_t last;
 
 	tcp_tick();
-	arp_tick();
+	nd_tick();
 	dhcp_tick();
 	so_tick();
 	if (now_ms - last >= 1000) {
@@ -83,7 +83,7 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 
 	switch (IPC_LABEL(req->tag)) {
 	case INET_SOCKET:
-		return so_create(req->w[0], req->w[1], caller_uid, pid, endpoint, reply);
+		return so_create(req->w[0], req->w[1], req->w[2], caller_uid, pid, endpoint, reply);
 	case INET_IFLIST:
 		if (req->w[0] >= (uint64_t)nnetifs)
 			return -ENOENT;

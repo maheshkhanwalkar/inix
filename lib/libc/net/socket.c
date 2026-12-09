@@ -52,29 +52,66 @@ static long sock_call(int fd, struct ipc_msg *m)
 	return r == -ENOSYS || r == -ESPIPE ? -ENOTSOCK : r;
 }
 
-/* A struct sockaddr_in as a protocol word. */
-static long addr_word(const struct sockaddr *sa, socklen_t len, uint64_t *w)
+/* A socket address as the protocol has it, in the words w[0..2]. */
+static long pack(const struct sockaddr *sa, socklen_t len, uint64_t *w)
 {
-	if (!sa || len < sizeof(struct sockaddr_in))
+	struct inet_addr a = { 0 };
+
+	if (!sa || len < sizeof(sa_family_t))
 		return -EINVAL;
-	if (sa->sa_family == AF_UNSPEC) {
-		*w = 0;                 /* (connect: dissolve a datagram association) */
-		return 0;
+	switch (sa->sa_family) {
+	case AF_UNSPEC:
+		break;                  /* (connect: dissolve a datagram association) */
+	case AF_INET: {
+		const struct sockaddr_in *sin = (const void *)sa;
+		if (len < sizeof(*sin))
+			return -EINVAL;
+		a.addr.s6_addr32[2] = htonl(0xffff);
+		a.addr.s6_addr32[3] = sin->sin_addr.s_addr;
+		a.port = sin->sin_port;
+		break;
 	}
-	if (sa->sa_family != AF_INET)
+	case AF_INET6: {
+		const struct sockaddr_in6 *sin6 = (const void *)sa;
+		if (len < sizeof(*sin6))
+			return -EINVAL;
+		a.addr = sin6->sin6_addr;
+		a.port = sin6->sin6_port;
+		a.scope = sin6->sin6_scope_id;
+		break;
+	}
+	default:
 		return -EAFNOSUPPORT;
-	*w = inet_word((const struct sockaddr_in *)sa);
+	}
+	a.family = sa->sa_family;
+	memcpy(w, &a, sizeof(a));
 	return 0;
 }
 
-static void word_addr(uint64_t w, struct sockaddr *sa, socklen_t *len)
+/* An address from the server as a socket address of its family. */
+static void unpack(const void *w, struct sockaddr *sa, socklen_t *len)
 {
-	struct sockaddr_in sin;
+	struct inet_addr a;
+	union {
+		struct sockaddr_in sin;
+		struct sockaddr_in6 sin6;
+	} u = { 0 };
+	socklen_t n;
+
 	if (!sa || !len)
 		return;
-	inet_unword(w, &sin);
-	memcpy(sa, &sin, *len < sizeof(sin) ? *len : sizeof(sin));
-	*len = sizeof(sin);
+	memcpy(&a, w, sizeof(a));
+	if (a.family == AF_INET6) {
+		u.sin6 = (struct sockaddr_in6){ .sin6_family = AF_INET6, .sin6_port = a.port,
+						.sin6_addr = a.addr, .sin6_scope_id = a.scope };
+		n = sizeof(u.sin6);
+	} else {
+		u.sin = (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = a.port,
+					      .sin_addr = { a.addr.s6_addr32[3] } };
+		n = sizeof(u.sin);
+	}
+	memcpy(sa, &u, *len < n ? *len : n);
+	*len = n;
 }
 
 /* A descriptor for a socket handle the server gave us. */
@@ -93,26 +130,24 @@ static int install(int handle)
 
 int socket(int domain, int type, int protocol)
 {
-	if (domain != AF_INET)
+	if (domain != AF_INET && domain != AF_INET6)
 		return __seterr(-EAFNOSUPPORT);
-	struct ipc_msg m = { .tag = INET_SOCKET, .w = { type, protocol } };
+	struct ipc_msg m = { .tag = INET_SOCKET, .w = { type, protocol, domain } };
 	long r = inet_call(&m);
 	return __seterr(r < 0 ? r : install(m.w[3]));
 }
 
 int bind(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	uint64_t w;
-	long r = addr_word(addr, len, &w);
-	struct ipc_msg m = { .tag = SOCK_BIND, .w = { w } };
+	struct ipc_msg m = { .tag = SOCK_BIND };
+	long r = pack(addr, len, &m.w[0]);
 	return __seterr(r < 0 ? r : sock_call(fd, &m));
 }
 
 int connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	uint64_t w;
-	long r = addr_word(addr, len, &w);
-	struct ipc_msg m = { .tag = SOCK_CONNECT, .w = { w } };
+	struct ipc_msg m = { .tag = SOCK_CONNECT };
+	long r = pack(addr, len, &m.w[0]);
 	return __seterr(r < 0 ? r : sock_call(fd, &m));
 }
 
@@ -124,24 +159,25 @@ int listen(int fd, int backlog)
 
 int accept(int fd, struct sockaddr *addr, socklen_t *len)
 {
-	struct ipc_msg m = { .tag = SOCK_ACCEPT };
+	struct inet_addr peer;
+	struct ipc_msg m = { .tag = SOCK_ACCEPT, .rbuf = &peer, .rmax = sizeof(peer) };
 	long r = sock_call(fd, &m);
 	if (r < 0)
 		return __seterr(r);
-	word_addr(m.w[1], addr, len);
+	if (m.rlen == sizeof(peer))
+		unpack(&peer, addr, len);
 	return __seterr(install(m.w[3]));
 }
 
 ssize_t sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to,
 	       socklen_t tolen)
 {
-	uint64_t w = 0;
-	long r = to ? addr_word(to, tolen, &w) : 0;
-	if (r < 0)
-		return __seterr(r);
 	if (n > IPC_MAX_BULK)
 		n = IPC_MAX_BULK;               /* streams: a short send; datagrams: too long anyway */
-	struct ipc_msg m = { .tag = SOCK_SEND, .w = { flags, w }, .sbuf = buf, .slen = n };
+	struct ipc_msg m = { .tag = SOCK_SEND, .w = { flags }, .sbuf = buf, .slen = n };
+	long r = to ? pack(to, tolen, &m.w[1]) : 0;
+	if (r < 0)
+		return __seterr(r);
 	r = sock_call(fd, &m);
 	if (r == -EPIPE && !(flags & MSG_NOSIGNAL))
 		raise(SIGPIPE);
@@ -162,7 +198,7 @@ ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
 	long r = sock_call(fd, &m);
 	if (r < 0)
 		return __seterr(r);
-	word_addr(m.w[1], from, fromlen);
+	unpack(&m.w[1], from, fromlen);
 	return m.rlen;
 }
 
@@ -183,7 +219,7 @@ static int name(int fd, int peer, struct sockaddr *addr, socklen_t *len)
 	long r = sock_call(fd, &m);
 	if (r < 0)
 		return __seterr(r);
-	word_addr(m.w[1], addr, len);
+	unpack(&m.w[1], addr, len);
 	return 0;
 }
 

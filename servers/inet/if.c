@@ -1,11 +1,12 @@
 /*
  * Interfaces: the loopback and Ethernet (one per driver-registered
- * net/... name), with ARP to find the hardware address of a neighbour.
+ * net/... name), with the neighbour cache: the hardware addresses of
+ * neighbours, found by ARP (IPv4) or neighbour discovery (IPv6, ip6.c).
  *
  * Frames come in batches: a driver's notification makes us fetch with
  * NET_RECV until there are none left.  A packet for a neighbour whose
- * address is not known yet waits (a few per neighbour) for the ARP
- * reply; requests are repeated every second, three times.
+ * address is not known yet waits (a few per neighbour) for the answer;
+ * the question is repeated every second, three times.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -79,7 +80,7 @@ void if_drain_loopback(void)
 
 /* ------------------------------------------------------------- Ethernet */
 
-static void ether_output(struct netif *ifp, const uint8_t *dst, uint16_t type, struct pkt *p)
+void ether_output(struct netif *ifp, const uint8_t *dst, uint16_t type, struct pkt *p)
 {
 	struct ether_hdr *eh = pkt_push(p, sizeof(*eh));
 	memcpy(eh->dst, dst, 6);
@@ -95,6 +96,124 @@ static void ether_output(struct netif *ifp, const uint8_t *dst, uint16_t type, s
 	pkt_free(p);
 }
 
+/* ----------------------------------------------------- neighbour cache */
+
+/*
+ * The hardware addresses of neighbours, IPv4 ones (mapped) found by ARP
+ * and IPv6 ones by neighbour discovery (ip6.c).
+ */
+#define ND_ENTRIES   64
+#define ND_LIFETIME  (20 * 60 * 1000)   /* ms a learnt address is kept */
+#define ND_RETRY     1000
+#define ND_TRIES     3
+#define ND_MAXQUEUE  8                  /* packets held for one neighbour */
+
+struct nd_entry {
+	struct netif *ifp;              /* NULL: free */
+	struct in6_addr addr;
+	uint8_t mac[6];
+	bool resolved;
+	int tries;
+	uint64_t expires;               /* resolved: forget; else: ask again */
+	struct pkt *queue;
+	int queued;
+};
+
+static struct nd_entry nd_table[ND_ENTRIES];
+
+static struct nd_entry *nd_find(struct netif *ifp, const struct in6_addr *addr)
+{
+	for (int i = 0; i < ND_ENTRIES; i++)
+		if (nd_table[i].ifp == ifp && addr_eq(&nd_table[i].addr, addr))
+			return &nd_table[i];
+	return NULL;
+}
+
+static void nd_forget(struct nd_entry *e)
+{
+	struct pkt *p, *next;
+	for (p = e->queue; p; p = next) {
+		next = p->next;
+		e->ifp->info.dropped++;
+		pkt_free(p);
+	}
+	*e = (struct nd_entry){ 0 };
+}
+
+/* A free entry, or else the one closest to expiring. */
+static struct nd_entry *nd_new(struct netif *ifp, const struct in6_addr *addr)
+{
+	struct nd_entry *e = NULL;
+	for (int i = 0; i < ND_ENTRIES; i++) {
+		struct nd_entry *c = &nd_table[i];
+		if (!c->ifp) {
+			e = c;
+			break;
+		}
+		if (!e || c->expires < e->expires)
+			e = c;
+	}
+	if (e->ifp)
+		nd_forget(e);
+	e->ifp = ifp;
+	e->addr = *addr;
+	return e;
+}
+
+static uint16_t ethertype(const struct in6_addr *a)
+{
+	return addr_is4(a) ? ETHERTYPE_IP : ETHERTYPE_IPV6;
+}
+
+static void nd_resolved(struct nd_entry *e, const uint8_t *mac)
+{
+	memcpy(e->mac, mac, 6);
+	e->resolved = true;
+	e->expires = now_ms + ND_LIFETIME;
+	struct pkt *p = e->queue, *next;
+	e->queue = NULL;
+	e->queued = 0;
+	for (; p; p = next) {
+		next = p->next;
+		ether_output(e->ifp, mac, ethertype(&e->addr), p);
+	}
+}
+
+void nd_learn(struct netif *ifp, const struct in6_addr *addr, const uint8_t *mac, bool create)
+{
+	struct nd_entry *e = nd_find(ifp, addr);
+	if (!e && create)
+		e = nd_new(ifp, addr);
+	if (e)
+		nd_resolved(e, mac);
+}
+
+static void arp_send(struct netif *ifp, uint16_t op, const uint8_t *tha, in_addr_t tpa);
+
+/* Ask who has addr: by ARP or by neighbour discovery. */
+static void nd_solicit(struct netif *ifp, const struct in6_addr *addr)
+{
+	if (addr_is4(addr))
+		arp_send(ifp, ARP_REQUEST, NULL, addr_4(addr));
+	else
+		nd6_solicit(ifp, addr);
+}
+
+void nd_tick(void)
+{
+	for (int i = 0; i < ND_ENTRIES; i++) {
+		struct nd_entry *e = &nd_table[i];
+		if (!e->ifp || e->expires > now_ms)
+			continue;
+		if (e->resolved || ++e->tries > ND_TRIES) {
+			nd_forget(e);           /* (the waiting packets are lost) */
+		} else {
+			nd_solicit(e->ifp, &e->addr);
+			e->expires = now_ms + ND_RETRY;
+		}
+	}
+}
+
 /* ------------------------------------------------------------------ ARP */
 
 struct arp_pkt {
@@ -106,67 +225,6 @@ struct arp_pkt {
 	uint8_t tha[6];
 	in_addr_t tpa;
 } __attribute__((packed));
-
-#define ARP_REQUEST 1
-#define ARP_REPLY   2
-
-#define ARP_ENTRIES   64
-#define ARP_LIFETIME  (20 * 60 * 1000)  /* ms a learnt address is kept */
-#define ARP_RETRY     1000
-#define ARP_TRIES     3
-#define ARP_MAXQUEUE  8                 /* packets held for one neighbour */
-
-struct arp_entry {
-	struct netif *ifp;              /* NULL: free */
-	in_addr_t addr;
-	uint8_t mac[6];
-	bool resolved;
-	int tries;
-	uint64_t expires;               /* resolved: forget; else: ask again */
-	struct pkt *queue;
-	int queued;
-};
-
-static struct arp_entry arp_table[ARP_ENTRIES];
-
-static struct arp_entry *arp_find(struct netif *ifp, in_addr_t addr)
-{
-	for (int i = 0; i < ARP_ENTRIES; i++)
-		if (arp_table[i].ifp == ifp && arp_table[i].addr == addr)
-			return &arp_table[i];
-	return NULL;
-}
-
-static void arp_forget(struct arp_entry *e)
-{
-	struct pkt *p, *next;
-	for (p = e->queue; p; p = next) {
-		next = p->next;
-		e->ifp->info.dropped++;
-		pkt_free(p);
-	}
-	*e = (struct arp_entry){ 0 };
-}
-
-/* A free entry, or else the one closest to expiring. */
-static struct arp_entry *arp_new(struct netif *ifp, in_addr_t addr)
-{
-	struct arp_entry *e = NULL;
-	for (int i = 0; i < ARP_ENTRIES; i++) {
-		struct arp_entry *c = &arp_table[i];
-		if (!c->ifp) {
-			e = c;
-			break;
-		}
-		if (!e || c->expires < e->expires)
-			e = c;
-	}
-	if (e->ifp)
-		arp_forget(e);
-	e->ifp = ifp;
-	e->addr = addr;
-	return e;
-}
 
 static void arp_send(struct netif *ifp, uint16_t op, const uint8_t *tha, in_addr_t tpa)
 {
@@ -181,20 +239,6 @@ static void arp_send(struct netif *ifp, uint16_t op, const uint8_t *tha, in_addr
 	ether_output(ifp, op == ARP_REPLY ? tha : ether_bcast, ETHERTYPE_ARP, p);
 }
 
-static void arp_resolved(struct arp_entry *e, const uint8_t *mac)
-{
-	memcpy(e->mac, mac, 6);
-	e->resolved = true;
-	e->expires = now_ms + ARP_LIFETIME;
-	struct pkt *p = e->queue, *next;
-	e->queue = NULL;
-	e->queued = 0;
-	for (; p; p = next) {
-		next = p->next;
-		ether_output(e->ifp, mac, ETHERTYPE_IP, p);
-	}
-}
-
 static void arp_input(struct netif *ifp, const uint8_t *data, size_t len)
 {
 	const struct arp_pkt *a = (const void *)data;
@@ -203,34 +247,16 @@ static void arp_input(struct netif *ifp, const uint8_t *data, size_t len)
 	    a->hlen != 6 || a->plen != 4 || !ifp->info.addr)
 		return;
 	/* Learn the sender: always if we know it, and if it is asking us. */
-	struct arp_entry *e = arp_find(ifp, a->spa);
 	bool for_us = a->tpa == ifp->info.addr;
-	if (!e && for_us && a->spa)
-		e = arp_new(ifp, a->spa);
-	if (e)
-		arp_resolved(e, a->sha);
+	struct in6_addr sender = addr_from4(a->spa);
+	nd_learn(ifp, &sender, a->sha, for_us && a->spa);
 	if (for_us && a->op == htons(ARP_REQUEST))
 		arp_send(ifp, ARP_REPLY, a->sha, a->spa);
 }
 
-void arp_tick(void)
-{
-	for (int i = 0; i < ARP_ENTRIES; i++) {
-		struct arp_entry *e = &arp_table[i];
-		if (!e->ifp || e->expires > now_ms)
-			continue;
-		if (e->resolved || ++e->tries > ARP_TRIES) {
-			arp_forget(e);          /* (the waiting packets are lost) */
-		} else {
-			arp_send(e->ifp, ARP_REQUEST, NULL, e->addr);
-			e->expires = now_ms + ARP_RETRY;
-		}
-	}
-}
-
 /* ---------------------------------------------------------------- output */
 
-void if_output(struct netif *ifp, in_addr_t nexthop, struct pkt *p)
+void if_output(struct netif *ifp, const struct in6_addr *nexthop, struct pkt *p)
 {
 	if (!(ifp->info.flags & IFF_UP)) {
 		ifp->info.dropped++;
@@ -241,23 +267,31 @@ void if_output(struct netif *ifp, in_addr_t nexthop, struct pkt *p)
 		loop_output(ifp, p);
 		return;
 	}
-	in_addr_t bcast = ifp->info.addr | ~ifp->info.mask;
-	if (nexthop == INADDR_BROADCAST || (ifp->info.mask && nexthop == bcast)) {
-		ether_output(ifp, ether_bcast, ETHERTYPE_IP, p);
+	if (addr_is4(nexthop)) {
+		in_addr_t a = addr_4(nexthop), bcast = ifp->info.addr | ~ifp->info.mask;
+		if (a == INADDR_BROADCAST || (ifp->info.mask && a == bcast)) {
+			ether_output(ifp, ether_bcast, ETHERTYPE_IP, p);
+			return;
+		}
+	} else if (IN6_IS_ADDR_MULTICAST(nexthop)) {
+		/* 33:33 and the address's last 32 bits (RFC 2464). */
+		uint8_t mac[6] = { 0x33, 0x33 };
+		memcpy(mac + 2, &nexthop->s6_addr[12], 4);
+		ether_output(ifp, mac, ETHERTYPE_IPV6, p);
 		return;
 	}
-	struct arp_entry *e = arp_find(ifp, nexthop);
+	struct nd_entry *e = nd_find(ifp, nexthop);
 	if (e && e->resolved) {
-		ether_output(ifp, e->mac, ETHERTYPE_IP, p);
+		ether_output(ifp, e->mac, ethertype(nexthop), p);
 		return;
 	}
 	if (!e) {
-		e = arp_new(ifp, nexthop);
+		e = nd_new(ifp, nexthop);
 		e->tries = 1;
-		e->expires = now_ms + ARP_RETRY;
-		arp_send(ifp, ARP_REQUEST, NULL, nexthop);
+		e->expires = now_ms + ND_RETRY;
+		nd_solicit(ifp, nexthop);
 	}
-	if (e->queued == ARP_MAXQUEUE) {
+	if (e->queued == ND_MAXQUEUE) {
 		ifp->info.dropped++;
 		pkt_free(p);
 		return;
@@ -281,7 +315,9 @@ static void ether_input(struct netif *ifp, uint8_t *data, size_t len)
 	ifp->info.rx_packets++;
 	ifp->info.rx_bytes += len;
 	if (eh->type == htons(ETHERTYPE_IP))
-		ip_input(ifp, data + sizeof(*eh), len - sizeof(*eh));
+		ip4_input(ifp, data + sizeof(*eh), len - sizeof(*eh));
+	else if (eh->type == htons(ETHERTYPE_IPV6))
+		ip6_input(ifp, data + sizeof(*eh), len - sizeof(*eh));
 	else if (eh->type == htons(ETHERTYPE_ARP))
 		arp_input(ifp, data + sizeof(*eh), len - sizeof(*eh));
 }
@@ -332,9 +368,9 @@ void if_configure(struct netif *ifp, in_addr_t addr, in_addr_t mask)
 {
 	if (ifp->info.addr != addr) {
 		/* Neighbours learnt with the old address may not answer the new one. */
-		for (int i = 0; i < ARP_ENTRIES; i++)
-			if (arp_table[i].ifp == ifp)
-				arp_forget(&arp_table[i]);
+		for (int i = 0; i < ND_ENTRIES; i++)
+			if (nd_table[i].ifp == ifp && addr_is4(&nd_table[i].addr))
+				nd_forget(&nd_table[i]);
 	}
 	ifp->info.addr = addr;
 	ifp->info.mask = mask;
