@@ -4,7 +4,7 @@
  * Output is in columns on a terminal, one name per line otherwise.
  */
 #include <dirent.h>
-#include <errno.h>
+#include <err.h>
 #include <grp.h>
 #include <limits.h>
 #include <pwd.h>
@@ -139,7 +139,7 @@ static void list_dir(const char *path)
 {
 	DIR *d = opendir(path);
 	if (!d) {
-		fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
+		warn("%s", path);
 		status = 1;
 		return;
 	}
@@ -193,7 +193,7 @@ int main(int argc, char **argv)
 	for (int first = i; i < argc; i++) {
 		struct stat st;
 		if (stat(argv[i], &st) < 0) {
-			fprintf(stderr, "ls: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 			continue;
 		}

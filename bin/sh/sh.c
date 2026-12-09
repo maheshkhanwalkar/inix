@@ -17,6 +17,7 @@
  */
 #include <ctype.h>
 #include <dirent.h>
+#include <err.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -65,13 +66,6 @@ static void put(struct lexer *lx, size_t *n, size_t *pn, char c, bool quoted)
 static int last_status;
 static int last_background;     /* $!: the first process of the last job run with & */
 static bool interactive;
-
-static void error(const char *fmt, const char *arg)
-{
-	fprintf(stderr, "sh: ");
-	fprintf(stderr, fmt, arg);
-	fprintf(stderr, "\n");
-}
 
 /* Append the value of a variable reference at *pp (just past the '$'). */
 static size_t expand_var(const char **pp, char *out, size_t room)
@@ -393,7 +387,7 @@ static int builtin(int argc, char **argv, bool *handled)
 	if (strcmp(argv[0], "cd") == 0) {
 		const char *dir = argc > 1 ? argv[1] : getenv("HOME");
 		if (chdir(dir ? dir : "/") < 0) {
-			fprintf(stderr, "cd: %s: %s\n", dir, strerror(errno));
+			warn("cd: %s", dir);
 			return 1;
 		}
 		char cwd[PATH_MAX];
@@ -431,7 +425,7 @@ static int builtin(int argc, char **argv, bool *handled)
 	}
 	if (strcmp(argv[0], "source") == 0 || strcmp(argv[0], ".") == 0) {
 		if (argc < 2) {
-			error("%s: file name required", argv[0]);
+			warnx("%s: file name required", argv[0]);
 			return 1;
 		}
 		return run_file(argv[1]);
@@ -498,8 +492,7 @@ static int start_command(struct command *c, int in, int out, int *pgid, int *sta
 		int fd = c->redir[i].path ? open(c->redir[i].path, c->redir[i].flags, 0644)
 					  : dup(c->redir[i].from);
 		if (fd < 0) {
-			fprintf(stderr, "sh: %s: %s\n",
-				c->redir[i].path ? c->redir[i].path : "redirection", strerror(errno));
+			warn("%s", c->redir[i].path ? c->redir[i].path : "redirection");
 			*status = 1;
 			goto restore;
 		}
@@ -526,8 +519,8 @@ static int start_command(struct command *c, int in, int out, int *pgid, int *sta
 		if (proc >= 0 && !*pgid)
 			*pgid = pid;
 		if (proc < 0) {
-			fprintf(stderr, "sh: %s: %s\n", c->argv[0],
-				proc == -ENOENT ? "command not found" : strerror(-proc));
+			warnx("%s: %s", c->argv[0],
+			      proc == -ENOENT ? "command not found" : strerror(-proc));
 			*status = 127;
 			proc = -1;
 		}
@@ -572,7 +565,7 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 	for (int i = 0; i < n; i++) {
 		int p[2] = { -1, -1 };
 		if (i + 1 < n && pipe(p) < 0) {
-			fprintf(stderr, "sh: pipe: %s\n", strerror(errno));
+			warn("pipe");
 			status = 1;
 			n = i;
 			break;
@@ -630,7 +623,7 @@ static void run_line(const char *line)
 		case T_GTGT:
 		case T_ERRGT:
 			if (next(&lx) != T_WORD) {
-				error("%s", "missing file name after redirection");
+				warnx("missing file name after redirection");
 				goto fail;
 			}
 			if (c->nredir < 8) {
@@ -651,7 +644,7 @@ static void run_line(const char *line)
 			break;
 		case T_PIPE:
 			if (c->argc == 0 || ncmd + 1 == MAX_PIPELINE) {
-				error("%s", "syntax error near '|'");
+				warnx("syntax error near '|'");
 				goto fail;
 			}
 			c = &cmds[++ncmd];
@@ -661,7 +654,7 @@ static void run_line(const char *line)
 			if (c->argc > 0)
 				ncmd++;
 			else if (ncmd > 0) {
-				error("%s", "syntax error: missing command after '|'");
+				warnx("syntax error: missing command after '|'");
 				goto fail;
 			}
 			if (ncmd > 0 && !skipping)
@@ -732,7 +725,7 @@ static int run_file(const char *path)
 {
 	FILE *f = fopen(path, "r");
 	if (!f) {
-		fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+		warn("%s", path);
 		return 127;
 	}
 	bool was = interactive;

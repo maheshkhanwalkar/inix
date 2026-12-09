@@ -9,7 +9,7 @@
  * nc ends once the peer has closed its side too, or as soon as it does
  * if standard input is a terminal (nobody is typing to a closed peer).
  */
-#include <errno.h>
+#include <err.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +54,7 @@ static void receiver(void *arg)
 		if (!write_all(1, buf, n))
 			break;
 	if (n < 0 && verbose)
-		fprintf(stderr, "nc: %s\n", strerror(errno));
+		warn(NULL);
 	finished(&peer_done, &input_done, n < 0);
 }
 
@@ -72,16 +72,12 @@ static int dial(const char *host, const char *port)
 {
 	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM };
 	struct addrinfo *res;
-	int err = getaddrinfo(host, port, &hints, &res);
-	if (err) {
-		fprintf(stderr, "nc: %s: %s\n", host, gai_strerror(err));
-		exit(1);
-	}
+	int gai = getaddrinfo(host, port, &hints, &res);
+	if (gai)
+		errx(1, "%s: %s", host, gai_strerror(gai));
 	int s = open_socket();
-	if (connect(s, res->ai_addr, res->ai_addrlen) < 0) {
-		fprintf(stderr, "nc: connect to %s port %s: %s\n", host, port, strerror(errno));
-		exit(1);
-	}
+	if (connect(s, res->ai_addr, res->ai_addrlen) < 0)
+		err(1, "connect to %s port %s", host, port);
 	if (verbose)
 		fprintf(stderr, "Connected to %s (%s) port %s\n", host,
 			inet_ntoa(((struct sockaddr_in *)res->ai_addr)->sin_addr), port);
@@ -95,10 +91,8 @@ static int await(const char *port)
 	struct sockaddr_in sin = { .sin_family = AF_INET, .sin_port = htons(atoi(port)) };
 	int s = open_socket();
 	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-	if (bind(s, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
-		fprintf(stderr, "nc: port %s: %s\n", port, strerror(errno));
-		exit(1);
-	}
+	if (bind(s, (struct sockaddr *)&sin, sizeof(sin)) < 0)
+		err(1, "port %s", port);
 	struct sockaddr_in peer;
 	socklen_t len = sizeof(peer);
 	if (udp) {

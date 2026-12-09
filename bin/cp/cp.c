@@ -1,5 +1,5 @@
 /* cp: copy files.  cp src dst, or cp src... dir. */
-#include <errno.h>
+#include <err.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -14,21 +14,21 @@ static int copy(const char *src, const char *dst)
 	ssize_t n;
 
 	if (in < 0) {
-		fprintf(stderr, "cp: %s: %s\n", src, strerror(errno));
+		warn("%s", src);
 		return 1;
 	}
 	if ((out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
-		fprintf(stderr, "cp: %s: %s\n", dst, strerror(errno));
+		warn("%s", dst);
 		goto out;
 	}
 	while ((n = read(in, buf, sizeof(buf))) > 0) {
 		if (write(out, buf, n) != n) {
-			fprintf(stderr, "cp: %s: %s\n", dst, strerror(errno));
+			warn("%s", dst);
 			goto out;
 		}
 	}
 	if (n < 0) {
-		fprintf(stderr, "cp: %s: %s\n", src, strerror(errno));
+		warn("%s", src);
 		goto out;
 	}
 	status = 0;
@@ -48,10 +48,8 @@ int main(int argc, char **argv)
 	}
 	const char *dst = argv[argc - 1];
 	bool to_dir = stat(dst, &st) == 0 && S_ISDIR(st.st_mode);
-	if (argc > 3 && !to_dir) {
-		fprintf(stderr, "cp: %s: not a directory\n", dst);
-		return 1;
-	}
+	if (argc > 3 && !to_dir)
+		errx(1, "%s: not a directory", dst);
 	int status = 0;
 	for (int i = 1; i < argc - 1; i++) {
 		char path[PATH_MAX];

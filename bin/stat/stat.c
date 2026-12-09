@@ -1,5 +1,5 @@
 /* stat: show file status. */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -17,7 +17,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		struct stat st;
 		if (stat(argv[i], &st) < 0) {
-			fprintf(stderr, "stat: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 			continue;
 		}

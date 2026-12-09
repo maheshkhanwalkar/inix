@@ -2,6 +2,7 @@
  * passwd: change a password.
  *   passwd [user]    (only root may name another user)
  */
+#include <err.h>
 #include <errno.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -25,8 +26,7 @@ int main(int argc, char **argv)
 	} else if ((pw = getpwuid(getuid()))) {
 		user = pw->pw_name;
 	} else {
-		fprintf(stderr, "passwd: who are you?\n");
-		return 1;
+		errx(1, "who are you?");
 	}
 	printf("Changing the password of %s.\n", user);
 
@@ -43,10 +43,10 @@ int main(int argc, char **argv)
 		return 1;
 	int r;
 	if (strcmp(p, new) != 0) {
-		fprintf(stderr, "passwd: the passwords differ\n");
+		warnx("the passwords differ");
 		r = 1;
 	} else if (!*new) {
-		fprintf(stderr, "passwd: the password is empty\n");
+		warnx("the password is empty");
 		r = 1;
 	} else if (auth_passwd(user, getuid() == 0 ? NULL : old, new) < 0) {
 		fprintf(stderr, "passwd: %s\n",

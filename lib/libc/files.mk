@@ -3,6 +3,7 @@ libc-y := \
 	common/lib/libc/format.c \
 	common/lib/libc/string.c \
 	lib/libc/gen/dirent.c \
+	lib/libc/gen/err.c \
 	lib/libc/gen/errno.c \
 	lib/libc/gen/exit.c \
 	lib/libc/gen/getpass.c \

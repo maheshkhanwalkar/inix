@@ -10,6 +10,7 @@
  * The file system server is /sbin/<type> (msdosfs, ext2fs); it runs
  * until the file system is unmounted.
  */
+#include <err.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -45,10 +46,8 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "-b") == 0) {
 		if (argc != 4)
 			return usage();
-		if (mount_bind(argv[3], argv[2]) < 0) {
-			fprintf(stderr, "mount: %s: %s\n", argv[3], strerror(errno));
-			return 1;
-		}
+		if (mount_bind(argv[3], argv[2]) < 0)
+			err(1, "%s", argv[3]);
 		return 0;
 	}
 	for (; i < argc && argv[i][0] == '-'; i++) {
@@ -64,10 +63,8 @@ int main(int argc, char **argv)
 	const char *device = argv[i], *dir = argv[i + 1];
 
 	struct stat st;
-	if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode)) {
-		fprintf(stderr, "mount: %s: not a directory\n", dir);
-		return 1;
-	}
+	if (stat(dir, &st) < 0 || !S_ISDIR(st.st_mode))
+		errx(1, "%s: not a directory", dir);
 	char server[64], what[128];
 	snprintf(server, sizeof(server), "/sbin/%s", type);
 	snprintf(what, sizeof(what), "%s %s%s", type, device, readonly ? " (read-only)" : "");
@@ -77,16 +74,13 @@ int main(int argc, char **argv)
 	int fs;
 	int proc = spawnv_server(server, args, NULL, &fs);
 	if (proc < 0) {
-		fprintf(stderr, "mount: cannot start %s: %s\n", server,
+		errx(1, "cannot start %s: %s", server,
 			proc == -ECHILD ? "it exited" : strerror(-proc));
-		return 1;
 	}
 	sys_handle_close(proc);         /* it runs on its own */
 	int r = mount(dir, fs, what);
 	sys_handle_close(fs);
-	if (r < 0) {
-		fprintf(stderr, "mount: %s: %s\n", dir, strerror(errno));
-		return 1;
-	}
+	if (r < 0)
+		err(1, "%s", dir);
 	return 0;
 }

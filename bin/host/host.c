@@ -1,4 +1,5 @@
 /* host: look up the addresses of host names. */
+#include <err.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,9 +16,9 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM,
 					  .ai_flags = AI_CANONNAME }, *res;
-		int err = getaddrinfo(argv[i], NULL, &hints, &res);
-		if (err) {
-			fprintf(stderr, "host: %s: %s\n", argv[i], gai_strerror(err));
+		int gai = getaddrinfo(argv[i], NULL, &hints, &res);
+		if (gai) {
+			warnx("%s: %s", argv[i], gai_strerror(gai));
 			status = 1;
 			continue;
 		}

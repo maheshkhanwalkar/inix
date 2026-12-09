@@ -3,6 +3,7 @@
  *   ping [-c count] [-i seconds] [-s size] host
  * ^C stops it and shows the statistics.
  */
+#include <err.h>
 #include <errno.h>
 #include <netdb.h>
 #include <signal.h>
@@ -60,9 +61,9 @@ int main(int argc, char **argv)
 	const char *host = argv[optind];
 
 	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *res;
-	int err = getaddrinfo(host, NULL, &hints, &res);
-	if (err) {
-		fprintf(stderr, "ping: %s: %s\n", host, gai_strerror(err));
+	int gai = getaddrinfo(host, NULL, &hints, &res);
+	if (gai) {
+		warnx("%s: %s", host, gai_strerror(gai));
 		return 2;
 	}
 	struct sockaddr_in to = *(struct sockaddr_in *)res->ai_addr;

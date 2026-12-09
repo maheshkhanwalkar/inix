@@ -5,6 +5,7 @@
  * A negative pid is a process group, -1 is everything we may signal.
  */
 #include <ctype.h>
+#include <err.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -32,7 +33,7 @@ static int list(const char *status)
 		int n = atoi(status);
 		n = n > 128 ? n - 128 : n;
 		if (n <= 0 || n >= NSIG || !sys_signame[n]) {
-			fprintf(stderr, "kill: unknown signal %s\n", status);
+			warnx("unknown signal %s", status);
 			return 1;
 		}
 		puts(sys_signame[n]);
@@ -62,17 +63,13 @@ int main(int argc, char **argv)
 		i += 2;
 	} else if (i < argc && argv[i][0] == '-' && strcmp(argv[i], "--") != 0 &&
 		   !isdigit((unsigned char)argv[i][1])) {
-		if ((sig = parse_signal(argv[i] + 1)) < 0) {
-			fprintf(stderr, "kill: unknown signal %s\n", argv[i] + 1);
-			return 1;
-		}
+		if ((sig = parse_signal(argv[i] + 1)) < 0)
+			errx(1, "unknown signal %s", argv[i] + 1);
 		i++;
 	} else if (i < argc && argv[i][0] == '-' && isdigit((unsigned char)argv[i][1]) &&
 		   i + 1 < argc) {
-		if ((sig = parse_signal(argv[i] + 1)) < 0) {    /* kill -9 pid */
-			fprintf(stderr, "kill: unknown signal %s\n", argv[i] + 1);
-			return 1;
-		}
+		if ((sig = parse_signal(argv[i] + 1)) < 0)      /* kill -9 pid */
+			errx(1, "unknown signal %s", argv[i] + 1);
 		i++;
 	}
 	if (i < argc && strcmp(argv[i], "--") == 0)
@@ -83,10 +80,10 @@ int main(int argc, char **argv)
 		char *end;
 		long pid = strtol(argv[i], &end, 10);
 		if (!*argv[i] || *end) {
-			fprintf(stderr, "kill: %s: not a process id\n", argv[i]);
+			warnx("%s: not a process id", argv[i]);
 			status = 1;
 		} else if (kill(pid, sig) < 0) {
-			fprintf(stderr, "kill: %s: %s\n", argv[i],
+			warnx("%s: %s", argv[i],
 				errno == ESRCH ? "no such process" : strerror(errno));
 			status = 1;
 		}

@@ -7,6 +7,7 @@
  * shell /bin/sh.  Their password is asked for at the end; until it is
  * set, the account is locked.
  */
+#include <err.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -53,8 +54,7 @@ static int append(const char *file, const char *line)
 
 static void fail(const char *what)
 {
-	fprintf(stderr, "adduser: %s: %s\n", what, strerror(errno));
-	exit(1);
+	err(1, "%s", what);
 }
 
 int main(int argc, char **argv)
@@ -71,18 +71,12 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	const char *name = argv[i];
-	if (getuid() != 0) {
-		fprintf(stderr, "adduser: only root may add users\n");
-		return 1;
-	}
-	if (!valid_name(name) || strchr(gecos, ':')) {
-		fprintf(stderr, "adduser: names are a-z, 0-9, _ and -, starting with a letter\n");
-		return 1;
-	}
-	if (getpwnam(name) || getgrnam(name)) {
-		fprintf(stderr, "adduser: %s exists already\n", name);
-		return 1;
-	}
+	if (getuid() != 0)
+		errx(1, "only root may add users");
+	if (!valid_name(name) || strchr(gecos, ':'))
+		errx(1, "names are a-z, 0-9, _ and -, starting with a letter");
+	if (getpwnam(name) || getgrnam(name))
+		errx(1, "%s exists already", name);
 
 	unsigned id = free_id();
 	char line[512], home[64];
@@ -117,6 +111,5 @@ int main(int argc, char **argv)
 		fprintf(stderr, same ? "adduser: cannot set the password\n"
 				     : "adduser: the passwords differ\n");
 	}
-	fprintf(stderr, "adduser: %s is locked until 'passwd %s' sets a password\n", name, name);
-	return 1;
+	errx(1, "%s is locked until 'passwd %s' sets a password", name, name);
 }

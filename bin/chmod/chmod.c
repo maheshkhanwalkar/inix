@@ -3,7 +3,7 @@
  *   chmod 755 file...          octal
  *   chmod u+x,go-w file...     symbolic: [ugoa]* then + - or = then [rwxst]*
  */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,18 +63,18 @@ int main(int argc, char **argv)
 		mode_t mode = octal;
 		if (!is_octal) {
 			if (stat(argv[i], &st) < 0) {
-				fprintf(stderr, "chmod: %s: %s\n", argv[i], strerror(errno));
+				warn("%s", argv[i]);
 				status = 1;
 				continue;
 			}
 			mode = st.st_mode & 07777;
 			if (!symbolic(argv[1], &mode)) {
-				fprintf(stderr, "chmod: invalid mode: %s\n", argv[1]);
+				warnx("invalid mode: %s", argv[1]);
 				return 2;
 			}
 		}
 		if (chmod(argv[i], mode) < 0) {
-			fprintf(stderr, "chmod: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 		}
 	}

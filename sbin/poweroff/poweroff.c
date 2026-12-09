@@ -1,5 +1,5 @@
 /* poweroff: turn the machine off cleanly (root only); see shutdown. */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -7,11 +7,8 @@
 
 int main(void)
 {
-	if (getuid() != 0) {
-		fprintf(stderr, "poweroff: only root may do that\n");
-		return 1;
-	}
+	if (getuid() != 0)
+		errx(1, "only root may do that");
 	reboot(RB_POWEROFF);
-	fprintf(stderr, "poweroff: %s\n", strerror(errno));
-	return 1;
+	err(1, NULL);
 }

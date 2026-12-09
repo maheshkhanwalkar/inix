@@ -3,7 +3,7 @@
  *   chown user file...  chown user:group file...  chown :group file...
  * Users and groups are names or numbers.
  */
-#include <errno.h>
+#include <err.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -44,13 +44,11 @@ int main(int argc, char **argv)
 	char *colon = strchr(argv[1], ':');
 	if (colon)
 		*colon++ = '\0';
-	if ((*argv[1] && !lookup(argv[1], false, &uid)) || (colon && !lookup(colon, true, &gid))) {
-		fprintf(stderr, "chown: unknown user or group\n");
-		return 1;
-	}
+	if ((*argv[1] && !lookup(argv[1], false, &uid)) || (colon && !lookup(colon, true, &gid)))
+		errx(1, "unknown user or group");
 	for (int i = 2; i < argc; i++) {
 		if (chown(argv[i], uid, gid) < 0) {
-			fprintf(stderr, "chown: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 		}
 	}

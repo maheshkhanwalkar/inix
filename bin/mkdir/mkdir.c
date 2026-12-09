@@ -1,5 +1,5 @@
 /* mkdir: make directories. */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -9,7 +9,7 @@ int main(int argc, char **argv)
 	int status = 0;
 	for (int i = 1; i < argc; i++) {
 		if (mkdir(argv[i], 0755) < 0) {
-			fprintf(stderr, "mkdir: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 		}
 	}

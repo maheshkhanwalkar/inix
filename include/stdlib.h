@@ -15,6 +15,8 @@ __attribute__((noreturn)) void exit(int status);
 __attribute__((noreturn)) void _exit(int status);
 __attribute__((noreturn)) void abort(void);
 int atexit(void (*fn)(void));
+/* The name the program was started by, without its directory. */
+const char *getprogname(void);
 
 int atoi(const char *s);
 long atol(const char *s);

@@ -1,4 +1,5 @@
 /* mv: rename files.  mv src dst, or mv src... dir (within one file system). */
+#include <err.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -24,7 +25,7 @@ int main(int argc, char **argv)
 			snprintf(path, sizeof(path), "%s", dst);
 		}
 		if (rename(argv[i], path) < 0) {
-			fprintf(stderr, "mv: %s: %s\n", argv[i],
+			warnx("%s: %s", argv[i],
 				errno == EXDEV ? "cannot move across file systems" : strerror(errno));
 			status = 1;
 		}

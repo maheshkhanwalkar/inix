@@ -1,5 +1,5 @@
 /* sync: have a file system's disk write its cache (sync file...; default "."). */
-#include <errno.h>
+#include <err.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +12,7 @@ int main(int argc, char **argv)
 		const char *path = i ? argv[i] : ".";
 		int fd = open(path, O_RDONLY);
 		if (fd < 0 || fsync(fd) < 0) {
-			fprintf(stderr, "sync: %s: %s\n", path, strerror(errno));
+			warn("%s", path);
 			status = 1;
 		}
 		if (fd >= 0)

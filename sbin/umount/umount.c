@@ -1,5 +1,5 @@
 /* umount: detach a file system; it writes everything back and exits. */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <inix/server.h>
@@ -13,7 +13,7 @@ int main(int argc, char **argv)
 	}
 	for (int i = 1; i < argc; i++) {
 		if (unmount(argv[i]) < 0) {
-			fprintf(stderr, "umount: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 		}
 	}

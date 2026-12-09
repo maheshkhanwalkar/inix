@@ -1,5 +1,5 @@
 /* cat: copy files (or standard input) to standard output. */
-#include <errno.h>
+#include <err.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +17,7 @@ static int copy(int fd, const char *name)
 		}
 	}
 	if (n < 0) {
-		fprintf(stderr, "cat: %s: %s\n", name, strerror(errno));
+		warn("%s", name);
 		return 1;
 	}
 	return 0;
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		int fd = strcmp(argv[i], "-") == 0 ? 0 : open(argv[i], O_RDONLY);
 		if (fd < 0) {
-			fprintf(stderr, "cat: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 			continue;
 		}

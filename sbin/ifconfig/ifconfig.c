@@ -7,6 +7,7 @@
  *   ifconfig en0 dhcp                 get the address by DHCP again
  *   ifconfig en0 up | down
  */
+#include <err.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +53,7 @@ static int find(const char *name, struct inet_if *f)
 	for (int i = 0; inet_iflist(i, f) == 0; i++)
 		if (strcmp(f->name, name) == 0)
 			return 0;
-	fprintf(stderr, "ifconfig: %s: no such interface\n", name);
+	warnx("%s: no such interface", name);
 	return -1;
 }
 

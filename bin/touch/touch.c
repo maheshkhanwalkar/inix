@@ -1,5 +1,5 @@
 /* touch: create empty files (existing ones are left alone). */
-#include <errno.h>
+#include <err.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		int fd = open(argv[i], O_WRONLY | O_CREAT, 0644);
 		if (fd < 0) {
-			fprintf(stderr, "touch: %s: %s\n", argv[i], strerror(errno));
+			warn("%s", argv[i]);
 			status = 1;
 			continue;
 		}

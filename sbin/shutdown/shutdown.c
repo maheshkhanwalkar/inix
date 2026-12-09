@@ -5,7 +5,7 @@
  *   shutdown -p [now]   power off
  * init unmounts every file system first.  See also reboot and poweroff.
  */
-#include <errno.h>
+#include <err.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -27,11 +27,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: shutdown -r|-h|-p [now]\n");
 		return 2;
 	}
-	if (getuid() != 0) {
-		fprintf(stderr, "shutdown: only root may do that\n");
-		return 1;
-	}
+	if (getuid() != 0)
+		errx(1, "only root may do that");
 	reboot(how);
-	fprintf(stderr, "shutdown: %s\n", strerror(errno));
-	return 1;
+	err(1, NULL);
 }

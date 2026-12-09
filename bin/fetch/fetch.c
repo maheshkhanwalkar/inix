@@ -3,7 +3,7 @@
  *   fetch [-q] [-o file] http://host[:port]/path
  * Writes it to standard output, or the file.  Follows redirections.
  */
-#include <errno.h>
+#include <err.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <stdio.h>
@@ -24,7 +24,7 @@ struct url {
 static bool parse_url(const char *s, struct url *u)
 {
 	if (strncmp(s, "http://", 7) != 0) {
-		fprintf(stderr, "fetch: %s: only http:// is supported\n", s);
+		warnx("%s: only http:// is supported", s);
 		return false;
 	}
 	s += 7;
@@ -50,14 +50,14 @@ static bool parse_url(const char *s, struct url *u)
 static int dial(const struct url *u)
 {
 	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res;
-	int err = getaddrinfo(u->host, u->port, &hints, &res);
-	if (err) {
-		fprintf(stderr, "fetch: %s: %s\n", u->host, gai_strerror(err));
+	int gai = getaddrinfo(u->host, u->port, &hints, &res);
+	if (gai) {
+		warnx("%s: %s", u->host, gai_strerror(gai));
 		return -1;
 	}
 	int s = socket(AF_INET, SOCK_STREAM, 0);
 	if (s < 0 || connect(s, res->ai_addr, res->ai_addrlen) < 0) {
-		fprintf(stderr, "fetch: %s port %s: %s\n", u->host, u->port, strerror(errno));
+		warn("%s port %s", u->host, u->port);
 		freeaddrinfo(res);
 		return -1;
 	}
@@ -91,7 +91,7 @@ static int get(const struct url *u, int out, char *location, size_t loclen, uint
 	while (!end) {
 		ssize_t r = read(s, buf + have, sizeof(buf) - 1 - have);
 		if (r <= 0) {
-			fprintf(stderr, "fetch: %s: no answer\n", u->host);
+			warnx("%s: no answer", u->host);
 			close(s);
 			return -1;
 		}
@@ -99,14 +99,14 @@ static int get(const struct url *u, int out, char *location, size_t loclen, uint
 		buf[have] = '\0';
 		end = strstr(buf, "\r\n\r\n");
 		if (!end && have == sizeof(buf) - 1) {
-			fprintf(stderr, "fetch: the answer's head is too long\n");
+			warnx("the answer's head is too long");
 			close(s);
 			return -1;
 		}
 	}
 	int status = 0;
 	if (sscanf(buf, "HTTP/%*d.%*d %d", &status) != 1) {
-		fprintf(stderr, "fetch: not an HTTP answer\n");
+		warnx("not an HTTP answer");
 		close(s);
 		return -1;
 	}
@@ -176,10 +176,8 @@ int main(int argc, char **argv)
 	if (!parse_url(argv[optind], &u))
 		return 1;
 	int out = 1;
-	if (output && (out = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
-		fprintf(stderr, "fetch: %s: %s\n", output, strerror(errno));
-		return 1;
-	}
+	if (output && (out = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0)
+		err(1, "%s", output);
 
 	uint64_t start = sys_clock(), bytes = 0;
 	for (int redirects = 0;; redirects++) {
@@ -193,13 +191,11 @@ int main(int argc, char **argv)
 			else if (!parse_url(location, &u))
 				return 1;
 			if (!quiet)
-				fprintf(stderr, "fetch: redirected to %s\n", location);
+				warnx("redirected to %s", location);
 			continue;
 		}
-		if (status < 200 || status > 299) {
-			fprintf(stderr, "fetch: %s: HTTP status %d\n", u.host, status);
-			return 1;
-		}
+		if (status < 200 || status > 299)
+			errx(1, "%s: HTTP status %d", u.host, status);
 		break;
 	}
 	if (output) {
