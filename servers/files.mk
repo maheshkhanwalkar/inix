@@ -7,7 +7,7 @@ PROGS-$(CONFIG_FS_EXT2FS) += servers/ext2fs
 servers/console_SRCS := servers/console/console.c servers/console/vt.c \
 	sys/dev/wsfont/spleen8x16.c
 servers/console_DEST := sbin/console
-servers/console_LIBS := libkbd
+servers/console_LIBS := libkbd libtty
 
 servers/seat_SRCS := servers/seat/seat.c
 servers/seat_DEST := sbin/seat
