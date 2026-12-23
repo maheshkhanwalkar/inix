@@ -65,6 +65,10 @@ static inline long sys_memobj_size(int h)
 static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
 { return __syscall4(SYS_vm_map_obj, h, offset, size, prot); }
 
+/* Notify endpoint ep with bits when the process waiting on call 'token' exits. */
+static inline long sys_ipc_watch(uint64_t token, int ep, uint64_t bits)
+{ return __syscall3(SYS_ipc_watch, token, ep, bits); }
+
 static inline long sys_spawn(const void *image, size_t len, const struct spawn_args *a)
 { return __syscall3(SYS_spawn, (long)image, len, (long)a); }
 

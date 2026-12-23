@@ -132,10 +132,12 @@ void proc_zombie(struct proc *p)
 	struct proc *parent = proc_find(p->p_ppid);
 	if (parent)
 		psignal(parent, SIGCHLD);
-	if (p->p_watch) {
-		ipc_notify_obj(p->p_watch, p->p_watch_bits);
-		kobj_unref(p->p_watch);
-		p->p_watch = NULL;
+	struct proc_watch *w;
+	while ((w = p->p_watches)) {
+		p->p_watches = w->next;
+		ipc_notify_obj(w->ep, w->bits);
+		kobj_unref(w->ep);
+		kmem_free(w, sizeof(*w));
 	}
 	kobj_unref(&p->p_kobj);
 }
@@ -204,9 +206,37 @@ long sys_proc_kill(struct trap_frame *f)
 }
 
 /*
- * Have the process's death delivered as a notification, so a server
- * can supervise children while it waits for messages.  One watcher per
- * process; a new one replaces the old.
+ * Notify ep with bits when p exits (at once if it has).  Each endpoint
+ * watches a process once: watching again changes the bits.
+ */
+int proc_watch(struct proc *p, struct kobj *ep, uint64_t bits)
+{
+	if (p->p_flags & P_ZOMBIE) {
+		ipc_notify_obj(ep, bits);
+		return 0;
+	}
+	int n = 0;
+	for (struct proc_watch *w = p->p_watches; w; w = w->next, n++) {
+		if (w->ep == ep) {
+			w->bits = bits;
+			return 0;
+		}
+	}
+	if (n == PROC_WATCH_MAX)
+		return -ENOSPC;
+	struct proc_watch *w = kmem_zalloc(sizeof(*w));
+	if (!w)
+		return -ENOMEM;
+	kobj_ref(ep);
+	*w = (struct proc_watch){ p->p_watches, ep, bits };
+	p->p_watches = w;
+	return 0;
+}
+
+/*
+ * (process handle, endpoint, bits): have the process's death delivered
+ * as a notification, so a server can supervise children while it waits
+ * for messages.
  */
 long sys_proc_watch(struct trap_frame *f)
 {
@@ -214,16 +244,23 @@ long sys_proc_watch(struct trap_frame *f)
 	struct kobj *ep = handle_get(curproc, frame_arg(f, 1), KOBJ_ENDPOINT, NULL);
 	if (!p || !ep)
 		return -EBADF;
-	if (p->p_flags & P_ZOMBIE) {
-		ipc_notify_obj(ep, frame_arg(f, 2));
-		return 0;
-	}
-	kobj_ref(ep);
-	if (p->p_watch)
-		kobj_unref(p->p_watch);
-	p->p_watch = ep;
-	p->p_watch_bits = frame_arg(f, 2);
-	return 0;
+	return proc_watch(p, ep, frame_arg(f, 2));
+}
+
+/*
+ * (reply token, endpoint, bits): the same for the process waiting on
+ * that call, so that a server learns when a client is gone, even one
+ * killed before it could say goodbye.
+ */
+long sys_ipc_watch(struct trap_frame *f)
+{
+	struct proc *p = ipc_caller(frame_arg(f, 0));
+	struct kobj *ep = handle_get(curproc, frame_arg(f, 1), KOBJ_ENDPOINT, NULL);
+	if (!ep)
+		return -EBADF;
+	if (!p)
+		return -ESRCH;
+	return proc_watch(p, ep, frame_arg(f, 2));
 }
 
 long sys_getpgid(struct trap_frame *f)

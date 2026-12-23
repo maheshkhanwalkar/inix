@@ -83,6 +83,14 @@ struct thread {
 #define P_STOPNOTE 0x10             /* a stop not yet reported by SYS_wait */
 #define P_CONTNOTE 0x20             /* a continue not yet reported by SYS_wait */
 
+/* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
+struct proc_watch {
+	struct proc_watch *next;
+	struct kobj *ep;
+	uint64_t bits;
+};
+#define PROC_WATCH_MAX  16              /* endpoints watching one process */
+
 struct proc {
 	struct kobj p_kobj;             /* must be first: processes are kernel objects */
 	int p_pid;
@@ -103,8 +111,7 @@ struct proc {
 	int p_pgid;                     /* process group (for signals) */
 	struct sigaction p_sigacts[NSIG];
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
-	struct kobj *p_watch;           /* endpoint to notify when we exit */
-	uint64_t p_watch_bits;
+	struct proc_watch *p_watches;   /* endpoints to notify when we exit */
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
 	LIST_ENTRY(proc) p_list;        /* all processes */
 	struct md_proc p_md;            /* machine dependent state */

@@ -45,6 +45,7 @@ long sys_getpid(struct trap_frame *f);
 long sys_wait(struct trap_frame *f);
 long sys_proc_kill(struct trap_frame *f);
 long sys_proc_watch(struct trap_frame *f);
+long sys_ipc_watch(struct trap_frame *f);
 long sys_getpgid(struct trap_frame *f);
 long sys_proc_info(struct trap_frame *f);
 
