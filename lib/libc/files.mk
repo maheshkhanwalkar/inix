@@ -14,6 +14,7 @@ libc-y := \
 	lib/libc/gen/start.c \
 	lib/libc/gen/time.c \
 	lib/libc/inix/auth.c \
+	lib/libc/math/math.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
 	lib/libc/inix/reboot.c \
