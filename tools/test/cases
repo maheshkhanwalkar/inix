@@ -57,6 +57,12 @@ $ sleep 1; cat /tmp/dpy; rm /tmp/dpy
 ^waiting$
 ^frame 1 enter 1 cursor 256 down 1 up 1 typed hi!$
 
+== libgui and libdraw (guitest), on the display
+! sendkey ctrl-alt-f5
+$ /tests/guitest
+^guitest: 0 failed$
+! sendkey ctrl-alt-f1
+
 == processes
 $ ps
 init

@@ -117,6 +117,8 @@ The layout follows the BSDs:
       libpci/           PCI for drivers, through the pci server
       libman/           manual pages, for man and the shell
       libkbd/           keymaps: what keys type, and what a terminal sends
+      libdraw/          drawing: anti-aliased shapes, pixmaps, text
+      libgui/           windows on the display, for programs
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
@@ -210,7 +212,9 @@ IPC is synchronous and unbuffered, in the style of L4 and seL4
   pages that every process holding a handle may map, and see each
   other's writes in. The handle passes in a message like any other; a
   handle made read-only (by its badge, which cannot be changed) maps
-  only read-only, however far it is passed on.
+  only read-only, however far it is passed on. An object may grow, never
+  shrink. libc makes them descriptors (`memfd_create`, `ftruncate`,
+  `mmap`), as POSIX and Wayland programs expect.
 
 A round trip (call, reply) takes about 0.5 µs under KVM, and a null
 system call about 35 ns.
@@ -314,6 +318,15 @@ The protocols between processes are in `include/inix/proto.h`:
   file, so `epoll` waits for them. A client sees only its own windows
   and the input given to them; one that breaks the protocol, or reads
   too slowly, is cut off, and when one dies its windows go.
+- **Programs with windows** use `libgui` (`include/inix/gui.h`): a
+  window has handlers (draw, resized, key, pointer, close), and the
+  loop calls the draw handler at the screen's pace with the part to
+  draw as the clip, the rest kept from the last frame; it runs timers
+  and watches the program's own descriptors too. `libdraw`
+  (`include/inix/draw.h`) draws: rectangles, gradients, pixmaps, text
+  (the console's font, at any whole size), and anti-aliased paths of
+  lines and curves, filled or stroked, by exact pixel coverage. `clock`
+  and `sketch` are small examples.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received
