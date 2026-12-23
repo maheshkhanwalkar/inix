@@ -16,6 +16,8 @@ struct sysinfo {
 	char sysname[16];
 	char release[16];
 	char machine[16];
+	int64_t boot_time_ns;   /* the same in ns, more exact: the time of day is
+				   boot_time_ns + uptime_ns */
 };
 
 struct proc_info {

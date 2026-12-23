@@ -218,7 +218,7 @@ int main(void)
 	bar = gui_panel(gui, false, HEIGHT, &handlers, NULL);
 	if (!bar)
 		return 1;
-	gui_timer(gui, 1000, true, tick, NULL);
+	gui_every_second(gui, tick, NULL);
 	gui_run(gui);
 	return 0;
 }

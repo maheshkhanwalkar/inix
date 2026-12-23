@@ -4,7 +4,15 @@
  *
  * Both are calibrated once against the legacy PIT (channel 2, the PC
  * speaker channel, which can be polled without interrupts).
+ *
+ * The time of day is the loader's, from the firmware, which is whole
+ * seconds: up to one behind, and more by the time the TSC is counted
+ * from.  So for the first seconds the clock interrupt also watches the
+ * CMOS clock's seconds, and when they change, which is a second's very
+ * start, takes the time of day then as exact (to a tick).
  */
+#include <sys/boot.h>
+#include <sys/cpu.h>
 #include <sys/kernel.h>
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
@@ -18,6 +26,60 @@ static uint64_t tsc_hz;
 static uint64_t tsc_boot;
 static uint64_t ns_mult;            /* ns = tsc * ns_mult >> 32 */
 static uint32_t lapic_ticks_per_hz;
+
+static int64_t boot_ns;             /* the time of day at nanouptime 0, ns since 1970 */
+static bool rtc_watch;              /* waiting for the CMOS clock's next second */
+static int rtc_first;               /* ... from this one */
+
+#define RTC_WATCH_NS    3000000000ull   /* (no change in this long: no CMOS clock) */
+
+static uint8_t cmos(uint8_t reg)
+{
+	outb(0x70, reg);
+	return inb(0x71);
+}
+
+/* The CMOS clock's seconds, or -1 while it updates them. */
+static int rtc_second(void)
+{
+	if (cmos(0x0a) & 0x80)
+		return -1;
+	uint8_t s = cmos(0x00);
+	if (!(cmos(0x0b) & 0x04))           /* BCD */
+		s = (s >> 4) * 10 + (s & 0x0f);
+	return s;
+}
+
+/* From the clock interrupt on the first CPU, until the second changes. */
+static void rtc_poll(void)
+{
+	int s = rtc_second();
+	if (s < 0)
+		return;
+	if (rtc_first < 0) {
+		rtc_first = s;
+	} else if (s != rtc_first) {
+		/* The loader's time and this one share their minute, near enough. */
+		int64_t secs = boot_info.boot_time + (s - boot_info.boot_time % 60 + 60) % 60;
+		boot_ns = secs * 1000000000 - (int64_t)nanouptime();
+		rtc_watch = false;
+	} else if (nanouptime() > RTC_WATCH_NS) {
+		rtc_watch = false;
+	}
+}
+
+static void clock_intr(void *arg)
+{
+	(void)arg;
+	if (rtc_watch && this_cpu()->id == 0)
+		rtc_poll();
+	hardclock();
+}
+
+int64_t boottime_ns(void)
+{
+	return boot_ns;
+}
 
 /* Busy-wait CALIBRATE_MS using PIT channel 2.  Returns false without a PIT. */
 static bool pit_wait(void)
@@ -58,7 +120,10 @@ void clock_init(void)
 	if (!cpu_features.invariant_tsc)
 		printf("clock: warning: TSC may drift with CPU power states\n");
 
-	intr_set_handler(VEC_TIMER, (void (*)(void *))hardclock, NULL);
+	boot_ns = boot_info.boot_time * 1000000000;
+	rtc_first = -1;
+	rtc_watch = boot_info.boot_time != 0;
+	intr_set_handler(VEC_TIMER, clock_intr, NULL);
 }
 
 /* Start the periodic clock interrupt on the calling CPU. */

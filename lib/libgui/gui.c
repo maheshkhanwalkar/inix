@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/queue.h>
@@ -57,6 +58,7 @@ struct gui_window {
 struct timer {
 	int id;                         /* 0: free */
 	uint64_t when, every;           /* sys_clock() times; every 0: once */
+	bool on_second;                 /* (gui_every_second) */
 	void (*fn)(void *arg);
 	void *arg;
 };
@@ -523,12 +525,33 @@ int gui_timer(struct gui *g, int ms, bool repeat, void (*fn)(void *arg), void *a
 		if (t->id)
 			continue;
 		uint64_t ns = (uint64_t)(ms > 0 ? ms : 0) * 1000000;
-		*t = (struct timer){ ++g->next_timer, sys_clock() + ns, repeat ? ns : 0, fn, arg };
+		*t = (struct timer){ .id = ++g->next_timer, .when = sys_clock() + ns,
+				     .every = repeat ? ns : 0, .fn = fn, .arg = arg };
 		if (repeat && !ns)
 			t->every = 1000000;     /* (not every instant) */
 		return t->id;
 	}
 	return -ENOSPC;
+}
+
+/* When the time of day's next second starts, as a sys_clock() time (and a little after). */
+static uint64_t next_second(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return sys_clock() + (1000000000 - ts.tv_nsec) + 1000000;
+}
+
+int gui_every_second(struct gui *g, void (*fn)(void *arg), void *arg)
+{
+	int id = gui_timer(g, 1000, true, fn, arg);
+	for (int i = 0; id > 0 && i < MAX_TIMERS; i++) {
+		if (g->timers[i].id == id) {
+			g->timers[i].on_second = true;
+			g->timers[i].when = next_second();
+		}
+	}
+	return id;
 }
 
 void gui_timer_cancel(struct gui *g, int id)
@@ -571,7 +594,9 @@ static int run_timers(struct gui *g)
 		if (t->id && t->when <= now) {
 			void (*fn)(void *) = t->fn;
 			void *arg = t->arg;
-			if (t->every)
+			if (t->on_second)
+				t->when = next_second();
+			else if (t->every)
 				t->when = now + t->every - (now - t->when) % t->every;
 			else
 				t->id = 0;

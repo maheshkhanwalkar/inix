@@ -209,6 +209,6 @@ int main(void)
 	if (!win)
 		return 1;
 	gui_set_min_size(win, 300, 380);
-	gui_timer(g, 1000, true, tick, NULL);
+	gui_every_second(g, tick, NULL);
 	return gui_run(g) < 0;
 }

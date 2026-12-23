@@ -1,16 +1,34 @@
 /* Calendar time (UTC only). */
+#include <errno.h>
 #include <stdbool.h>
 #include <time.h>
 #include <inix/sys.h>
 
-time_t time(time_t *t)
+int clock_gettime(clockid_t clock, struct timespec *ts)
 {
 	struct sysinfo si;
-	sys_sysinfo(&si);
-	time_t now = si.boot_time + si.uptime_ns / 1000000000ull;
+	int64_t ns;
+	if (clock == CLOCK_MONOTONIC) {
+		ns = sys_clock();
+	} else if (clock == CLOCK_REALTIME) {
+		sys_sysinfo(&si);
+		ns = si.boot_time_ns + (int64_t)si.uptime_ns;
+	} else {
+		errno = EINVAL;
+		return -1;
+	}
+	ts->tv_sec = ns / 1000000000;
+	ts->tv_nsec = ns % 1000000000;
+	return 0;
+}
+
+time_t time(time_t *t)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_REALTIME, &ts);
 	if (t)
-		*t = now;
-	return now;
+		*t = ts.tv_sec;
+	return ts.tv_sec;
 }
 
 /*

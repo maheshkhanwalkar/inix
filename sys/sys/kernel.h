@@ -13,5 +13,6 @@ void hardclock(void);
 
 /* Monotonic time since boot in nanoseconds (machine dependent). */
 uint64_t nanouptime(void);
+int64_t boottime_ns(void);              /* the time of day at nanouptime 0 (0: unknown) */
 
 #endif

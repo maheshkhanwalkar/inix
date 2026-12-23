@@ -66,6 +66,6 @@ int main(void)
 	if (!w)
 		return 1;
 	gui_set_min_size(w, 64, 64);
-	gui_timer(g, 1000, true, tick, w);
+	gui_every_second(g, tick, w);
 	return gui_run(g) < 0;
 }

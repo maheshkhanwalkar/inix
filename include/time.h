@@ -14,7 +14,12 @@ struct timespec {
 	long tv_nsec;
 };
 
+#define CLOCK_REALTIME  0       /* the time of day, since 1970 (UTC) */
+#define CLOCK_MONOTONIC 1       /* since boot */
+typedef int clockid_t;
+
 time_t time(time_t *t);
+int clock_gettime(clockid_t clock, struct timespec *ts);
 struct tm *gmtime_r(const time_t *t, struct tm *tm);
 struct tm *gmtime(const time_t *t);
 /* The inverse of gmtime: seconds since 1970 for a UTC calendar time. */

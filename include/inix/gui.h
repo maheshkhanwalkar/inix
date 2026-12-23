@@ -72,6 +72,8 @@ void gui_set_cursor(struct gui *g, int shape);    /* DPY_CURSOR_*, over our wind
 /* Timers: fn(arg) after ms (and every ms if repeat); returns an id. */
 int gui_timer(struct gui *g, int ms, bool repeat, void (*fn)(void *arg), void *arg);
 void gui_timer_cancel(struct gui *g, int id);
+/* fn(arg) as each second of the time of day starts (for clocks); an id as above. */
+int gui_every_second(struct gui *g, void (*fn)(void *arg), void *arg);
 
 /* fn(fd, events, arg) when fd is ready for events (EPOLLIN, ...); 0: no longer. */
 int gui_watch(struct gui *g, int fd, unsigned events, void (*fn)(int fd, unsigned ev, void *arg),
