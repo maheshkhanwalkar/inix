@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <inix/auth.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
@@ -84,6 +85,99 @@ static void interrupted_read(bool restart, const char *byte)
 	close(p[1]);
 }
 
+/* Another thread: signal us after 'ms' (as above), or write to wfd. */
+static volatile int signal_ms;
+static void signal_later(void *arg)
+{
+	sigset_t usr1 = 1ull << SIGUSR1;
+	sigprocmask(SIG_BLOCK, &usr1, NULL);
+	ms_sleep(signal_ms);
+	if (arg)
+		write(wfd, arg, 1);
+	else
+		kill(getpid(), SIGUSR1);
+	done = 1;
+	sys_thread_exit();
+}
+
+static void after(int ms, const char *byte)
+{
+	signal_ms = ms;
+	done = 0;
+	thread_create(signal_later, (void *)byte, 0);
+}
+
+static void wait_done(void)
+{
+	while (!done)
+		sys_yield();
+}
+
+/* Another thread: write to pipe a, then to pipe b. */
+static int wfd_a, wfd_b;
+static void write_a_then_b(void *arg)
+{
+	(void)arg;
+	ms_sleep(100);
+	write(wfd_a, "a", 1);
+	ms_sleep(100);
+	write(wfd_b, "b", 1);
+	done = 1;
+	sys_thread_exit();
+}
+
+/*
+ * A read given up on (EINTR) stays with the pipe server for a while.
+ * Its answer must not go to the next call we make there, here a read
+ * of another pipe, which would get pipe a's data.
+ */
+static void stale_reply(void)
+{
+	int a[2], b[2];
+	char c = 0;
+	pipe(a);
+	pipe(b);
+	sigaction(SIGUSR1, &(struct sigaction){ .sa_handler = on_usr1 }, NULL);
+	caught = 0;
+	after(100, NULL);
+	ssize_t n = read(a[0], &c, 1);
+	wait_done();
+	check("an interrupted read fails", n < 0 && errno == EINTR && caught == 1);
+
+	wfd_a = a[1];
+	wfd_b = b[1];
+	done = 0;
+	thread_create(write_a_then_b, NULL, 0);
+	n = read(b[0], &c, 1);
+	check("the next read gets its own pipe's data", n == 1 && c == 'b');
+	wait_done();
+	n = read(a[0], &c, 1);
+	check("and the other pipe's is still there", n == 1 && c == 'a');
+	for (int i = 0; i < 2; i++) {
+		close(a[i]);
+		close(b[i]);
+	}
+}
+
+/*
+ * A signal while the server works on a call (authd, which waits a second
+ * before saying a password is wrong) waits for its answer: made again,
+ * the call would be done twice, and take two seconds.
+ */
+static void interrupted_server(void)
+{
+	sigaction(SIGUSR1, &(struct sigaction){ .sa_handler = on_usr1, .sa_flags = SA_RESTART },
+		  NULL);
+	caught = 0;
+	after(200, NULL);
+	uint64_t t = sys_clock();
+	int r = auth_become("root", "not the password");
+	uint64_t ms = ms_since(t);
+	wait_done();
+	check("a call being served is answered, not made again",
+	      r < 0 && errno == EACCES && caught == 1 && ms >= 900 && ms < 1600);
+}
+
 static void stop_and_continue(void)
 {
 	char *argv[] = { "sleep", "1", NULL };
@@ -128,6 +222,8 @@ int main(void)
 {
 	interrupted_read(true, "r");
 	interrupted_read(false, "e");
+	stale_reply();
+	interrupted_server();
 	stop_and_continue();
 	printf("sigtest: %d failed\n", failures);
 	return failures != 0;

@@ -48,6 +48,9 @@ void endpoint_free(struct kobj *o);
 void ipc_notify_obj(struct kobj *ep, uint64_t bits);
 void ipc_handle_closed(struct proc *p, struct kobj *o);
 void ipc_proc_exit(struct proc *p);
+struct thread;
+bool ipc_hold_interrupt(struct thread *td);
+void ipc_thread_exit(struct thread *td);
 /* The process of a caller waiting on the current process for this reply token. */
 struct proc *ipc_caller(uint64_t token);
 

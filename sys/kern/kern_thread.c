@@ -146,6 +146,7 @@ void thread_exit(void)
 
 	if (p != &proc0 && p->p_nthreads == 1)
 		proc_exit(p, p->p_status);
+	ipc_thread_exit(td);
 	td->td_state = TDS_ZOMBIE;
 	this_cpu()->reap = td;
 	sched_switch();

@@ -88,11 +88,12 @@ void thread_kill(struct thread *td)
 
 /*
  * Make a thread go through userret() soon: wake it with EINTR if it
- * waits in the kernel, or have its CPU reschedule if it runs elsewhere.
+ * waits in the kernel (once the server is done with it, for an IPC
+ * call: see kern_ipc.c), or have its CPU reschedule if it runs elsewhere.
  */
 void thread_interrupt(struct thread *td)
 {
-	if (td->td_state == TDS_BLOCKED)
+	if (td->td_state == TDS_BLOCKED && !ipc_hold_interrupt(td))
 		sched_cancel(td, -EINTR);
 	else if (td->td_state == TDS_RUNNING && td->td_cpu != this_cpu())
 		cpu_send_resched(td->td_cpu);

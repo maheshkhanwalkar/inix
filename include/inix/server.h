@@ -52,7 +52,12 @@ int spawn_server(const void *image, size_t len, char *const argv[],
  * - A handle sent with the reply (IPC_TAG_HANDLE, w[3]) is closed once
  *   it is on its way, so replies move handles rather than copy them.
  * - fn returns SERVER_DEFER to answer later, itself, with
- *   ipc_reply(req->token, ...).
+ *   ipc_reply(req->token, ...).  A request put aside must have done
+ *   nothing yet, and do it only when answered: its caller may give up
+ *   meanwhile (a signal; it may then send it again), which ipc_cred
+ *   and a failing reply tell.  Then drop it, and keep what it would
+ *   have taken.  (Until fn returns, the kernel holds the caller's
+ *   signals back, so that work begun is never done twice.)
  */
 #define SERVER_DEFER LONG_MIN
 

@@ -61,6 +61,13 @@ struct thread {
 	sigset_t td_sigmask;            /* signals this thread blocks */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
+	uint64_t td_ipc_token;          /* IPC: the reply token of our call (see kern_ipc.c) */
+	uint32_t td_ipc_calls;          /* IPC: calls made, for the tokens */
+	uint32_t td_ipc_server;         /* IPC: the thread that took our call (tid), or 0 */
+	uint32_t td_ipc_taken;          /* IPC: its td_ipc_recvs when it took it */
+	bool td_ipc_intr_held;          /* IPC: an interrupt waits for the server */
+	uint32_t td_ipc_recvs;          /* IPC server: receives begun */
+	bool td_ipc_holds;              /* IPC server: callers' interrupts may wait for us */
 
 	void (*td_kfunc)(void *);       /* kernel threads: entry point */
 	void *td_karg;

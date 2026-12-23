@@ -9,9 +9,22 @@
  * reply_recv, switches directly to the other thread.
  *
  * A caller waiting for its reply sits on the p_callers queue of the
- * server process; the reply token is the caller's thread id.  If the
+ * server process.  The reply token names the call: the caller's thread
+ * id, and in the upper half how many calls the thread has made, so that
+ * a reply (or ipc_cred) for a call given up on, by a caller interrupted
+ * or since gone, never reaches the next call the thread makes.  If the
  * server dies, every caller on that queue fails with EPIPE, and so does
  * every sender queued on the server's endpoints.
+ *
+ * A signal interrupts a call that waits for a receiver, which is then
+ * made again as if it had never been sent.  But one the server is
+ * working on may have done something already (written, unlinked), and
+ * made again it would do it twice: so the interrupt waits until the
+ * server thread that took the call answers it or goes back to receive,
+ * having put the call aside (SERVER_DEFER) to answer later.  A call put
+ * aside has done nothing yet, by the servers' rule (see <inix/server.h>),
+ * and the server drops it once it finds its caller gone.  Death does not
+ * wait.
  */
 #include <sys/devres.h>
 #include <sys/errno.h>
@@ -49,6 +62,52 @@ static struct irq_binding irq_bindings[MAX_IRQ_BINDINGS];
 static void notify(struct endpoint *ep, uint64_t bits);
 
 /* -------------------------------------------------------------- endpoints */
+
+/* The thread a token names, if that call is still its current one. */
+static struct thread *token_thread(uint64_t token)
+{
+	struct thread *c = thread_lookup((uint32_t)token);
+	return c && c->td_ipc_token == token ? c : NULL;
+}
+
+/* Server thread s has taken caller c's message. */
+static void taken(struct thread *c, struct thread *s)
+{
+	c->td_ipc_server = s->td_tid;
+	c->td_ipc_taken = s->td_ipc_recvs;
+}
+
+bool ipc_hold_interrupt(struct thread *td)
+{
+	struct thread *s;
+	if (td->td_killed || !td->td_ipc_server || !(s = thread_lookup(td->td_ipc_server)) ||
+	    s->td_ipc_recvs != td->td_ipc_taken)
+		return false;           /* not being served (or dying): interrupt it now */
+	td->td_ipc_intr_held = true;
+	s->td_ipc_holds = true;
+	return true;
+}
+
+/* Server thread s is done with the calls it took: interrupt those waiting to be. */
+static void release_interrupts(struct thread *s)
+{
+	if (!s->td_ipc_holds)
+		return;
+	s->td_ipc_holds = false;
+	struct thread *c, *next;
+	for (c = TAILQ_FIRST(&s->td_proc->p_callers); c; c = next) {
+		next = TAILQ_NEXT(c, td_runq);
+		if (c->td_ipc_intr_held && c->td_ipc_server == s->td_tid) {
+			c->td_ipc_intr_held = false;
+			sched_cancel(c, -EINTR);
+		}
+	}
+}
+
+void ipc_thread_exit(struct thread *td)
+{
+	release_interrupts(td);
+}
 
 static struct endpoint *get_endpoint(int h, uint64_t *badge)
 {
@@ -210,13 +269,16 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 	struct thread *td = curthread, *s;
 	bool got = false;
 
+	/* Calls we took before are answered or put aside by now. */
+	td->td_ipc_recvs++;
+	release_interrupts(td);
 	while (!got) {
 		if (ep->ep_notify) {
 			deliver_notification(ep, f);
 			got = true;
 		} else if ((s = TAILQ_FIRST(&ep->ep_senders))) {
 			sched_dequeue(s);
-			int err = transfer(s, s->td_frame, td, f, s->td_tid, s->td_ipc_badge);
+			int err = transfer(s, s->td_frame, td, f, s->td_ipc_token, s->td_ipc_badge);
 			if (err) {
 				/* The sender's fault: fail its call and try the next one. */
 				s->td_wait_result = err;
@@ -224,6 +286,7 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 				continue;
 			}
 			sched_enqueue(&td->td_proc->p_callers, s);
+			taken(s, td);
 			got = true;
 		} else {
 			break;
@@ -258,7 +321,7 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
  */
 struct proc *ipc_caller(uint64_t token)
 {
-	struct thread *c = thread_lookup(token);
+	struct thread *c = token_thread(token);
 	if (!c || c->td_state != TDS_BLOCKED || c->td_waitq != &curproc->p_callers)
 		return NULL;
 	return c->td_proc;
@@ -273,7 +336,7 @@ struct proc *ipc_caller(uint64_t token)
 static int do_reply(uint64_t token, struct trap_frame *f, struct thread **caller)
 {
 	struct thread *td = curthread;
-	struct thread *c = thread_lookup(token);
+	struct thread *c = token_thread(token);
 
 	*caller = NULL;
 	if (!c || c->td_state != TDS_BLOCKED || c->td_waitq != &td->td_proc->p_callers)
@@ -285,9 +348,9 @@ static int do_reply(uint64_t token, struct trap_frame *f, struct thread **caller
 	return err;
 }
 
-long sys_ipc_call(struct trap_frame *f)
+static long call(struct thread *td, struct trap_frame *f)
 {
-	struct thread *td = curthread, *r;
+	struct thread *r;
 	uint64_t badge;
 	struct endpoint *ep = get_endpoint(FRAME_IPC_TARGET(f), &badge);
 
@@ -300,18 +363,32 @@ long sys_ipc_call(struct trap_frame *f)
 
 	if ((r = TAILQ_FIRST(&ep->ep_receivers))) {
 		/* Fast path: a server thread is waiting.  Run it right away. */
-		int err = transfer(td, f, r, r->td_frame, td->td_tid, badge);
+		int err = transfer(td, f, r, r->td_frame, td->td_ipc_token, badge);
 		if (err)
 			return err;
 		sched_dequeue(r);
 		r->td_wait_result = 0;
 		sched_enqueue(&ep->ep_owner->p_callers, td);
+		taken(td, r);
 		return sched_block_to(r);
 	}
 
 	/* Wait for a receiver; it takes the message from our registers. */
 	td->td_ipc_badge = badge;
 	return sched_wait(&ep->ep_senders);
+}
+
+long sys_ipc_call(struct trap_frame *f)
+{
+	struct thread *td = curthread;
+
+	/* A new token: nothing meant for an earlier call can reach this one. */
+	td->td_ipc_token = (uint64_t)++td->td_ipc_calls << 32 | td->td_tid;
+	long r = call(td, f);
+	td->td_ipc_token = 0;
+	td->td_ipc_server = 0;
+	td->td_ipc_intr_held = false;
+	return r;
 }
 
 long sys_ipc_recv(struct trap_frame *f)
