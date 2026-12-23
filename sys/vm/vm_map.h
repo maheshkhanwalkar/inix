@@ -17,7 +17,10 @@ enum vm_region_type {
 	VMR_ANON,               /* zeroed pages owned by the region */
 	VMR_PHYS,               /* device memory, not owned */
 	VMR_DMA,                /* physically contiguous, owned */
+	VMR_SHARED,             /* pages of a memory object, which it holds */
 };
+
+struct memobj;
 
 struct vm_region {
 	TAILQ_ENTRY(vm_region) r_link;
@@ -26,6 +29,7 @@ struct vm_region {
 	enum vm_region_type r_type;
 	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
 	unsigned r_order;        /* VMR_DMA: buddy order */
+	struct memobj *r_obj;    /* VMR_SHARED: the object (a reference) */
 };
 
 struct vmspace {
@@ -45,6 +49,9 @@ int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot);
 int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 		int prot, int cache);
 int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa);
+/* Pages [first, first + size / PAGE_SIZE) of a memory object (checked by the caller). */
+int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
+	       size_t size, int prot);
 
 /* Remove the region starting exactly at addr with the given size. */
 int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);

@@ -8,6 +8,7 @@
 
 #include <sys/types.h>
 #include <sys/devres.h>
+#include <sys/memobj.h>
 #include <sys/syscall.h>
 #include <sys/spawn.h>
 #include <sys/signal.h>
@@ -52,6 +53,17 @@ static inline long sys_vm_map_phys(int res, uint64_t paddr, size_t size, int cac
 
 static inline long sys_vm_alloc_dma(size_t size, uint64_t *paddr)
 { return __syscall2(SYS_vm_alloc_dma, size, (long)paddr); }
+
+/* Memory objects (<sys/memobj.h>): shared memory. */
+static inline long sys_memobj_create(size_t size)
+{ return __syscall1(SYS_memobj_create, size); }
+
+static inline long sys_memobj_size(int h)
+{ return __syscall1(SYS_memobj_size, h); }
+
+/* Map [offset, offset + size) of the object (PROT_READ, PROT_WRITE) at an address of the kernel's choosing. */
+static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
+{ return __syscall4(SYS_vm_map_obj, h, offset, size, prot); }
 
 static inline long sys_spawn(const void *image, size_t len, const struct spawn_args *a)
 { return __syscall3(SYS_spawn, (long)image, len, (long)a); }

@@ -80,4 +80,9 @@ long sys_vm_free(struct trap_frame *f);
 long sys_vm_map_phys(struct trap_frame *f);
 long sys_vm_alloc_dma(struct trap_frame *f);
 
+/* vm_memobj.c */
+long sys_memobj_create(struct trap_frame *f);
+long sys_memobj_size(struct trap_frame *f);
+long sys_vm_map_obj(struct trap_frame *f);
+
 #endif

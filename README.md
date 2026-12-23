@@ -151,7 +151,7 @@ interrupt routing.
 User code reaches the kernel through about forty system calls
 (`sys/sys/syscall.h`), each handled next to what it works on
 (`sys/sys/sysproto.h` says where). Kernel objects (processes, endpoints, device
-resources) are named by handles in a per-process table. Every handle carries a *badge*, a
+resources, memory objects) are named by handles in a per-process table. Every handle carries a *badge*, a
 number its holder cannot change, which the receiver of a message sees.
 New processes are created with `spawn` from an ELF image, not with
 `fork`. The parent chooses the handles the child starts with and names
@@ -203,6 +203,11 @@ IPC is synchronous and unbuffered, in the style of L4 and seL4
 - *Notifications* are bits set on an endpoint without blocking.
   Interrupts reach drivers this way, and so does the death of a process
   being watched.
+- *Memory objects* (`sys/sys/memobj.h`) are for data too large to copy:
+  pages that every process holding a handle may map, and see each
+  other's writes in. The handle passes in a message like any other; a
+  handle made read-only (by its badge, which cannot be changed) maps
+  only read-only, however far it is passed on.
 
 A round trip (call, reply) takes about 0.5 µs under KVM, and a null
 system call about 35 ns.

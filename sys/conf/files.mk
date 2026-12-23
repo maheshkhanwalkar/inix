@@ -23,6 +23,7 @@ kern-y += sys/kern/subr_prf.c
 
 kern-y += sys/vm/vm_kern.c
 kern-y += sys/vm/vm_map.c
+kern-y += sys/vm/vm_memobj.c
 kern-y += sys/vm/vm_phys.c
 kern-y += sys/vm/vm_syscalls.c
 

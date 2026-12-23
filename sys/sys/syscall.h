@@ -54,7 +54,10 @@
 #define SYS_devres_create   43   /* (resource, base, size) -> handle to that part */
 #define SYS_devres_info     44   /* (resource, struct devres_info *) */
 #define SYS_ioport_enable   45   /* (resource): we may use its I/O ports */
-#define SYS_MAXSYSCALL      46
+#define SYS_memobj_create   46   /* (size) -> handle: <sys/memobj.h> */
+#define SYS_memobj_size     47   /* (handle) -> size */
+#define SYS_vm_map_obj      48   /* (handle, offset, size, prot) -> addr */
+#define SYS_MAXSYSCALL      49
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

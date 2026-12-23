@@ -1,6 +1,7 @@
 /* User address space regions (see vm_map.h). */
 #include <sys/errno.h>
 #include <sys/kmem.h>
+#include <sys/memobj.h>
 #include <sys/proc.h>
 #include <sys/systm.h>
 #include <vm/pmap.h>
@@ -83,6 +84,8 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 	pmap_update(vs->vs_pmap);
 	if (r->r_type == VMR_DMA)
 		vm_phys_free(r->r_phys, r->r_order);
+	if (r->r_type == VMR_SHARED && r->r_obj)
+		kobj_unref(&r->r_obj->mo_kobj);    /* may free the pages */
 	if (r->r_type != VMR_PHYS)
 		vs->vs_size -= r->r_end - r->r_start;
 	TAILQ_REMOVE(&vs->vs_regions, r, r_link);
@@ -156,6 +159,27 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 		}
 	}
 	*pa = phys;
+	return 0;
+}
+
+int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
+	       size_t size, int prot)
+{
+	struct vm_region *r = region_insert(vs, addr, size);
+	if (!r)
+		return -EINVAL;
+	r->r_type = VMR_SHARED;
+	r->r_prot = prot;
+	r->r_obj = m;
+	kobj_ref(&m->mo_kobj);
+	vs->vs_size += size;
+	for (size_t off = 0; off < size; off += PAGE_SIZE) {
+		paddr_t pa = m->mo_pages[first + off / PAGE_SIZE];
+		if (pmap_enter(vs->vs_pmap, r->r_start + off, pa, prot, 0)) {
+			region_release(vs, r);
+			return -ENOMEM;
+		}
+	}
 	return 0;
 }
 
