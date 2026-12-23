@@ -79,6 +79,8 @@ $ echo user | sudo id
 ^uid=0\(root\)
 $ echo user | sudo -u root sh -c 'echo $SUDO_USER $HOME'
 ^user /root$
+$ sudo -l
+\(ALL\) ALL
 $ exit
 $ id
 ^uid=0\(root\)
@@ -90,6 +92,35 @@ $ sudo -u nobody id
 unknown user
 $ sudo -i -u user pwd
 ^/home/user$
+$ echo piped | sudo -u user cat
+^piped$
+$ sudo -u user id > /tmp/sudo.out; cat /tmp/sudo.out
+^uid=1000\(user\)
+$ sudo sh -c 'exit 3'; echo $?
+^3$
+
+== /etc/sudoers
+$ printf 'bob\nbob\n' | adduser bob
+Added bob
+$ echo 'bob ALL=(root) NOPASSWD: /bin/id, /bin/ls /root, PASSWD: /bin/cat ""' >> /etc/sudoers
+$ su bob
+$ sudo id
+^uid=0\(root\)
+$ sudo ls /root; echo $?
+^0$
+$ sudo ls /tmp
+may not run /bin/ls as root
+$ sudo -u user id
+may not run /bin/id as user
+$ sudo cat /etc/shadow
+may not run
+$ echo bob | sudo cat
+^\[sudo\] password for bob
+$ sudo -l
+\(root\) NOPASSWD: /bin/id
+\(root\) NOPASSWD: /bin/ls /root
+\(root\) /bin/cat ""
+$ exit
 
 == networking
 $ ping -c 1 127.0.0.1

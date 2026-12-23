@@ -1,0 +1,16 @@
+# /etc/sudoers: who may run what with sudo, and as whom.
+#
+#   who       host=(as whom) [NOPASSWD:] commands
+#
+# who is a user, %group or ALL; host is ALL.  Commands are ALL or
+# absolute paths, each with an optional pattern for its arguments
+# ("" for none), separated by commas.  The last rule that matches
+# counts.  For example:
+#
+#   bob       ALL=(root) /sbin/shutdown, /sbin/mount, /sbin/umount
+#   backup    ALL=(root) NOPASSWD: /bin/cat /root/*
+#
+# Changes count at once: authd reads this file at each sudo.
+
+root      ALL=(ALL) ALL
+%wheel    ALL=(ALL) ALL

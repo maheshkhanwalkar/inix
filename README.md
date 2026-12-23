@@ -36,9 +36,10 @@ It works on a snapshot, so the disk image is left as it was.
 
 Log in as `root` (password `root`) or `user` (password `user`), and
 change the passwords with `passwd`. `adduser` makes more accounts, `su`
-switches user, `sudo` runs a command as root (`user` is in the group
-`wheel`, which may), and `poweroff`, `reboot` or `shutdown -r|-h|-p`
-end the session cleanly (as root).
+switches user, `sudo` runs a command as root as `/etc/sudoers` allows
+(the group `wheel`, which `user` is in, may run anything), and
+`poweroff`, `reboot` or `shutdown -r|-h|-p` end the session cleanly (as
+root).
 
 The shell edits lines as other shells do (^A, ^E, ^W, ^U, ^K, ^Y, the
 cursor keys). Tab completes commands, file names and `$VARIABLES`; Up
@@ -236,9 +237,12 @@ The protocols between processes are in `include/inix/proto.h`:
 - **Users** are in `/etc/passwd`, `/etc/group` and `/etc/shadow`, with
   passwords hashed with PBKDF2-SHA256. The authentication server
   (`servers/authd`) is the only reader of `/etc/shadow`: given the right
-  password it changes the caller's credentials, so `login`, `su` and
-  `sudo` work without set-user-id programs, which Inix does not have.
-  `sudo` takes the caller's own password and is for the group `wheel`.
+  password it changes the caller's credentials, so `login` and `su`
+  work without set-user-id programs, which Inix does not have. For
+  `sudo` it starts the command itself, as `/etc/sudoers` allows, with
+  the caller's descriptors and process group, and hands back the
+  process to wait for: a rule may allow only some commands, which a
+  caller given root's credentials could not be held to.
 - **The console** (`servers/console`) has four terminals on the
   framebuffer, each with an ANSI terminal emulator, a line discipline
   and a login of its own; Alt-F1 to Alt-F4 switch between them. The

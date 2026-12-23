@@ -124,7 +124,16 @@ struct io_dirent {
  */
 #define AUTH_BECOME     0x0700  /* bulk: "user[\0password]": the caller becomes user */
 #define AUTH_PASSWD     0x0701  /* bulk: "user\0new[\0old]": change a password */
-#define AUTH_SUDO       0x0702  /* bulk: "user[\0own password]": become user, if in wheel */
+/*
+ * sudo (servers/authd/sudo.c).  The caller's descriptors 0-2 come first,
+ * one each (a message carries one handle); then AUTH_SUDO_RUN, answered
+ * with the process id and handle of the command authd started, or
+ * EPERM (no rule allows it), EAGAIN (send the password too) or EACCES.
+ */
+#define AUTH_SUDO_FD    0x0702  /* w0: fd, w1: flags, w2: offset; its handle (none: the kernel log) */
+#define AUTH_SUDO_RUN   0x0703  /* bulk: "user\0password\0cwd\0TERM\0path\0argv..."; w0: our
+				   process group, w1: the fds sent (bits) -> pid, a process handle */
+#define AUTH_SUDO_LIST  0x0704  /* -> bulk: the rules for the caller, one a line */
 
 /*
  * Network interfaces: Ethernet drivers register each as net/en0, ...

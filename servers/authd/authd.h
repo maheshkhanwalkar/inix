@@ -1,0 +1,22 @@
+/* What authd.c and sudo.c share. */
+#ifndef _AUTHD_H_
+#define _AUTHD_H_
+
+#include <pwd.h>
+#include <inix/ipc.h>
+#include <sys/ucred.h>
+
+/* Does the password match the user's?  Locked and unknown users never do. */
+bool password_ok(const char *user, const char *password);
+
+/* After a wrong password: wait a second, to slow guessing down. */
+void slow_down(void);
+
+/* The credentials of user pw: their user id, group and groups. */
+void user_cred(const struct passwd *pw, struct ucred *cr);
+
+/* AUTH_SUDO_*, from the caller cr (whose process id is pid). */
+long sudo_request(struct ipc_msg *req, char *buf, const struct ucred *cr, int pid,
+		  struct ipc_msg *reply);
+
+#endif

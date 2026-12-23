@@ -27,6 +27,7 @@ ifneq ($(DATA_MIB),0)
 	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp
 	$(Q)cp -r etc $(DATA_DIR)/etc
 	$(Q)chmod 600 $(DATA_DIR)/etc/shadow
+	$(Q)chmod 440 $(DATA_DIR)/etc/sudoers
 	$(Q)chmod 700 $(DATA_DIR)/root
 	$(Q)chmod 1777 $(DATA_DIR)/tmp
 	$(Q)awk -F: '$$3 >= 1000 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/data.owners

@@ -2,88 +2,43 @@
  * sudo: run a command as another user (root if none is named).
  *   sudo [-u user] command [arg ...]
  *   sudo [-u user] -s | -i [command [arg ...]]
+ *   sudo -l
  *
  *   -u user   run as user instead of root
  *   -s        run the user's shell (with -c and the command, if any)
- *   -i        the same, as a login shell in the user's home
+ *   -i        the same, in the user's home (a login shell, if no command)
+ *   -l        list what we may run
  *
- * Unlike su, it asks for the caller's own password, and only members of
- * the group wheel may use it.  authd checks both (see servers/authd);
- * this program is not trusted with anything.  Root is not asked.
+ * /etc/sudoers says who may run what (see servers/authd/sudoers.c);
+ * the password asked for is the caller's own.  authd checks both and
+ * starts the command itself, so this program is trusted with nothing:
+ * it finds the command, passes on the password and waits.
  */
 #include <err.h>
 #include <errno.h>
-#include <grp.h>
+#include <limits.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <inix/auth.h>
 #include <inix/spawn.h>
-#include <inix/sys.h>
 
-#define TRIES 3
+#define TRIES   3
 #define CMD_MAX 1024
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: sudo [-u user] command [arg ...]\n"
-			"       sudo [-u user] -s | -i [command [arg ...]]\n");
+			"       sudo [-u user] -s | -i [command [arg ...]]\n"
+			"       sudo -l\n");
 	exit(2);
 }
 
-/* Is the user in wheel?  (authd decides; this is to fail before asking.) */
-static bool in_wheel(const struct passwd *pw)
-{
-	struct group *gr = getgrnam("wheel");
-	if (!gr)
-		return false;
-	if (gr->gr_gid == pw->pw_gid)
-		return true;
-	for (char **m = gr->gr_mem; *m; m++)
-		if (strcmp(*m, pw->pw_name) == 0)
-			return true;
-	return false;
-}
-
-/* Become user, asking for our own password up to TRIES times. */
-static void become(const char *user)
-{
-	if (getuid() == 0) {
-		if (auth_sudo(user, NULL) < 0)
-			errx(1, "%s: %s", user, errno == EACCES ? "unknown user" : strerror(errno));
-		return;
-	}
-
-	struct passwd *me = getpwuid(getuid());
-	if (!me)
-		errx(1, "you do not exist");
-	if (!in_wheel(me))
-		errx(1, "%s is not in the group wheel", me->pw_name);
-	char prompt[96];
-	snprintf(prompt, sizeof(prompt), "[sudo] password for %s: ", me->pw_name);
-
-	for (int i = 0; i < TRIES; i++) {
-		char *password = getpass(prompt);
-		if (!password)
-			exit(1);
-		int r = auth_sudo(user, password);
-		explicit_bzero(password, strlen(password));
-		if (r == 0)
-			return;
-		if (errno == EPERM)
-			errx(1, "%s is not in the group wheel", me->pw_name);
-		if (errno != EACCES)
-			errx(1, "%s", strerror(errno));
-		if (i + 1 < TRIES)
-			fprintf(stderr, "Sorry, try again.\n");
-	}
-	errx(1, "%d incorrect password attempts", TRIES);
-}
-
-/* Join the words with spaces, for SUDO_COMMAND and the shell's -c. */
+/* Join the words with spaces, for the shell's -c. */
 static char *join(char **words)
 {
 	static char buf[CMD_MAX];
@@ -102,6 +57,72 @@ static char *join(char **words)
 	return buf;
 }
 
+static bool is_program(const char *path)
+{
+	struct stat st;
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111);
+}
+
+/*
+ * The absolute path of a command name, which the rules are matched
+ * against: found in $PATH, or made absolute and without "." and "..".
+ */
+static const char *find(const char *name)
+{
+	static char path[PATH_MAX];
+
+	if (!strchr(name, '/')) {
+		const char *dirs = getenv("PATH");
+		for (dirs = dirs ? dirs : "/bin:/sbin"; *dirs; ) {
+			size_t n = strcspn(dirs, ":");
+			if (n > 0 && dirs[0] == '/' &&
+			    snprintf(path, sizeof(path), "%.*s/%s", (int)n, dirs, name) <
+			    (int)sizeof(path) && is_program(path))
+				return path;
+			dirs += n + (dirs[n] == ':');
+		}
+		return NULL;
+	}
+
+	char in[PATH_MAX];
+	if (name[0] == '/')
+		strlcpy(in, name, sizeof(in));
+	else if (!getcwd(in, sizeof(in)) || strlcat(in, "/", sizeof(in)) >= sizeof(in) ||
+		 strlcat(in, name, sizeof(in)) >= sizeof(in))
+		return NULL;
+	size_t len = 0;
+	for (char *c = strtok(in, "/"); c; c = strtok(NULL, "/")) {
+		if (strcmp(c, ".") == 0)
+			continue;
+		if (strcmp(c, "..") == 0) {
+			while (len > 0 && path[--len] != '/')
+				;
+			continue;
+		}
+		len += snprintf(path + len, sizeof(path) - len, "/%s", c);
+		if (len >= sizeof(path))
+			return NULL;
+	}
+	if (len == 0)
+		strcpy(path, "/");
+	path[len ? len : 1] = '\0';
+	return is_program(path) ? path : NULL;
+}
+
+static void list(void)
+{
+	static char buf[4096];
+	struct passwd *me = getpwuid(getuid());
+
+	if (auth_sudo_list(buf, sizeof(buf)) < 0)
+		err(1, "cannot list the rules");
+	if (!*buf) {
+		printf("%s may not run sudo.\n", me ? me->pw_name : "You");
+		return;
+	}
+	printf("%s may run as:\n%s", me ? me->pw_name : "You", buf);
+}
+
 int main(int argc, char **argv)
 {
 	const char *user = "root";
@@ -113,58 +134,66 @@ int main(int argc, char **argv)
 			i++;
 			break;
 		}
-		if (strcmp(argv[i], "-u") == 0 && i + 1 < argc)
+		if (strcmp(argv[i], "-u") == 0 && i + 1 < argc) {
 			user = argv[++i];
-		else if (strcmp(argv[i], "-s") == 0)
+		} else if (strcmp(argv[i], "-s") == 0) {
 			shell = true;
-		else if (strcmp(argv[i], "-i") == 0)
+		} else if (strcmp(argv[i], "-i") == 0) {
 			shell = login = true;
-		else
+		} else if (strcmp(argv[i], "-l") == 0 && argc == 2) {
+			list();
+			return 0;
+		} else {
 			usage();
+		}
 	}
 	char **command = argv + i;
 	if (!*command && !shell)
 		usage();
 
-	/* Who we were, for the command to know (as other sudos say it). */
-	char uid[16], gid[16], name[64] = "";
-	struct passwd *me = getpwuid(getuid());
-	if (me)
-		strlcpy(name, me->pw_name, sizeof(name));
-	snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
-	snprintf(gid, sizeof(gid), "%u", (unsigned)getgid());
-
-	become(user);
-
 	struct passwd *pw = getpwnam(user);
-	const char *sh = pw && *pw->pw_shell ? pw->pw_shell : "/bin/sh";
-	if (pw) {
-		setenv("HOME", pw->pw_dir, 1);
-		setenv("USER", pw->pw_name, 1);
-		setenv("LOGNAME", pw->pw_name, 1);
-		setenv("SHELL", sh, 1);
-		if (login && chdir(pw->pw_dir) < 0)
-			warnx("no home directory %s", pw->pw_dir);
-	}
-	setenv("SUDO_USER", name, 1);
-	setenv("SUDO_UID", uid, 1);
-	setenv("SUDO_GID", gid, 1);
-	setenv("SUDO_COMMAND", *command ? join(command) : sh, 1);
+	if (!pw)
+		errx(1, "unknown user %s", user);
+	char home[PATH_MAX], sh[PATH_MAX];
+	strlcpy(home, pw->pw_dir, sizeof(home));
+	strlcpy(sh, *pw->pw_shell ? pw->pw_shell : "/bin/sh", sizeof(sh));
 
-	int proc;
+	/* What to run: the user's shell, or the command. */
+	const char *path;
+	char *shell_args[] = { "sh", *command ? "-c" : login ? "-l" : NULL,
+			       *command ? join(command) : NULL, NULL };
 	if (shell) {
-		/* (Our sh takes -l or -c, not both; -i has done the cd.) */
-		char *args[] = { "sh", *command ? "-c" : login ? "-l" : NULL,
-				 *command ? join(command) : NULL, NULL };
-		proc = spawnv(sh, args, NULL);
-		if (proc < 0)
-			errx(1, "cannot run %s: %s", sh, strerror(-proc));
-	} else {
-		proc = spawnvp(command[0], command, NULL);
-		if (proc < 0)
-			errx(proc == -ENOENT ? 127 : 126, "%s: %s", command[0],
-			     proc == -ENOENT ? "command not found" : strerror(-proc));
+		/* (Our sh takes -l or -c, not both: -i's cd is done anyway.) */
+		path = sh;
+		command = shell_args;
+	} else if (!(path = find(command[0]))) {
+		errx(127, "%s: command not found", command[0]);
 	}
+
+	/* Without a password first: the rule may not want one. */
+	struct passwd *me = getpwuid(getuid());
+	char prompt[96];
+	snprintf(prompt, sizeof(prompt), "[sudo] password for %s: ", me ? me->pw_name : "?");
+	int proc, tries = 0;
+	char *password = NULL;
+	while ((proc = auth_sudo(user, password, login ? home : NULL, path, command, NULL)) < 0) {
+		if (password)
+			explicit_bzero(password, strlen(password));
+		if (errno == EACCES && tries < TRIES)
+			fprintf(stderr, "Sorry, try again.\n");
+		else if (errno == EACCES)
+			errx(1, "%d incorrect password attempts", TRIES);
+		else if (errno == EPERM)
+			errx(1, "%s may not run %s as %s", me ? me->pw_name : "you", path, user);
+		else if (errno != EAGAIN)
+			errx(1, "%s: %s", path, strerror(errno));
+		tries++;
+		if (!(password = getpass(prompt)))
+			return 1;
+	}
+	if (password)
+		explicit_bzero(password, strlen(password));
+
 	int status = proc_wait(proc);
 	return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }

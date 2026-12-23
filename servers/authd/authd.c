@@ -3,14 +3,13 @@
  *
  * The one program that reads /etc/shadow.  Running as root, it checks
  * passwords for others and, when one is right, changes the caller's
- * credentials (SYS_ipc_setcred).  That is how login, su and sudo
- * become a user: Inix has no set-user-id programs.
+ * credentials (SYS_ipc_setcred).  That is how login and su become a
+ * user: Inix has no set-user-id programs.  For sudo, it starts the
+ * command itself, as /etc/sudoers allows (sudo.c).
  *
  *   AUTH_BECOME  "user[\0password]"    the caller becomes user
  *   AUTH_PASSWD  "user\0new[\0old]"    change user's password
- *   AUTH_SUDO    "user[\0password]"    the same as AUTH_BECOME, but with
- *                                      the caller's own password, for
- *                                      members of the group wheel
+ *   AUTH_SUDO_*                        see sudo.c
  *
  * A password sent is always checked, even for root: login runs as root.
  * Root may leave it out.  A wrong one is answered after a second, to
@@ -20,6 +19,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <signal.h>
 #include <shadow.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,48 +30,41 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include "authd.h"
 
 #define SHADOW     "/etc/shadow"
 #define SHADOW_NEW "/etc/shadow.new"
 #define MAX_FIELDS 3
-#define SUDO_GROUP "wheel"
 
-/* Does the password match the user's?  Locked and unknown users never do. */
-static bool password_ok(const char *user, const char *password)
+bool password_ok(const char *user, const char *password)
 {
 	struct spwd *sp = getspnam(user);
 	return sp && pw_check(password, sp->sp_pwdp);
 }
 
-/*
- * Is the user in the group named?  /etc/group is read each time, so
- * that taking someone out of it counts at once, not at their next login.
- */
-static bool in_group(const struct passwd *pw, const char *group)
+void slow_down(void)
 {
-	struct group *gr = getgrnam(group);
-	if (!gr)
-		return false;
-	if (gr->gr_gid == pw->pw_gid)
-		return true;
-	for (char **m = gr->gr_mem; *m; m++)
-		if (strcmp(*m, pw->pw_name) == 0)
-			return true;
-	return false;
+	sys_sleep(1000000000ull);       /* (delays everyone: we are one thread) */
 }
 
-/* Give the caller the credentials of user pw: their group and groups. */
-static long become(uint64_t token, const struct passwd *pw)
+void user_cred(const struct passwd *pw, struct ucred *cr)
 {
-	struct ucred cr = { .uid = pw->pw_uid, .gid = pw->pw_gid };
 	gid_t groups[NGROUPS_MAX + 1];
 	int n = NGROUPS_MAX + 1;
 	char name[64];
 
+	*cr = (struct ucred){ .uid = pw->pw_uid, .gid = pw->pw_gid };
 	strlcpy(name, pw->pw_name, sizeof(name));
 	getgrouplist(name, pw->pw_gid, groups, &n);     /* groups[0] is pw_gid */
 	for (int i = 1; i < n && i <= NGROUPS_MAX; i++)
-		cr.groups[cr.ngroups++] = groups[i];
+		cr->groups[cr->ngroups++] = groups[i];
+}
+
+/* Give the caller the credentials of user pw. */
+static long become(uint64_t token, const struct passwd *pw)
+{
+	struct ucred cr;
+	user_cred(pw, &cr);
 	return sys_ipc_setcred(token, &cr);
 }
 
@@ -142,21 +135,6 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 		if (!pw || (n < 2 ? cr.uid != 0 : !password_ok(f[0], f[1])))
 			break;
 		return become(token, pw);
-	case AUTH_SUDO: {
-		/* f[1]: the caller's own password, which only root may leave out */
-		struct passwd *me = getpwuid(cr.uid);
-		char name[64];
-		if (!me)
-			break;
-		strlcpy(name, me->pw_name, sizeof(name));     /* getpwnam reuses *me */
-		if (cr.uid != 0 && !in_group(me, SUDO_GROUP))
-			return -EPERM;                          /* no need to wait */
-		if (n < 2 ? cr.uid != 0 : !password_ok(name, f[1]))
-			break;
-		if (!(pw = getpwnam(f[0])))
-			break;
-		return become(token, pw);
-	}
 	case AUTH_PASSWD: {
 		/* f[1]: the new password; f[2]: the old one, which only root may leave out */
 		char hash[PW_HASH_MAX];
@@ -176,7 +154,7 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 	default:
 		return -ENOSYS;
 	}
-	sys_sleep(1000000000ull);
+	slow_down();
 	return -EACCES;
 }
 
@@ -184,21 +162,32 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 static long request(struct ipc_msg *req, void *data, struct ipc_msg *reply)
 {
 	char *buf = data;
+	struct ucred cr;
+	long r;
 
-	(void)reply;
-	if (req->tag & IPC_TAG_HANDLE)
-		return -EINVAL;
 	buf[req->rlen] = '\0';
-	long r = check(req, buf, req->token);
+	switch (IPC_LABEL(req->tag)) {
+	case AUTH_SUDO_FD:
+	case AUTH_SUDO_RUN:
+	case AUTH_SUDO_LIST:
+		r = sys_ipc_cred(req->token, &cr);
+		if (r >= 0)
+			r = sudo_request(req, buf, &cr, r, reply);
+		break;
+	default:
+		r = req->tag & IPC_TAG_HANDLE ? -EINVAL : check(req, buf, req->token);
+	}
 	explicit_bzero(buf, req->rlen);         /* passwords */
 	return r;
 }
 
 int main(void)
 {
-	static char buf[1024];
+	static char buf[16 * 1024];             /* (sudo's arguments) */
 	int ep = sys_endpoint_create();
 
+	/* Commands we start for sudo are their callers' to wait for. */
+	signal(SIGCHLD, SIG_IGN);
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
 	server_run(ep, buf, sizeof(buf) - 1, request);
