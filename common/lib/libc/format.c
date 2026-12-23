@@ -2,12 +2,23 @@
  * printf-style formatting: %[flags][width][.precision][length]conversion
  *
  *   flags:       - 0 + space #
- *   length:      hh h l ll z t j
- *   conversions: d i u x X o c s p %
+ *   length:      hh h l ll z t j L
+ *   conversions: d i u x X o c s p %, and (not in the kernel or the
+ *                loader, which have no floating point) f F e E g G
+ *
+ * Floating point is converted exactly: the double's value, a whole
+ * number times a power of two, is made a whole number in decimal (in
+ * limbs of nine digits) times a power of ten, so the digits printed are
+ * those of the value itself, rounded to the nearest (half to even, as
+ * the default rounding mode does).
  */
 #include <stdint.h>
 #include <stdbool.h>
 #include "format.h"
+
+#if !defined(_KERNEL) && !defined(_STANDALONE)
+#define FORMAT_FLOAT
+#endif
 
 struct spec {
 	bool left, zero, plus, space, alt;
@@ -23,7 +34,8 @@ struct out {
 
 static void emit(struct out *o, char c)
 {
-	o->fn(o->ctx, c);
+	if (o->fn)                      /* (none: only counting) */
+		o->fn(o->ctx, c);
 	o->count++;
 }
 
@@ -97,6 +109,221 @@ static void format_num(struct out *o, const struct spec *s, uint64_t v,
 		pad(o, ' ', s->width - total);
 }
 
+#ifdef FORMAT_FLOAT
+/*
+ * A double's decimal digits: d[0..n) (no leading zeros) times 10^exp10,
+ * from x = m * 2^e.  Every double has at most 767 significant digits
+ * (the smallest subnormal's 2^-1074 = 5^1074 / 10^1074).
+ */
+#define LIMB            1000000000u     /* nine digits a limb */
+#define MAX_LIMBS       90
+#define MAX_DIGITS      (MAX_LIMBS * 9)
+
+struct decimal {
+	char d[MAX_DIGITS + 1];         /* d[0]: room for a carry; digits from d + 1 */
+	int n;                          /* how many */
+	int exp10;                      /* d + 1 times 10^exp10 is the value */
+};
+
+/* a = a * k + 0, for k below 2^32; returns the new length. */
+static int limbs_mul(uint32_t *a, int len, uint32_t k)
+{
+	uint64_t carry = 0;
+	for (int i = 0; i < len; i++) {
+		uint64_t v = (uint64_t)a[i] * k + carry;
+		a[i] = v % LIMB;
+		carry = v / LIMB;
+	}
+	while (carry && len < MAX_LIMBS) {
+		a[len++] = carry % LIMB;
+		carry /= LIMB;
+	}
+	return len;
+}
+
+static void to_decimal(uint64_t m, int e, struct decimal *dec)
+{
+	uint32_t a[MAX_LIMBS];
+	int len = 0;
+	do {
+		a[len++] = m % LIMB;
+		m /= LIMB;
+	} while (m);
+	dec->exp10 = 0;
+	if (e > 0) {                            /* m * 2^e */
+		for (; e > 0; e -= 29)
+			len = limbs_mul(a, len, 1u << (e < 29 ? e : 29));
+	} else if (e < 0) {                     /* m * 5^-e / 10^-e */
+		dec->exp10 = e;
+		for (e = -e; e > 0; e -= 13) {
+			uint32_t k = 1;
+			for (int i = 0; i < (e < 13 ? e : 13); i++)
+				k *= 5;
+			len = limbs_mul(a, len, k);
+		}
+	}
+	/* The limbs, most significant first, as digits. */
+	char *d = dec->d + 1;
+	int n = 0;
+	for (int i = len - 1; i >= 0; i--) {
+		char nine[9];
+		for (int j = 8; j >= 0; j--, a[i] /= 10)
+			nine[j] = '0' + a[i] % 10;
+		for (int j = 0; j < 9; j++)
+			if (n || nine[j] != '0' || (i == 0 && j == 8))
+				d[n++] = nine[j];
+	}
+	dec->n = n;
+}
+
+/* The exponent of the first digit: the value is d.ddd times 10^this. */
+static int first_exp(const struct decimal *dec)
+{
+	return dec->n - 1 + dec->exp10;
+}
+
+/* Keep the first 'keep' digits, rounded half to even (keep may be 0 or less). */
+static void round_to(struct decimal *dec, int keep)
+{
+	char *d = dec->d + 1;
+	if (keep >= dec->n)
+		return;
+	if (keep < 0) {                         /* below half the last place: zero */
+		d[0] = '0';
+		dec->n = 1;
+		dec->exp10 = 0;
+		return;
+	}
+	bool up = d[keep] > '5';
+	if (d[keep] == '5') {
+		bool more = false;
+		for (int i = keep + 1; i < dec->n; i++)
+			more |= d[i] != '0';
+		up = more || (keep > 0 && (d[keep - 1] - '0') % 2);
+	}
+	dec->exp10 += dec->n - keep;
+	dec->n = keep;
+	if (up) {
+		int i = keep - 1;
+		for (; i >= 0 && d[i] == '9'; i--)
+			d[i] = '0';
+		if (i >= 0) {
+			d[i]++;
+		} else {                        /* 999 -> 1000: a digit more in front */
+			for (int j = dec->n; j > 0; j--)
+				d[j] = d[j - 1];
+			d[0] = '1';
+			dec->n++;
+		}
+	}
+	if (dec->n == 0) {                      /* (all rounded away, down) */
+		d[0] = '0';
+		dec->n = 1;
+		dec->exp10 = 0;
+	}
+}
+
+/* The digit for 10^p: d[first_exp - p], or 0 beyond the digits. */
+static char digit_at(const struct decimal *dec, int p)
+{
+	int i = first_exp(dec) - p;
+	return i >= 0 && i < dec->n ? dec->d[1 + i] : '0';
+}
+
+/* The number without sign or padding: fixed (prec places) or with an exponent. */
+static void float_body(struct out *o, const struct decimal *dec, bool exp_form, int prec,
+		       bool point, bool upper)
+{
+	if (!exp_form) {
+		int top = first_exp(dec) > 0 ? first_exp(dec) : 0;
+		for (int p = top; p >= 0; p--)
+			emit(o, digit_at(dec, p));
+		if (prec || point)
+			emit(o, '.');
+		for (int p = -1; p >= -prec; p--)
+			emit(o, digit_at(dec, p));
+		return;
+	}
+	int x = dec->d[1] == '0' ? 0 : first_exp(dec);
+	emit(o, dec->d[1]);
+	if (prec || point)
+		emit(o, '.');
+	for (int i = 1; i <= prec; i++)
+		emit(o, i < dec->n ? dec->d[1 + i] : '0');
+	emit(o, upper ? 'E' : 'e');
+	emit(o, x < 0 ? '-' : '+');
+	unsigned ax = x < 0 ? -x : x;
+	if (ax >= 100)
+		emit(o, '0' + ax / 100);
+	emit(o, '0' + ax / 10 % 10);
+	emit(o, '0' + ax % 10);
+}
+
+static void format_float(struct out *o, const struct spec *s, double x, char conv)
+{
+	union { double d; uint64_t u; } bits = { .d = x };
+	bool neg = bits.u >> 63, upper = conv == 'F' || conv == 'E' || conv == 'G';
+	int bexp = bits.u >> 52 & 0x7ff;
+	uint64_t frac = bits.u & ((1ull << 52) - 1);
+	const char *sign = neg ? "-" : s->plus ? "+" : s->space ? " " : "";
+	int slen = *sign != '\0';
+
+	if (bexp == 0x7ff) {                    /* infinity, not a number */
+		const char *t = frac ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+		if (!s->left)
+			pad(o, ' ', s->width - 3 - slen);
+		if (slen)
+			emit(o, *sign);
+		for (int i = 0; i < 3; i++)
+			emit(o, t[i]);
+		if (s->left)
+			pad(o, ' ', s->width - 3 - slen);
+		return;
+	}
+
+	struct decimal dec;
+	if (bexp)
+		to_decimal(frac | 1ull << 52, bexp - 1075, &dec);
+	else
+		to_decimal(frac, -1074, &dec);  /* subnormal, or zero */
+	if (dec.n == 1 && dec.d[1] == '0')
+		dec.exp10 = 0;
+
+	int prec = s->prec < 0 ? 6 : s->prec;
+	bool exp_form = conv == 'e' || conv == 'E', point = s->alt;
+	if (conv == 'f' || conv == 'F') {
+		round_to(&dec, first_exp(&dec) + 1 + prec);
+	} else if (exp_form) {
+		round_to(&dec, prec + 1);
+	} else {                                /* g: the shorter, P significant digits */
+		int p = prec ? prec : 1;
+		round_to(&dec, p);
+		int x = dec.d[1] == '0' ? 0 : first_exp(&dec);
+		exp_form = x < -4 || x >= p;
+		int last = dec.n - 1;           /* the last digit kept (zeros go, but for #) */
+		if (s->alt)
+			last = p - 1;
+		else
+			while (last > 0 && dec.d[1 + last] == '0')
+				last--;
+		prec = exp_form ? last : last - x > 0 ? last - x : 0;
+	}
+
+	struct out count = { 0 };
+	float_body(&count, &dec, exp_form, prec, point, upper);
+	int total = slen + count.count;
+	if (!s->left && !s->zero)
+		pad(o, ' ', s->width - total);
+	if (slen)
+		emit(o, *sign);
+	if (!s->left && s->zero)
+		pad(o, '0', s->width - total);
+	float_body(o, &dec, exp_form, prec, point, upper);
+	if (s->left)
+		pad(o, ' ', s->width - total);
+}
+#endif
+
 int vformat(format_putc_fn out, void *ctx, const char *fmt, va_list ap)
 {
 	struct out o = { out, ctx, 0 };
@@ -148,6 +375,7 @@ int vformat(format_putc_fn out, void *ctx, const char *fmt, va_list ap)
 			if (*fmt == 'h') size--;
 			else if (*fmt == 'l') size++;
 			else if (*fmt == 'z' || *fmt == 't' || *fmt == 'j') size = 2;
+			else if (*fmt == 'L') size = 3;         /* long double */
 			else break;
 		}
 
@@ -175,6 +403,17 @@ int vformat(format_putc_fn out, void *ctx, const char *fmt, va_list ap)
 			format_num(&o, &s, u, false,
 				   *fmt == 'o' ? 8 : *fmt == 'u' ? 10 : 16, *fmt == 'X');
 			break;
+#ifdef FORMAT_FLOAT
+		case 'f':
+		case 'F':
+		case 'e':
+		case 'E':
+		case 'g':
+		case 'G':
+			format_float(&o, &s, size == 3 ? (double)va_arg(ap, long double) :
+				     va_arg(ap, double), *fmt);
+			break;
+#endif
 		case 'p':
 			s.alt = true;
 			format_num(&o, &s, (uintptr_t)va_arg(ap, void *), false, 16, false);

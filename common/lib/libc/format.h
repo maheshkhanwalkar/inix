@@ -1,7 +1,8 @@
 /*
  * printf-style formatting engine shared by the loader, the kernel and libc.
  * Output goes through a callback so callers can target a buffer, a serial
- * port or a stream.  Floating point is not supported.
+ * port or a stream.  Floating point is there for libc only: the kernel
+ * and the loader have none.
  */
 #ifndef _LIB_LIBC_FORMAT_H_
 #define _LIB_LIBC_FORMAT_H_
