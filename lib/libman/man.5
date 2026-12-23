@@ -1,0 +1,35 @@
+.brief the format of manual pages
+.usage /share/man/man<section>/<name>.<section>
+A page is text, filled into paragraphs when shown.  An empty line ends a
+paragraph, and a line that starts with a tab or space is shown as it
+is.  Lines starting with a dot and a word say what the page is about,
+in a way the shell can use as well:
+.opt .brief text
+What it is, in a few words, for the NAME line and man -k.
+.opt .usage line
+A line of the synopsis, with the command's name first.
+.opt .args kind ...
+What the operands are, in order; the last may end in ... to say it
+may be given again.  The kinds are below.
+.opt .opt flag [kind]
+An option, with the kind of the value it takes, if it does.  The text
+after it says what it does; the shell shows its first sentence when it
+lists options.
+.opt .sh HEADING
+A section.  Text before the first comes under DESCRIPTION.
+.opt .see page(n) ...
+Related pages.
+.opt .so man8/other.8
+This page is that one (the whole file).
+.sh KINDS
+What the shell completes an operand or a value of each kind from:
+	file     file names          dir      directories
+	command  a command line: its name, then its own page's
+	user     users               group    groups
+	owner    user, or user:group
+	signal   signal names        pid      processes (listed by name)
+	page     manual pages        var      environment variables
+	iface    network interfaces  disk     block devices (blk/...)
+	a|b|c    one of those words
+Any other word (count, host, pattern) is shown but completes nothing.
+.see man(1) sh(1)

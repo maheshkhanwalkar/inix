@@ -1,0 +1,16 @@
+.brief show manual pages
+.usage man [section] name
+.usage man -k [word]
+.args page
+man shows the page about a command or file.  Without a section it looks
+in 1 (commands), 8 (administration) and 5 (file formats), in that order.
+Paragraphs are filled to the screen's width, and the page goes through
+more(1) if the output is a terminal.
+.opt -k word
+List the pages whose name or summary has word in it (all of them,
+without one).
+.sh FILES
+Pages are /share/man/man<section>/<name>.<section>, in the format
+man(5) describes.  The shell completes commands' options and arguments
+from them.
+.see more(1) sh(1) man(5)

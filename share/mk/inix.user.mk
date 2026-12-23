@@ -8,7 +8,8 @@
 #   servers/vfs_DEST := sbin/vfs        (default: the program's name)
 #   servers/vfs_LIBS := libfs           (besides libc)
 #
-# and installed into $(DESTDIR).  Libraries are lib/<name>, with their
+# and installed into $(DESTDIR).  A program's manual page sits beside
+# its source (bin/ls/ls.1) and is installed in /share/man/man1.  Libraries are lib/<name>, with their
 # sources listed in lib/<name>/files.mk as <name>-y.  The initrd is a
 # ustar archive of $(DESTDIR), which also gets the files in etc/.
 #
@@ -41,7 +42,7 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.
-LIBRARIES := libc libfs libpci
+LIBRARIES := libc libfs libpci libman
 define user-lib
 include lib/$(1)/files.mk
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
@@ -89,6 +90,18 @@ $(DESTDIR)/etc/%: etc/%
 	$(Q)$(if $(filter etc/shadow,$<),chmod 600 $@)
 	$(Q)$(if $(filter etc/sudoers,$<),chmod 440 $@)
 INSTALLED += $(addprefix $(DESTDIR)/,$(ETC_FILES))
+
+# Manual pages, wherever they are: name.<section> goes to share/man/man<section>.
+MAN_PAGES := $(shell find bin sbin servers lib share/man -name '*.[1-9]' 2>/dev/null)
+man-dest = $(DESTDIR)/share/man/man$(patsubst .%,%,$(suffix $(1)))/$(notdir $(1))
+define man-page
+$(call man-dest,$(1)): $(1)
+	@mkdir -p $$(dir $$@)
+	$(Q)cp $$< $$@
+INSTALLED += $(call man-dest,$(1))
+endef
+$(foreach m,$(MAN_PAGES),$(eval $(call man-page,$(m))))
+
 ROOT_DIRS := boot data home mnt root tmp
 
 $(INITRD): $(INSTALLED)
