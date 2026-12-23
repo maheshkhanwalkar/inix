@@ -111,6 +111,10 @@ int main(void)
 	check("US: letters, Shift, digits",
 	      types(&us, (unsigned[]){ K('h'), K('i') | SHIFT, KEY_1 | SHIFT, KEY_SPACE | SHIFT, 0 },
 		    "hI! "));
+	check("US, UK, DE: - and _",
+	      types(&us, (unsigned[]){ KEY_MINUS, KEY_MINUS | SHIFT, 0 }, "-_") &&
+	      types(&uk, (unsigned[]){ KEY_MINUS, KEY_MINUS | SHIFT, 0 }, "-_") &&
+	      types(&de, (unsigned[]){ KEY_SLASH, KEY_SLASH | SHIFT, 0 }, "-_"));
 	check("US: Caps Lock is Shift for letters only",
 	      types(&us, (unsigned[]){ KEY_CAPSLOCK, K('a'), KEY_1, K('b') | SHIFT, 0 }, "A1b"));
 	check("US: Ctrl and Alt",

@@ -17,7 +17,7 @@ static const char us_text[] =
 	"8 8 *\n"
 	"9 9 (\n"
 	"0 0 )\n"
-	"minus - _\n"
+	"minus minus _\n"
 	"equal = +\n"
 	"q q Q\n"
 	"w w W\n"

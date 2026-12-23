@@ -8,7 +8,7 @@
  *
  * Keys are named by their US legends.  A symbol is one character (in
  * UTF-8), U+hex, - for none, or a name: space, hash (# starts a
- * comment), dead_grave, dead_acute, dead_circumflex, dead_tilde,
+ * comment), minus, dead_grave, dead_acute, dead_circumflex, dead_tilde,
  * dead_diaeresis, dead_cedilla.
  */
 #include <stdlib.h>
@@ -25,7 +25,7 @@ static const struct { const char *name; uint16_t code; } keys[] = {
 };
 
 static const struct { const char *name; uint32_t sym; } names[] = {
-	{ "space", ' ' }, { "hash", '#' },
+	{ "space", ' ' }, { "hash", '#' }, { "minus", '-' },
 	{ "dead_grave", KBD_DEAD | '`' }, { "dead_acute", KBD_DEAD | 0xb4 },
 	{ "dead_circumflex", KBD_DEAD | '^' }, { "dead_tilde", KBD_DEAD | '~' },
 	{ "dead_diaeresis", KBD_DEAD | 0xa8 }, { "dead_cedilla", KBD_DEAD | 0xb8 },
