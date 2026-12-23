@@ -38,6 +38,12 @@ static inline struct draw_rect rect_and(struct draw_rect a, struct draw_rect b)
 				  : (struct draw_rect){ 0, 0, 0, 0 };
 }
 
+/*
+ * The coverage of path p, moved by ox, oy, in a mask of w x h (stride
+ * w) at 0, 0; false if out of memory.
+ */
+bool path_mask(const struct draw_path *p, float ox, float oy, int w, int h, uint8_t *mask);
+
 /* Blend a coverage mask (w x h, stride w) in color at x, y (on the pixmap, unclipped). */
 void blend_mask(struct draw *d, int x, int y, int w, int h, const uint8_t *alpha,
 		uint32_t color);

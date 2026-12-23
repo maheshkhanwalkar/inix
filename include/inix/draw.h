@@ -104,13 +104,38 @@ struct glyph {
 struct font {
 	int height;                     /* a line, in pixels */
 	int ascent;                     /* the baseline below a line's top */
+	/* Character ch's glyph, good until the next call; false: none. */
 	bool (*glyph)(const struct font *f, uint32_t ch, struct glyph *g);
+	/* How much nearer b goes after a (pixels, negative), or NULL. */
+	int (*kern)(const struct font *f, uint32_t a, uint32_t b);
 	void *data;
 	int scale;
 };
 
 /* The built-in 8 x 16 font, made 'scale' times bigger (1 to 4). */
 const struct font *font_builtin(int scale);
+
+/*
+ * TrueType fonts.  A face is a font file, read once; a font is a face
+ * at a size (px: the em, in pixels), drawn anti-aliased, unhinted.
+ * face_open takes a path, or the name of a file in /share/fonts
+ * ("DejaVuSans"); face_load takes a file in memory, which must last as
+ * long as the face does, as the face must its fonts.
+ */
+struct face;
+struct face *face_open(const char *path);
+struct face *face_load(const void *data, size_t size);
+void face_close(struct face *face);
+struct font *font_new(struct face *face, float px);
+void font_free(struct font *f);
+
+/*
+ * The system's fonts, by name: "sans", "sans-bold", "mono" or
+ * "mono-bold" (DejaVu), or a file's in /share/fonts.  Each is kept once
+ * made, and is never freed; the built-in font stands in for one that
+ * cannot be had.
+ */
+const struct font *font_named(const char *name, float px);
 
 /* Draw UTF-8 text with its baseline at y; returns where the pen ends (x). */
 int draw_text(struct draw *d, const struct font *f, int x, int y, const char *s,

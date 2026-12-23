@@ -3,6 +3,7 @@
  *
  * The built-in font is the console's, Spleen 8 x 16 (Latin-1), made
  * bigger by whole numbers; characters it lacks are drawn as '?'.
+ * TrueType fonts are in truetype.c.
  */
 #include <string.h>
 #include "../../sys/dev/wsfont/wsfont.h"
@@ -53,7 +54,8 @@ const struct font *font_builtin(int scale)
 	scale = scale < 1 ? 1 : scale > MAX_SCALE ? MAX_SCALE : scale;
 	struct font *f = &fonts[scale - 1];
 	if (!f->glyph)
-		*f = (struct font){ FONT_HEIGHT * scale, 12 * scale, builtin_glyph, NULL, scale };
+		*f = (struct font){ .height = FONT_HEIGHT * scale, .ascent = 12 * scale,
+				    .glyph = builtin_glyph, .scale = scale };
 	return f;
 }
 
@@ -75,9 +77,14 @@ int draw_text_n(struct draw *d, const struct font *f, int x, int y, const char *
 {
 	const char *end = s + len;
 	struct glyph g;
+	uint32_t prev = 0;
 	while (s < end) {
-		if (!f->glyph(f, utf8_next(&s, end), &g))
+		uint32_t ch = utf8_next(&s, end);
+		if (!f->glyph(f, ch, &g))
 			continue;
+		if (prev && f->kern)
+			x += f->kern(f, prev, ch);
+		prev = ch;
 		blend_mask(d, x + g.left + d->ox, y + g.top + d->oy, g.w, g.h, g.alpha, color);
 		x += g.advance;
 	}
@@ -95,9 +102,16 @@ int text_width_n(const struct font *f, const char *s, size_t len)
 	const char *end = s + len;
 	struct glyph g;
 	int w = 0;
-	while (s < end)
-		if (f->glyph(f, utf8_next(&s, end), &g))
-			w += g.advance;
+	uint32_t prev = 0;
+	while (s < end) {
+		uint32_t ch = utf8_next(&s, end);
+		if (!f->glyph(f, ch, &g))
+			continue;
+		if (prev && f->kern)
+			w += f->kern(f, prev, ch);
+		prev = ch;
+		w += g.advance;
+	}
 	return w;
 }
 

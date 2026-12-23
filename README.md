@@ -130,6 +130,7 @@ The layout follows the BSDs:
     share/data/         initial contents of the data partition
     share/man/          manual pages that belong to no program
     share/keymaps/      keymaps, in /share/keymaps
+    share/fonts/        fonts (DejaVu, under its own licence), in /share/fonts
     tools/              host tools: kconfig, image building, font
                         conversion, the integration tests (test/)
 
@@ -323,9 +324,11 @@ The protocols between processes are in `include/inix/proto.h`:
   loop calls the draw handler at the screen's pace with the part to
   draw as the clip, the rest kept from the last frame; it runs timers
   and watches the program's own descriptors too. `libdraw`
-  (`include/inix/draw.h`) draws: rectangles, gradients, pixmaps, text
-  (the console's font, at any whole size), and anti-aliased paths of
-  lines and curves, filled or stroked, by exact pixel coverage. `clock`
+  (`include/inix/draw.h`) draws: rectangles, gradients, pixmaps, text,
+  and anti-aliased paths of lines and curves, filled or stroked, by
+  exact pixel coverage. Text is in TrueType fonts (DejaVu Sans and Sans
+  Mono, regular and bold, in `/share/fonts`), drawn unhinted by the same
+  coverage, kerned, or in the console's font at any whole size. `clock`
   and `sketch` are small examples.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,

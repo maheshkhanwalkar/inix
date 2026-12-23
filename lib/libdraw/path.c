@@ -207,10 +207,41 @@ static void accumulate(float *a, int stride, int w, int h, float x0, float y0, f
 	}
 }
 
-void draw_fill_path(struct draw *d, const struct draw_path *p, uint32_t color)
+bool path_mask(const struct draw_path *p, float ox, float oy, int w, int h, uint8_t *mask)
 {
 	static float *acc;
 	static size_t acc_max;
+
+	int stride = w + 2;
+	size_t need = (size_t)stride * h;
+	if (need > acc_max) {
+		float *a = realloc(acc, need * sizeof(float));
+		if (!a)
+			return false;
+		acc = a;
+		acc_max = need;
+	}
+	memset(acc, 0, need * sizeof(float));
+	for (size_t i = 0; i < p->n; i++) {
+		const float *s = &p->seg[i * 4];
+		accumulate(acc, stride, w, h, s[0] + ox, s[1] + oy, s[2] + ox, s[3] + oy);
+	}
+	for (int y = 0; y < h; y++) {
+		const float *row = acc + (size_t)y * stride;
+		uint8_t *m = mask + (size_t)y * w;
+		float sum = 0;
+		for (int x = 0; x < w; x++) {
+			sum += row[x];
+			m[x] = (uint8_t)(fminf(fabsf(sum), 1) * 255 + 0.5f);
+		}
+	}
+	return true;
+}
+
+void draw_fill_path(struct draw *d, const struct draw_path *p, uint32_t color)
+{
+	static uint8_t *mask;
+	static size_t mask_max;
 
 	if (p->failed || !p->n || !(color >> 24))
 		return;
@@ -228,33 +259,16 @@ void draw_fill_path(struct draw *d, const struct draw_path *p, uint32_t color)
 	if (r.w == 0)
 		return;
 
-	int stride = r.w + 2;
-	size_t need = (size_t)stride * r.h;
-	if (need > acc_max) {
-		float *a = realloc(acc, need * sizeof(float));
-		if (!a)
+	size_t need = (size_t)r.w * r.h;
+	if (need > mask_max) {
+		uint8_t *m = realloc(mask, need);
+		if (!m)
 			return;
-		acc = a;
-		acc_max = need;
+		mask = m;
+		mask_max = need;
 	}
-	memset(acc, 0, need * sizeof(float));
-	float ox = d->ox - r.x, oy = d->oy - r.y;
-	for (size_t i = 0; i < p->n; i++) {
-		const float *s = &p->seg[i * 4];
-		accumulate(acc, stride, r.w, r.h, s[0] + ox, s[1] + oy, s[2] + ox, s[3] + oy);
-	}
-
-	for (int y = 0; y < r.h; y++) {
-		const float *row = acc + (size_t)y * stride;
-		uint32_t *px = d->pm->px + (size_t)(r.y + y) * d->pm->stride + r.x;
-		float sum = 0;
-		for (int x = 0; x < r.w; x++) {
-			sum += row[x];
-			unsigned cov = (unsigned)(fminf(fabsf(sum), 1) * 255 + 0.5f);
-			if (cov)
-				px[x] = over(px[x], premul(color, cov));
-		}
-	}
+	if (path_mask(p, d->ox - r.x, d->oy - r.y, r.w, r.h, mask))
+		blend_mask(d, r.x, r.y, r.w, r.h, mask, color);
 }
 
 /* ------------------------------------------------------------ stroking */
