@@ -4,7 +4,8 @@
  * A file system reads its metadata through the cache in blocks of its
  * own size: bread() returns a buffer that stays valid until brelse().
  * Modified buffers are marked with bdirty() and written by bflush() (or
- * when they are evicted).  libfs calls the file system's sync operation
+ * when they are evicted, unless the file system keeps them for its
+ * journal: bcache_keep_dirty).  libfs calls the file system's sync operation
  * after every modifying request and bsync() on an explicit sync, so file
  * systems just make their sync call bflush().  Servers are single threaded, so there is no
  * locking.
@@ -36,7 +37,7 @@ struct buf {
 	bool dirty;
 	/* Private to the cache. */
 	int refs;
-	struct buf *hnext, *lprev, *lnext;
+	struct buf *hnext, *lprev, *lnext, *anext;
 };
 
 /* Cache blocks of 'block_size' bytes (a multiple of the sector size). */
@@ -61,6 +62,15 @@ void binval(uint64_t blkno, uint64_t count);
  */
 int bcache_io(uint64_t off, void *buf, size_t len, bool write);
 int bdirect_io(uint64_t off, void *buf, size_t len, bool write);
+
+/*
+ * With keep, a dirty block stays in the cache until bflush, which a file
+ * system with a journal calls once the block is in the journal: the
+ * cache grows instead of writing one early.
+ */
+void bcache_keep_dirty(bool keep);
+/* The dirty blocks, in no order: the one after b (NULL: the first), or NULL. */
+struct buf *bdirty_next(struct buf *b);
 
 /* Write every dirty block to the device. */
 int bflush(void);

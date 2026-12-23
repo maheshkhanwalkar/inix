@@ -1,9 +1,10 @@
 /*
  * Block devices and the block cache (see <inix/bcache.h>).
  *
- * The cache is a fixed set of buffers in a hash table by block number,
- * plus an LRU list of all buffers: the least recently released one that
- * nobody holds is reused for a new block.
+ * The cache is a set of buffers in a hash table by block number, plus an
+ * LRU list of those nobody holds: the least recently released one is
+ * reused for a new block.  It is a fixed set, unless dirty blocks must
+ * be kept (for a journal), when it grows as needed.
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -84,8 +85,9 @@ int bdev_sync(struct bdev *d)
 
 static struct bdev *dev;
 static unsigned bsize, spb;             /* block size, sectors per block */
-static struct buf *bufs;
-static unsigned nbufs_total, nbuckets;
+static struct buf *bufs, *all;          /* all: every buffer, through anext */
+static unsigned nbuckets;
+static bool keep_dirty;
 static struct buf **hash;
 static struct buf lru;                  /* list head: lru.lnext is the oldest */
 
@@ -125,7 +127,6 @@ int bcache_init(struct bdev *d, unsigned block_size, unsigned nbufs)
 	dev = d;
 	bsize = block_size;
 	spb = block_size / d->sector_size;
-	nbufs_total = nbufs;
 	nbuckets = nbufs;
 	bufs = calloc(nbufs, sizeof(*bufs));
 	hash = calloc(nbuckets, sizeof(*hash));
@@ -136,9 +137,30 @@ int bcache_init(struct bdev *d, unsigned block_size, unsigned nbufs)
 	for (unsigned i = 0; i < nbufs; i++) {
 		bufs[i].blkno = UINT64_MAX;     /* holds nothing */
 		bufs[i].data = data + (size_t)i * block_size;
+		bufs[i].anext = all;
+		all = &bufs[i];
 		lru_append(&bufs[i]);
 	}
 	return 0;
+}
+
+void bcache_keep_dirty(bool keep)
+{
+	keep_dirty = keep;
+}
+
+/* One more buffer, when all are held or kept dirty. */
+static struct buf *new_buf(void)
+{
+	struct buf *b = calloc(1, sizeof(*b));
+	if (!b || !(b->data = malloc(bsize))) {
+		free(b);
+		return NULL;
+	}
+	b->blkno = UINT64_MAX;
+	b->anext = all;
+	all = b;
+	return b;
 }
 
 static int write_buf(struct buf *b)
@@ -164,19 +186,26 @@ static struct buf *getblk(uint64_t blkno, bool read, int *err)
 		}
 	}
 
-	/* Reuse the oldest free buffer. */
+	/* Reuse the oldest free buffer (not a dirty one being kept), or make one. */
 	for (b = lru.lnext; b != &lru; b = b->lnext)
-		if (b->refs == 0)
+		if (b->refs == 0 && !(keep_dirty && b->dirty))
 			break;
 	if (b == &lru) {
-		r = -ENOBUFS;           /* every buffer is held: a file system bug */
-		goto fail;
+		if (!keep_dirty) {
+			r = -ENOBUFS;   /* every buffer is held: a file system bug */
+			goto fail;
+		}
+		if (!(b = new_buf())) {
+			r = -ENOMEM;
+			goto fail;
+		}
+	} else {
+		if (b->dirty && (r = write_buf(b)) < 0)
+			goto fail;
+		lru_remove(b);
+		if (b->blkno != UINT64_MAX)
+			hash_remove(b);
 	}
-	if (b->dirty && (r = write_buf(b)) < 0)
-		goto fail;
-	lru_remove(b);
-	if (b->blkno != UINT64_MAX)
-		hash_remove(b);
 	b->blkno = UINT64_MAX;
 	if (read && (r = bdev_read(dev, blkno * spb, spb, b->data)) < 0) {
 		lru_append(b);
@@ -301,7 +330,7 @@ int bflush(void)
 {
 	int err = 0;
 
-	for (struct buf *b = bufs; b < bufs + nbufs_total; b++) {
+	for (struct buf *b = all; b; b = b->anext) {
 		if (b->dirty) {
 			int r = write_buf(b);
 			if (r < 0)
@@ -309,6 +338,14 @@ int bflush(void)
 		}
 	}
 	return err;
+}
+
+struct buf *bdirty_next(struct buf *b)
+{
+	for (b = b ? b->anext : all; b; b = b->anext)
+		if (b->dirty)
+			return b;
+	return NULL;
 }
 
 int bsync(void)
