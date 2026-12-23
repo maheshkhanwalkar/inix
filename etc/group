@@ -1,2 +1,2 @@
-wheel:x:0:root
+wheel:x:0:root,user
 user:x:1000:

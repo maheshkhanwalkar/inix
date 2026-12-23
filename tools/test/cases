@@ -73,9 +73,23 @@ $ ls /root
 Permission denied
 $ kill 1
 not permitted
+$ echo wrong | sudo id
+^Sorry, try again
+$ echo user | sudo id
+^uid=0\(root\)
+$ echo user | sudo -u root sh -c 'echo $SUDO_USER $HOME'
+^user /root$
 $ exit
 $ id
 ^uid=0\(root\)
+
+== sudo as root
+$ sudo -u user id
+^uid=1000\(user\)
+$ sudo -u nobody id
+unknown user
+$ sudo -i -u user pwd
+^/home/user$
 
 == networking
 $ ping -c 1 127.0.0.1

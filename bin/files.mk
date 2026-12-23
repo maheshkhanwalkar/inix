@@ -1,7 +1,7 @@
 # User commands, one directory (and one source file) each.
 BIN_PROGS := sh cat chmod chown cksum clear cp date df dmesg echo env false find free grep head \
-	hexdump id kill ln login ls lsblk mkdir more mv passwd ps rm rmdir sleep stat su sync touch true \
-	uname uptime wc whoami
+	hexdump id kill ln login ls lsblk mkdir more mv passwd ps rm rmdir sleep stat su sudo sync touch \
+	true uname uptime wc whoami
 BIN_PROGS-$(CONFIG_SRV_INET) := fetch host nc netstat ping
 BIN_PROGS += $(BIN_PROGS-y)
 
