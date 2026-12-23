@@ -13,6 +13,10 @@ $ whoami
 % echo typed on the keyboard
 ^typed on the keyboard$
 
+== keymaps (kbdtest)
+$ /tests/kbdtest
+^kbdtest: 0 failed$
+
 == processes
 $ ps
 init

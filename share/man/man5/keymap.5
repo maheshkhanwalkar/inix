@@ -1,0 +1,32 @@
+.brief the format of keymaps
+.usage /share/keymaps/<name>
+A keymap says what each key types.  It is text, a line for each thing it
+says; # starts a comment, to the end of the line.
+	name de                         its name
+	altgr                           the right Alt is AltGr
+	y       z       Z               a key and its symbols
+	compose dead_acute e é          a dead key, a letter, what they make
+
+A key's line names it, then gives up to four symbols: what it types
+plain, with Shift, with AltGr, and with Shift and AltGr.  A symbol left
+out types nothing (with Shift: the plain one); - holds a place.  Caps
+Lock acts as Shift on a key whose first two symbols are a letter and its
+capital.
+
+Keys are named by what they type on a US keyboard: a to z, 0 to 9, grave,
+minus, equal, bracketleft, bracketright, backslash (on ISO keyboards the
+key left of Enter), semicolon, apostrophe, comma, period, slash, space
+and less (the key left of z on ISO keyboards).  The other keys (Enter,
+the cursor keys, the keypad, ...) are the same everywhere.
+
+A symbol is one character, in UTF-8; U+ and its code in hex; or a name:
+space, hash (#), and the dead keys dead_grave, dead_acute,
+dead_circumflex, dead_tilde, dead_diaeresis and dead_cedilla.
+
+A dead key types nothing itself, but changes the next character: dead_acute
+then e is é.  The accented letters of Latin-1 are known; compose lines add
+more.  A dead key then space, or the dead key twice, types its accent on
+its own; with any other character, both are typed.
+
+The console shows the characters of Latin-1, and others as ?.
+.see keymap(8)

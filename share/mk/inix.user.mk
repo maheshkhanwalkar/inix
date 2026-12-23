@@ -42,7 +42,7 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.
-LIBRARIES := libc libfs libpci libman
+LIBRARIES := libc libfs libpci libman libkbd
 define user-lib
 include lib/$(1)/files.mk
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
@@ -101,6 +101,13 @@ $(call man-dest,$(1)): $(1)
 INSTALLED += $(call man-dest,$(1))
 endef
 $(foreach m,$(MAN_PAGES),$(eval $(call man-page,$(m))))
+
+# Keymaps (keymap(5)), in /share/keymaps.
+KEYMAPS := $(wildcard share/keymaps/*)
+$(DESTDIR)/share/keymaps/%: share/keymaps/%
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+INSTALLED += $(addprefix $(DESTDIR)/,$(KEYMAPS))
 
 ROOT_DIRS := boot data home mnt root tmp
 

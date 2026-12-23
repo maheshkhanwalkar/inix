@@ -1,0 +1,59 @@
+# The UK keymap.  See keymap(5).
+name uk
+altgr
+
+#               plain   shift   altgr
+grave           `       ¬       ¦
+1               1       !
+2               2       "
+3               3       £
+4               4       $       €
+5               5       %
+6               6       ^
+7               7       &
+8               8       *
+9               9       (
+0               0       )
+minus           -       _
+equal           =       +
+
+q               q       Q
+w               w       W
+e               e       E       é
+r               r       R
+t               t       T
+y               y       Y
+u               u       U       ú
+i               i       I       í
+o               o       O       ó
+p               p       P
+bracketleft     [       {
+bracketright    ]       }
+
+a               a       A       á
+s               s       S
+d               d       D
+f               f       F
+g               g       G
+h               h       H
+j               j       J
+k               k       K
+l               l       L
+semicolon       ;       :
+apostrophe      '       @
+# (the key left of Enter)
+backslash       hash    ~
+
+less            \       |
+z               z       Z
+x               x       X
+c               c       C
+v               v       V
+b               b       B
+n               n       N
+m               m       M
+comma           ,       <
+period          .       >
+slash           /       ?
+
+space           space

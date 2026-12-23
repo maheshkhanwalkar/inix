@@ -1,0 +1,59 @@
+# The German keymap (QWERTZ).  See keymap(5).
+name de
+altgr
+
+#               plain           shift           altgr
+grave           dead_circumflex °
+1               1               !
+2               2               "               ²
+3               3               §               ³
+4               4               $
+5               5               %
+6               6               &
+7               7               /               {
+8               8               (               [
+9               9               )               ]
+0               0               =               }
+minus           ß               ?               \
+equal           dead_acute      dead_grave
+
+q               q               Q               @
+w               w               W
+e               e               E               €
+r               r               R
+t               t               T
+y               z               Z
+u               u               U
+i               i               I
+o               o               O
+p               p               P
+bracketleft     ü               Ü
+bracketright    +               *               ~
+
+a               a               A
+s               s               S
+d               d               D
+f               f               F
+g               g               G
+h               h               H
+j               j               J
+k               k               K
+l               l               L
+semicolon       ö               Ö
+apostrophe      ä               Ä
+# (the key left of Enter)
+backslash       hash            '
+
+less            <               >               |
+z               y               Y
+x               x               X
+c               c               C
+v               v               V
+b               b               B
+n               n               N
+m               m               M               µ
+comma           ,               ;
+period          .               :
+slash           -               _
+
+space           space
