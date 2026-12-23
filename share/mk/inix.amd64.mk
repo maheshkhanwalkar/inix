@@ -27,7 +27,7 @@ OVMF_VARS ?= $(firstword $(wildcard /usr/share/edk2/ovmf/OVMF_VARS.fd \
 	/usr/share/OVMF/OVMF_VARS.fd))
 QEMU      ?= qemu-system-x86_64
 QEMU_SMP  ?= 4
-QEMU_MEM  ?= 512M
+QEMU_MEM  ?= 8G
 QEMU_ACCEL ?= $(if $(wildcard /dev/kvm),-enable-kvm -cpu host,-cpu max)
 # User mode networking (NAT); add e.g. hostfwd=tcp::8080-:80 to reach the guest.
 QEMU_NET  ?= -nic user,model=e1000e

@@ -93,6 +93,7 @@ root .* panel$
 ! sendkey ctrl-alt-f5
 ! mouse_move -400 -300
 ! mouse_move -400 -300
+! mouse_move -400 -300
 ! mouse_move 60 10
 ! mouse_button 1
 ! mouse_button 0
