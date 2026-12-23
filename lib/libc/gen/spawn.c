@@ -17,14 +17,23 @@ extern char **environ;
 
 #define NSTDFDS 3
 
-/* Send FILE_DUP or FILE_CLOSE for each served descriptor we pass on. */
-static void file_refs(uint32_t label)
+int spawn_fd(int fd, struct spawn_fd *out)
 {
-	for (int fd = 0; fd < NSTDFDS; fd++) {
-		struct ofile *of = __fd_get(fd);
-		if (of && of->type == OF_FILE) {
+	struct ofile *of = fd < NSTDFDS ? __fd_get(fd) : NULL;
+	if (!of || of->type == OF_EPOLL)
+		return -EBADF;          /* (an epoll instance is ours alone) */
+	*out = (struct spawn_fd){ .fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
+				  .flags = of->flags, .offset = of->offset };
+	return 0;
+}
+
+/* Send FILE_DUP or FILE_CLOSE for each served descriptor passed on. */
+static void file_refs(const struct spawn_fd *fds, int nfds, uint32_t label)
+{
+	for (int i = 0; i < nfds; i++) {
+		if (fds[i].handle) {
 			struct ipc_msg m = { .tag = label };
-			ipc_call(of->handle, &m);
+			ipc_call(fds[i].handle, &m);
 		}
 	}
 }
@@ -35,14 +44,26 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	static const struct spawn_opts none;
 	int handles[SPAWN_MAX_HANDLES];
 	struct spawn_handle named[SPAWN_MAX_HANDLES];
+	struct spawn_fd mine[NSTDFDS];
 	struct startup_fd fds[NSTDFDS];
 	int argc = 0, envc = 0, nfds = 0, nhandles = 0, nnamed = 0;
-	size_t strsize = strlen(__cwd) + 1;
 
 	if (!opts)
 		opts = &none;
 	if (!envp)
 		envp = environ;
+	const char *cwd = opts->cwd ? opts->cwd : __cwd;
+	const struct spawn_fd *pass = opts->fds;
+	int npass = opts->nfds;
+	if (!pass) {
+		pass = mine;
+		for (int fd = 0; fd < NSTDFDS; fd++)
+			if (spawn_fd(fd, &mine[npass]) == 0)
+				npass++;
+	}
+	if (npass < 0 || npass > NSTDFDS)
+		return -EINVAL;
+	size_t strsize = strlen(cwd) + 1;
 	while (argv[argc])
 		strsize += strlen(argv[argc++]) + 1;
 	while (envp && envp[envc])
@@ -50,7 +71,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 
 	/*
 	 * The child's handles: those passed by name (the caller's, the boot
-	 * handle, the name service), then our descriptors 0-2.  The child's
+	 * handle, the name service), then the descriptors.  The child's
 	 * handle numbers start at 1, in this order.
 	 */
 	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - NSTDFDS - 2)
@@ -65,14 +86,12 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		handles[nhandles++] = named[i].handle;
 		strsize += strlen(named[i].name) + 1;
 	}
-	for (int fd = 0; fd < NSTDFDS; fd++) {
-		struct ofile *of = __fd_get(fd);
-		if (!of || of->type == OF_EPOLL)
-			continue;               /* (an epoll instance is ours alone) */
-		fds[nfds] = (struct startup_fd){ .fd = fd, .type = of->type,
-						 .flags = of->flags, .offset = of->offset };
-		if (of->type == OF_FILE) {
-			handles[nhandles++] = of->handle;
+	for (int i = 0; i < npass; i++) {
+		fds[nfds] = (struct startup_fd){ .fd = pass[i].fd, .flags = pass[i].flags,
+						 .offset = pass[i].offset, .type = OF_KLOG };
+		if (pass[i].handle) {
+			handles[nhandles++] = pass[i].handle;
+			fds[nfds].type = OF_FILE;
 			fds[nfds].handle = nhandles;
 		}
 		nfds++;
@@ -100,7 +119,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	}
 	uint32_t *offs = (uint32_t *)(block + offs_at);
 	for (int i = 0; i <= argc + envc; i++) {
-		const char *s = i < argc ? argv[i] : i < argc + envc ? envp[i - argc] : __cwd;
+		const char *s = i < argc ? argv[i] : i < argc + envc ? envp[i - argc] : cwd;
 		size_t n = strlen(s) + 1;
 		memcpy(block + pos, s, n);
 		if (i < argc + envc)
@@ -120,12 +139,13 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.flags = opts->flags,
 		.priority = opts->priority,
 		.pgid = opts->pgid,
+		.cred = opts->cred,
 	};
 	/* The child will close its copies: tell the servers to expect that. */
-	file_refs(FILE_DUP);
+	file_refs(pass, npass, FILE_DUP);
 	long r = sys_spawn(image, len, &a);
 	if (r < 0)
-		file_refs(FILE_CLOSE);
+		file_refs(pass, npass, FILE_CLOSE);
 	else if (opts->pid)
 		*opts->pid = a.pid;
 	free(block);
@@ -161,16 +181,22 @@ int __read_file(const char *path, void **data, size_t *len)
 	return 0;
 }
 
-int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+int spawnve(const char *path, char *const argv[], char *const envp[],
+	    const struct spawn_opts *opts)
 {
 	void *image;
 	size_t len;
 	int r = access(path, X_OK) < 0 ? -errno : __read_file(path, &image, &len);
 	if (r < 0)
 		return r;
-	r = spawn_image(image, len, argv, NULL, opts);
+	r = spawn_image(image, len, argv, envp, opts);
 	free(image);
 	return r;
+}
+
+int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+{
+	return spawnve(path, argv, NULL, opts);
 }
 
 int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
