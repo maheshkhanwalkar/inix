@@ -5,7 +5,7 @@ kernel handles only address spaces, threads, scheduling, interrupts and
 message passing. Everything else runs as a user process: drivers, file
 systems, the console, the name space and pipes. It boots on x86-64 PCs
 with UEFI firmware, uses every CPU, and runs a shell on a framebuffer
-console. It reads and writes FAT and ext2 file systems on SATA disks,
+console. It reads and writes FAT and ext2/3/4 file systems on SATA disks,
 and has users, file permissions and logins.
 
 The goals are code that is simple and well commented, and speed where it
@@ -88,10 +88,10 @@ The configuration language is a subset of Linux's Kconfig, implemented by
   thread limit, stack sizes, the framebuffer console, assertions;
 - the loader: the preferred screen resolution;
 - the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard,
-  SATA and Ethernet drivers, the FAT and ext2 file systems, pipes,
+  SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
   networking;
-- the disk image: the sizes of the EFI system partition and of the ext2
-  data partition.
+- the disk image: the sizes of the EFI system partition and of the data
+  partition, and the data partition's file system (ext4 by default).
 
 `make savedefconfig` writes the options that differ from the defaults.
 
@@ -235,8 +235,11 @@ The protocols between processes are in `include/inix/proto.h`:
   sticky bit, as in Unix) for all of them alike. A file system
   implements only node operations: lookup, read, readdir, write, create,
   and so on. tarfs serves the initrd as the root; msdosfs serves
-  FAT12/16/32; ext2fs serves ext2 read-write (with symbolic and hard
-  links) and ext3/ext4 read-only.
+  FAT12/16/32; ext2fs serves ext2, ext3 and ext4 read-write (with
+  symbolic and hard links), with ext4's default features: extents,
+  64-bit block numbers, checksums on all metadata. With a journal,
+  each request's changes are one transaction, and a journal left by
+  a crash is replayed at mount.
 - **PCI** (`servers/pci`) owns the PCI configuration space. It gives
   each function to one driver, which may write only the command
   register and the function specific registers, and it makes the device
