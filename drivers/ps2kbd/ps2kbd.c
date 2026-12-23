@@ -4,7 +4,9 @@
  * Takes IRQ 1, reads scan codes from the i8042 controller and turns them
  * into the bytes a terminal would send (ASCII, control characters, and
  * ESC [ sequences for cursor keys), which go to the console, our handle 1.
- * Alt-F1 to Alt-F12 ask the console to show terminal 0 to 11.
+ * Alt-F1 to Alt-F12 ask the console to show terminal 0 to 11.  As in
+ * xterm, Alt and a key send ESC before the key, and Ctrl with a cursor
+ * key sends ESC [ 1 ; 5 and its letter.
  * The controller translates to scan code set 1, as PC firmware leaves it.
  */
 #include <stdbool.h>
@@ -93,9 +95,18 @@ static void extended_key(uint8_t sc)
 	};
 	if (sc == SC_LCTRL)
 		ctrl = true;
-	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-		if (keys[i].sc == sc)
-			emit(keys[i].seq, strlen(keys[i].seq));
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		if (keys[i].sc != sc)
+			continue;
+		const char *seq = keys[i].seq;
+		if (ctrl && i < 4) {            /* ^Up ... ^Left */
+			char mod[] = "\033[1;5?";
+			mod[sizeof(mod) - 2] = seq[2];
+			emit(mod, sizeof(mod) - 1);
+		} else {
+			emit(seq, strlen(seq));
+		}
+	}
 }
 
 static void scancode(uint8_t sc)
@@ -155,6 +166,8 @@ static void scancode(uint8_t sc)
 	/* Control characters: ^A to ^Z, and ^@ ^[ ^\ ^] ^^ ^_ (^\ is SIGQUIT). */
 	if (ctrl && ((c >= '@' && c <= '_') || (c >= 'a' && c <= 'z')))
 		c &= 0x1f;
+	if (c && alt)
+		emit("\033", 1);              /* Meta */
 	if (c)
 		emit(&c, 1);
 }
