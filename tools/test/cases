@@ -227,6 +227,21 @@ $ man nothing; echo $?
 no page for nothing
 ^1$
 
+== completion from the manual pages
+$ uname -<Tab>
+^-a  Its name, release, machine and number of CPUs
+^-r  Its release$
+^Inix$
+$ sudo -u us<Tab>id
+^uid=1000\(user\)
+$ sudo -u user uname -<Tab>r
+^-m  The machine it runs on
+^0\.1
+$ man 5 pass<Tab>| head -n 1
+^PASSWD\(5\)
+$ kill -s CON<Tab>$$; echo still here
+^still here$
+
 == job control
 $ sleep 30 &
 $ kill -STOP $!; sleep 1; jobs

@@ -18,7 +18,9 @@ A cases file is a list of cases:
     ...
 
 The expected lines of a command must each match (re.search) a line of
-what it printed, in order.  Lines starting with # are comments.  After
+what it printed, in order.  <Tab> in a command types a Tab, for the
+shell's completion: what it printed then starts with what the completion
+listed, if anything.  Lines starting with # are comments.  After
 the last case the system is powered off, which must go cleanly.
 
 Exits 0 if every case passes.
@@ -110,6 +112,8 @@ class Console:
         line as it was entered: the command, then a newline.
         """
         start = self.mark()
+        if '\t' in command:
+            return self.run_completed(command, start)
         if keyboard:
             self.type_keyboard(command + '\n')
         else:
@@ -121,6 +125,21 @@ class Console:
         if not m:
             return None
         return self.text[echo.end():m.start()].split('\n')
+
+    def run_completed(self, command, start):
+        """A line with Tabs: what completion listed (and the line drawn
+        again after it), then what the line printed when entered."""
+        self.type_serial(command)
+        time.sleep(1)               # completed (and listed) by now
+        entered = self.mark()
+        self.type_serial('\r')
+        echo = self.wait(r'\n', entered)
+        m = echo and self.wait(PROMPT.pattern, echo.end() - 1)
+        if not m:
+            return None
+        first = self.text.find('\n', start, entered)
+        listed = self.text[first + 1:entered] if first >= 0 else ''
+        return (listed + '\n' + self.text[echo.end():m.start()]).split('\n')
 
     def stop(self):
         if self.qemu.poll() is None:
@@ -157,7 +176,7 @@ def parse(path):
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
         elif line.startswith('$ ') or line.startswith('% '):
-            cases[-1][1].append((line[2:], line[0] == '%', []))
+            cases[-1][1].append((line[2:].replace('<Tab>', '\t'), line[0] == '%', []))
         elif not cases[-1][1]:
             sys.exit('%s:%d: expected a command' % (path, n))
         else:

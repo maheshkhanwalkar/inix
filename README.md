@@ -42,8 +42,11 @@ switches user, `sudo` runs a command as root as `/etc/sudoers` allows
 root).
 
 The shell edits lines as other shells do (^A, ^E, ^W, ^U, ^K, ^Y, the
-cursor keys). Tab completes commands, file names and `$VARIABLES`; Up
-and Down go through the history, among the lines that start with what
+cursor keys). Tab completes commands and `$VARIABLES`, and a command's
+options and arguments from its manual page: `ls -<Tab>` lists the
+options with what each does, `sudo -u <Tab>` the users, `kill <Tab>` the
+processes, and words without a page are file names. Up and Down go
+through the history, among the lines that start with what
 is typed, and ^R searches it. As you type, the shell suggests in grey
 how the line may go on, from the history or a sole completion: Right
 takes it, ^Right takes a word of it. The history is kept in

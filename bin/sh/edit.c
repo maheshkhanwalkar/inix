@@ -24,9 +24,13 @@
  *
  * Completion: the first word of a command comes from the builtins and
  * the programs in $PATH, a word starting with $ from the environment,
- * and other words from file names (only directories after cd).  When
- * the matches go on alike, as far as they do is inserted; when they
- * do not, they are listed.
+ * and the file of a redirection from file names.  The command's other
+ * words come from its manual page (see man(5)): its options, the value
+ * an option takes and each operand, of a kind the page names (files,
+ * users, signals, processes, ...).  Without a page they are file
+ * names.  When the matches go on alike, as far as they do is inserted;
+ * when they do not, they are listed: a few with what each is (from the
+ * pages), more in columns.
  *
  * Suggestions: at the end of the line the editor shows in grey how it
  * may go on: as the newest line in the history that starts with what
@@ -45,7 +49,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <grp.h>
+#include <pwd.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <inix/inet.h>
+#include <inix/man.h>
+#include <inix/server.h>
+#include <inix/sys.h>
 #include <inix/tty.h>
 #include "edit.h"
 
@@ -308,7 +319,7 @@ static size_t blank_word_back(const struct line *l, size_t p)
 }
 
 /* Take the suggestion, or its next word only. */
-static void accept(struct line *l, bool one_word)
+static void take_hint(struct line *l, bool one_word)
 {
 	size_t n = strlen(l->hint);
 	if (one_word)
@@ -422,36 +433,60 @@ int edit_history(int argc, char **argv)
 
 /* ------------------------------------------------------------ completion */
 
+/* A completion: what goes in the line, and for a list how it shows and what it is. */
+struct cand {
+	char *s;
+	char *show;                 /* in a list instead of s ("-u user"), or NULL */
+	char *desc;                 /* what it is, or NULL */
+};
 struct cands {
-	char **v;
+	struct cand *v;
 	size_t n, cap;
+	bool briefs;                /* commands or pages: a list shows their pages' briefs */
 };
 
-static void cand_add(struct cands *c, const char *s)
+static void cand_add3(struct cands *c, const char *s, const char *show, const char *desc)
 {
 	if (c->n == c->cap) {
 		size_t cap = c->cap ? 2 * c->cap : 32;
-		char **v = realloc(c->v, cap * sizeof(*v));
+		struct cand *v = realloc(c->v, cap * sizeof(*v));
 		if (!v)
 			return;
 		c->v = v;
 		c->cap = cap;
 	}
-	if ((c->v[c->n] = strdup(s)))
-		c->n++;
+	struct cand *e = &c->v[c->n];
+	if (!(e->s = strdup(s)))
+		return;
+	e->show = show ? strdup(show) : NULL;
+	e->desc = desc && *desc ? strdup(desc) : NULL;
+	c->n++;
+}
+
+static void cand_add(struct cands *c, const char *s)
+{
+	cand_add3(c, s, NULL, NULL);
 }
 
 static void cand_free(struct cands *c)
 {
-	for (size_t i = 0; i < c->n; i++)
-		free(c->v[i]);
+	for (size_t i = 0; i < c->n; i++) {
+		free(c->v[i].s);
+		free(c->v[i].show);
+		free(c->v[i].desc);
+	}
 	free(c->v);
 	*c = (struct cands){ 0 };
 }
 
-static int cmp_str(const void *a, const void *b)
+/* Names in order, and numbers (process ids) by their value. */
+static int cmp_cand(const void *a, const void *b)
 {
-	return strcmp(*(char *const *)a, *(char *const *)b);
+	const char *x = ((const struct cand *)a)->s, *y = ((const struct cand *)b)->s;
+	size_t nx = strspn(x, "0123456789"), ny = strspn(y, "0123456789");
+	if (nx && ny && !x[nx] && !y[ny] && nx != ny)
+		return nx < ny ? -1 : 1;
+	return strcmp(x, y);
 }
 
 /* Sort, and drop the same name found twice. */
@@ -459,13 +494,16 @@ static void cand_sort(struct cands *c)
 {
 	if (c->n == 0)
 		return;
-	qsort(c->v, c->n, sizeof(*c->v), cmp_str);
+	qsort(c->v, c->n, sizeof(*c->v), cmp_cand);
 	size_t k = 1;
 	for (size_t i = 1; i < c->n; i++) {
-		if (strcmp(c->v[i], c->v[k - 1]) == 0)
-			free(c->v[i]);
-		else
+		if (strcmp(c->v[i].s, c->v[k - 1].s) == 0) {
+			free(c->v[i].s);
+			free(c->v[i].show);
+			free(c->v[i].desc);
+		} else {
 			c->v[k++] = c->v[i];
+		}
 	}
 	c->n = k;
 }
@@ -500,37 +538,80 @@ static void load_commands(void)
 	cand_sort(&commands);
 }
 
+/*
+ * The manual pages of the commands being completed, read once a line:
+ * they say what each one's options and operands are (see man(5)).
+ */
+#define PAGES_KEPT  8
+static struct kept_page {
+	char name[32];
+	bool found;
+	struct man_page pg;
+} pages[PAGES_KEPT];
+static int npages;
+
+static const struct man_page *command_page(const char *name)
+{
+	for (int i = 0; i < npages; i++)
+		if (strcmp(pages[i].name, name) == 0)
+			return pages[i].found ? &pages[i].pg : NULL;
+	struct kept_page *k = &pages[npages < PAGES_KEPT ? npages++ : PAGES_KEPT - 1];
+	strlcpy(k->name, name, sizeof(k->name));
+	/* A page of commands (1, 8), not a file format's of the same name. */
+	k->found = man_load(name, 1, &k->pg) == 0 || man_load(name, 8, &k->pg) == 0;
+	return k->found ? &k->pg : NULL;
+}
+
 /* The word being completed. */
 struct word {
 	size_t start;               /* where it starts in the line */
 	char text[EDIT_MAX];        /* up to the cursor, without its quoting */
 	char quote;                 /* a quote open at the cursor, or 0 */
-	enum { W_COMMAND, W_FILE, W_DIR } kind;
+	enum { W_COMMAND, W_FILE, W_ARG } kind;
+	char before[EDIT_MAX];      /* the command's words before it, each ending in '\0' */
+	int nbefore;
 };
+
+static void add_before(struct word *w, size_t *used, const char *s, size_t n)
+{
+	if (*used + n + 1 > sizeof(w->before))
+		return;
+	memcpy(w->before + *used, s, n);
+	w->before[*used + n] = '\0';
+	*used += n + 1;
+	w->nbefore++;
+}
 
 /*
  * Find the word that ends at pos, and what it is: a command, the first
  * word after a start of line, |, ; or &; the file of a redirection; or
- * an argument (a directory for cd).
+ * an argument of the command, whose words so far go in w->before.
  */
 static void find_word(const char *buf, size_t pos, struct word *w)
 {
 	bool cmd = true, redirect = false, in_word = false, word_cmd = true, word_redirect = false;
-	char q = 0, cmd_name[8] = "";
-	size_t n = 0;
+	char q = 0;
+	size_t n = 0, used = 0;
 
+	w->nbefore = 0;
 	for (size_t i = 0; i < pos; i++) {
 		char c = buf[i];
 		if (!q && (c == ' ' || c == '\t' || strchr("|;&<>", c))) {
-			if (in_word && word_cmd) {
+			/* (a redirection's file and the 2 of 2> are not the command's words) */
+			bool fd_number = in_word && (c == '<' || c == '>') && n > 0;
+			for (size_t k = 0; fd_number && k < n; k++)
+				fd_number = w->text[k] >= '0' && w->text[k] <= '9';
+			if (in_word && !word_redirect && !fd_number) {
 				w->text[n] = '\0';
-				strlcpy(cmd_name, w->text, sizeof(cmd_name));
+				add_before(w, &used, w->text, n);
 				cmd = false;
 			}
 			in_word = false;
 			if (c == '|' || c == ';' || c == '&') {
 				cmd = true;
 				redirect = false;
+				w->nbefore = 0;
+				used = 0;
 			} else if (c == '<' || c == '>') {
 				redirect = true;
 			}
@@ -567,8 +648,244 @@ static void find_word(const char *buf, size_t pos, struct word *w)
 	}
 	w->text[n] = '\0';
 	w->quote = q;
-	w->kind = word_cmd ? W_COMMAND :
-		  !word_redirect && strcmp(cmd_name, "cd") == 0 ? W_DIR : W_FILE;
+	w->kind = word_cmd ? W_COMMAND : word_redirect ? W_FILE : W_ARG;
+}
+
+/* File names: those in the word's directory that start as it ends ('/' after directories). */
+static void complete_files(const char *t, bool dirs_only, struct cands *c)
+{
+	const char *slash = strrchr(t, '/');
+	const char *base = slash ? slash + 1 : t;
+	size_t dlen = base - t, blen = strlen(base);
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof(dir), "%.*s", (int)dlen, t);
+	DIR *d = opendir(dlen ? dir : ".");
+	if (!d)
+		return;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		if (strncmp(e->d_name, base, blen) != 0 || strcmp(e->d_name, ".") == 0 ||
+		    strcmp(e->d_name, "..") == 0 || (e->d_name[0] == '.' && base[0] != '.'))
+			continue;           /* dot files only for a word starting with a dot */
+		char full[PATH_MAX];
+		snprintf(full, sizeof(full), "%s%s", dir, e->d_name);
+		bool is_dir = e->d_type == DT_DIR;
+		struct stat st;
+		if ((e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) && stat(full, &st) == 0)
+			is_dir = S_ISDIR(st.st_mode);
+		if (dirs_only && !is_dir)
+			continue;
+		if (is_dir)
+			strlcat(full, "/", sizeof(full));
+		cand_add(c, full);
+	}
+	closedir(d);
+	cand_sort(c);
+}
+
+static void complete_commands(const char *t, struct cands *c)
+{
+	size_t tl = strlen(t);
+	load_commands();
+	for (size_t i = 0; i < commands.n; i++)
+		if (strncmp(commands.v[i].s, t, tl) == 0)
+			cand_add(c, commands.v[i].s);
+	c->briefs = true;
+}
+
+struct page_search {
+	const char *prefix;
+	int section;
+	struct cands *c;
+};
+
+static bool add_page(const char *name, int section, void *arg)
+{
+	struct page_search *ps = arg;
+	struct man_page pg;
+	if ((ps->section && section != ps->section) || strncmp(name, ps->prefix, strlen(ps->prefix)))
+		return true;
+	/* In a section, a name's brief is that page's (passwd(5), not passwd(1)). */
+	if (ps->section && man_load(name, section, &pg) == 0)
+		cand_add3(ps->c, name, NULL, pg.brief);
+	else
+		cand_add(ps->c, name);
+	return true;
+}
+
+/* The words of a kind of value (see man(5)) that start with t. */
+static void complete_kind(const char *kind, const char *t, int section, struct cands *c)
+{
+	size_t tl = strlen(t);
+	char s[128], d[128];
+
+	if (strcmp(kind, "file") == 0 || strcmp(kind, "dir") == 0) {
+		complete_files(t, kind[0] == 'd', c);
+	} else if (strcmp(kind, "command") == 0) {
+		complete_commands(t, c);
+	} else if (strcmp(kind, "user") == 0) {
+		struct passwd *pw;
+		for (setpwent(); (pw = getpwent());)
+			if (strncmp(pw->pw_name, t, tl) == 0)
+				cand_add3(c, pw->pw_name, NULL, pw->pw_gecos);
+	} else if (strcmp(kind, "group") == 0) {
+		struct group *gr;
+		for (setgrent(); (gr = getgrent());)
+			if (strncmp(gr->gr_name, t, tl) == 0)
+				cand_add(c, gr->gr_name);
+	} else if (strcmp(kind, "owner") == 0) {
+		const char *colon = strchr(t, ':');
+		if (!colon) {
+			complete_kind("user", t, 0, c);
+			return;
+		}
+		struct cands groups = { 0 };
+		complete_kind("group", colon + 1, 0, &groups);
+		for (size_t i = 0; i < groups.n; i++) {
+			snprintf(s, sizeof(s), "%.*s%s", (int)(colon + 1 - t), t, groups.v[i].s);
+			cand_add(c, s);
+		}
+		cand_free(&groups);
+	} else if (strcmp(kind, "signal") == 0) {
+		for (int i = 1; i < NSIG; i++)
+			if (sys_signame[i] && strncmp(sys_signame[i], t, tl) == 0)
+				cand_add3(c, sys_signame[i], NULL, strsignal(i));
+	} else if (strcmp(kind, "pid") == 0) {
+		struct proc_info pi;
+		for (long pid = 0; (pid = sys_proc_info(pid, &pi)) > 0;) {
+			snprintf(s, sizeof(s), "%d", pi.pid);
+			struct passwd *pw = getpwuid(pi.uid);
+			snprintf(d, sizeof(d), "%s (%s)", pi.name, pw ? pw->pw_name : "?");
+			if (strncmp(s, t, tl) == 0)
+				cand_add3(c, s, NULL, d);
+		}
+	} else if (strcmp(kind, "page") == 0) {
+		struct page_search ps = { t, section, c };
+		man_each(add_page, &ps);
+		c->briefs = true;
+	} else if (strcmp(kind, "var") == 0) {
+		extern char **environ;
+		for (char **e = environ; e && *e; e++) {
+			size_t k = strcspn(*e, "=");
+			snprintf(s, sizeof(s), "%.*s", (int)k, *e);
+			if (k < sizeof(s) && strncmp(s, t, tl) == 0)
+				cand_add(c, s);
+		}
+	} else if (strcmp(kind, "iface") == 0) {
+		struct inet_if ifc;
+		for (int i = 0; inet_iflist(i, &ifc) == 0; i++)
+			if (strncmp(ifc.name, t, tl) == 0)
+				cand_add(c, ifc.name);
+	} else if (strcmp(kind, "disk") == 0) {
+		for (int i = 0; ns_list(i, s, sizeof(s)) == 0; i++)
+			if (strncmp(s, "blk/", 4) == 0 && strncmp(s, t, tl) == 0)
+				cand_add(c, s);
+	} else if (strchr(kind, '|')) {
+		/* One of the words: "up|down|dhcp". */
+		for (const char *p = kind; *p;) {
+			size_t n = strcspn(p, "|");
+			snprintf(s, sizeof(s), "%.*s", (int)n, p);
+			if (n && strncmp(s, t, tl) == 0)
+				cand_add(c, s);
+			p += n + (p[n] == '|');
+		}
+	}
+	/* Any other kind (count, host, pattern) is the user's to type. */
+	cand_sort(c);
+}
+
+/* The builtins take what these say (they have no pages of their own). */
+static const struct {
+	const char *name, *kind;
+} builtin_args[] = {
+	{ "cd", "dir" },  { "source", "file" }, { ".", "file" }, { "unset", "var" },
+	{ "export", "var" },
+};
+
+static const struct man_opt *find_opt(const struct man_page *pg, const char *flag)
+{
+	for (int i = 0; i < pg->nopts; i++)
+		if (strcmp(pg->opts[i].flag, flag) == 0)
+			return &pg->opts[i];
+	return NULL;
+}
+
+/* The kind of the pos'th operand (from 0), or NULL. */
+static const char *arg_kind(const struct man_page *pg, int pos)
+{
+	if (pos < pg->nargs)
+		return pg->args[pos];
+	return pg->args_repeat && pg->nargs ? pg->args[pg->nargs - 1] : NULL;
+}
+
+/*
+ * Complete an argument of the command v[0], whose arguments so far are
+ * v[1..n): from its page, the options, the value an option takes, or an
+ * operand of the kind its place has.  A command without a page takes
+ * files.  An operand of kind command starts a command line of its own
+ * (sudo, ...), completed as that command's.
+ */
+static void complete_args(char **v, int n, const char *t, struct cands *c)
+{
+	const char *cmd = strrchr(v[0], '/') ? strrchr(v[0], '/') + 1 : v[0];
+
+	for (size_t i = 0; i < sizeof(builtin_args) / sizeof(builtin_args[0]); i++) {
+		if (strcmp(cmd, builtin_args[i].name) == 0) {
+			complete_kind(builtin_args[i].kind, t, 0, c);
+			return;
+		}
+	}
+	for (int i = 0; sh_builtins[i]; i++)
+		if (strcmp(cmd, sh_builtins[i]) == 0)
+			return;     /* the other builtins take nothing to complete */
+	const struct man_page *pg = command_page(cmd);
+	if (!pg) {
+		complete_files(t, false, c);
+		return;
+	}
+
+	int pos = 0, section = 0;
+	bool options = true;
+	for (int i = 1; i < n; i++) {
+		const char *a = v[i];
+		if (options && strcmp(a, "--") == 0) {
+			options = false;
+		} else if (options && a[0] == '-' && a[1]) {
+			const struct man_opt *o = find_opt(pg, a);
+			if (o && o->arg[0] && ++i == n) {
+				complete_kind(o->arg, t, 0, c);     /* its value */
+				return;
+			}
+		} else {
+			const char *kind = arg_kind(pg, pos);
+			if (kind && strcmp(kind, "command") == 0) {
+				complete_args(v + i, n - i, t, c);
+				return;
+			}
+			if (kind && strcmp(kind, "page") == 0 && a[0] >= '1' && a[0] <= '9' && !a[1])
+				section = a[0] - '0';           /* man 5 name */
+			else
+				pos++;
+		}
+	}
+
+	if (options && t[0] == '-') {
+		size_t tl = strlen(t);
+		char show[64];
+		for (int i = 0; i < pg->nopts; i++) {
+			const struct man_opt *o = &pg->opts[i];
+			if (strncmp(o->flag, t, tl) != 0)
+				continue;
+			snprintf(show, sizeof(show), "%s%s%s", o->flag, o->arg[0] ? " " : "", o->arg);
+			cand_add3(c, o->flag, show, o->desc);
+		}
+		cand_sort(c);
+		if (c->n)
+			return;
+	}
+	const char *kind = arg_kind(pg, pos);
+	if (kind)
+		complete_kind(kind, t, section, c);
 }
 
 /* What the word may become: whole words, a directory's ending in '/'. */
@@ -590,42 +907,22 @@ static void completions(const struct word *w, struct cands *c)
 		cand_sort(c);
 		return;
 	}
-	if (w->kind == W_COMMAND && !strchr(t, '/')) {
-		load_commands();
-		for (size_t i = 0; i < commands.n; i++)
-			if (strncmp(commands.v[i], t, tl) == 0)
-				cand_add(c, commands.v[i]);
+	if (w->kind == W_COMMAND) {
+		if (strchr(t, '/'))
+			complete_files(t, false, c);
+		else
+			complete_commands(t, c);
 		return;
 	}
-
-	/* A file: the names in its directory that start as it ends. */
-	const char *slash = strrchr(t, '/');
-	const char *base = slash ? slash + 1 : t;
-	size_t dlen = base - t, blen = strlen(base);
-	char dir[PATH_MAX];
-	snprintf(dir, sizeof(dir), "%.*s", (int)dlen, t);
-	DIR *d = opendir(dlen ? dir : ".");
-	if (!d)
+	if (w->kind == W_FILE || w->nbefore == 0) {
+		complete_files(t, false, c);
 		return;
-	struct dirent *e;
-	while ((e = readdir(d))) {
-		if (strncmp(e->d_name, base, blen) != 0 || strcmp(e->d_name, ".") == 0 ||
-		    strcmp(e->d_name, "..") == 0 || (e->d_name[0] == '.' && base[0] != '.'))
-			continue;           /* dot files only for a word starting with a dot */
-		char full[PATH_MAX];
-		snprintf(full, sizeof(full), "%s%s", dir, e->d_name);
-		bool is_dir = e->d_type == DT_DIR;
-		struct stat st;
-		if ((e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) && stat(full, &st) == 0)
-			is_dir = S_ISDIR(st.st_mode);
-		if (w->kind == W_DIR && !is_dir)
-			continue;
-		if (is_dir)
-			strlcat(full, "/", sizeof(full));
-		cand_add(c, full);
 	}
-	closedir(d);
-	cand_sort(c);
+	char *v[64];
+	int n = 0;
+	for (const char *p = w->before; n < w->nbefore && n < 64; p += strlen(p) + 1)
+		v[n++] = (char *)p;
+	complete_args(v, n, t, c);
 }
 
 /* Quote s for where it goes: in a word, or in single or double quotes. */
@@ -645,52 +942,94 @@ static size_t escape(const char *s, char quote, char *out, size_t max)
 
 static size_t common_length(const struct cands *c)
 {
-	size_t n = strlen(c->v[0]);
+	size_t n = strlen(c->v[0].s);
 	for (size_t i = 1; i < c->n; i++) {
 		size_t k = 0;
-		while (k < n && c->v[i][k] == c->v[0][k])
+		while (k < n && c->v[i].s[k] == c->v[0].s[k])
 			k++;
 		n = k;
 	}
 	return n;
 }
 
-/* List the completions under the line, in columns of their last names. */
-static void list(struct line *l, const struct cands *c)
+/* How a completion shows in a list: its last name, for files. */
+static const char *shown(const struct cand *e)
+{
+	if (e->show)
+		return e->show;
+	size_t len = strlen(e->s);
+	const char *name = e->s + len - (len > 0);      /* (before a final '/') */
+	while (name > e->s && name[-1] != '/')
+		name--;
+	return name;
+}
+
+#define DESC_MAX    20          /* lists this long or shorter say what each is */
+
+/* A few, one a line with what each is, as their pages say (commands, pages). */
+static bool list_described(struct line *l, struct cands *c)
+{
+	if (c->n > DESC_MAX)
+		return false;
+	bool any = false;
+	for (size_t i = 0; i < c->n; i++) {
+		struct man_page pg;
+		if (c->briefs && !c->v[i].desc && man_load(c->v[i].s, 0, &pg) == 0 && pg.brief[0])
+			c->v[i].desc = strdup(pg.brief);
+		any |= c->v[i].desc != NULL;
+	}
+	if (!any)
+		return false;
+	int w = 0;
+	for (size_t i = 0; i < c->n; i++)
+		if ((int)strlen(shown(&c->v[i])) > w)
+			w = (int)strlen(shown(&c->v[i]));
+	w += 2;
+	for (size_t i = 0; i < c->n; i++) {
+		const struct cand *e = &c->v[i];
+		emits(shown(e));
+		int room = l->cols - 1 - w;
+		if (e->desc && room > 10) {
+			size_t n = strlen(e->desc);
+			emitf("%*s\033[90m", w - (int)strlen(shown(e)), "");
+			emit(e->desc, n < (size_t)room ? n : (size_t)room);
+			emits("\033[0m");
+		}
+		emits("\r\n");
+	}
+	return true;
+}
+
+/* List the completions under the line: described, or in columns of their names. */
+static void list(struct line *l, struct cands *c)
 {
 	size_t n = c->n < LIST_MAX ? c->n : LIST_MAX, w = 0;
-	const char **names = malloc(n * sizeof(*names));
-	if (!names)
-		return;
-	for (size_t i = 0; i < n; i++) {
-		const char *s = c->v[i];
-		size_t len = strlen(s);
-		const char *name = s + len - (len > 0);         /* (before a final '/') */
-		while (name > s && name[-1] != '/')
-			name--;
-		names[i] = name;
-		if (strlen(name) > w)
-			w = strlen(name);
-	}
-	w += 2;
-	size_t ncols = l->cols / w ? l->cols / w : 1, nrows = (n + ncols - 1) / ncols;
 	l->no_hint = true;
 	refresh(l);
 	leave(l);
+	if (list_described(l, c)) {
+		l->no_hint = false;
+		return;
+	}
+	for (size_t i = 0; i < n; i++)
+		if (strlen(shown(&c->v[i])) > w)
+			w = strlen(shown(&c->v[i]));
+	w += 2;
+	size_t ncols = l->cols / w ? l->cols / w : 1, nrows = (n + ncols - 1) / ncols;
 	for (size_t r = 0; r < nrows; r++) {
 		for (size_t col = 0; col < ncols; col++) {
 			size_t i = col * nrows + r;
 			if (i >= n)
 				break;
-			emits(names[i]);
+			const char *name = shown(&c->v[i]);
+			emits(name);
 			if (col + 1 < ncols && i + nrows < n)
-				emitf("%*s", (int)(w - strlen(names[i])), "");
+				emitf("%*s", (int)(w - strlen(name)), "");
 		}
 		emits("\r\n");
 	}
 	if (c->n > n)
 		emitf("(and %zu more)\r\n", c->n - n);
-	free(names);
 	l->no_hint = false;
 }
 
@@ -710,9 +1049,9 @@ static void complete(struct line *l)
 		size_t k = common_length(&c);
 		if (k > tl || c.n == 1) {
 			char rest[EDIT_MAX];
-			snprintf(rest, sizeof(rest), "%.*s", (int)(k - tl), c.v[0] + tl);
+			snprintf(rest, sizeof(rest), "%.*s", (int)(k - tl), c.v[0].s + tl);
 			insert(l, add, escape(rest, w.quote, add, sizeof(add)));
-			if (c.n == 1 && c.v[0][k - 1] != '/') {
+			if (c.n == 1 && c.v[0].s[k - 1] != '/') {
 				if (w.quote)
 					insert(l, &w.quote, 1);
 				insert(l, " ", 1);
@@ -744,8 +1083,8 @@ static void suggest(struct line *l)
 		return;
 	completions(&w, &c);
 	size_t tl = strlen(w.text);
-	if (c.n == 1 && strlen(c.v[0]) > tl)
-		escape(c.v[0] + tl, w.quote, l->hint, sizeof(l->hint) - l->len);
+	if (c.n == 1 && strlen(c.v[0].s) > tl)
+		escape(c.v[0].s + tl, w.quote, l->hint, sizeof(l->hint) - l->len);
 	cand_free(&c);
 }
 
@@ -862,6 +1201,7 @@ char *edit_line(const char *prompt)
 	l.plen = width(prompt);
 	l.cols = tty_getsize(0, &cols, &rows) == 0 && cols > 0 ? cols : 80;
 	commands_stale = true;
+	npages = 0;
 	refresh(&l);
 
 	for (;;) {
@@ -906,7 +1246,7 @@ char *edit_line(const char *prompt)
 		case CTRL('e'):
 		case K_END:
 			if (l.pos == l.len)
-				accept(&l, false);
+				take_hint(&l, false);
 			l.pos = l.len;
 			break;
 		case CTRL('b'):
@@ -919,7 +1259,7 @@ char *edit_line(const char *prompt)
 			if (l.pos < l.len)
 				l.pos++;
 			else
-				accept(&l, false);
+				take_hint(&l, false);
 			break;
 		case K_WORD_LEFT:
 		case K_ALT | 'b':
@@ -928,7 +1268,7 @@ char *edit_line(const char *prompt)
 		case K_WORD_RIGHT:
 		case K_ALT | 'f':
 			if (l.pos == l.len)
-				accept(&l, true);
+				take_hint(&l, true);
 			else
 				l.pos = word_on(l.buf, l.len, l.pos);
 			break;

@@ -7,4 +7,5 @@ BIN_PROGS += $(BIN_PROGS-y)
 
 $(foreach p,$(BIN_PROGS),$(eval PROGS += bin/$(p))$(eval bin/$(p)_SRCS := bin/$(p)/$(p).c))
 bin/sh_SRCS += bin/sh/edit.c
+bin/sh_LIBS := libman
 bin/man_LIBS := libman
