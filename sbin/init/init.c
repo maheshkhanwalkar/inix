@@ -20,10 +20,9 @@
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
  * and then keeps login running on each of the console's terminals, and,
- * if /etc/rc asks (INIT_GUI, from gui(8)), a login window on the
- * display: term -l, which runs login on a pty.  It runs as nobody: login
- * needs no privilege (authd makes it the user), and the terminal, which
- * reads what the user's programs write, should have none either.  On
+ * if /etc/rc asks (INIT_GUI, from gui(8)), the display's login screen,
+ * greeter.  It runs as nobody: signing in needs no privilege (authd
+ * makes the greeter the user).  On
  * INIT_REBOOT (from shutdown, reboot or poweroff) it unmounts every file
  * system and then restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
@@ -52,15 +51,15 @@
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
 #define DISPLAY_VT      5       /* the display's terminal (the console has 1 to 4) */
-#define GUI_ASKED       62      /* keep_logins' bits: the login window is wanted, */
+#define GUI_ASKED       62      /* keep_logins' bits: the login screen is wanted, */
 #define GUI_EXITED      63      /* or it has ended */
-#define NOBODY          65534   /* the login window's user and group */
+#define NOBODY          65534   /* the login screen's user and group */
 
 static int vfs = -1;
 static int seat = -1;                   /* the seat's service handle */
 static bool have_display;
 static int logins = -1;                 /* keep_logins' endpoint */
-static volatile bool gui_wanted;        /* a login window on the display */
+static volatile bool gui_wanted;        /* the login screen on the display */
 
 /* Start a program from the initrd; returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
@@ -160,7 +159,7 @@ static int start_login(int b)
 {
 	if (b == GUI_EXITED) {
 		static const struct ucred nobody = { .uid = NOBODY, .gid = NOBODY };
-		return start("bin/term", (char *[]){ "term", "-l", NULL },
+		return start("sbin/greeter", (char *[]){ "greeter", NULL },
 			     &(struct spawn_opts){ .cred = &nobody, .cwd = "/" }, NULL);
 	}
 	char num[4];
@@ -171,7 +170,7 @@ static int start_login(int b)
 
 /*
  * Keep login (which runs the user's shell) on each of the console's
- * terminals, and the login window while it is wanted.  The kernel tells
+ * terminals, and the login screen while it is wanted.  The kernel tells
  * our endpoint when one exits, with its bit, and another is started;
  * one that failed to start is tried again after five seconds.
  */
@@ -181,7 +180,7 @@ static void keep_logins(int console)
 	long n = console >= 0 ? ipc_rpc(console, &m) : 1;
 	n = n < 1 ? 1 : n > GUI_ASKED ? GUI_ASKED : n;
 	uint64_t start_now = (1ull << n) - 1, failed = 0;
-	bool window = false;                    /* (the login window runs) */
+	bool window = false;                    /* (the login screen runs) */
 	uint64_t window_started = 0;
 
 	for (;;) {

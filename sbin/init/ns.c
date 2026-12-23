@@ -5,7 +5,7 @@
  * order simple: clients can start before the servers they need.
  *
  * It also takes INIT_REBOOT, which ends the system, and INIT_GUI, for
- * the display's login window (see init.c).
+ * the display's login screen (see init.c).
  *
  * The table is shared with init's boot thread, which registers the
  * servers it starts; a spinlock protects it.  Only root may register:

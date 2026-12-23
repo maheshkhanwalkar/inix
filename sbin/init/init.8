@@ -6,9 +6,9 @@ servers (the console, the seat and the keyboard and mouse, the display,
 vfs, tarfs, pipes, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
 and then keeps a login running on each of the console's terminals, and,
-once /etc/rc says gui on, a login window on the display (term -l, as
+once /etc/rc says gui on, the display's login screen (greeter, as
 nobody).  On shutdown it unmounts every file system and then restarts or
 stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
-.see login(1) gui(8) shutdown(8) mount(8)
+.see login(1) greeter(8) gui(8) shutdown(8) mount(8)

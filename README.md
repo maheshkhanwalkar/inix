@@ -26,7 +26,7 @@ Then:
     make
     make run            # boots build/disk.img in QEMU
 
-`make run` boots into the display, with a login window, on the QEMU
+`make run` boots into the display, at its login screen, on the QEMU
 window; the console is on its terminals (Ctrl-Alt-F1 to F4) and on your
 terminal (the serial line), and takes input from both. `gui on` in
 `/etc/rc` is what boots into the display: take it out to boot to the
@@ -229,8 +229,8 @@ system call about 35 ns.
 `init` is the first process and also the *name service*, which maps
 names such as `vfs`, `console` or `blk/sd0p1` to handles (only root may
 register them). A second thread of init starts the servers from the
-initrd, runs `/etc/rc` and keeps `login` running on the console, and a
-login window on the display if `/etc/rc` asks (`gui on`). Asked
+initrd, runs `/etc/rc` and keeps `login` running on the console, and
+`greeter` on the display if `/etc/rc` asks (`gui on`). Asked
 by `shutdown` and friends, init unmounts every file system, so each is
 written back and left clean, and then has the kernel restart or power
 off the machine (through ACPI).
@@ -333,19 +333,26 @@ The protocols between processes are in `include/inix/proto.h`:
   and anti-aliased paths of lines and curves, filled or stroked, by
   exact pixel coverage. Text is in TrueType fonts (DejaVu Sans and Sans
   Mono, regular and bold, in `/share/fonts`), drawn unhinted by the same
-  coverage, kerned, or in the console's font at any whole size. `clock`
-  and `sketch` are small examples.
+  coverage, kerned, or in the console's font at any whole size.
+  `libui` (`include/inix/ui.h`) has a few widgets on them (buttons,
+  text entries, menus) and the system's colors and fonts.
+- **The desktop**: the display frames windows with rounded title bars
+  and casts soft shadows, over a shaded background. `greeter` is the
+  login screen, which init runs as `nobody` (authd makes it the user
+  who signs in); it starts the session, `panel`, a bar along the top
+  (the display's panel role, like layer-shell's: maximized windows
+  leave it room) with a menu of programs, the date and time, and Log
+  out, which ends the session's process group. The programs are
+  `term`, `calendar` (the date and time and a month), `calc`, `clock`
+  and `sketch`.
 - **Terminals in windows**: `term` runs a shell (or any command) on a
   pseudo-terminal of the `pty` server, which has the same line
   discipline as the console (`libtty`); it shows what is written as
   xterm does (256 colors and RGB, the other screen, scrolling regions,
   scrolling back), in DejaVu Sans Mono, and tells the shell when the
   window changes size. When the window closes, or `term` dies, the pty
-  hangs up (SIGHUP). `term -l` runs `login`: it is the display's login
-  window, which init keeps open and runs as `nobody`, since `login`
-  needs no privilege (`authd` makes it the user) and the terminal, which
-  reads whatever the user's programs write, should have none. A program
-  waits for a child as for a file, with `proc_fd` and `epoll`.
+  hangs up (SIGHUP). A program waits for a child as for a file, with
+  `proc_fd` and `epoll`.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received

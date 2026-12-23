@@ -59,11 +59,9 @@ $ sleep 1; cat /tmp/dpy; rm /tmp/dpy
 ^waiting$
 ^frame 1 enter 1 cursor 256 down 1 up 1 typed hi!$
 
-== the display's login window (gui on, in /etc/rc): term and login, as nobody
+== the display's login screen (gui on, in /etc/rc): the greeter, as nobody
 $ ps
-nobody .* term$
-$ ps
-nobody .* login$
+nobody .* greeter$
 
 == pseudo-terminals (ptytest)
 $ /tests/ptytest
@@ -74,6 +72,38 @@ $ /tests/ptytest
 $ /tests/guitest
 ^guitest: 0 failed$
 ! sendkey ctrl-alt-f1
+
+== the greeter: signing in starts a session (the panel); Log out ends it
+! sendkey ctrl-alt-f5
+! sendkey r
+! sendkey o
+! sendkey o
+! sendkey t
+! sendkey ret
+! sendkey r
+! sendkey o
+! sendkey o
+! sendkey t
+! sendkey ret
+! sendkey ctrl-alt-f1
+$ sleep 2; ps
+root .* greeter$
+root .* panel$
+# Applications, then Log out (the pointer from the corner, then 1:1)
+! sendkey ctrl-alt-f5
+! mouse_move -400 -300
+! mouse_move -400 -300
+! mouse_move 60 10
+! mouse_button 1
+! mouse_button 0
+$ sleep 1
+! mouse_move 0 188
+! mouse_button 1
+! mouse_button 0
+! sendkey ctrl-alt-f1
+$ sleep 3; ps | grep -c panel; ps
+^0$
+nobody .* greeter$
 
 == processes
 $ ps
