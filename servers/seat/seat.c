@@ -20,6 +20,9 @@
  * held down go up for the session that had it and down for the one
  * that has it now, so each knows which modifiers are held.
  *
+ * The keymap (keymap(5)) is kept here, one for every session: root sets
+ * it (SEAT_KEYMAP), and each session is told and fetches it.
+ *
  * A monitor (a session without terminals) is sent every device's
  * events, whoever has the input; it is for testing and debugging.
  */
@@ -27,6 +30,7 @@
 #include <string.h>
 #include <inix/input.h>
 #include <inix/ipc.h>
+#include <inix/kbd.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
@@ -52,6 +56,8 @@ static struct session *active;          /* the one with the input */
 static int shown;                       /* its terminal on the screen, 0: none */
 static int endpoint;
 static uint32_t down[(KEY_MAX + 31) / 32];      /* keys and buttons down */
+static char keymap[32768];                      /* its text; none: US */
+static size_t keymap_len;
 
 static bool is_down(unsigned code)
 {
@@ -187,6 +193,10 @@ static long session_request(struct session *s, struct ipc_msg *req, struct ipc_m
 	}
 	case SEAT_ACTIVATE:
 		return activate(req->w[0]);
+	case SEAT_GET_KEYMAP:
+		reply->sbuf = keymap;
+		reply->slen = keymap_len;
+		return 0;
 	}
 	return -ENOSYS;
 }
@@ -198,7 +208,7 @@ static bool from_root(const struct ipc_msg *req)
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
 }
 
-static long service_request(struct ipc_msg *req, struct ipc_msg *reply)
+static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg *reply)
 {
 	int h;
 
@@ -225,6 +235,22 @@ static long service_request(struct ipc_msg *req, struct ipc_msg *reply)
 						.notify = -1 };
 		break;
 	}
+	case SEAT_KEYMAP: {
+		static struct kbd_map m;
+		const char *why;
+		int line = kbd_parse(&m, buf, req->rlen, &why);
+		if (line || req->rlen > sizeof(keymap)) {
+			reply->w[1] = line;
+			return -EINVAL;
+		}
+		memcpy(keymap, buf, req->rlen);
+		keymap_len = req->rlen;
+		for (int i = 0; i < MAX_SESSIONS; i++)
+			if (sessions[i].used && sessions[i].count)
+				queue(&sessions[i], EV_SEAT, SEAT_KEYMAP_CHANGED, 0);
+		notify_all();
+		return 0;
+	}
 	default:
 		return -ENOSYS;
 	}
@@ -240,7 +266,7 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY)
 		return 0;
 	if (req->badge == BADGE_SERVICE)
-		return from_root(req) ? service_request(req, reply) : -EPERM;
+		return from_root(req) ? service_request(req, buf, reply) : -EPERM;
 	if (req->badge == BADGE_DRIVER) {
 		if (IPC_LABEL(req->tag) != SEAT_EVENTS)
 			return -ENOSYS;

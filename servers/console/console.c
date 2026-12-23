@@ -17,8 +17,8 @@
  * service, for anyone to find, so it is root's: we answer nobody else on
  * it.  Root opens terminals with it (login, for the user it then
  * becomes), and init and the servers write on it, as terminal 0.  Init
- * gives us our session of the seat (CON_SEAT), and root may change the
- * keymap (CON_KEYMAP).  Input comes only from the seat, so that nobody
+ * gives us our session of the seat (CON_SEAT), which also has the keymap.
+ * Input comes only from the seat, so that nobody
  * can type into another's shell.  A terminal's handle is a file and no
  * more.
  *
@@ -103,7 +103,7 @@ static int shown;                       /* the terminal on the screen, -1: none 
 static int endpoint;
 static int seat = -1;                   /* our session of the seat */
 static struct kbd kbd;                  /* the keyboard */
-static struct kbd_map keymap;           /* one loaded (CON_KEYMAP) */
+static struct kbd_map keymap;           /* the seat's (SEAT_GET_KEYMAP) */
 
 /* ---------------------------------------------------------------- output */
 
@@ -404,6 +404,23 @@ static void key_event(const struct input_event *e)
 			input_byte(&terms[shown], bytes[i]);
 }
 
+/* The seat's keymap (none set: the built-in one). */
+static void get_keymap(void)
+{
+	static char text[32768];
+	static struct kbd_map m;
+	const char *why;
+	struct ipc_msg req = { .tag = SEAT_GET_KEYMAP, .rbuf = text, .rmax = sizeof(text) };
+	if (ipc_rpc(seat, &req) < 0)
+		return;
+	if (req.rlen == 0) {
+		kbd.map = kbd_us();
+	} else if (kbd_parse(&m, text, req.rlen, &why) == 0) {
+		keymap = m;
+		kbd.map = &keymap;
+	}
+}
+
 /* The seat has events for us: take them all. */
 static void seat_input(void)
 {
@@ -420,6 +437,8 @@ static void seat_input(void)
 				show(e->value - 1);
 			else if (e->type == EV_SEAT && e->code == SEAT_INACTIVE)
 				show(-1);
+			else if (e->type == EV_SEAT && e->code == SEAT_KEYMAP_CHANGED)
+				get_keymap();
 			else if (e->type == EV_KEY)
 				key_event(e);
 		}
@@ -444,21 +463,7 @@ static int attach_seat(struct ipc_msg *req)
 	if (seat >= 0)
 		sys_handle_close(seat);
 	seat = h;
-	return 0;
-}
-
-/* A new keymap (keymap(5)); on an error, reply's w1 is its line. */
-static int load_keymap(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
-{
-	static struct kbd_map m;
-	const char *why;
-	int line = kbd_parse(&m, buf, req->rlen, &why);
-	if (line) {
-		reply->w[1] = line;
-		return -EINVAL;
-	}
-	keymap = m;
-	kbd.map = &keymap;
+	get_keymap();
 	return 0;
 }
 
@@ -478,8 +483,6 @@ static long service_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 		break;
 	case CON_SEAT:
 		return attach_seat(req);
-	case CON_KEYMAP:
-		return load_keymap(req, buf, reply);
 	default:
 		return term_request(&terms[0], req, buf, reply);
 	}

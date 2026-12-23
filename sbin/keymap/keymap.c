@@ -6,8 +6,8 @@
  *
  * Reads a keymap (keymap(5)): /share/keymaps/name, or a file named by
  * a path with a slash in it.  It is checked here, so that a mistake is
- * reported with its line, and then given to the console.  -l lists the
- * keymaps there are.
+ * reported with its line, and then given to the seat, for every session
+ * (the console, the display).  -l lists the keymaps there are.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -73,9 +73,9 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	int con = ns_lookup("console", false);
-	struct ipc_msg m = { .tag = CON_KEYMAP, .sbuf = text, .slen = n };
-	long r = con < 0 ? con : ipc_rpc(con, &m);
+	int seat = ns_lookup("seat", false);
+	struct ipc_msg m = { .tag = SEAT_KEYMAP, .sbuf = text, .slen = n };
+	long r = seat < 0 ? seat : ipc_rpc(seat, &m);
 	if (r < 0) {
 		fprintf(stderr, "keymap: %s\n",
 			r == -EPERM ? "only root may change the keymap" : strerror(-r));

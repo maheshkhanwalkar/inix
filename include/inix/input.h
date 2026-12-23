@@ -35,9 +35,13 @@ struct input_event {
 #define REL_Y           1
 #define REL_WHEEL       2
 
-/* EV_SEAT: the session's terminal 'value' is on the screen now; none of its are. */
+/*
+ * EV_SEAT: the session's terminal 'value' is on the screen now; none of
+ * its are; the keymap changed (SEAT_GET_KEYMAP has it).
+ */
 #define SEAT_ACTIVE     0
 #define SEAT_INACTIVE   1
+#define SEAT_KEYMAP_CHANGED 2
 
 /* Keys (USB HID usage page 7). */
 #define KEY_A           0x04    /* to KEY_Z, 0x1d */

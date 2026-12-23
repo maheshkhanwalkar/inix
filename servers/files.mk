@@ -11,6 +11,7 @@ servers/console_LIBS := libkbd
 
 servers/seat_SRCS := servers/seat/seat.c
 servers/seat_DEST := sbin/seat
+servers/seat_LIBS := libkbd
 
 servers/pci_SRCS := servers/pci/pci.c
 servers/pci_DEST := sbin/pci

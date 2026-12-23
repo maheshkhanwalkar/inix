@@ -220,8 +220,6 @@ struct io_dirent {
 #define CON_OPEN        0x0502  /* w0: terminal -> w3: a handle to it (an open file) */
 #define CON_TERMS       0x0503  /* -> w0: how many terminals there are */
 #define CON_SEAT        0x0505  /* w3: a session of the seat: take keyboard input from it */
-#define CON_KEYMAP      0x0506  /* bulk: a keymap (keymap(5)): use it -> w1: the line
-				   of an error */
 
 /*
  * The seat (servers/seat): the input devices, and which session has
@@ -232,6 +230,8 @@ struct io_dirent {
 #define SEAT_DRIVER     0x0b00  /* -> w3: a handle for an input driver */
 #define SEAT_SESSION    0x0b01  /* w0: first terminal, w1: how many (0: a monitor, which
 				   sees every device's events) -> w3: a session handle */
+#define SEAT_KEYMAP     0x0b06  /* bulk: the keymap for every session (keymap(5)) -> w1:
+				   the line of an error */
 /* On a driver's handle: */
 #define SEAT_EVENTS     0x0b02  /* bulk: events */
 /* On a session's handle: */
@@ -239,5 +239,6 @@ struct io_dirent {
 				   are events to fetch */
 #define SEAT_FETCH      0x0b04  /* -> bulk: events (as many as fit) */
 #define SEAT_ACTIVATE   0x0b05  /* w0: terminal: show it (-ENXIO: no session has it) */
+#define SEAT_GET_KEYMAP 0x0b07  /* -> bulk: the keymap (none: the built-in US one) */
 
 #endif

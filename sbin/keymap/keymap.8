@@ -2,12 +2,13 @@
 .usage keymap name|file
 .usage keymap -l
 .args us|uk|de
-keymap makes the console's keyboard type as the keymap says: one of
+keymap makes the keyboard type as the keymap says, on the console and
+the display alike: one of
 /share/keymaps by name, or a file (a path with a slash in it).  The keymap
 is checked first, and a mistake reported with its line.  Only root may
 change the keymap.
 
-At boot the keymap is US.  /etc/rc may choose another.
+/etc/rc chooses the keymap at boot; without one, it is US.
 .opt -l
 List the keymaps in /share/keymaps.
 .see keymap(5)
