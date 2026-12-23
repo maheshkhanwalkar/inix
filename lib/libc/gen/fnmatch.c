@@ -1,13 +1,13 @@
 /*
  * fnmatch: shell wildcards.  * matches any string, ? any character,
  * [set], [!set] (or [^set]) and ranges such as [a-z] one character of
- * the set or not in it, and \c the character c.  No flags are
- * supported: '/' and a leading '.' are ordinary characters.
+ * the set or not in it, and \c the character c.  With FNM_PATHNAME, no
+ * wildcard matches a '/'; otherwise '/' and a leading '.' are ordinary.
  */
 #include <fnmatch.h>
 #include <stdbool.h>
 
-static bool match(const char *p, const char *s)
+static bool match(const char *p, const char *s, bool path)
 {
 	for (; *p; p++, s++) {
 		switch (*p) {
@@ -15,13 +15,13 @@ static bool match(const char *p, const char *s)
 			while (p[1] == '*')
 				p++;
 			for (const char *t = s;; t++) {
-				if (match(p + 1, t))
+				if (match(p + 1, t, path))
 					return true;
-				if (!*t)
+				if (!*t || (path && *t == '/'))
 					return false;
 			}
 		case '?':
-			if (!*s)
+			if (!*s || (path && *s == '/'))
 				return false;
 			break;
 		case '[': {
@@ -42,7 +42,7 @@ static bool match(const char *p, const char *s)
 					return false;
 				break;
 			}
-			if (!*s || in == neg)
+			if (!*s || in == neg || (path && *s == '/'))
 				return false;
 			p = q;
 			break;
@@ -61,6 +61,5 @@ static bool match(const char *p, const char *s)
 
 int fnmatch(const char *pattern, const char *string, int flags)
 {
-	(void)flags;
-	return match(pattern, string) ? 0 : FNM_NOMATCH;
+	return match(pattern, string, flags & FNM_PATHNAME) ? 0 : FNM_NOMATCH;
 }
