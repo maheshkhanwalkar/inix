@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/ucred.h>
 
 #define SPAWN_DRIVER      0x1   /* driver rights: DMA memory, boot information
 				   (requires them ourselves; device access
@@ -33,6 +34,7 @@ struct spawn_args {
 	int priority;           /* 0 = default */
 	int pgid;               /* SPAWN_SETPGID: 0 = a new group (the child's pid),
 				   else an existing group; otherwise ours */
+	const struct ucred *cred;  /* the child's credentials (root only); NULL: ours */
 	int pid;                /* out: the child's process id */
 };
 

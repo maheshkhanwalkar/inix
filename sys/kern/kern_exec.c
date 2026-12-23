@@ -137,6 +137,17 @@ long sys_spawn(struct trap_frame *f)
 	if ((a.flags & SPAWN_SETPGID) && a.pgid && !pgrp_exists(a.pgid))
 		return -EPERM;
 
+	/* Other credentials than ours are root's to give (authd's, for sudo). */
+	struct ucred cred = curproc->p_cred;
+	if (a.cred) {
+		if (curproc->p_cred.uid != 0)
+			return -EPERM;
+		if (copyin(a.cred, &cred, sizeof(cred)))
+			return -EFAULT;
+		if (cred.ngroups > NGROUPS_MAX)
+			return -EINVAL;
+	}
+
 	/* Validate the handles before creating anything. */
 	struct kobj *objs[SPAWN_MAX_HANDLES];
 	uint64_t badges[SPAWN_MAX_HANDLES];
@@ -149,6 +160,7 @@ long sys_spawn(struct trap_frame *f)
 		return -ENOMEM;
 	if (a.flags & SPAWN_SETPGID)
 		p->p_pgid = a.pgid ? a.pgid : p->p_pid;
+	p->p_cred = cred;
 	struct vmspace *src = curproc->p_vmspace;
 	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
 	    (err = exec_setup_stack(p, src, (uintptr_t)a.startup, a.startup_len, &sp)))
