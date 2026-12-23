@@ -10,14 +10,17 @@
  *   cmd &                               run without waiting ($! is its pid)
  *   # comment
  *
- * Builtins: cd, pwd, exit, export, unset, set, source (.), help, and
- * for job control jobs, fg and bg.  An interactive shell runs each
+ * Builtins: cd, pwd, exit, export, unset, set, source (.), help,
+ * history, and for job control jobs, fg and bg.  An interactive shell runs each
  * pipeline as a job, a process group of its own: ^Z stops the one in the
  * foreground, "fg %2" brings job 2 back, "bg" continues the last one in
  * the background.
  * Other commands are looked up in $PATH and spawned.  "sh file" runs a
  * script; "sh -c 'cmds'" runs a string; "sh -l" is a login shell, which
  * shows /etc/motd first.
+ *
+ * An interactive shell edits its lines with history, Tab completion and
+ * suggestions from both (edit.c has the keys).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -36,6 +39,7 @@
 #include <sys/wait.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include "edit.h"
 
 #define MAX_WORDS 1024
 #define MAX_LINE  4096
@@ -336,6 +340,11 @@ static int job_builtin(int argc, char **argv, bool *handled);
 static bool stopped_jobs(void);
 static void hangup_jobs(void);
 
+const char *const sh_builtins[] = {
+	"cd", "pwd", "exit", "export", "unset", "set", "source", "help", "history",
+	"jobs", "fg", "bg", NULL,
+};
+
 static int builtin(int argc, char **argv, bool *handled)
 {
 	int r = job_builtin(argc, argv, handled);
@@ -395,9 +404,13 @@ static int builtin(int argc, char **argv, bool *handled)
 		}
 		return run_file(argv[1]);
 	}
+	if (strcmp(argv[0], "history") == 0)
+		return edit_history(argc, argv);
 	if (strcmp(argv[0], "help") == 0) {
-		puts("Builtins: cd pwd exit export unset set source help jobs fg bg\n"
+		puts("Builtins: cd pwd exit export unset set source help history jobs fg bg\n"
 		     "Syntax: cmd args < in > out >> append 2> err ; && || &\n"
+		     "Editing: Tab completes, Up/Down and ^R search the history, Right takes\n"
+		     "the grey suggestion, ^A ^E ^W ^U ^K ^Y as in other shells.\n"
 		     "Commands are in /bin and /sbin; try ls /bin.");
 		return 0;
 	}
@@ -846,35 +859,41 @@ fail:
 	last_status = 2;
 }
 
+/* Read and run lines at the prompt (edit.c reads them). */
+static void run_interactive(void)
+{
+	static char user[32];
+	char prompt[PATH_MAX + 64], cwd[PATH_MAX];
+
+	edit_init();
+	for (;;) {
+		report_jobs();
+		if (!*user) {   /* the prompt shows who we are */
+			struct passwd *pw = getpwuid(getuid());
+			if (pw)
+				strlcpy(user, pw->pw_name, sizeof(user));
+			else
+				snprintf(user, sizeof(user), "%u", getuid());
+		}
+		snprintf(prompt, sizeof(prompt), "\033[1;32m%s@inix\033[0m:\033[1;34m%s\033[0m%c ",
+			 user, getcwd(cwd, sizeof(cwd)), getuid() == 0 ? '#' : '$');
+		char *line = edit_line(prompt);
+		if (!line) {
+			putchar('\n');
+			return;
+		}
+		edit_remember(line);
+		run_line(line);
+	}
+}
+
 static void run_stream(FILE *in)
 {
 	char line[MAX_LINE];
 
 	for (;;) {
-		if (interactive) {
-			static char user[32];
-			report_jobs();
-			char cwd[PATH_MAX];
-			if (!*user) {   /* the prompt shows who we are */
-				struct passwd *pw = getpwuid(getuid());
-				if (pw)
-					strlcpy(user, pw->pw_name, sizeof(user));
-				else
-					snprintf(user, sizeof(user), "%u", getuid());
-			}
-			printf("\033[1;32m%s@inix\033[0m:\033[1;34m%s\033[0m%c ", user,
-			       getcwd(cwd, sizeof(cwd)), getuid() == 0 ? '#' : '$');
-			fflush(stdout);
-		}
-		if (!fgets(line, sizeof(line), in)) {
-			if (interactive && ferror(in) && errno == EINTR) {
-				clearerr(in);   /* ^C at the prompt: a new one */
-				continue;
-			}
-			if (interactive)
-				putchar('\n');
+		if (!fgets(line, sizeof(line), in))
 			return;
-		}
 		run_line(line);
 	}
 }
@@ -934,6 +953,9 @@ int main(int argc, char **argv)
 		signal(SIGTTOU, SIG_IGN);
 		tcsetpgrp(0, getpgrp());
 	}
-	run_stream(stdin);
+	if (interactive)
+		run_interactive();
+	else
+		run_stream(stdin);
 	return last_status;
 }

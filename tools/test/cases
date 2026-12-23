@@ -223,3 +223,11 @@ $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2
 ^one$
 ^ *2 *$
 $ rm /tmp/m1 /tmp/m2
+
+== shell history
+$ echo remembered
+^remembered$
+$ history | grep -c '^ *[0-9]*  echo remembered$'
+^ *1 *$
+$ grep -c '^echo remembered$' /root/.sh_history
+^ *1 *$

@@ -37,7 +37,17 @@ It works on a snapshot, so the disk image is left as it was.
 Log in as `root` (password `root`) or `user` (password `user`), and
 change the passwords with `passwd`. `adduser` makes more accounts, `su`
 switches user, and `poweroff`, `reboot` or `shutdown -r|-h|-p` end the
-session cleanly (as root). Things to try at the prompt:
+session cleanly (as root).
+
+The shell edits lines as other shells do (^A, ^E, ^W, ^U, ^K, ^Y, the
+cursor keys). Tab completes commands, file names and `$VARIABLES`; Up
+and Down go through the history, among the lines that start with what
+is typed, and ^R searches it. As you type, the shell suggests in grey
+how the line may go on, from the history or a sole completion: Right
+takes it, ^Right takes a word of it. The history is kept in
+`~/.sh_history`. Alt-F1 to Alt-F4 switch between four terminals.
+
+Things to try at the prompt:
 
     ls -l /bin
     id; ls -l /etc

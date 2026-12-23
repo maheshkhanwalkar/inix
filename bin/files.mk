@@ -6,3 +6,4 @@ BIN_PROGS-$(CONFIG_SRV_INET) := fetch host nc netstat ping
 BIN_PROGS += $(BIN_PROGS-y)
 
 $(foreach p,$(BIN_PROGS),$(eval PROGS += bin/$(p))$(eval bin/$(p)_SRCS := bin/$(p)/$(p).c))
+bin/sh_SRCS += bin/sh/edit.c
