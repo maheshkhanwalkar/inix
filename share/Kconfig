@@ -9,11 +9,16 @@ config IMAGE_ESP_MB
 	  initrd; mounted at /boot.
 
 config IMAGE_DATA_MB
-	int "ext2 data partition size (MiB, 0 for none)"
+	int "data partition size (MiB, 0 for none)"
 	range 0 65536
 	default 64
 	help
-	  A second partition with an ext2 file system, mounted at /data.
-	  It holds a copy of the system's source code to look at.
+	  A second partition, mounted at /data.  It holds a copy of the
+	  system's source code to look at.
+
+config IMAGE_DATA_FS
+	string "data partition file system (ext2, ext3 or ext4)"
+	default "ext4"
+	depends on IMAGE_DATA_MB != 0
 
 endmenu

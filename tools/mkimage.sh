@@ -2,10 +2,11 @@
 #
 # Build a GPT disk image without root privileges.
 #
-#   mkimage.sh OUT ESP_MIB ESP_DIR [DATA_MIB DATA_DIR [OWNERS]]
+#   mkimage.sh OUT ESP_MIB ESP_DIR [DATA_MIB DATA_DIR [OWNERS [FS]]]
 #
 # Partition 1 is a FAT32 EFI system partition filled from ESP_DIR.
-# Partition 2 (optional) is an ext2 file system filled from DATA_DIR.
+# Partition 2 (optional) is an ext2, ext3 or ext4 (FS, the default)
+# file system filled from DATA_DIR.
 # Its files belong to root, whoever owns them here, except for those
 # listed in the OWNERS file, one "path uid:gid" a line (path from the
 # file system root); a directory's whole contents go with it.
@@ -13,7 +14,7 @@
 set -eu
 
 out=$1; esp_mib=$2; esp_dir=$3
-data_mib=${4:-0}; data_dir=${5:-}; owners=${6:+$(realpath "$6")}
+data_mib=${4:-0}; data_dir=${5:-}; owners=${6:+$(realpath "$6")}; fs=${7:-ext4}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -25,7 +26,7 @@ truncate -s ${total}M "$out"
 parted -s "$out" mklabel gpt \
 	mkpart ESP fat32 1MiB $((1 + esp_mib))MiB set 1 esp on
 if [ "$data_mib" -gt 0 ]; then
-	parted -s "$out" mkpart data ext2 $((1 + esp_mib))MiB $((1 + esp_mib + data_mib))MiB
+	parted -s "$out" mkpart data "$fs" $((1 + esp_mib))MiB $((1 + esp_mib + data_mib))MiB
 fi
 
 # EFI system partition.
@@ -35,7 +36,7 @@ dd if="$tmp/esp.img" of="$out" bs=1M seek=1 conv=notrunc status=none
 
 # Data partition.
 if [ "$data_mib" -gt 0 ]; then
-	mkfs.ext2 -q -F -L inix-data -b 4096 -d "$data_dir" "$tmp/data.img" ${data_mib}M
+	mkfs.$fs -q -F -L inix-data -b 4096 -d "$data_dir" "$tmp/data.img" ${data_mib}M
 
 	# mkfs copies our owners; set them with debugfs (no root needed).
 	(

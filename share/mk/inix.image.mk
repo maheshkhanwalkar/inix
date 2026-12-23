@@ -33,7 +33,8 @@ ifneq ($(DATA_MIB),0)
 	$(Q)awk -F: '$$3 >= 1000 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/data.owners
 	$(Q)while read home owner; do mkdir -p $(DATA_DIR)$$home; done < $(O)/data.owners
 endif
-	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners
+	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners \
+		$(or $(call unquote,$(CONFIG_IMAGE_DATA_FS)),ext4)
 
 .PHONY: image run test
 image: $(IMAGE)
