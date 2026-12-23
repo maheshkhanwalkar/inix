@@ -53,6 +53,9 @@ struct vt {
 	enum { S_NORMAL, S_ESC, S_CSI } state;
 	int params[MAX_PARAMS], nparams;
 	bool private_mode;
+	/* A UTF-8 character coming. */
+	uint32_t uc;
+	int ubytes;                 /* bytes of it still to come */
 };
 
 static struct vt *shown;            /* the one on the screen */
@@ -96,6 +99,8 @@ struct vt *vt_new(void)
 void vt_show(struct vt *v)
 {
 	shown = v;
+	if (!v)
+		return;                 /* (the screen is someone else's) */
 	memset(v->dirty, 1, rows);
 	vt_flush(v);
 }
@@ -172,11 +177,12 @@ static void newline(struct vt *v)
 	}
 }
 
-static void put(struct vt *v, char c)
+/* A character in a cell: the font has Latin-1; others show as '?'. */
+static void put(struct vt *v, uint32_t c)
 {
 	if (v->cx == cols)
 		newline(v);
-	v->cells[v->cy * cols + v->cx] = (struct cell){ (uint8_t)c, v->attr };
+	v->cells[v->cy * cols + v->cx] = (struct cell){ c <= 0xff ? (uint8_t)c : '?', v->attr };
 	v->dirty[v->cy] = 1;
 	v->cx++;
 }
@@ -276,6 +282,25 @@ static void csi(struct vt *v, char final)
 	if (v->cy >= rows) v->cy = rows - 1;
 }
 
+/* A byte of text, in UTF-8. */
+static void utf8(struct vt *v, char ch)
+{
+	unsigned char c = ch;
+	if (v->ubytes && (c & 0xc0) == 0x80) {
+		v->uc = v->uc << 6 | (c & 0x3f);
+		if (--v->ubytes == 0)
+			put(v, v->uc);
+		return;
+	}
+	v->ubytes = 0;          /* (a character cut short is dropped) */
+	if (c >= 0xc0 && c < 0xf8) {
+		v->ubytes = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;
+		v->uc = c & (0x3f >> v->ubytes);
+	} else if (c >= 0x20 && c < 0x80) {
+		put(v, c);
+	}
+}
+
 void vt_write(struct vt *v, const char *buf, size_t len)
 {
 	for (size_t i = 0; i < len; i++) {
@@ -290,8 +315,7 @@ void vt_write(struct vt *v, const char *buf, size_t len)
 			case '\033': v->state = S_ESC; break;
 			case '\a': break;
 			default:
-				if ((unsigned char)c >= 0x20)
-					put(v, c);
+				utf8(v, c);
 				break;
 			}
 			break;
