@@ -204,6 +204,10 @@ $ route add -inet6 default fe80::2%en0; route
 $ /tests/epolltest
 ^epolltest: 0 failed$
 
+== shared memory (memtest)
+$ /tests/memtest
+^memtest: 0 failed$
+
 == signals: interrupted calls, stopping and continuing
 $ /tests/sigtest
 ^sigtest: 0 failed$
