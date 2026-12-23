@@ -21,7 +21,9 @@ char *getpass(const char *prompt)
 	fputs(prompt, stderr);
 	fflush(stderr);
 	if (tty_setraw(0, 1) < 0) {
-		if (!fgets(pass, sizeof(pass), stdin))
+		char *line = fgets(pass, sizeof(pass), stdin);
+		fputc('\n', stderr);           /* what follows starts a line */
+		if (!line)
 			return NULL;
 		pass[strcspn(pass, "\n")] = '\0';
 		return pass;
