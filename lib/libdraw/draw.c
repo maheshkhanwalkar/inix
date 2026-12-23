@@ -1,5 +1,6 @@
 /* Rectangles, gradients and pixmaps (see <inix/draw.h>). */
 #include <math.h>
+#include <string.h>
 #include <inix/draw.h>
 #include "draw_impl.h"
 
@@ -48,6 +49,13 @@ void draw_fill(struct draw *d, struct draw_rect r, uint32_t color)
 {
 	if (color >> 24)
 		fill_premul(d, r, premul(color, 255));
+}
+
+void draw_clear(struct draw *d, struct draw_rect r)
+{
+	r = place(d, r);
+	for (int y = r.y; y < r.y + r.h; y++)
+		memset(d->pm->px + (size_t)y * d->pm->stride + r.x, 0, (size_t)r.w * 4);
 }
 
 void draw_box(struct draw *d, struct draw_rect r, int width, uint32_t color)

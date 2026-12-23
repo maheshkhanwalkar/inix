@@ -51,6 +51,7 @@ void draw_unclip(struct draw *d, struct draw_rect old);
 
 /* Rectangles, lines. */
 void draw_fill(struct draw *d, struct draw_rect r, uint32_t color);
+void draw_clear(struct draw *d, struct draw_rect r);    /* to transparent */
 void draw_box(struct draw *d, struct draw_rect r, int width, uint32_t color);  /* outline */
 void draw_gradient(struct draw *d, struct draw_rect r, uint32_t top, uint32_t bottom);
 /*
