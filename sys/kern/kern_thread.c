@@ -15,6 +15,7 @@
 #include <sys/signalvar.h>
 #include <sys/sysproto.h>
 #include <sys/systm.h>
+#include <sys/wait.h>
 #include <vm/pmap.h>
 #include <vm/vm.h>
 #include <vm/vm_phys.h>
@@ -174,6 +175,12 @@ void userret(void)
 		frame_restart(td->td_frame, td->td_restart);
 		td->td_restart = 0;
 	}
+	if (!frame_user_pc_ok(td->td_frame)) {
+		printf("%s[%d] thread %#x: return to a non-user address, killed\n",
+		       p->p_name, p->p_pid, td->td_tid);
+		proc_exit(p, W_EXITCODE(0, SIGSEGV));
+		thread_exit();
+	}
 	if (this_cpu()->want_resched)
 		sched_switch();
 }
@@ -182,6 +189,8 @@ void userret(void)
 
 long sys_thread_create(struct trap_frame *f)
 {
+	if (frame_arg(f, 0) >= USER_TOP || frame_arg(f, 1) > USER_TOP)
+		return -EINVAL;         /* (userret would catch it, but say so) */
 	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
 	if (!td)
 		return -ENOMEM;

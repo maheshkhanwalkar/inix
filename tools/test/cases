@@ -204,6 +204,12 @@ $ /tests/epolltest
 $ /tests/sigtest
 ^sigtest: 0 failed$
 
+== what a user must not do (sectest)
+$ sudo -u user /tests/sectest
+^sectest: 0 failed$
+$ echo still up
+^still up$
+
 == job control
 $ sleep 30 &
 $ kill -STOP $!; sleep 1; jobs

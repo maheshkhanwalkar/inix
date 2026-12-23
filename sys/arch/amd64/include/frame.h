@@ -3,6 +3,7 @@
 #define _MACHINE_FRAME_H_
 
 #include <sys/types.h>
+#include <machine/vmparam.h>
 
 /*
  * Pushed on the kernel stack on every entry from interrupts, exceptions
@@ -73,6 +74,18 @@ static inline void frame_restart(struct trap_frame *f, uint64_t num)
 {
 	f->rax = num;
 	f->rip -= 2;
+}
+
+/*
+ * May the thread return to user mode at f's instruction pointer?  Only
+ * at a user address: iretq faults on a non-canonical one in the kernel,
+ * and sysretq (on Intel) faults there on the user's stack, so the thread
+ * would take the kernel down rather than itself.  A syscall in the last
+ * bytes of user space leaves such an address to return to.
+ */
+static inline bool frame_user_pc_ok(const struct trap_frame *f)
+{
+	return f->rip < USER_TOP;
 }
 
 /*

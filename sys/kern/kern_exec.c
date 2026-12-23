@@ -70,6 +70,8 @@ int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
 				   image + ph[i].p_offset, ph[i].p_filesz)))
 			return err;
 	}
+	if (eh.e_entry >= USER_TOP)
+		return -ENOEXEC;
 	*entry = eh.e_entry;
 	return 0;
 }
