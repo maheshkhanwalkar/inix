@@ -4,7 +4,8 @@
  * may wait for a name that is not registered yet, which keeps the boot
  * order simple: clients can start before the servers they need.
  *
- * It also takes INIT_REBOOT, which ends the system (see init.c).
+ * It also takes INIT_REBOOT, which ends the system, and INIT_GUI, for
+ * the display's login window (see init.c).
  *
  * The table is shared with init's boot thread, which registers the
  * servers it starts; a spinlock protects it.  Only root may register:
@@ -186,6 +187,8 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		return list(req->w[0], reply);
 	case INIT_REBOOT:
 		return caller_is_root(req->token) ? shutdown_system(req->w[0]) : -EPERM;
+	case INIT_GUI:
+		return caller_is_root(req->token) ? login_window(req->w[0] != 0) : -EPERM;
 	default:
 		return -ENOSYS;
 	}

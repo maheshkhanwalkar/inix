@@ -26,8 +26,11 @@ Then:
     make
     make run            # boots build/disk.img in QEMU
 
-`make run` puts the console on the QEMU window and on your terminal (the
-serial line). Both take input.
+`make run` boots into the display, with a login window, on the QEMU
+window; the console is on its terminals (Ctrl-Alt-F1 to F4) and on your
+terminal (the serial line), and takes input from both. `gui on` in
+`/etc/rc` is what boots into the display: take it out to boot to the
+console. Once logged in, `term &` opens another terminal window.
 
 `make test` boots the system without a window, logs in and runs the
 commands in `tools/test/cases` (files on each file system, pipes,
@@ -117,13 +120,14 @@ The layout follows the BSDs:
       libpci/           PCI for drivers, through the pci server
       libman/           manual pages, for man and the shell
       libkbd/           keymaps: what keys type, and what a terminal sends
+      libtty/           the terminal line discipline, for the console and ptys
       libdraw/          drawing: anti-aliased shapes, pixmaps, text
       libgui/           windows on the display, for programs
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
-    servers/            console, seat, display, vfs, tarfs, pipe, msdosfs,
-                        ext2fs, authd, inet, pci
+    servers/            console, seat, display, vfs, tarfs, pipe, pty,
+                        msdosfs, ext2fs, authd, inet, pci
     drivers/            i8042, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
@@ -225,7 +229,8 @@ system call about 35 ns.
 `init` is the first process and also the *name service*, which maps
 names such as `vfs`, `console` or `blk/sd0p1` to handles (only root may
 register them). A second thread of init starts the servers from the
-initrd, runs `/etc/rc` and keeps `login` running on the console. Asked
+initrd, runs `/etc/rc` and keeps `login` running on the console, and a
+login window on the display if `/etc/rc` asks (`gui on`). Asked
 by `shutdown` and friends, init unmounts every file system, so each is
 written back and left clean, and then has the kernel restart or power
 off the machine (through ACPI).
@@ -330,6 +335,17 @@ The protocols between processes are in `include/inix/proto.h`:
   Mono, regular and bold, in `/share/fonts`), drawn unhinted by the same
   coverage, kerned, or in the console's font at any whole size. `clock`
   and `sketch` are small examples.
+- **Terminals in windows**: `term` runs a shell (or any command) on a
+  pseudo-terminal of the `pty` server, which has the same line
+  discipline as the console (`libtty`); it shows what is written as
+  xterm does (256 colors and RGB, the other screen, scrolling regions,
+  scrolling back), in DejaVu Sans Mono, and tells the shell when the
+  window changes size. When the window closes, or `term` dies, the pty
+  hangs up (SIGHUP). `term -l` runs `login`: it is the display's login
+  window, which init keeps open and runs as `nobody`, since `login`
+  needs no privilege (`authd` makes it the user) and the terminal, which
+  reads whatever the user's programs write, should have none. A program
+  waits for a child as for a file, with `proc_fd` and `epoll`.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received

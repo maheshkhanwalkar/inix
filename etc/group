@@ -1,2 +1,3 @@
 wheel:x:0:root,user
 user:x:1000:
+nobody:x:65534:

@@ -19,7 +19,11 @@
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps login running on each of the console's terminals.  On
+ * and then keeps login running on each of the console's terminals, and,
+ * if /etc/rc asks (INIT_GUI, from gui(8)), a login window on the
+ * display: term -l, which runs login on a pty.  It runs as nobody: login
+ * needs no privilege (authd makes it the user), and the terminal, which
+ * reads what the user's programs write, should have none either.  On
  * INIT_REBOOT (from shutdown, reboot or poweroff) it unmounts every file
  * system and then restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
@@ -48,8 +52,15 @@
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
 #define DISPLAY_VT      5       /* the display's terminal (the console has 1 to 4) */
+#define GUI_ASKED       62      /* keep_logins' bits: the login window is wanted, */
+#define GUI_EXITED      63      /* or it has ended */
+#define NOBODY          65534   /* the login window's user and group */
 
 static int vfs = -1;
+static int seat = -1;                   /* the seat's service handle */
+static bool have_display;
+static int logins = -1;                 /* keep_logins' endpoint */
+static volatile bool gui_wanted;        /* a login window on the display */
 
 /* Start a program from the initrd; returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
@@ -124,42 +135,95 @@ static void mount_root(int vfs, int root)
 		printf("init: cannot mount the root file system: %s\n", strerror(-r));
 }
 
+/* Show the seat's terminal n. */
+static void show_terminal(int n)
+{
+	struct ipc_msg m = { .tag = SEAT_ACTIVATE, .w = { n } };
+	if (seat >= 0)
+		ipc_rpc(seat, &m);
+}
+
+/* (The name service's thread, for INIT_GUI.) */
+long login_window(bool on)
+{
+	if (!have_display)
+		return -ENODEV;
+	gui_wanted = on;
+	if (on && logins >= 0)
+		ipc_notify(logins, 1ull << GUI_ASKED);  /* (keep_logins starts it) */
+	show_terminal(on ? DISPLAY_VT : 1);
+	return 0;
+}
+
+/* Start what keep_logins keeps for bit b; returns its process handle. */
+static int start_login(int b)
+{
+	if (b == GUI_EXITED) {
+		static const struct ucred nobody = { .uid = NOBODY, .gid = NOBODY };
+		return start("bin/term", (char *[]){ "term", "-l", NULL },
+			     &(struct spawn_opts){ .cred = &nobody, .cwd = "/" }, NULL);
+	}
+	char num[4];
+	snprintf(num, sizeof(num), "%d", b + 1);
+	return start("bin/login", (char *[]){ "login", "-t", num, NULL },
+		     &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
+}
+
 /*
  * Keep login (which runs the user's shell) on each of the console's
- * terminals.  The kernel tells an endpoint of ours when one exits, with
- * the terminal's bit, and another is started; one that failed to start
- * is tried again after five seconds.
+ * terminals, and the login window while it is wanted.  The kernel tells
+ * our endpoint when one exits, with its bit, and another is started;
+ * one that failed to start is tried again after five seconds.
  */
 static void keep_logins(int console)
 {
 	struct ipc_msg m = { .tag = CON_TERMS };
 	long n = console >= 0 ? ipc_rpc(console, &m) : 1;
-	n = n < 1 ? 1 : n > 64 ? 64 : n;
-	int ep = sys_endpoint_create();
-	uint64_t start_now = n == 64 ? ~0ull : (1ull << n) - 1, failed = 0;
+	n = n < 1 ? 1 : n > GUI_ASKED ? GUI_ASKED : n;
+	uint64_t start_now = (1ull << n) - 1, failed = 0;
+	bool window = false;                    /* (the login window runs) */
+	uint64_t window_started = 0;
 
 	for (;;) {
+		/*
+		 * The window: once it is asked for, again when it ends (if
+		 * still wanted); one that ends at once waits, as a failure.
+		 */
+		uint64_t now = sys_clock();
+		if (start_now & (1ull << GUI_EXITED)) {
+			window = false;
+			if (now - window_started < 2000000000ull)
+				failed |= 1ull << GUI_EXITED;
+		}
+		start_now &= ~(1ull << GUI_EXITED | 1ull << GUI_ASKED);
+		if (gui_wanted && !window && !(failed & (1ull << GUI_EXITED))) {
+			start_now |= 1ull << GUI_EXITED;
+			window = true;
+			window_started = now;
+		}
 		for (uint64_t b = start_now; b; b &= b - 1) {
 			int t = __builtin_ctzll(b);
-			char num[4];
-			snprintf(num, sizeof(num), "%d", t + 1);
-			int login = start("bin/login", (char *[]){ "login", "-t", num, NULL },
-					  &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
-			if (login < 0 || ep < 0 || sys_proc_watch(login, ep, 1ull << t) < 0)
+			int login = start_login(t);
+			if (login < 0 || logins < 0 || sys_proc_watch(login, logins, 1ull << t) < 0) {
 				failed |= 1ull << t;
+				if (t == GUI_EXITED)
+					window = false;
+			}
 			if (login >= 0)
 				sys_handle_close(login);
 		}
 		start_now = 0;
-		long r = ep < 0 ? -ETIMEDOUT
-		     : failed ? ipc_recv_until(ep, sys_clock() + 5000000000ull, &m) : ipc_recv(ep, &m);
+		long r = logins < 0 ? -ETIMEDOUT
+		     : failed ? ipc_recv_until(logins, sys_clock() + 5000000000ull, &m)
+			      : ipc_recv(logins, &m);
 		if (r == 0 && IPC_LABEL(m.tag) == IPC_LABEL_NOTIFY) {
 			start_now = m.w[0];
 		} else if (r == -ETIMEDOUT) {
-			if (ep < 0)
+			if (logins < 0)
 				sys_sleep(5000000000ull);
 			start_now = failed;
 			failed = 0;
+			window_started = 0;     /* (no longer "at once") */
 		}
 	}
 }
@@ -173,7 +237,7 @@ static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
 }
 
 /* The display, with its session of the seat: terminal 5, after the console's. */
-static void start_display(int seat)
+static void start_display(void)
 {
 	struct sys_bootinfo bi = { 0 };
 	size_t len;
@@ -185,8 +249,10 @@ static void start_display(int seat)
 		{ "seat", get_handle(seat, SEAT_SESSION, DISPLAY_VT, 1) },
 	};
 	/* (A driver, as the console is, to learn the framebuffer's shape.) */
-	if (start_driver("sbin/display", SPAWN_DRIVER, h, nitems(h), &display) >= 0)
+	if (start_driver("sbin/display", SPAWN_DRIVER, h, nitems(h), &display) >= 0) {
 		ns_add("display", 7, display);
+		have_display = true;
+	}
 }
 
 /*
@@ -195,7 +261,7 @@ static void start_display(int seat)
  */
 static void start_input(int console)
 {
-	int seat, r;
+	int r;
 	if (start("sbin/seat", (char *[]){ "seat", NULL }, &server, &seat) < 0)
 		return;
 	ns_add("seat", 4, seat);
@@ -210,7 +276,7 @@ static void start_input(int console)
 		if (session >= 0)
 			sys_handle_close(session);
 	}
-	start_display(seat);
+	start_display();
 	size_t len;
 	if (!initrd_find("sbin/i8042", &len))
 		return;
@@ -293,6 +359,7 @@ static void boot(void *arg)
 	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
 		ns_add("auth", 4, auth);
 
+	logins = sys_endpoint_create();         /* (before /etc/rc, which may ask for a window) */
 	if (initrd_find("etc/rc", &len)) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL }, NULL, NULL);
 		if (rc >= 0)

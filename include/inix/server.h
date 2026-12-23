@@ -20,6 +20,12 @@ int ns_list(int i, char *buf, size_t len);
 /* Set the name service handle (for init, which implements it). */
 void ns_set_handle(int handle);
 
+/*
+ * Have init keep a login window on the display (term -l), and show the
+ * display, or no more (root only; gui(8)).
+ */
+int init_gui(int on);
+
 /* Make a descriptor for an open file handle (e.g. one from a server). */
 int handle_open(int handle, int flags);
 /* The handle a descriptor is (a served file's, a memfd's object), -EBADF if none. */

@@ -12,7 +12,8 @@
  *
  * Ctrl-Alt-F1 to F12 show terminal 1 to 12, whoever has the input: the
  * seat takes those keys itself.  A session may also ask for a terminal
- * to be shown (SEAT_ACTIVATE): the console does, for Alt-F1...
+ * to be shown (SEAT_ACTIVATE): the console does, for Alt-F1..., and so
+ * may root, on the service handle (init shows the display at boot).
  *
  * The seat never waits for a session.  Events queue for it, and it is
  * sent a notification (SEAT_ATTACH says which), on which it comes and
@@ -251,6 +252,8 @@ static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg
 		notify_all();
 		return 0;
 	}
+	case SEAT_ACTIVATE:
+		return activate(req->w[0]);     /* (init: the display at boot) */
 	default:
 		return -ENOSYS;
 	}

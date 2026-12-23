@@ -29,6 +29,8 @@
 #define NS_LIST         0x0102  /* w0: index -> bulk: the name, -ENOENT past the end */
 #define INIT_REBOOT     0x0103  /* w0: RB_* (<sys/reboot.h>): unmount all, then restart
 				   or stop; root only, and no reply if it works */
+#define INIT_GUI        0x0104  /* w0: 1: keep a login window on the display, and show
+				   it; 0: no more (root only; -ENODEV: no display) */
 
 /*
  * Files: what every open file, directory or device understands.
@@ -246,7 +248,8 @@ struct io_dirent {
 #define SEAT_ATTACH     0x0b03  /* w3: endpoint, w0: bits: notify it there when there
 				   are events to fetch */
 #define SEAT_FETCH      0x0b04  /* -> bulk: events (as many as fit) */
-#define SEAT_ACTIVATE   0x0b05  /* w0: terminal: show it (-ENXIO: no session has it) */
+#define SEAT_ACTIVATE   0x0b05  /* w0: terminal: show it (-ENXIO: no session has it);
+				   on the service handle too */
 #define SEAT_GET_KEYMAP 0x0b07  /* -> bulk: the keymap (none: the built-in US one) */
 
 #endif

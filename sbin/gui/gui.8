@@ -1,0 +1,14 @@
+.brief log in on the display, or not
+.usage gui on|off
+.args on|off
+gui on has init keep a login window on the display (the seat's terminal
+5, Ctrl-Alt-F5) and show it.  The window is term -l, which runs login(1);
+when the session ends, or the window is closed, init opens another.
+gui off stops that (a window open stays until it ends) and shows the
+console's terminal 1.  The console's terminals (Ctrl-Alt-F1 to F4) have
+logins either way.
+
+/etc/rc says gui on, to boot into the display; take the line out to boot
+to the console.  The login window runs as nobody: login needs no
+privilege to sign a user in.  Only root may use gui.
+.see term(1), login(1), init(8)

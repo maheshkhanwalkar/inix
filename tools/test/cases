@@ -10,6 +10,8 @@ $ whoami
 ^root$
 
 == the keyboard (i8042, the seat, the console's keymap)
+# (/etc/rc shows the display at boot: the console's terminal 1 first.)
+! sendkey ctrl-alt-f1
 % echo typed on the keyboard
 ^typed on the keyboard$
 
@@ -56,6 +58,12 @@ $ sleep 1
 $ sleep 1; cat /tmp/dpy; rm /tmp/dpy
 ^waiting$
 ^frame 1 enter 1 cursor 256 down 1 up 1 typed hi!$
+
+== the display's login window (gui on, in /etc/rc): term and login, as nobody
+$ ps
+nobody .* term$
+$ ps
+nobody .* login$
 
 == pseudo-terminals (ptytest)
 $ /tests/ptytest
@@ -147,7 +155,7 @@ $ id
 == sudo as root
 $ sudo -u user id
 ^uid=1000\(user\)
-$ sudo -u nobody id
+$ sudo -u nosuchuser id
 unknown user
 $ sudo -i -u user pwd
 ^/home/user$
