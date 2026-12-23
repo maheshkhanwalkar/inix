@@ -5,8 +5,9 @@
  * buffer), as XRGB8888, and what changed is copied to the framebuffer:
  * that is mapped write-combining, quick to write and slow to read, so
  * nothing ever reads it.  What changed is kept as a few rectangles (the
- * damage).  At a frame each is painted bottom to top: the background,
- * then each surface (its frame, then its pixels), then the pointer;
+ * damage).  At a frame each is painted bottom to top: the background (a
+ * shade from top to bottom), then each surface (its shadow and frame,
+ * then its pixels), then the pointer;
  * painting starts at the topmost surface that hides all of the rectangle,
  * so that windows underneath cost nothing.
  *
@@ -22,7 +23,8 @@
 
 #define FRAME_NS        16666667ull     /* 60 frames a second */
 #define MAX_DAMAGE      16
-#define BACKGROUND      0x2e3440
+#define WALL_TOP        0x3d4c66        /* the background shades down */
+#define WALL_BOTTOM     0x171b22
 
 int screen_w, screen_h;
 static uint8_t *fb;                     /* the framebuffer, write-combining */
@@ -33,6 +35,7 @@ static struct rect dmg[MAX_DAMAGE];
 static int ndmg;
 static bool active;                     /* the screen is ours */
 static uint64_t next_frame;
+static uint32_t *wall;                  /* the background's color, a row */
 
 int compose_init(int fb_handle)
 {
@@ -50,7 +53,17 @@ int compose_init(int fb_handle)
 	green_shift = bi.fb_green_shift;
 	blue_shift = bi.fb_blue_shift;
 	back = malloc((size_t)screen_w * screen_h * 4);
-	return back ? 0 : -1;
+	wall = malloc((size_t)screen_h * 4);
+	if (!back || !wall)
+		return -1;
+	for (int y = 0; y < screen_h; y++) {
+		unsigned t = (unsigned)(y * 256 / (screen_h > 1 ? screen_h - 1 : 1)), c = 0;
+		for (int sh = 0; sh < 24; sh += 8)
+			c |= (((WALL_TOP >> sh & 0xff) * (256 - t) + (WALL_BOTTOM >> sh & 0xff) * t)
+			      >> 8) << sh;
+		wall[y] = c;
+	}
+	return 0;
 }
 
 void damage(struct rect r)
@@ -105,10 +118,10 @@ void blend(uint32_t *dst, int stride, const struct buffer *b, int x0, int y0, st
 	}
 }
 
-/* Does s hide all of r?  (A toplevel's frame is opaque too.) */
+/* Does s hide all of r?  (A toplevel's frame is opaque too, but its corners.) */
 static bool hides(const struct surface *s, struct rect r)
 {
-	return s->buf->format == DPY_XRGB8888 && rect_covers(wm_frame(s), r);
+	return s->buf->format == DPY_XRGB8888 && rect_covers(wm_opaque(s), r);
 }
 
 /* Paint r of the picture into dst (stride pixels a row). */
@@ -124,11 +137,11 @@ static void paint(struct rect r, uint32_t *dst, int stride, bool pointer)
 	if (!from) {
 		for (int y = r.y; y < r.y + r.h; y++)
 			for (int x = 0; x < r.w; x++)
-				dst[(size_t)y * stride + r.x + x] = BACKGROUND;
+				dst[(size_t)y * stride + r.x + x] = wall[y];
 		from = TAILQ_FIRST(&stack);
 	}
 	for (s = from; s; s = TAILQ_NEXT(s, stack)) {
-		struct rect f = rect_and(wm_frame(s), r);
+		struct rect f = rect_and(wm_extent(s), r);
 		if (f.w == 0)
 			continue;
 		wm_draw_frame(s, dst, stride, f);

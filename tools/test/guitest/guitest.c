@@ -143,7 +143,7 @@ int main(void)
 	int before = draws;
 	UNTIL(g, resizes >= 1 && draws > before);
 	check("maximized: told the size", resizes == 1 && last_w == screen_w - 8 &&
-					  last_h == screen_h - 28 &&
+					  last_h == screen_h - 36 &&
 					  (gui_state(w) & DPY_CF_MAXIMIZED));
 	check("and drawn at it", count(RED) == (long)last_w * last_h);
 	gui_set_maximized(w, false);

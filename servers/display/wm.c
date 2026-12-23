@@ -13,6 +13,15 @@
  * screen suggest the screen's size, and the window is put in place
  * when the client answers.
  *
+ * A frame has rounded top corners, and toplevels and popups cast a
+ * soft shadow, drawn round them (wm_extent) before what is below is
+ * covered; only the frame's straight part hides what is below.
+ *
+ * A panel (DPY_PANEL) is a bar along the top or the bottom of the
+ * screen, above windows, as layer-shell's are: maximized windows leave
+ * it room (the work area), and new ones are put below it.  It does not
+ * take the keyboard when clicked.
+ *
  * A click raises a window and gives it the keyboard; so does being new.
  * Double-clicking the title bar maximizes; Alt-drag moves a window from
  * anywhere in it, and Alt-Tab raises the one at the bottom.  A popup is
@@ -29,20 +38,32 @@
  * shapes, or a client's cursor surface while the pointer is over that
  * client's surfaces.
  */
+#include <math.h>
 #include <string.h>
+#include <inix/draw.h>
 #include <inix/sys.h>
-#include "../../sys/dev/wsfont/wsfont.h"
 #include "display.h"
 
-#define TITLE_H         24      /* the title bar, above a window */
+#define TITLE_H         32      /* the title bar, above a window */
 #define BORDER          4       /* round the rest of it */
 #define BUTTON_W        24      /* each button, at the right of the title bar */
+#define RADIUS          9       /* the frame's top corners */
+#define SHADOW          18      /* how far a shadow reaches */
+#define SHADOW_DY       4       /* and how far down it is */
 #define MIN_SIZE        32      /* the smallest a window is resized to */
 #define DOUBLE_CLICK_NS 400000000ull
 
-#define FRAME_FOCUSED   0x5e81ac
-#define FRAME_OTHER     0x4c566a
+/* The frame: a title bar shading from top to bottom (= the border). */
+#define TITLE_TOP       0x4a5468
+#define FRAME_FOCUSED   0x3a4252
+#define TITLE_TOP_OTHER 0x353b48
+#define FRAME_OTHER     0x2f3440
 #define TITLE_TEXT      0xeceff4
+#define TITLE_TEXT_OTHER 0x8a93a5
+#define CLOSE_COLOR     0xd06a74
+#define MAXIMIZE_COLOR  0x8fbf7a
+#define BUTTON_OTHER    0x4c566a
+#define SHADOW_COLOR    0x78000000      /* (alpha at its edge) */
 
 /* Where in a surface (hit()). */
 enum { NOWHERE, CONTENT, TITLE, CLOSE, MAXIMIZE, EDGE };
@@ -111,6 +132,53 @@ struct rect wm_frame(const struct surface *s)
 	return frame_of(s, s->r);
 }
 
+static bool shadowed(const struct surface *s)
+{
+	return framed(s) || s->role == DPY_POPUP || s->role == DPY_PANEL;
+}
+
+/* A frame at r and its shadow: all a surface draws on. */
+static struct rect extent_of(const struct surface *s, struct rect r)
+{
+	struct rect f = frame_of(s, r);
+	if (!shadowed(s))
+		return f;
+	return (struct rect){ f.x - SHADOW, f.y - SHADOW + SHADOW_DY, f.w + 2 * SHADOW,
+			      f.h + 2 * SHADOW };
+}
+
+struct rect wm_extent(const struct surface *s)
+{
+	return extent_of(s, s->r);
+}
+
+/* What hides all that is below it: the frame less its rounded corners. */
+struct rect wm_opaque(const struct surface *s)
+{
+	struct rect f = wm_frame(s);
+	if (framed(s))
+		f = (struct rect){ f.x, f.y + RADIUS, f.w, f.h - RADIUS };
+	return f;
+}
+
+/* The screen less the panels. */
+static struct rect work_area(void)
+{
+	struct rect w = { 0, 0, screen_w, screen_h };
+	struct surface *s;
+	TAILQ_FOREACH(s, &stack, stack) {
+		if (s->role != DPY_PANEL)
+			continue;
+		if (s->sx)              /* (the bottom) */
+			w.h = s->r.y - w.y < w.h ? s->r.y - w.y : w.h;
+		else if (s->r.h > w.y) {
+			w.h -= s->r.h - w.y;
+			w.y = s->r.h;
+		}
+	}
+	return w;
+}
+
 /* The window proper, in the surface (DPY_GEOMETRY). */
 static struct rect geometry(const struct surface *s)
 {
@@ -121,7 +189,8 @@ static bool visible(const struct surface *s)
 {
 	if (!s->buf || s->role == DPY_CURSOR)
 		return false;
-	return s->role == DPY_TOPLEVEL || (s->parent && visible(s->parent));
+	return s->role == DPY_TOPLEVEL || s->role == DPY_PANEL ||
+	       (s->parent && visible(s->parent));
 }
 
 static void event(struct surface *s, uint16_t type, uint32_t a, uint32_t b)
@@ -260,11 +329,11 @@ static void set_focus(struct surface *s)
 	focus = s;
 	if (old) {
 		event(old, DPY_EV_FOCUS, 0, 0);
-		damage(wm_frame(root(old)));
+		damage(wm_extent(root(old)));
 	}
 	if (s) {
 		event(s, DPY_EV_FOCUS, 1, 0);
-		damage(wm_frame(root(s)));
+		damage(wm_extent(root(s)));
 	}
 }
 
@@ -278,7 +347,27 @@ static struct surface *top_window(void)
 	return NULL;
 }
 
-/* A window and all it has to the top, in their order. */
+/* Where a window goes in the stack: under the panels, unless it is one or full screen. */
+static struct surface *stack_place(const struct surface *t)
+{
+	struct surface *s;
+	if (t->role == DPY_PANEL || (t->state & DPY_STATE_FULLSCREEN))
+		return NULL;
+	TAILQ_FOREACH(s, &stack, stack)
+		if (root(s)->role == DPY_PANEL && root(s) != t)
+			return s;
+	return NULL;
+}
+
+static void stack_insert(struct surface *s, struct surface *before)
+{
+	if (before)
+		TAILQ_INSERT_BEFORE(before, s, stack);
+	else
+		TAILQ_INSERT_TAIL(&stack, s, stack);
+}
+
+/* A window and all it has to the top (or under the panels), in their order. */
 static void raise(struct surface *t)
 {
 	struct surface *s, *tmp, *moved[64];
@@ -289,10 +378,28 @@ static void raise(struct surface *t)
 			moved[n++] = s;
 		}
 	}
+	struct surface *before = stack_place(t);
 	for (int i = 0; i < n; i++) {
-		TAILQ_INSERT_TAIL(&stack, moved[i], stack);
-		damage(wm_frame(moved[i]));
+		stack_insert(moved[i], before);
+		damage(wm_extent(moved[i]));
 	}
+}
+
+/* Maximized windows fit the work area again (a panel came, went, changed). */
+static void work_area_changed(void)
+{
+	struct surface *s;
+	TAILQ_FOREACH(s, &stack, stack)
+		if (s->role == DPY_TOPLEVEL && (s->state & DPY_STATE_MAXIMIZED))
+			wm_set_state(s, s->state);
+}
+
+/* A panel's place: along its edge. */
+static void place_panel(struct surface *s)
+{
+	s->r.x = 0;
+	s->r.y = s->sx ? screen_h - s->r.h : 0;
+	s->placed = true;
 }
 
 /* ------------------------------------------------------------- windows */
@@ -304,11 +411,11 @@ static void follow(struct surface *p)
 		if (c->role != DPY_POPUP && c->role != DPY_SUBSURFACE)
 			continue;
 		if (c->mapped)
-			damage(wm_frame(c));
+			damage(wm_extent(c));
 		c->r.x = p->r.x + c->sx;
 		c->r.y = p->r.y + c->sy;
 		if (c->mapped)
-			damage(wm_frame(c));
+			damage(wm_extent(c));
 		follow(c);
 	}
 }
@@ -331,9 +438,13 @@ static void place(struct surface *s)
 			s->sx = s->r.x - s->parent->r.x;
 			s->sy = s->r.y - s->parent->r.y;
 		}
+	} else if (s->role == DPY_PANEL) {
+		place_panel(s);
 	} else if (!(s->state & (DPY_STATE_MAXIMIZED | DPY_STATE_FULLSCREEN))) {
-		if (next_x + s->r.w + BORDER > screen_w || next_y + s->r.h + BORDER > screen_h)
-			next_x = next_y = 48;
+		struct rect w = work_area();
+		if (next_y < w.y + 48 || next_x + s->r.w + BORDER > w.x + w.w ||
+		    next_y + s->r.h + BORDER > w.y + w.h)
+			next_x = w.x + 48, next_y = w.y + 48;
 		s->r.x = next_x;
 		s->r.y = next_y;
 		next_x += TITLE_H + 8;
@@ -354,11 +465,13 @@ static void map(struct surface *s)
 			after = n;
 		TAILQ_INSERT_AFTER(&stack, after, s, stack);
 	} else {
-		TAILQ_INSERT_TAIL(&stack, s, stack);
+		stack_insert(s, s->role == DPY_TOPLEVEL ? stack_place(s) : NULL);
 	}
 	s->mapped = true;
-	damage(wm_frame(s));
-	if (s->role != DPY_SUBSURFACE)
+	damage(wm_extent(s));
+	if (s->role == DPY_PANEL)
+		work_area_changed();
+	else if (s->role != DPY_SUBSURFACE)
 		set_focus(s);
 	if (s->role == DPY_POPUP && grab && grab->c == s->c) {
 		grab = NULL;    /* a menu opened by a press: it has the pointer now */
@@ -368,9 +481,11 @@ static void map(struct surface *s)
 
 static void unmap(struct surface *s)
 {
-	damage(wm_frame(s));
+	damage(wm_extent(s));
 	TAILQ_REMOVE(&stack, s, stack);
 	s->mapped = false;
+	if (s->role == DPY_PANEL)
+		work_area_changed();
 	if (pointer_in == s) {
 		pointer_in = NULL;
 		set_cursor(DPY_CURSOR_ARROW, NULL, 0, 0);
@@ -420,19 +535,24 @@ void wm_resized(struct surface *s, struct rect old)
 		if (drag.edges & DPY_EDGE_TOP)
 			s->r.y = drag.r.y + drag.r.h - s->r.h;
 	}
-	damage(frame_of(s, old));
-	damage(wm_frame(s));
+	damage(extent_of(s, old));
+	if (s->role == DPY_PANEL) {
+		place_panel(s);
+		if (s->mapped && s->r.h != old.h)
+			work_area_changed();
+	}
+	damage(wm_extent(s));
 	follow(s);
 }
 
 void wm_moved(struct surface *s)
 {
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	s->r.x = s->parent->r.x + s->sx;
 	s->r.y = s->parent->r.y + s->sy;
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	follow(s);
 }
 
@@ -476,14 +596,15 @@ static void place_for_state(struct surface *s)
 	if (s->state & DPY_STATE_FULLSCREEN)
 		x = -g.x, y = -g.y;
 	else if (s->state & DPY_STATE_MAXIMIZED)
-		x = (s->decorated ? BORDER : 0) - g.x, y = (s->decorated ? TITLE_H : 0) - g.y;
+		x = work_area().x + (s->decorated ? BORDER : 0) - g.x,
+		y = work_area().y + (s->decorated ? TITLE_H : 0) - g.y;
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	s->r.x = x;
 	s->r.y = y;
 	s->placed = true;
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	follow(s);
 }
 
@@ -502,7 +623,7 @@ void wm_set_state(struct surface *s, unsigned state)
 	if (!s->state && state)
 		s->saved = (struct rect){ s->r.x, s->r.y, geometry(s).w, geometry(s).h };
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	s->state = state;
 	int w = s->saved.w, h = s->saved.h;
 	if (state & DPY_STATE_FULLSCREEN) {
@@ -510,8 +631,9 @@ void wm_set_state(struct surface *s, unsigned state)
 		if (s->mapped)
 			raise(s);
 	} else if (state & DPY_STATE_MAXIMIZED) {
-		w = screen_w - (s->decorated ? 2 * BORDER : 0);
-		h = screen_h - (s->decorated ? TITLE_H + BORDER : 0);
+		struct rect wa = work_area();
+		w = wa.w - (s->decorated ? 2 * BORDER : 0);
+		h = wa.h - (s->decorated ? TITLE_H + BORDER : 0);
 	}
 	s->place_on_ack = s->placed || state;
 	wm_configure(s, w, h);
@@ -520,10 +642,10 @@ void wm_set_state(struct surface *s, unsigned state)
 void wm_decorate(struct surface *s, bool on)
 {
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	s->decorated = on;
 	if (s->mapped)
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 	if (s->state)
 		wm_set_state(s, s->state);      /* (the screen's size, less or more frame) */
 	else
@@ -563,83 +685,93 @@ bool wm_interactive(struct surface *s, unsigned edges)
 
 /* ------------------------------------------------------------- drawing */
 
-static void fill(uint32_t *dst, int stride, struct rect r, struct rect clip, uint32_t color)
-{
-	r = rect_and(r, clip);
-	for (int y = r.y; y < r.y + r.h; y++)
-		for (int x = r.x; x < r.x + r.w; x++)
-			dst[(size_t)y * stride + x] = color;
-}
+static const struct font *title_font;
 
-static void pixel(uint32_t *dst, int stride, int x, int y, struct rect clip, uint32_t color)
+/* The title, cut short (…) to fit in width pixels. */
+static void draw_title(struct draw *d, const char *t, int x, int y, int width, uint32_t color)
 {
-	if (rect_in(clip, x, y))
-		dst[(size_t)y * stride + x] = color;
-}
-
-/* Next character of UTF-8 text (Latin-1 is all the font has: others are '?'). */
-static unsigned next_char(const char **p)
-{
-	const unsigned char *s = (const unsigned char *)*p;
-	unsigned c = *s++;
-	if (c >= 0x80) {
-		int n = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;
-		c &= 0x3f >> n;
-		while (n-- && (*s & 0xc0) == 0x80)
-			c = c << 6 | (*s++ & 0x3f);
-		if (c > 0xff)
-			c = '?';
+	char buf[TITLE_MAX + 4];
+	size_t len = strlen(t);
+	if (text_width(title_font, t) > width) {
+		while (len > 0 && (text_width_n(title_font, t, len) +
+				   text_width(title_font, "\u2026") > width ||
+				   ((unsigned char)t[len] & 0xc0) == 0x80))
+			len--;
+		memcpy(buf, t, len);
+		strcpy(buf + len, "\u2026");
+		t = buf;
+		len = strlen(buf);
 	}
-	*p = (const char *)s;
-	return c;
+	int w = text_width_n(title_font, t, len);
+	draw_text_n(d, title_font, x + (width - w) / 2, y, t, len, draw_rgb(color));
 }
 
-static void text(uint32_t *dst, int stride, int x, int y, int max_x, const char *t,
-		 struct rect clip, uint32_t color)
-{
-	while (*t && x + FONT_WIDTH <= max_x) {
-		const unsigned char *g = spleen8x16[next_char(&t)];
-		for (int row = 0; row < FONT_HEIGHT; row++)
-			for (int col = 0; col < FONT_WIDTH; col++)
-				if (g[row] & (0x80 >> col))
-					pixel(dst, stride, x + col, y + row, clip, color);
-		x += FONT_WIDTH;
-	}
-}
-
-/* A toplevel's frame (not its pixels) within clip. */
+/*
+ * A surface's shadow and frame (not its pixels), within clip.  The
+ * fonts are read the first time a frame is drawn: there are none until
+ * there are clients, and so files.
+ */
 void wm_draw_frame(const struct surface *s, uint32_t *dst, int stride, struct rect clip)
 {
+	if (!shadowed(s))
+		return;
+	struct pixmap pm = { dst, screen_w, screen_h, stride };
+	struct draw d;
+	draw_init(&d, &pm);
+	draw_clip(&d, (struct draw_rect){ clip.x, clip.y, clip.w, clip.h });
+	struct rect f = wm_frame(s), r = s->r;
+	/*
+	 * The shadow is cast a little down, so some of it is under the frame:
+	 * it is drawn only round the frame (in four bands, above, below, left
+	 * and right of it), or a translucent surface would show it.
+	 */
+	struct draw_rect fr = { f.x, f.y + SHADOW_DY, f.w, f.h };
+	struct rect e = wm_extent(s), band[4] = {
+		{ e.x, e.y, e.w, f.y - e.y },
+		{ e.x, f.y + f.h, e.w, e.y + e.h - (f.y + f.h) },
+		{ e.x, f.y, f.x - e.x, f.h },
+		{ f.x + f.w, f.y, e.x + e.w - (f.x + f.w), f.h },
+	};
+	for (int i = 0; i < 4; i++) {
+		struct draw_rect old = draw_clip(&d, (struct draw_rect){ band[i].x, band[i].y,
+									 band[i].w, band[i].h });
+		draw_shadow(&d, fr, framed(s) ? RADIUS : 4, SHADOW, SHADOW_COLOR);
+		draw_unclip(&d, old);
+	}
 	if (!framed(s))
 		return;
-	struct rect f = wm_frame(s), r = s->r;
-	uint32_t color = root(focus) == s ? FRAME_FOCUSED : FRAME_OTHER;
-	fill(dst, stride, (struct rect){ f.x, f.y, f.w, TITLE_H }, clip, color);
-	fill(dst, stride, (struct rect){ f.x, r.y, BORDER, r.h + BORDER }, clip, color);
-	fill(dst, stride, (struct rect){ r.x + r.w, r.y, BORDER, r.h + BORDER }, clip, color);
-	fill(dst, stride, (struct rect){ r.x, r.y + r.h, r.w, BORDER }, clip, color);
 
-	int ty = f.y + (TITLE_H - FONT_HEIGHT) / 2;
-	text(dst, stride, r.x + 4, ty, r.x + r.w - 2 * BUTTON_W, s->title, clip, TITLE_TEXT);
+	bool on = root(focus) == s;
+	uint32_t top = on ? TITLE_TOP : TITLE_TOP_OTHER, bottom = on ? FRAME_FOCUSED : FRAME_OTHER;
+	/* Rounded at the top, square below: the title bar shades into the border. */
+	draw_round_rect(&d, (struct draw_rect){ f.x, f.y, f.w, 2 * RADIUS }, RADIUS, draw_rgb(top));
+	draw_gradient(&d, (struct draw_rect){ f.x, f.y + RADIUS, f.w, TITLE_H - RADIUS },
+		      draw_rgb(top), draw_rgb(bottom));
+	draw_fill(&d, (struct draw_rect){ f.x, r.y, BORDER, r.h + BORDER }, draw_rgb(bottom));
+	draw_fill(&d, (struct draw_rect){ r.x + r.w, r.y, BORDER, r.h + BORDER }, draw_rgb(bottom));
+	draw_fill(&d, (struct draw_rect){ r.x, r.y + r.h, r.w, BORDER }, draw_rgb(bottom));
+	draw_fill(&d, (struct draw_rect){ f.x + RADIUS, f.y, f.w - 2 * RADIUS, 1 },
+		  0x30ffffff);                  /* (a highlight along the top) */
 
-	/* The close button, an X; the maximize button, a square (two if maximized). */
-	int cx = r.x + r.w - BUTTON_W + 7, cy = f.y + 7;
-	for (int i = 0; i < 10; i++)
-		for (int t = 0; t < 2; t++) {
-			pixel(dst, stride, cx + i + t, cy + i, clip, TITLE_TEXT);
-			pixel(dst, stride, cx + 9 - i + t, cy + i, clip, TITLE_TEXT);
-		}
-	int mx = cx - BUTTON_W, d = s->state & DPY_STATE_MAXIMIZED ? 3 : 0;
-	for (int i = 0; i < 10 - d; i++) {
-		pixel(dst, stride, mx + i, cy + d, clip, TITLE_TEXT);
-		pixel(dst, stride, mx + i, cy + d + 1, clip, TITLE_TEXT);
-		pixel(dst, stride, mx + i, cy + 9, clip, TITLE_TEXT);
-		pixel(dst, stride, mx, cy + d + i, clip, TITLE_TEXT);
-		pixel(dst, stride, mx + 9 - d, cy + d + i, clip, TITLE_TEXT);
-	}
-	for (int i = 0; d && i < 7; i++) {      /* the one behind */
-		pixel(dst, stride, mx + 3 + i, cy, clip, TITLE_TEXT);
-		pixel(dst, stride, mx + 9, cy + i, clip, TITLE_TEXT);
+	if (!title_font)
+		title_font = font_named("sans-bold", 13);
+	int base = f.y + (TITLE_H + title_font->ascent - (title_font->height -
+							   title_font->ascent)) / 2;
+	draw_title(&d, s->title, r.x + 2 * BUTTON_W, base, r.w - 4 * BUTTON_W,
+		   on ? TITLE_TEXT : TITLE_TEXT_OTHER);
+
+	/* The buttons: close (a cross) and maximize (a square, or two), in circles. */
+	float cy = f.y + TITLE_H / 2.0f, cx = r.x + r.w - BUTTON_W / 2.0f, mx = cx - BUTTON_W;
+	draw_circle(&d, cx, cy, 7, draw_rgb(on ? CLOSE_COLOR : BUTTON_OTHER));
+	draw_circle(&d, mx, cy, 7, draw_rgb(on ? MAXIMIZE_COLOR : BUTTON_OTHER));
+	uint32_t mark = on ? 0xb0202530 : 0xa0262b35;
+	draw_line(&d, cx - 2.5f, cy - 2.5f, cx + 2.5f, cy + 2.5f, 1.4f, mark);
+	draw_line(&d, cx - 2.5f, cy + 2.5f, cx + 2.5f, cy - 2.5f, 1.4f, mark);
+	if (s->state & DPY_STATE_MAXIMIZED) {
+		draw_box(&d, (struct draw_rect){ (int)mx - 3, (int)cy - 1, 5, 5 }, 1, mark);
+		draw_box(&d, (struct draw_rect){ (int)mx - 1, (int)cy - 3, 5, 5 }, 1, mark);
+	} else {
+		draw_box(&d, (struct draw_rect){ (int)mx - 3, (int)cy - 3, 7, 7 }, 1, mark);
 	}
 }
 
@@ -711,11 +843,13 @@ static void dragged(void)
 	int mx = px - drag.px, my = py - drag.py;
 	if (drag.kind == MOVE) {
 		struct rect g = geometry(s);
-		damage(wm_frame(s));
+		damage(wm_extent(s));
 		/* Some of the top stays on the screen, to drag it back by. */
 		s->r.x = clamp(drag.r.x + mx, 64 - g.x - g.w, screen_w - 64 - g.x);
-		s->r.y = clamp(drag.r.y + my, (framed(s) ? TITLE_H : 0) - g.y, screen_h - 8 - g.y);
-		damage(wm_frame(s));
+		struct rect wa = work_area();
+		s->r.y = clamp(drag.r.y + my, wa.y + (framed(s) ? TITLE_H : 0) - g.y,
+			       wa.y + wa.h - 8 - g.y);
+		damage(wm_extent(s));
 		follow(s);
 		return;
 	}

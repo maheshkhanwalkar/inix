@@ -279,6 +279,18 @@ struct gui_window *gui_popup(struct gui_window *parent, int x, int y, int width,
 	return w;
 }
 
+struct gui_window *gui_panel(struct gui *g, bool bottom, int height,
+			     const struct gui_handlers *h, void *arg)
+{
+	struct gui_window *w = new_window(g, h, arg, g->screen_w, height);
+	if (!w)
+		return NULL;
+	CMD(g, DPY_SURFACE, w->id, DPY_PANEL, 0, bottom, 0);
+	g->ntop++;
+	flush(g);
+	return w;
+}
+
 void gui_window_destroy(struct gui_window *w)
 {
 	struct gui *g = w->g;

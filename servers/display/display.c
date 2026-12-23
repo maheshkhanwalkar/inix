@@ -308,7 +308,7 @@ static void destroy_surface(struct surface *s)
 
 static bool new_surface(struct client *c, uint32_t id, size_t n, const uint32_t *a)
 {
-	if (find_surface(c, id) || !id || n < 4 || a[0] < DPY_TOPLEVEL || a[0] > DPY_CURSOR)
+	if (find_surface(c, id) || !id || n < 4 || a[0] < DPY_TOPLEVEL || a[0] > DPY_PANEL)
 		return false;
 	struct surface *parent = find_surface(c, a[1]), *s = NULL;
 	bool child = a[0] == DPY_POPUP || a[0] == DPY_SUBSURFACE;
@@ -322,8 +322,12 @@ static bool new_surface(struct client *c, uint32_t id, size_t n, const uint32_t 
 	*s = (struct surface){ .c = c, .id = id, .role = a[0], .parent = parent,
 			       .sx = (int32_t)a[2], .sy = (int32_t)a[3], .acked = true,
 			       .sync = true, .decorated = a[0] == DPY_TOPLEVEL };
+	if (s->role == DPY_PANEL)
+		s->sx = a[2] != 0;              /* (the edge) */
 	if (s->role == DPY_TOPLEVEL || s->role == DPY_POPUP)
 		wm_configure(s, 0, 0);
+	else if (s->role == DPY_PANEL)
+		wm_configure(s, screen_w, 0);   /* (its height is its own) */
 	return true;
 }
 

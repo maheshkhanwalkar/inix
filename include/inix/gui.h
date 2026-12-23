@@ -82,6 +82,9 @@ struct gui_window *gui_window(struct gui *g, const char *title, int width, int h
 			      const struct gui_handlers *h, void *arg);
 struct gui_window *gui_popup(struct gui_window *parent, int x, int y, int width, int height,
 			     const struct gui_handlers *h, void *arg);
+/* A panel: a bar as wide as the screen, height high, along its top or bottom. */
+struct gui_window *gui_panel(struct gui *g, bool bottom, int height,
+			     const struct gui_handlers *h, void *arg);
 void gui_window_destroy(struct gui_window *w);
 void gui_redraw(struct gui_window *w);
 void gui_damage(struct gui_window *w, struct draw_rect r);

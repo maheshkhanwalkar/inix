@@ -80,6 +80,9 @@
 #define DPY_POPUP       2
 #define DPY_SUBSURFACE  3
 #define DPY_CURSOR      4
+#define DPY_PANEL       5       /* a bar along the top (x 0) or bottom (x 1) of the
+				   screen, as wide, above windows; maximized ones
+				   leave it room (layer-shell's exclusive zone) */
 
 /*
  * Commands: a header and its arguments, as 32-bit words; size is the

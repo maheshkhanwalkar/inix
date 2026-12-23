@@ -222,7 +222,9 @@ static void windows(void)
 	uint32_t k = 256 - 0x80;
 	uint32_t blend = 0x80 + (((GREEN & 0xff00ff) * k >> 8) & 0xff00ff) +
 			 (((GREEN & 0x00ff00) * k >> 8) & 0x00ff00);
-	check("blended", count(blend) == 50 * 40 && count(GREEN) == 200 * 100 - 50 * 40);
+	/* (Its shadow falls on the window too.) */
+	check("blended", count(blend) == 50 * 40 && count(GREEN) > 0 &&
+			 count(GREEN) < 200 * 100 - 50 * 40);
 	cmd(&c, DPY_DESTROY, 1, 0, NULL);
 	check("and goes with its parent",
 	      flush(&c) == 0 && count(blend) == 0 && count(GREEN) == 0);
@@ -243,7 +245,7 @@ static void windows(void)
 
 #define BLUE    0x2040c0
 #define ORANGE  0xe08020
-#define FRAME   0x5e81ac        /* the display's frame round the focused window */
+#define FRAME   0x3a4252        /* the display's border round the focused window */
 
 /* Buffers in one memfd; subsurfaces; decorations; maximizing. */
 static void more(void)
@@ -312,11 +314,11 @@ static void more(void)
 	cmd(&c, DPY_SET_STATE, 1, 1, (uint32_t[]){ DPY_STATE_MAXIMIZED });
 	check("maximized: the size of the screen, less the frame",
 	      flush(&c) == 0 && configured(&c, 1, &e) && (e.flags & DPY_CF_MAXIMIZED) &&
-	      (int)e.a == screen_w - 8 && (int)e.b == screen_h - 28);
+	      (int)e.a == screen_w - 8 && (int)e.b == screen_h - 36);
 	struct buf big;
 	check("drawn so", buffer(&c, &big, 9, e.a, e.b, DPY_XRGB8888, GREEN) &&
 			  show(&c, 1, &big, false) == 0 && count(GREEN) == (long)e.a * e.b);
-	check("in its place", find(GREEN, &sx, &sy, &w, &h) && sx == 4 && sy == 24);
+	check("in its place", find(GREEN, &sx, &sy, &w, &h) && sx == 4 && sy == 32);
 	cmd(&c, DPY_SET_STATE, 1, 1, (uint32_t[]){ 0 });
 	bool ok = flush(&c) == 0 && configured(&c, 1, &e);
 	ok = ok && show(&c, 1, &r, false) == 0;

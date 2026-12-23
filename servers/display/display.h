@@ -128,6 +128,8 @@ void wm_cursor_changed(struct client *c);
 void wm_input(const struct input_event *e);
 void wm_active(bool on);
 struct rect wm_frame(const struct surface *s);  /* with its decorations */
+struct rect wm_extent(const struct surface *s); /* and its shadow: all it draws on */
+struct rect wm_opaque(const struct surface *s); /* what of the frame hides what is below */
 void wm_draw_frame(const struct surface *s, uint32_t *dst, int stride, struct rect clip);
 struct rect wm_cursor(void);
 void wm_draw_cursor(uint32_t *dst, int stride, struct rect clip);
