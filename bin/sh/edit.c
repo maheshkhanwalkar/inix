@@ -137,6 +137,12 @@ static void emitf(const char *fmt, ...)
 }
 
 /* How wide s is on the screen: escape sequences take no room. */
+/* A UTF-8 continuation byte: part of the character before. */
+static bool cont(char c)
+{
+	return ((unsigned char)c & 0xc0) == 0x80;
+}
+
 static int width(const char *s)
 {
 	int w = 0;
@@ -149,8 +155,18 @@ static int width(const char *s)
 				s++;
 			continue;
 		}
-		w += (unsigned char)*s++ >= 0x20;
+		w += (unsigned char)*s >= 0x20 && !cont(*s);
+		s++;
 	}
+	return w;
+}
+
+/* Columns of s[0..n): a column for each character (in UTF-8). */
+static int columns(const char *s, size_t n)
+{
+	int w = 0;
+	for (size_t i = 0; i < n; i++)
+		w += !cont(s[i]);
 	return w;
 }
 
@@ -172,11 +188,11 @@ static void refresh(struct line *l)
 		emits("\033[0m");
 	}
 	/* A terminal wraps only when a character follows: wrap here, to know where we are. */
-	int end = l->plen + l->len + hlen;
+	int end = l->plen + columns(l->buf, l->len) + columns(l->hint, hlen);
 	l->end_blank = end > 0 && end % l->cols == 0;
 	if (l->end_blank)
 		emits("\n");
-	int cur = l->plen + l->pos, row = cur / l->cols, col = cur % l->cols;
+	int cur = l->plen + columns(l->buf, l->pos), row = cur / l->cols, col = cur % l->cols;
 	l->end_row = end / l->cols;
 	if (l->end_row > row)
 		emitf("\033[%dA", l->end_row - row);
@@ -249,6 +265,25 @@ static int getkey(void)
 
 /* --------------------------------------------------------------- editing */
 
+/* Where the character before p starts, and where the one at p ends. */
+static size_t prev_char(const struct line *l, size_t p)
+{
+	if (p > 0)
+		p--;
+	while (p > 0 && cont(l->buf[p]))
+		p--;
+	return p;
+}
+
+static size_t next_char(const struct line *l, size_t p)
+{
+	if (p < l->len)
+		p++;
+	while (p < l->len && cont(l->buf[p]))
+		p++;
+	return p;
+}
+
 static void insert(struct line *l, const char *s, size_t n)
 {
 	if (n > sizeof(l->buf) - 1 - l->len)
@@ -286,7 +321,7 @@ static void set_line(struct line *l, const char *s)
 static bool word_char(char c)
 {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-	       c == '_';
+	       c == '_' || (unsigned char)c >= 0x80;      /* (letters beyond ASCII) */
 }
 
 /* Words for Alt-b, Alt-f and Alt-d: letters, digits and _. */
@@ -1232,12 +1267,12 @@ char *edit_line(const char *prompt)
 			/* fall through */
 		case K_DELETE:
 			if (l.pos < l.len)
-				cut(&l, l.pos, l.pos + 1, false);
+				cut(&l, l.pos, next_char(&l, l.pos), false);
 			break;
 		case DEL:
 		case '\b':
 			if (l.pos > 0)
-				cut(&l, l.pos - 1, l.pos, false);
+				cut(&l, prev_char(&l, l.pos), l.pos, false);
 			break;
 		case CTRL('a'):
 		case K_HOME:
@@ -1251,13 +1286,12 @@ char *edit_line(const char *prompt)
 			break;
 		case CTRL('b'):
 		case K_LEFT:
-			if (l.pos > 0)
-				l.pos--;
+			l.pos = prev_char(&l, l.pos);
 			break;
 		case CTRL('f'):
 		case K_RIGHT:
 			if (l.pos < l.len)
-				l.pos++;
+				l.pos = next_char(&l, l.pos);
 			else
 				take_hint(&l, false);
 			break;
@@ -1312,6 +1346,15 @@ char *edit_line(const char *prompt)
 			if (key >= 0x20 && key < DEL) {
 				char c = key;
 				insert(&l, &c, 1);
+			} else if (key >= 0xc0 && key < 0xf8) {
+				/* A character in UTF-8: the rest of its bytes. */
+				char c[4] = { key };
+				size_t n = key >= 0xf0 ? 4 : key >= 0xe0 ? 3 : 2, i = 1;
+				int b;
+				while (i < n && (b = getbyte()) >= 0 && cont(b))
+					c[i++] = b;
+				if (i == n)
+					insert(&l, c, n);
 			}
 			break;
 		}
