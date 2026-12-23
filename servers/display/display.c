@@ -16,7 +16,7 @@
  * go, and its connection answers -EPROTO.
  *
  * compose.c draws, wm.c manages windows and the pointer; here are the
- * clients, their requests and their events.
+ * clients, their requests and their events, and what a commit does.
  */
 #include <errno.h>
 #include <signal.h>
@@ -42,6 +42,11 @@ static struct kbd_map keymap;
 static struct client clients[MAX_CLIENTS];
 static int endpoint;
 static int seat = -1;
+
+static uint32_t clamp_size(uint32_t v)
+{
+	return v < MAX_SIZE ? v : MAX_SIZE;
+}
 
 /* ---------------------------------------------------------------- events */
 
@@ -119,15 +124,7 @@ void frames_shown(uint32_t ms)
 	}
 }
 
-/* ------------------------------------------------------ surfaces, buffers */
-
-static struct surface *find_surface(struct client *c, uint32_t id)
-{
-	for (int i = 0; id && i < MAX_SURFACES; i++)
-		if (c->surfaces[i].id == id)
-			return &c->surfaces[i];
-	return NULL;
-}
+/* --------------------------------------------------------------- buffers */
 
 static struct buffer *find_buffer(struct client *c, uint32_t id)
 {
@@ -140,9 +137,54 @@ static struct buffer *find_buffer(struct client *c, uint32_t id)
 static void buffer_unref(struct buffer *b)
 {
 	if (b && --b->refs == 0) {
-		sys_vm_free((void *)b->pixels, b->map_size);
+		sys_vm_free(b->map, b->map_size);
 		*b = (struct buffer){ 0 };
 	}
+}
+
+/* DPY_BUFFER: w0: id | offset << 32, w1: width | height << 32, w2: stride | format << 32. */
+static long new_buffer(struct client *c, struct ipc_msg *req)
+{
+	int h = server_take_handle(req);
+	if (h < 0)
+		return h;
+	uint32_t id = req->w[0], offset = req->w[0] >> 32;
+	uint32_t w = req->w[1], ht = req->w[1] >> 32;
+	uint32_t stride = req->w[2], format = req->w[2] >> 32;
+	size_t first = offset & ~4095u, skip = offset - first;
+	size_t map = (skip + (size_t)stride * ht + 4095) & ~(size_t)4095;
+	struct buffer *b = NULL;
+	long r, have = sys_memobj_size(h);
+
+	for (int i = 0; i < MAX_BUFFERS && !b; i++)
+		if (!c->buffers[i].id)
+			b = &c->buffers[i];
+	if (!b)
+		r = -ENOSPC;
+	else if (!id || find_buffer(c, id) || !w || !ht || w > MAX_SIZE || ht > MAX_SIZE ||
+		 stride < w * 4 || stride % 4 || offset % 4 || format > DPY_XRGB8888)
+		r = -EINVAL;
+	else if (have < 0 || (size_t)have < first + map)
+		r = have < 0 ? have : -EINVAL;
+	else if ((r = sys_vm_map_obj(h, first, map, PROT_READ)) >= 0) {
+		*b = (struct buffer){ .c = c, .id = id, .map = (void *)r, .map_size = map,
+				      .pixels = (const uint32_t *)((char *)r + skip),
+				      .width = w, .height = ht, .stride = stride / 4,
+				      .format = format, .refs = 1 };
+		r = 0;
+	}
+	sys_handle_close(h);    /* (the mapping keeps the pages) */
+	return r;
+}
+
+/* -------------------------------------------------------------- surfaces */
+
+static struct surface *find_surface(struct client *c, uint32_t id)
+{
+	for (int i = 0; id && i < MAX_SURFACES; i++)
+		if (c->surfaces[i].id == id)
+			return &c->surfaces[i];
+	return NULL;
 }
 
 /* A surface has finished with its buffer: the client may draw in it again. */
@@ -153,98 +195,146 @@ static void release(struct surface *s, struct buffer *b)
 	buffer_unref(b);
 }
 
-static void destroy_surface(struct surface *s)
+static void state_clear(struct surface_state *st)
 {
-	struct client *c = s->c;
-	for (int i = 0; i < MAX_SURFACES; i++) {        /* its popups go with it */
-		struct surface *p = &c->surfaces[i];
-		if (p->id && p->parent == s) {
-			send_event(c, &(struct dpy_event){ .type = DPY_EV_CLOSE, .id = p->id });
-			if (p->buf) {
-				wm_unmap(p);
-				release(p, p->buf);
-				p->buf = NULL;
-			}
-			p->parent = NULL;
-		}
-	}
-	if (s->buf) {
-		wm_unmap(s);
-		release(s, s->buf);
-	}
-	buffer_unref(s->pending.buf);
-	*s = (struct surface){ 0 };
+	buffer_unref(st->buf);
+	*st = (struct surface_state){ 0 };
 }
 
-/* DPY_BUFFER: w0: id, w1: width | height << 32, w2: stride | format << 32, w3: object. */
-static long new_buffer(struct client *c, struct ipc_msg *req)
+/* Does a commit of s wait for its parent's?  (So it does if its parent's does.) */
+static bool synchronised(const struct surface *s)
 {
-	int h = server_take_handle(req);
-	if (h < 0)
-		return h;
-	uint32_t id = req->w[0], w = req->w[1], ht = req->w[1] >> 32;
-	uint32_t stride = req->w[2], format = req->w[2] >> 32;
-	struct buffer *b = NULL;
-	long r = -EINVAL;
-	for (int i = 0; i < MAX_BUFFERS && !b; i++)
-		if (!c->buffers[i].id)
-			b = &c->buffers[i];
-	size_t size = (size_t)stride * ht, map = (size + 4095) & ~(size_t)4095;
-	long have = sys_memobj_size(h);
-	if (!b)
-		r = -ENOSPC;
-	else if (!id || find_buffer(c, id) || !w || !ht || w > MAX_SIZE || ht > MAX_SIZE ||
-		 stride < w * 4 || stride % 4 || format > DPY_ARGB8888)
-		r = -EINVAL;
-	else if (have < 0 || (size_t)have < map)
-		r = have < 0 ? have : -EINVAL;
-	else if ((r = sys_vm_map_obj(h, 0, map, PROT_READ)) >= 0) {
-		*b = (struct buffer){ .c = c, .id = id, .pixels = (const uint32_t *)r,
-				      .map_size = map, .width = w, .height = ht,
-				      .stride = stride / 4, .format = format, .refs = 1 };
-		r = 0;
-	}
-	sys_handle_close(h);    /* (the mapping keeps the pages) */
-	return r;
+	for (; s && s->role == DPY_SUBSURFACE; s = s->parent)
+		if (s->sync)
+			return true;
+	return false;
 }
 
-/* COMMIT: what was pending is now. */
-static bool commit(struct surface *s)
+/* Make st the surface's state. */
+static void apply(struct surface *s, struct surface_state *st)
 {
-	if (s->pending.attach) {
-		struct buffer *old = s->buf, *b = s->pending.buf;
+	if (st->attach) {
+		struct buffer *old = s->buf, *b = st->buf;
 		struct rect was = s->r;
-		s->pending.attach = false;
-		s->pending.buf = NULL;
 		if (b == old) {
 			buffer_unref(b);        /* (attach's reference: it has one) */
 		} else {
-			if (b && !old && s->role == DPY_POPUP && (!s->parent || !s->parent->buf)) {
-				buffer_unref(b);
-				return false;   /* a popup of nothing on the screen */
-			}
 			s->buf = b;
 			if (b) {
 				s->r.w = b->width;
 				s->r.h = b->height;
 			}
-			if (b && !old)
-				wm_map(s);
-			else if (!b)
-				wm_unmap(s);
-			else if (b->width != was.w || b->height != was.h)
+			if (s->mapped && b && (b->width != was.w || b->height != was.h))
 				wm_resized(s, was);
+			wm_update(s);
 			if (old)
 				release(s, old);
 		}
+		if (s->c->cursor == s)
+			wm_cursor_changed(s->c);
 	}
-	if (s->buf && s->pending.damage.w > 0)
-		damage_surface(s, s->pending.damage);
-	s->pending.damage = (struct rect){ 0 };
-	if (s->pending.frame)
+	if (s->mapped && st->damage.w > 0)
+		damage_surface(s, st->damage);
+	if (st->frame)
 		s->frame_done = true;
-	s->pending.frame = false;
+	*st = (struct surface_state){ 0 };
+}
+
+/* s's state was applied: so is what its subsurfaces kept for that. */
+static void apply_children(struct surface *s)
+{
+	struct client *c = s->c;
+	for (int i = 0; i < MAX_SURFACES; i++) {
+		struct surface *p = &c->surfaces[i];
+		if (!p->id || p->parent != s || p->role != DPY_SUBSURFACE)
+			continue;
+		if (p->move_pending) {
+			p->move_pending = false;
+			p->sx = p->next_sx;
+			p->sy = p->next_sy;
+			wm_moved(p);
+		}
+		if (p->has_cached) {
+			p->has_cached = false;
+			apply(p, &p->cached);
+			apply_children(p);
+		}
+	}
+}
+
+/* COMMIT. */
+static void commit(struct surface *s)
+{
+	if (!synchronised(s)) {
+		apply(s, &s->pending);
+		apply_children(s);
+		return;
+	}
+	struct surface_state *p = &s->pending, *c = &s->cached;   /* keep it, on top */
+	if (p->attach) {
+		buffer_unref(c->buf);
+		c->buf = p->buf;
+		c->attach = true;
+	}
+	c->damage = rect_or(c->damage, p->damage);
+	c->frame |= p->frame;
+	*p = (struct surface_state){ 0 };
+	s->has_cached = true;
+}
+
+static void destroy_surface(struct surface *s)
+{
+	struct client *c = s->c;
+	for (int i = 0; i < MAX_SURFACES; i++) {        /* its popups and parts go off */
+		struct surface *p = &c->surfaces[i];
+		if (p->id && p->parent == s) {
+			if (p->role == DPY_POPUP)
+				send_event(c, &(struct dpy_event){ .type = DPY_EV_CLOSE, .id = p->id });
+			p->parent = NULL;
+			wm_update(p);
+		}
+	}
+	if (c->cursor == s) {
+		c->cursor = NULL;
+		wm_cursor_changed(c);
+	}
+	wm_gone(s);
+	if (s->buf)
+		release(s, s->buf);
+	state_clear(&s->pending);
+	state_clear(&s->cached);
+	*s = (struct surface){ 0 };
+}
+
+static bool new_surface(struct client *c, uint32_t id, size_t n, const uint32_t *a)
+{
+	if (find_surface(c, id) || !id || n < 4 || a[0] < DPY_TOPLEVEL || a[0] > DPY_CURSOR)
+		return false;
+	struct surface *parent = find_surface(c, a[1]), *s = NULL;
+	bool child = a[0] == DPY_POPUP || a[0] == DPY_SUBSURFACE;
+	if (child != (parent != NULL) || (parent && parent->role == DPY_CURSOR))
+		return false;
+	for (int i = 0; i < MAX_SURFACES && !s; i++)
+		if (!c->surfaces[i].id)
+			s = &c->surfaces[i];
+	if (!s)
+		return false;
+	*s = (struct surface){ .c = c, .id = id, .role = a[0], .parent = parent,
+			       .sx = (int32_t)a[2], .sy = (int32_t)a[3], .acked = true,
+			       .sync = true, .decorated = a[0] == DPY_TOPLEVEL };
+	if (s->role == DPY_TOPLEVEL || s->role == DPY_POPUP)
+		wm_configure(s, 0, 0);
 	return true;
+}
+
+/* A string argument, to the command's end. */
+static void string(char *dst, const uint32_t *a, size_t n)
+{
+	n *= 4;
+	if (n > TITLE_MAX - 1)
+		n = TITLE_MAX - 1;
+	memcpy(dst, a, n);
+	dst[n] = '\0';
 }
 
 /* One command of a batch; false if it was wrong. */
@@ -254,28 +344,25 @@ static bool command(struct client *c, const struct dpy_cmd *cmd)
 	size_t n = (cmd->size - sizeof(*cmd)) / 4;
 	struct surface *s = find_surface(c, cmd->id);
 
-	if (cmd->op == DPY_SURFACE) {
-		if (s || !cmd->id || n < 4 || (a[0] != DPY_TOPLEVEL && a[0] != DPY_POPUP))
-			return false;
-		struct surface *parent = find_surface(c, a[1]);
-		if ((a[0] == DPY_POPUP) != (parent != NULL))
-			return false;
-		for (int i = 0; i < MAX_SURFACES && !s; i++)
-			if (!c->surfaces[i].id)
-				s = &c->surfaces[i];
-		if (!s)
-			return false;
-		*s = (struct surface){ .c = c, .id = cmd->id, .role = a[0], .parent = parent,
-				       .r = { (int32_t)a[2], (int32_t)a[3], 0, 0 }, .acked = true };
-		wm_configure(s, 0, 0);
-		return true;
-	}
-	if (cmd->op == DPY_DESTROY_BUFFER) {
+	switch (cmd->op) {
+	case DPY_SURFACE:
+		return new_surface(c, cmd->id, n, a);
+	case DPY_DESTROY_BUFFER: {
 		struct buffer *b = find_buffer(c, cmd->id);
 		if (!b)
 			return false;
 		b->destroyed = true;
 		buffer_unref(b);
+		return true;
+	}
+	case DPY_SET_CURSOR:
+		if (n < 3 || (cmd->id && (!s || s->role != DPY_CURSOR)))
+			return false;
+		c->cursor = s;
+		c->cursor_shape = a[0] < DPY_CURSOR_SHAPES ? a[0] : DPY_CURSOR_ARROW;
+		c->hot_x = clamp_size(a[1]);
+		c->hot_y = clamp_size(a[2]);
+		wm_cursor_changed(c);
 		return true;
 	}
 	if (!s)
@@ -292,25 +379,31 @@ static bool command(struct client *c, const struct dpy_cmd *cmd)
 			b->refs++;
 		return true;
 	}
-	case DPY_DAMAGE: {
+	case DPY_DAMAGE:
 		if (n < 4)
 			return false;
-		uint32_t x = a[0] < MAX_SIZE ? a[0] : MAX_SIZE, y = a[1] < MAX_SIZE ? a[1] : MAX_SIZE;
-		uint32_t w = a[2] < MAX_SIZE ? a[2] : MAX_SIZE, h = a[3] < MAX_SIZE ? a[3] : MAX_SIZE;
-		s->pending.damage = rect_or(s->pending.damage, (struct rect){ x, y, w, h });
+		s->pending.damage = rect_or(s->pending.damage,
+					    (struct rect){ clamp_size(a[0]), clamp_size(a[1]),
+							   clamp_size(a[2]), clamp_size(a[3]) });
 		return true;
-	}
 	case DPY_TITLE:
-		n *= 4;
-		memcpy(s->title, a, n < TITLE_MAX - 1 ? n : TITLE_MAX - 1);
-		s->title[n < TITLE_MAX - 1 ? n : TITLE_MAX - 1] = '\0';
+		string(s->title, a, n);
 		wm_title(s);
+		return true;
+	case DPY_APP_ID:
+		string(s->app_id, a, n);
 		return true;
 	case DPY_MIN_SIZE:
 		if (n < 2)
 			return false;
-		s->min_w = a[0] < MAX_SIZE ? a[0] : MAX_SIZE;
-		s->min_h = a[1] < MAX_SIZE ? a[1] : MAX_SIZE;
+		s->min_w = clamp_size(a[0]);
+		s->min_h = clamp_size(a[1]);
+		return true;
+	case DPY_GEOMETRY:
+		if (n < 4)
+			return false;
+		s->geom = (struct rect){ clamp_size(a[0]), clamp_size(a[1]),
+					 clamp_size(a[2]), clamp_size(a[3]) };
 		return true;
 	case DPY_FRAME:
 		s->pending.frame = true;
@@ -320,9 +413,46 @@ static bool command(struct client *c, const struct dpy_cmd *cmd)
 			wm_acked(s);
 		return true;
 	case DPY_COMMIT:
-		return commit(s);
+		commit(s);
+		return true;
 	case DPY_DESTROY:
 		destroy_surface(s);
+		return true;
+	case DPY_DECORATION:
+		if (n < 1 || s->role != DPY_TOPLEVEL)
+			return false;
+		wm_decorate(s, a[0] == DPY_DECO_SERVER);
+		return true;
+	case DPY_SET_STATE:
+		if (n < 1 || s->role != DPY_TOPLEVEL)
+			return false;
+		wm_set_state(s, a[0] & (DPY_STATE_MAXIMIZED | DPY_STATE_FULLSCREEN));
+		return true;
+	case DPY_MOVE:
+		wm_interactive(s, 0);   /* (refused without a button held: no matter) */
+		return true;
+	case DPY_RESIZE:
+		if (n < 1)
+			return false;
+		if (a[0] & 0xf)
+			wm_interactive(s, a[0] & 0xf);
+		return true;
+	case DPY_SUB_POSITION:
+		if (n < 2 || s->role != DPY_SUBSURFACE)
+			return false;
+		s->next_sx = (int32_t)a[0];
+		s->next_sy = (int32_t)a[1];
+		s->move_pending = true;
+		return true;
+	case DPY_SUB_SYNC:
+		if (n < 1 || s->role != DPY_SUBSURFACE)
+			return false;
+		s->sync = a[0] != 0;
+		if (s->has_cached && !synchronised(s)) {        /* what it kept, now */
+			s->has_cached = false;
+			apply(s, &s->cached);
+			apply_children(s);
+		}
 		return true;
 	}
 	return false;
@@ -519,7 +649,7 @@ static long screenshot(struct ipc_msg *req, struct ipc_msg *reply)
 	size_t size = (size_t)screen_w * screen_h * 4, map = (size + 4095) & ~(size_t)4095;
 	long have = sys_memobj_size(h), r = have < 0 ? have : (size_t)have < map ? -EINVAL : 0;
 	if (r == 0 && (r = sys_vm_map_obj(h, 0, map, PROT_READ | PROT_WRITE)) >= 0) {
-		compose_all((uint32_t *)r);
+		compose_all((uint32_t *)r, req->w[0] & DPY_SHOT_POINTER);
 		sys_vm_free((void *)r, map);
 		reply->w[1] = screen_w;
 		reply->w[2] = screen_h;

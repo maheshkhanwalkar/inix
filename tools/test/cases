@@ -55,7 +55,7 @@ $ sleep 1
 ! sendkey ctrl-alt-f1
 $ sleep 1; cat /tmp/dpy; rm /tmp/dpy
 ^waiting$
-^frame 1 enter 1 down 1 up 1 typed hi!$
+^frame 1 enter 1 cursor 256 down 1 up 1 typed hi!$
 
 == processes
 $ ps

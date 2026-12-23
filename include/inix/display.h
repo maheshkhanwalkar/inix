@@ -4,25 +4,50 @@
  * A client opens a connection (DPY_OPEN on the service handle "display"),
  * a badged handle that is also a file: read() on it returns events, and
  * epoll can wait for them.  Pixels go through shared memory: the client
- * draws into memory objects (<sys/memobj.h>) it has made buffers of
- * (DPY_BUFFER), which the display maps read-only.  Everything else goes
- * in batches of commands (DPY_BATCH), typically one per frame.
+ * draws into memory objects (<sys/memobj.h>, or a memfd: <sys/mman.h>)
+ * and makes buffers of parts of them (DPY_BUFFER), which the display maps
+ * read-only.  Everything else goes in batches of commands (DPY_BATCH),
+ * typically one per frame.
  *
- * A surface is a rectangle of pixels with a role: a toplevel window
- * (the display puts it in a frame, with a title bar, and the user moves,
- * resizes and closes it) or a popup (a menu, placed relative to its
- * parent, closed by a click outside it).  A surface's buffer, the part
- * of it that changed and a FRAME request are pending until COMMIT,
- * which applies them all at once, so a frame is never seen half drawn;
- * its title and smallest size apply at once.  Its size is its buffer's.
+ * The protocol follows Wayland's model closely, so that Wayland clients
+ * can be served through a bridge that translates one for one:
+ * wl_surface, wl_subsurface, xdg_toplevel and xdg_popup are surfaces of
+ * these roles; wl_shm_pool buffers are DPY_BUFFERs at offsets of one
+ * memory object; xdg-decoration is DPY_DECORATION; cursor-shape is
+ * DPY_SET_CURSOR.
+ *
+ * A surface is a rectangle of pixels with a role:
+ *
+ * - a toplevel: a window.  Unless it draws its own decorations, the
+ *   display puts it in a frame (title bar, buttons, border) by which the
+ *   user moves, resizes, maximizes and closes it.  One that draws its own
+ *   asks the display to move or resize it while a button is held
+ *   (DPY_MOVE, DPY_RESIZE), and to maximize it (DPY_SET_STATE).
+ * - a popup: a menu, say, placed from its parent's top left, above
+ *   everything; a click elsewhere closes it (CLOSE).
+ * - a subsurface: part of its parent, drawn above it at an offset
+ *   (DPY_SUB_POSITION) and moving with it; a video in a window, say.  It
+ *   is shown while its parent is.  A synchronised one (the default)
+ *   keeps its commits until its parent's next commit, so that the two
+ *   change in the same frame.
+ * - a cursor: the pointer's picture, while it is over the client's
+ *   surfaces (DPY_SET_CURSOR); never shown otherwise.
+ *
+ * A surface's buffer, the part of it that changed and a FRAME request
+ * are pending until COMMIT, which applies them all at once, so a frame
+ * is never seen half drawn; everything else applies at once.  Its size is
+ * its buffer's.  Its geometry (DPY_GEOMETRY) is the part that is the
+ * window proper, without shadows: sizes the display suggests, and its
+ * placing, are of that.
  *
  * Buffers: once committed, a buffer is the display's to read until it
  * sends RELEASE (another was committed in its place); clients draw into
  * another meanwhile.  Frames: FRAME asks for an event when the display
  * has shown the next commit, the time to draw the one after it, so that
  * an animation goes at the screen's pace.  Sizes: the display suggests
- * one with CONFIGURE (0 x 0: the client chooses), and the client answers
- * with ACK_CONFIGURE and a commit of that size.
+ * one with CONFIGURE (0 x 0: the client chooses), with the window's
+ * state, and the client answers with ACK_CONFIGURE and a commit of that
+ * size.
  *
  * Ids of surfaces and buffers are the client's choice (not 0), so that
  * nothing waits for an answer.  A command of a batch that is wrong (an
@@ -36,22 +61,25 @@
 
 /* On the service handle. */
 #define DPY_OPEN        0x0c00  /* -> w3: a connection */
-#define DPY_SCREENSHOT  0x0c01  /* root: w3: memory object of width * height * 4 bytes,
-				   filled with the screen as XRGB8888 -> w1: width,
-				   w2: height */
+#define DPY_SCREENSHOT  0x0c01  /* root: w0: DPY_SHOT_*, w3: memory object of width *
+				   height * 4 bytes, filled with the screen as XRGB8888
+				   -> w1: width, w2: height */
+#define DPY_SHOT_POINTER 0x1    /* with the pointer */
 /* On a connection (besides FILE_READ, FILE_POLL, FILE_CLOSE). */
-#define DPY_BUFFER      0x0c02  /* w0: id, w1: width | height << 32, w2: stride (bytes)
-				   | format << 32, w3: memory object */
+#define DPY_BUFFER      0x0c02  /* w0: id | offset << 32, w1: width | height << 32,
+				   w2: stride (bytes) | format << 32, w3: memory object */
 #define DPY_BATCH       0x0c03  /* bulk: commands */
 #define DPY_INFO        0x0c04  /* -> w1: the screen's width, w2: height */
 
-/* Pixel formats: 32 bits, 0xAARRGGBB in memory order of a uint32_t. */
-#define DPY_XRGB8888    0       /* opaque */
-#define DPY_ARGB8888    1       /* alpha, premultiplied */
+/* Pixel formats: 32 bits, 0xAARRGGBB as a uint32_t (wl_shm's two). */
+#define DPY_ARGB8888    0       /* alpha, premultiplied */
+#define DPY_XRGB8888    1       /* opaque */
 
 /* Surface roles. */
 #define DPY_TOPLEVEL    1
 #define DPY_POPUP       2
+#define DPY_SUBSURFACE  3
+#define DPY_CURSOR      4
 
 /*
  * Commands: a header and its arguments, as 32-bit words; size is the
@@ -64,8 +92,8 @@ struct dpy_cmd {
 };
 
 enum {
-	DPY_SURFACE = 1,        /* role, parent (popups: else 0), x, y (popups: from the
-				   parent's top left) */
+	DPY_SURFACE = 1,        /* role, parent (popups, subsurfaces: else 0), x, y (from
+				   the parent's top left) */
 	DPY_ATTACH,             /* buffer (0: none, which hides the surface) */
 	DPY_DAMAGE,             /* x, y, w, h: changed, in the buffer */
 	DPY_TITLE,              /* the title, in UTF-8 (to the command's end) */
@@ -75,6 +103,41 @@ enum {
 	DPY_COMMIT,             /* apply what is pending */
 	DPY_DESTROY,            /* the surface goes */
 	DPY_DESTROY_BUFFER,     /* the buffer goes (id: the buffer's) */
+	DPY_APP_ID,             /* what program it is, for the user (to the end) */
+	DPY_GEOMETRY,           /* x, y, w, h: the window proper (0 x 0: all of it) */
+	DPY_DECORATION,         /* DPY_DECO_*: who draws the frame */
+	DPY_SET_STATE,          /* DPY_STATE_* wanted (a CONFIGURE answers) */
+	DPY_MOVE,               /* the user moves the window, while the button is held */
+	DPY_RESIZE,             /* edges (DPY_EDGE_*): resizes it, the same way */
+	DPY_SUB_POSITION,       /* x, y: from the parent (at its next commit) */
+	DPY_SUB_SYNC,           /* 1: commits wait for the parent's (the default), 0: not */
+	DPY_SET_CURSOR,         /* shape (DPY_CURSOR_*), hot x, y: the pointer's picture over
+				   our surfaces; id: a cursor surface, 0: the shape */
+};
+
+#define DPY_DECO_CLIENT 0       /* the client draws its own */
+#define DPY_DECO_SERVER 1       /* the display frames it (the default) */
+
+#define DPY_STATE_MAXIMIZED  0x1
+#define DPY_STATE_FULLSCREEN 0x2
+
+#define DPY_EDGE_LEFT   0x1
+#define DPY_EDGE_RIGHT  0x2
+#define DPY_EDGE_TOP    0x4
+#define DPY_EDGE_BOTTOM 0x8
+
+/* The display's own pointer pictures. */
+enum {
+	DPY_CURSOR_ARROW,
+	DPY_CURSOR_TEXT,
+	DPY_CURSOR_HAND,
+	DPY_CURSOR_MOVE,
+	DPY_CURSOR_EW,          /* resize: left and right */
+	DPY_CURSOR_NS,
+	DPY_CURSOR_NWSE,
+	DPY_CURSOR_NESW,
+	DPY_CURSOR_NONE,        /* hidden */
+	DPY_CURSOR_SHAPES
 };
 
 /* Events, 32 bytes each. */
@@ -84,7 +147,7 @@ struct dpy_event {
 	uint32_t id;            /* the surface (RELEASE: the buffer) */
 	int32_t x, y;           /* pointer events: where, in the surface */
 	uint32_t a, b;          /* by type */
-	char text[8];           /* KEY: what it typed, UTF-8, NUL padded */
+	char text[8];           /* KEY: what it typed, UTF-8, NUL padded if shorter */
 };
 
 enum {
@@ -102,7 +165,11 @@ enum {
 				   text: what it typed */
 };
 
-#define DPY_CF_FOCUSED  0x1
-#define DPY_CF_RESIZING 0x2
+/* CONFIGURE flags: the window's state. */
+#define DPY_CF_FOCUSED    0x1
+#define DPY_CF_RESIZING   0x2
+#define DPY_CF_MAXIMIZED  0x4
+#define DPY_CF_FULLSCREEN 0x8
+#define DPY_CF_DECORATED  0x10  /* the display draws its frame */
 
 #endif

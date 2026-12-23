@@ -16,7 +16,7 @@
 #include <inix/server.h>
 
 #define MAX_CLIENTS     32
-#define MAX_SURFACES    32      /* a client's */
+#define MAX_SURFACES    64      /* a client's */
 #define MAX_BUFFERS     64      /* a client's */
 #define EVENT_QUEUE     512     /* a client's events not yet read */
 #define TITLE_MAX       64
@@ -27,41 +27,60 @@ struct rect {
 
 struct client;
 
-/* Pixels a client draws into: a memory object, mapped read-only. */
+/* Pixels a client draws into: part of a memory object, mapped read-only. */
 struct buffer {
 	struct client *c;
 	uint32_t id;                    /* 0: a free slot */
 	bool destroyed;                 /* by the client: kept while shown */
-	const uint32_t *pixels;
+	void *map;                      /* the mapping (from a page boundary) */
 	size_t map_size;
+	const uint32_t *pixels;         /* in it */
 	int width, height, stride;      /* stride in pixels */
 	int format;                     /* DPY_XRGB8888, DPY_ARGB8888 */
 	int refs;                       /* the client's (until destroyed), surfaces' */
 };
 
+/* What COMMIT applies (and a synchronised subsurface keeps till its parent's). */
+struct surface_state {
+	struct buffer *buf;
+	bool attach;                    /* buf was set (perhaps to none) */
+	struct rect damage;             /* in the buffer; w 0: none */
+	bool frame;
+};
+
 struct surface {
 	struct client *c;
 	uint32_t id;                    /* 0: a free slot */
-	int role;                       /* DPY_TOPLEVEL, DPY_POPUP */
-	struct surface *parent;         /* a popup's */
+	int role;                       /* DPY_TOPLEVEL, ... */
+	struct surface *parent;         /* a popup's, a subsurface's */
 	struct rect r;                  /* its pixels on the screen */
-	struct buffer *buf;             /* shown (committed); NULL: not on the screen */
-	char title[TITLE_MAX];
-	int min_w, min_h;
+	int sx, sy;                     /* popups, subsurfaces: r from the parent's corner */
+	struct buffer *buf;             /* committed; NULL: none */
+	bool mapped;                    /* on the screen (in the stack) */
+	bool placed;                    /* has been put somewhere */
 	bool frame_done;                /* send FRAME when the next frame is shown */
+
+	struct surface_state pending;
+	struct surface_state cached;    /* a synchronised subsurface's commit */
+	bool has_cached;
+	bool sync;                      /* subsurface: synchronised */
+	bool move_pending;              /* subsurface: new sx, sy at the parent's commit */
+	int next_sx, next_sy;
+
+	/* Toplevels. */
+	char title[TITLE_MAX];
+	char app_id[TITLE_MAX];
+	int min_w, min_h;
+	struct rect geom;               /* the window proper (w 0: all of it) */
+	bool decorated;                 /* the display draws its frame */
+	unsigned state;                 /* DPY_STATE_* */
+	struct rect saved;              /* where it was before maximized, ... */
 	uint32_t serial;                /* of the last CONFIGURE sent */
 	bool acked;                     /* ... which the client has answered */
-	bool want;                      /* a size to suggest once it has: */
+	bool want;                      /* another to send when it has: */
 	int want_w, want_h;
-	bool placed;                    /* has been put somewhere on the screen */
-
-	/* What COMMIT applies. */
-	struct {
-		struct buffer *buf;
-		bool attach;            /* buf was set (perhaps to none) */
-		struct rect damage;     /* in the buffer; w 0: none */
-		bool frame;
-	} pending;
+	bool place_on_ack;              /* move to place_x, place_y on the answer */
+	int place_x, place_y;
 
 	TAILQ_ENTRY(surface) stack;     /* on the screen, bottom to top */
 };
@@ -72,6 +91,9 @@ struct client {
 	int pid;                        /* gone when it is */
 	struct buffer buffers[MAX_BUFFERS];
 	struct surface surfaces[MAX_SURFACES];
+	struct surface *cursor;         /* the pointer over our surfaces: this, */
+	int cursor_shape;               /* else this shape */
+	int hot_x, hot_y;
 	struct dpy_event events[EVENT_QUEUE];
 	unsigned ev_head, ev_count;
 	uint64_t reader;                /* a FILE_READ waiting for events (token) */
@@ -92,12 +114,17 @@ void frames_shown(uint32_t ms);     /* one was shown: tell them */
 /* wm.c: windows and the pointer */
 extern struct surface *focus;       /* has the keyboard */
 void wm_init(void);
-void wm_map(struct surface *s);         /* it is on the screen now */
-void wm_unmap(struct surface *s);       /* it is not */
+void wm_update(struct surface *s);      /* on the screen or not, with what it has */
+void wm_gone(struct surface *s);        /* about to be destroyed */
 void wm_resized(struct surface *s, struct rect old);    /* old: where it was */
+void wm_moved(struct surface *s);       /* a subsurface's sx, sy changed */
 void wm_title(struct surface *s);
 void wm_configure(struct surface *s, int w, int h);
 void wm_acked(struct surface *s);
+void wm_set_state(struct surface *s, unsigned state);
+void wm_decorate(struct surface *s, bool on);
+bool wm_interactive(struct surface *s, unsigned edges);  /* DPY_MOVE (0), DPY_RESIZE */
+void wm_cursor_changed(struct client *c);
 void wm_input(const struct input_event *e);
 void wm_active(bool on);
 struct rect wm_frame(const struct surface *s);  /* with its decorations */
@@ -112,7 +139,8 @@ void damage(struct rect r);             /* to be drawn again, on the screen */
 void damage_surface(const struct surface *s, struct rect r);    /* in its buffer */
 uint64_t compose_tick(uint64_t now);    /* a frame if one is due */
 void compose_active(bool on);
-void compose_all(uint32_t *dst);        /* the whole picture, for a screenshot */
+void compose_all(uint32_t *dst, bool pointer);  /* the whole picture, for a screenshot */
+void blend(uint32_t *dst, int stride, const struct buffer *b, int x, int y, struct rect clip);
 
 /* Rectangles. */
 static inline struct rect rect_and(struct rect a, struct rect b)

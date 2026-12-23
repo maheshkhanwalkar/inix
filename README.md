@@ -301,9 +301,15 @@ The protocols between processes are in `include/inix/proto.h`:
   to draw at the screen's pace (60 a second at most, and not at all
   while the console has the screen). The display composites what
   changed into a copy of the screen in memory and copies that to the
-  framebuffer; it draws windows' frames itself (title bar, close button,
-  border), and moves, resizes and raises them with the mouse
-  (Alt-drag, Alt-Tab too). Its events (configure, focus, pointer, keys
+  framebuffer; it draws windows' frames itself (title bar, maximize and
+  close buttons, border) unless a client draws its own, and moves,
+  resizes, maximizes and raises them with the mouse (Alt-drag, Alt-Tab
+  too). Popups (menus) and subsurfaces (parts of a window, committed
+  with it) hang from windows, and a client may give the pointer its own
+  picture or one of the display's shapes. The protocol follows
+  Wayland's model (surfaces, subsurfaces, xdg toplevels and popups, shm
+  pools as memfds at offsets, server or client decorations, cursor
+  shapes), so that a bridge can serve Wayland clients one for one. Its events (configure, focus, pointer, keys
   with the text they typed) are read from the connection as from a
   file, so `epoll` waits for them. A client sees only its own windows
   and the input given to them; one that breaks the protocol, or reads

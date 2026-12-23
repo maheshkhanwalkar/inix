@@ -17,6 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/epoll.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <inix/display.h>
 #include <inix/input.h>
@@ -149,11 +150,11 @@ static bool toplevel(struct conn *c, uint32_t id, const char *title)
 static uint32_t *shot;
 static int shot_obj;
 
-/* Pixels of the screen that are 'color'. */
-static long count(uint32_t color)
+/* Pixels of the screen that are 'color' (with the pointer, or not). */
+static long count_shot(uint32_t color, unsigned flags)
 {
 	int h = sys_handle_dup(shot_obj, 0);   /* (sent, and so ours no longer) */
-	struct ipc_msg m = { .tag = DPY_SCREENSHOT | IPC_TAG_HANDLE, .w = { 0, 0, 0, h } };
+	struct ipc_msg m = { .tag = DPY_SCREENSHOT | IPC_TAG_HANDLE, .w = { flags, 0, 0, h } };
 	long r = ipc_rpc(service, &m);
 	sys_handle_close(h);
 	if (r < 0)
@@ -162,6 +163,34 @@ static long count(uint32_t color)
 	for (long i = 0; i < (long)screen_w * screen_h; i++)
 		n += (shot[i] & 0xffffff) == color;
 	return n;
+}
+
+static long count(uint32_t color)
+{
+	return count_shot(color, 0);
+}
+
+/* Where the screen is 'color' in the last screenshot (count() takes one): its bounds. */
+static bool find(uint32_t color, int *x, int *y, int *w, int *h)
+{
+	int x0 = screen_w, y0 = screen_h, x1 = -1, y1 = -1;
+	for (int j = 0; j < screen_h; j++)
+		for (int i = 0; i < screen_w; i++)
+			if ((shot[(size_t)j * screen_w + i] & 0xffffff) == color) {
+				x0 = i < x0 ? i : x0, x1 = i > x1 ? i : x1;
+				y0 = j < y0 ? j : y0, y1 = j > y1 ? j : y1;
+			}
+	*x = x0, *y = y0, *w = x1 - x0 + 1, *h = y1 - y0 + 1;
+	return x1 >= 0;
+}
+
+/* Answer the next CONFIGURE (passing over other events): its size and flags. */
+static bool configured(struct conn *c, uint32_t id, struct dpy_event *e)
+{
+	if (!wait_for(c, DPY_EV_CONFIGURE, e, 2000) || e->id != id)
+		return false;
+	cmd(c, DPY_ACK_CONFIGURE, id, 1, (uint32_t[]){ e->x });
+	return true;
 }
 
 /* ---------------------------------------------------------------- tests */
@@ -212,6 +241,92 @@ static void windows(void)
 	check("closing takes its windows away", count(RED) == 0);
 }
 
+#define BLUE    0x2040c0
+#define ORANGE  0xe08020
+#define FRAME   0x5e81ac        /* the display's frame round the focused window */
+
+/* Buffers in one memfd; subsurfaces; decorations; maximizing. */
+static void more(void)
+{
+	struct conn c;
+	struct buf r;
+	struct dpy_event e;
+	int x, y, w, h, sx, sy;
+	check("connects again", dpy_connect(&c) && buffer(&c, &r, 1, 200, 100, DPY_XRGB8888, RED));
+
+	/* Two buffers in a memfd, the second at an offset off a page boundary. */
+	int fd = memfd_create("pool", 0);
+	size_t a = 40 * 30 * 4, size = 2 * a;
+	uint32_t *pool = ftruncate(fd, size) == 0 ?
+			 mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+	check("a pool", pool != MAP_FAILED);
+	for (size_t i = 0; i < 2 * a / 4; i++)
+		pool[i] = i < a / 4 ? BLUE : ORANGE;
+	bool made = true;
+	for (int i = 0; i < 2; i++) {
+		struct ipc_msg m = { .tag = DPY_BUFFER | IPC_TAG_HANDLE,
+				     .w = { (2 + i) | (uint64_t)(i * a) << 32, 40 | 30ull << 32,
+					    40 * 4 | (uint64_t)DPY_XRGB8888 << 32,
+					    sys_handle_dup(fd_handle(fd), 0) } };
+		made &= ipc_rpc(c.h, &m) == 0;
+		sys_handle_close(m.w[3]);
+	}
+	check("buffers at offsets of it (one not on a page boundary)", made);
+	struct buf blue = { 2, NULL, 40, 30 }, orange = { 3, NULL, 40, 30 };
+
+	/* A window with a subsurface. */
+	check("a window", toplevel(&c, 1, "parts") && show(&c, 1, &r, false) == 0);
+	cmd(&c, DPY_SURFACE, 2, 4, (uint32_t[]){ DPY_SUBSURFACE, 1, 20, 10 });
+	check("a synchronised subsurface waits for its parent",
+	      flush(&c) == 0 && show(&c, 2, &blue, false) == 0 && count(BLUE) == 0);
+	cmd(&c, DPY_COMMIT, 1, 0, NULL);
+	check("and comes with it", flush(&c) == 0 && count(BLUE) == 40 * 30);
+	check("at its place", find(RED, &x, &y, &w, &h) && find(BLUE, &sx, &sy, &w, &h) &&
+			      sx - x == 20 && sy - y == 10);
+	cmd(&c, DPY_SUB_POSITION, 2, 2, (uint32_t[]){ 100, 50 });
+	cmd(&c, DPY_COMMIT, 1, 0, NULL);
+	check("it moves with its parent's commit", flush(&c) == 0 && count(BLUE) == 40 * 30 &&
+	      find(BLUE, &sx, &sy, &w, &h) && sx - x == 100 && sy - y == 50);
+	cmd(&c, DPY_SUB_SYNC, 2, 1, (uint32_t[]){ 0 });
+	check("not synchronised, it shows at once",
+	      flush(&c) == 0 && show(&c, 2, &orange, false) == 0 && count(ORANGE) == 40 * 30 &&
+	      count(BLUE) == 0);
+	check("only while its parent is", show(&c, 1, NULL, false) == 0 && count(ORANGE) == 0 &&
+					  show(&c, 1, &r, false) == 0 && count(ORANGE) == 40 * 30);
+	cmd(&c, DPY_DESTROY, 2, 0, NULL);
+	check("and goes", flush(&c) == 0 && count(ORANGE) == 0 && count(RED) == 200 * 100);
+
+	/* Decorations: ours, or the display's. */
+	check("framed by the display", count(FRAME) > 0);
+	cmd(&c, DPY_DECORATION, 1, 1, (uint32_t[]){ DPY_DECO_CLIENT });
+	check("asking to draw our own", flush(&c) == 0 && configured(&c, 1, &e) &&
+					!(e.flags & DPY_CF_DECORATED));
+	check("no frame", show(&c, 1, &r, false) == 0 && count(FRAME) == 0);
+	cmd(&c, DPY_DECORATION, 1, 1, (uint32_t[]){ DPY_DECO_SERVER });
+	check("framed again", flush(&c) == 0 && configured(&c, 1, &e) &&
+			      (e.flags & DPY_CF_DECORATED) && show(&c, 1, &r, false) == 0 &&
+			      count(FRAME) > 0);
+
+	/* Maximized: the screen less the frame, and back. */
+	find(RED, &x, &y, &w, &h);
+	cmd(&c, DPY_SET_STATE, 1, 1, (uint32_t[]){ DPY_STATE_MAXIMIZED });
+	check("maximized: the size of the screen, less the frame",
+	      flush(&c) == 0 && configured(&c, 1, &e) && (e.flags & DPY_CF_MAXIMIZED) &&
+	      (int)e.a == screen_w - 8 && (int)e.b == screen_h - 28);
+	struct buf big;
+	check("drawn so", buffer(&c, &big, 9, e.a, e.b, DPY_XRGB8888, GREEN) &&
+			  show(&c, 1, &big, false) == 0 && count(GREEN) == (long)e.a * e.b);
+	check("in its place", find(GREEN, &sx, &sy, &w, &h) && sx == 4 && sy == 24);
+	cmd(&c, DPY_SET_STATE, 1, 1, (uint32_t[]){ 0 });
+	bool ok = flush(&c) == 0 && configured(&c, 1, &e);
+	ok = ok && show(&c, 1, &r, false) == 0;
+	ok = ok && count(RED) >= 0 && find(RED, &sx, &sy, &w, &h);    /* (a new screenshot) */
+	check("and back as it was", ok && !(e.flags & DPY_CF_MAXIMIZED) && e.a == 200 &&
+				    e.b == 100 && sx == x && sy == y);
+	close(c.fd);
+	close(fd);
+}
+
 /* "dpytest child": a window, and exit without a word. */
 static int child(void)
 {
@@ -249,12 +364,21 @@ static int input(void)
 	printf("waiting\n");
 	fflush(stdout);
 	bool frame = false, enter = false, down = false, up = false;
+	long cursor = -1;
+	struct buf pic;
+	buffer(&c, &pic, 2, 16, 16, DPY_ARGB8888, 0xffc020c0);
+	cmd(&c, DPY_SURFACE, 2, 4, (uint32_t[]){ DPY_CURSOR, 0, 0, 0 });
+	show(&c, 2, &pic, false);
 	char typed[64] = "";
 	while (next_event(&c, &e, 20000)) {
 		if (e.type == DPY_EV_FRAME)
 			frame = true;
-		else if (e.type == DPY_EV_ENTER)
-			enter = true;
+		else if (e.type == DPY_EV_ENTER && !enter) {
+			enter = true;   /* our own pointer, while it is over us */
+			cmd(&c, DPY_SET_CURSOR, 2, 3, (uint32_t[]){ 0, 8, 8 });
+			flush(&c);
+			cursor = count_shot(0xc020c0, DPY_SHOT_POINTER);
+		}
 		else if (e.type == DPY_EV_BUTTON && e.a == BTN_LEFT)
 			*(e.b ? &down : &up) = true;
 		else if (e.type == DPY_EV_KEY && e.b && e.text[0])
@@ -262,7 +386,8 @@ static int input(void)
 		if (strchr(typed, '!'))
 			break;
 	}
-	printf("frame %d enter %d down %d up %d typed %s\n", frame, enter, down, up, typed);
+	printf("frame %d enter %d cursor %ld down %d up %d typed %s\n", frame, enter, cursor,
+	       down, up, typed);
 	return 0;
 }
 
@@ -287,6 +412,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && strcmp(argv[1], "input") == 0)
 		return input();
 	windows();
+	more();
 	death();
 	printf("dpytest: %d failed\n", failures);
 	return failures != 0;

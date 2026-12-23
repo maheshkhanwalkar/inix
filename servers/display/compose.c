@@ -81,13 +81,12 @@ void damage_surface(const struct surface *s, struct rect r)
 	damage(rect_and(r, s->r));
 }
 
-/* A surface's pixels within clip (on the screen). */
-static void draw_pixels(const struct surface *s, uint32_t *dst, int stride, struct rect clip)
+/* Buffer b's pixels, its top left at x, y on the screen, within clip. */
+void blend(uint32_t *dst, int stride, const struct buffer *b, int x0, int y0, struct rect clip)
 {
-	const struct buffer *b = s->buf;
-	struct rect r = rect_and(s->r, clip);
+	struct rect r = rect_and((struct rect){ x0, y0, b->width, b->height }, clip);
 	for (int y = r.y; y < r.y + r.h; y++) {
-		const uint32_t *src = b->pixels + (size_t)(y - s->r.y) * b->stride + (r.x - s->r.x);
+		const uint32_t *src = b->pixels + (size_t)(y - y0) * b->stride + (r.x - x0);
 		uint32_t *d = dst + (size_t)y * stride + r.x;
 		if (b->format == DPY_XRGB8888) {
 			memcpy(d, src, r.w * 4);
@@ -113,7 +112,7 @@ static bool hides(const struct surface *s, struct rect r)
 }
 
 /* Paint r of the picture into dst (stride pixels a row). */
-static void paint(struct rect r, uint32_t *dst, int stride)
+static void paint(struct rect r, uint32_t *dst, int stride, bool pointer)
 {
 	struct surface *s, *from = NULL;
 	TAILQ_FOREACH_REVERSE(s, &stack, surface_list, stack) {
@@ -133,9 +132,10 @@ static void paint(struct rect r, uint32_t *dst, int stride)
 		if (f.w == 0)
 			continue;
 		wm_draw_frame(s, dst, stride, f);
-		draw_pixels(s, dst, stride, f);
+		blend(dst, stride, s->buf, s->r.x, s->r.y, f);
 	}
-	wm_draw_cursor(dst, stride, r);
+	if (pointer)
+		wm_draw_cursor(dst, stride, r);
 }
 
 /* Copy r of the back buffer to the framebuffer. */
@@ -164,7 +164,7 @@ uint64_t compose_tick(uint64_t now)
 	if (now < next_frame)
 		return next_frame;
 	for (int i = 0; i < ndmg; i++) {
-		paint(dmg[i], back, screen_w);
+		paint(dmg[i], back, screen_w, true);
 		output(dmg[i]);
 	}
 	ndmg = 0;
@@ -183,7 +183,7 @@ void compose_active(bool on)
 	}
 }
 
-void compose_all(uint32_t *dst)
+void compose_all(uint32_t *dst, bool pointer)
 {
-	paint((struct rect){ 0, 0, screen_w, screen_h }, dst, screen_w);
+	paint((struct rect){ 0, 0, screen_w, screen_h }, dst, screen_w, pointer);
 }
