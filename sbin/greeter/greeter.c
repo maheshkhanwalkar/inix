@@ -9,12 +9,14 @@
  * its own.  When the panel exits (Log out) the rest of the session is
  * ended with it, and so is the greeter; init starts another.
  *
- * Restart and Power off, at the bottom right, ask init to end the
- * system, on a handle init gave the greeter for that alone ("power"),
- * since nobody may not otherwise.  The handle is closed before a
+ * The power button, at the bottom right, opens a menu of Restart and
+ * Power off; either is asked again (a card over the screen) before
+ * init is asked to end the system, on a handle init gave the greeter
+ * for that alone ("power"), since nobody may not otherwise.  The handle is closed before a
  * session starts: users power off as root, as on the console.
  */
 #include <errno.h>
+#include <math.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
@@ -41,6 +43,9 @@
 #define WALL_TOP        0xff3d4c66
 #define WALL_BOTTOM     0xff171b22
 #define CARD            0xf02e3440
+#define POWER_SIZE      40      /* the power button, round */
+#define CONFIRM_W       340
+#define CONFIRM_H       172
 
 static struct gui *gui;
 static struct gui_window *win;
@@ -48,9 +53,18 @@ static int width, height;
 static struct ui_entry name = { .placeholder = "Name", .focused = true };
 static struct ui_entry password = { .placeholder = "Password", .secret = true };
 static struct ui_button sign_in = { .label = "Sign in", .primary = true };
-static struct ui_button restart = { .label = "Restart" };
-static struct ui_button power_off = { .label = "Power off" };
 static int power = -1;                  /* init's handle for ending the system */
+
+/* The power button, its menu, and the question before ending the system. */
+static struct draw_rect power_r;
+static bool power_hot;
+static struct gui_window *menu_win;
+static const char *const menu_items[] = { "Restart", "Power off" };
+static const int menu_how[] = { RB_AUTOBOOT, RB_POWEROFF };
+static struct ui_menu menu = { .items = menu_items, .n = 2, .hot = -1 };
+static int confirming = -1;             /* RB_* asked about; -1: none */
+static struct ui_button cancel = { .label = "Cancel" };
+static struct ui_button confirm = { .primary = true };
 static const char *message;             /* why the last try failed */
 static struct tm now;
 static bool signed_in;
@@ -68,8 +82,57 @@ static void layout(void)
 	name.r = (struct draw_rect){ x, c.y + 96, w, FIELD_H };
 	password.r = (struct draw_rect){ x, c.y + 96 + FIELD_H + 12, w, FIELD_H };
 	sign_in.r = (struct draw_rect){ x, c.y + CARD_H - 32 - FIELD_H, w, FIELD_H };
-	power_off.r = (struct draw_rect){ width - 16 - 104, height - 16 - 34, 104, 34 };
-	restart.r = (struct draw_rect){ power_off.r.x - 8 - 104, power_off.r.y, 104, 34 };
+	power_r = (struct draw_rect){ width - 16 - POWER_SIZE, height - 16 - POWER_SIZE,
+				      POWER_SIZE, POWER_SIZE };
+	int cx = (width - CONFIRM_W) / 2, cy = (height - CONFIRM_H) / 2;
+	int bw = (CONFIRM_W - 3 * 24) / 2;
+	cancel.r = (struct draw_rect){ cx + 24, cy + CONFIRM_H - 24 - 36, bw, 36 };
+	confirm.r = (struct draw_rect){ cx + 48 + bw, cancel.r.y, bw, 36 };
+}
+
+/* The power sign: a ring open at the top, and a bar down into it. */
+static void power_icon(struct draw *d, float cx, float cy, float r, uint32_t color)
+{
+	struct draw_path p;
+	draw_path_init(&p);
+	for (int i = 0; i <= 40; i++) {         /* from 60 degrees right of the top round */
+		float a = (float)M_PI / 3 + i * (5 * (float)M_PI / 3) / 40;
+		float x = cx + sinf(a) * r, y = cy - cosf(a) * r;
+		if (i)
+			draw_line_to(&p, x, y);
+		else
+			draw_move(&p, x, y);
+	}
+	draw_stroke_path(d, &p, 2.2f, color);
+	draw_path_free(&p);
+	draw_line(d, cx, cy - r - 2, cx, cy - r * 0.15f, 2.2f, color);
+}
+
+static void draw_power(struct draw *d)
+{
+	float cx = power_r.x + POWER_SIZE / 2.0f, cy = power_r.y + POWER_SIZE / 2.0f;
+	draw_circle(d, cx, cy, POWER_SIZE / 2.0f, menu_win ? UI_ACCENT_DARK :
+				  power_hot ? UI_RAISED : UI_SURFACE);
+	power_icon(d, cx, cy + 1, 8, UI_TEXT);
+}
+
+/* Over everything: are you sure? */
+static void draw_confirm(struct draw *d)
+{
+	draw_fill(d, (struct draw_rect){ 0, 0, width, height }, 0x99000000);
+	struct draw_rect c = { (width - CONFIRM_W) / 2, (height - CONFIRM_H) / 2, CONFIRM_W,
+			       CONFIRM_H };
+	bool off = confirming == RB_POWEROFF;
+	draw_shadow(d, (struct draw_rect){ c.x, c.y + 6, c.w, c.h }, 14, 28, 0x90000000);
+	draw_round_rect(d, c, 14, draw_rgb(0x2e3440));
+	ui_label(d, ui_bold(18), (struct draw_rect){ c.x, c.y + 22, c.w, 28 },
+		 off ? "Power off?" : "Restart?", true, UI_TEXT);
+	ui_label(d, ui_font(13), (struct draw_rect){ c.x, c.y + 54, c.w, 22 },
+		 off ? "The computer will turn off." : "The computer will start again.", true,
+		 UI_DIM);
+	confirm.label = off ? "Power off" : "Restart";
+	ui_button_draw(d, &cancel);
+	ui_button_draw(d, &confirm);
 }
 
 static void draw(struct gui_window *w, struct draw *d, void *arg)
@@ -103,16 +166,16 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 	ui_entry_draw(d, &name);
 	ui_entry_draw(d, &password);
 	ui_button_draw(d, &sign_in);
-	if (power >= 0) {
-		ui_button_draw(d, &restart);
-		ui_button_draw(d, &power_off);
-	}
+	if (power >= 0)
+		draw_power(d);
 
 	struct sysinfo si;
 	if (sys_sysinfo(&si) == 0) {
 		snprintf(t, sizeof(t), "%s %s (%s)", si.sysname, si.release, si.machine);
 		draw_text(d, ui_font(12), 16, height - 16, t, UI_DIM);
 	}
+	if (confirming >= 0)
+		draw_confirm(d);
 }
 
 static void focus(struct ui_entry *e)
@@ -141,10 +204,93 @@ static void try(void)
 	focus(&password);
 }
 
+/* Ask about restarting or powering off (RB_*), or no longer (-1). */
+static void ask(int how)
+{
+	confirming = how;
+	cancel.hot = cancel.down = confirm.hot = confirm.down = false;
+	gui_redraw(win);
+}
+
+/* Restart or power off (init does not answer if it does). */
+static void end_system(int how)
+{
+	struct ipc_msg m = { .tag = INIT_REBOOT, .w = { how } };
+	if (ipc_rpc(power, &m) < 0) {
+		message = "Cannot end the system";
+		ask(-1);
+	}
+}
+
+/* ------------------------------------------------------- the power menu */
+
+static void close_menu(void)
+{
+	if (!menu_win)
+		return;
+	gui_window_destroy(menu_win);
+	menu_win = NULL;
+	gui_damage(win, power_r);
+}
+
+static void menu_draw(struct gui_window *w, struct draw *d, void *arg)
+{
+	(void)w, (void)arg;
+	ui_menu_draw(d, &menu, menu.w, menu.h);
+}
+
+static void menu_pointer(struct gui_window *w, const struct gui_pointer *p, void *arg)
+{
+	(void)arg;
+	int chosen, r = ui_menu_pointer(&menu, p, &chosen);
+	if (r & UI_ACTIVATE) {
+		close_menu();
+		ask(menu_how[chosen]);
+	} else if (r & UI_REDRAW) {
+		gui_redraw(w);
+	}
+}
+
+static void menu_key(struct gui_window *w, const struct gui_key *k, void *arg)
+{
+	(void)w, (void)arg;
+	if (k->value && k->code == KEY_ESC)
+		close_menu();
+}
+
+static void menu_close(struct gui_window *w, void *arg)
+{
+	(void)w, (void)arg;
+	close_menu();
+}
+
+/* The menu, above the button, its right edge with the button's. */
+static void open_menu(void)
+{
+	static const struct gui_handlers handlers = {
+		.draw = menu_draw, .pointer = menu_pointer, .key = menu_key, .close = menu_close,
+	};
+	int w, h;
+	menu.hot = -1;
+	ui_menu_size(&menu, &w, &h);
+	menu_win = gui_popup(win, power_r.x + power_r.w - w, power_r.y - h - 8, w, h, &handlers,
+			     NULL);
+	gui_damage(win, power_r);
+}
+
+/* ------------------------------------------------------------ the keys */
+
 static void key(struct gui_window *w, const struct gui_key *k, void *arg)
 {
 	(void)w, (void)arg;
 	struct ui_entry *e = name.focused ? &name : &password;
+	if (confirming >= 0) {
+		if (k->value && k->code == KEY_ESC)
+			ask(-1);
+		else if (k->value && (k->code == KEY_ENTER || k->code == KEY_KPENTER))
+			end_system(confirming);
+		return;
+	}
 	if (k->value && k->code == KEY_TAB) {
 		focus(e == &name ? &password : &name);
 		return;
@@ -165,35 +311,36 @@ static bool inside(struct draw_rect r, int x, int y)
 	return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
-/* Restart or power off (init does not answer if it does). */
-static void end_system(int how)
-{
-	struct ipc_msg m = { .tag = INIT_REBOOT, .w = { how } };
-	if (ipc_rpc(power, &m) < 0) {
-		message = "Cannot end the system";
-		gui_redraw(win);
-	}
-}
 
 static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg)
 {
 	(void)w, (void)arg;
+	if (confirming >= 0) {          /* only the question's buttons */
+		int c = ui_button_pointer(&cancel, p), o = ui_button_pointer(&confirm, p);
+		if (c & UI_ACTIVATE)
+			ask(-1);
+		else if (o & UI_ACTIVATE)
+			end_system(confirming);
+		else if ((c | o) & UI_REDRAW)
+			gui_redraw(win);
+		gui_set_cursor(gui, DPY_CURSOR_ARROW);
+		return;
+	}
 	int r = ui_button_pointer(&sign_in, p);
 	if (r & UI_ACTIVATE)
 		try();
 	else if (r & UI_REDRAW)
 		gui_damage(win, sign_in.r);
 	if (power >= 0) {
-		r = ui_button_pointer(&restart, p);
-		if (r & UI_ACTIVATE)
-			end_system(RB_AUTOBOOT);
-		else if (r & UI_REDRAW)
-			gui_damage(win, restart.r);
-		r = ui_button_pointer(&power_off, p);
-		if (r & UI_ACTIVATE)
-			end_system(RB_POWEROFF);
-		else if (r & UI_REDRAW)
-			gui_damage(win, power_off.r);
+		float dx = p->x - (power_r.x + POWER_SIZE / 2.0f);
+		float dy = p->y - (power_r.y + POWER_SIZE / 2.0f);
+		bool hot = p->type != GUI_LEAVE && dx * dx + dy * dy <= POWER_SIZE * POWER_SIZE / 4;
+		if (hot != power_hot) {
+			power_hot = hot;
+			gui_damage(win, power_r);
+		}
+		if (hot && p->type == GUI_BUTTON && p->down && p->button == BTN_LEFT && !menu_win)
+			open_menu();
 	}
 	if (p->type == GUI_BUTTON && p->down) {
 		if (inside(name.r, p->x, p->y))

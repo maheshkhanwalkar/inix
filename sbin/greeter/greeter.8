@@ -8,8 +8,9 @@ checks them and makes greeter the user, which then starts the user's
 session: panel(1), in their home directory, with HOME, USER, LOGNAME,
 SHELL and PATH set, leading a process group of its own.
 
-Restart and Power off, at the bottom right, end the system as
-shutdown(8) does.  init gives greeter a handle for that alone, since
+The power button, at the bottom right, opens a menu of Restart and Power
+off; either asks again first (Enter or the button to go on, Escape or
+Cancel not to), then ends the system as shutdown(8) does.  init gives greeter a handle for that alone, since
 nobody may not otherwise; it is closed before a session starts, so that
 users end the system as root, as on the console.
 
