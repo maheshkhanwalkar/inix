@@ -8,6 +8,11 @@
  * home directory, with their environment, leading a process group of
  * its own.  When the panel exits (Log out) the rest of the session is
  * ended with it, and so is the greeter; init starts another.
+ *
+ * Restart and Power off, at the bottom right, ask init to end the
+ * system, on a handle init gave the greeter for that alone ("power"),
+ * since nobody may not otherwise.  The handle is closed before a
+ * session starts: users power off as root, as on the console.
  */
 #include <errno.h>
 #include <pwd.h>
@@ -20,9 +25,12 @@
 #include <inix/auth.h>
 #include <inix/gui.h>
 #include <inix/input.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/ui.h>
+#include <sys/reboot.h>
 #include <sys/spawn.h>
 
 #define CARD_W          360
@@ -40,6 +48,9 @@ static int width, height;
 static struct ui_entry name = { .placeholder = "Name", .focused = true };
 static struct ui_entry password = { .placeholder = "Password", .secret = true };
 static struct ui_button sign_in = { .label = "Sign in", .primary = true };
+static struct ui_button restart = { .label = "Restart" };
+static struct ui_button power_off = { .label = "Power off" };
+static int power = -1;                  /* init's handle for ending the system */
 static const char *message;             /* why the last try failed */
 static struct tm now;
 static bool signed_in;
@@ -57,6 +68,8 @@ static void layout(void)
 	name.r = (struct draw_rect){ x, c.y + 96, w, FIELD_H };
 	password.r = (struct draw_rect){ x, c.y + 96 + FIELD_H + 12, w, FIELD_H };
 	sign_in.r = (struct draw_rect){ x, c.y + CARD_H - 32 - FIELD_H, w, FIELD_H };
+	power_off.r = (struct draw_rect){ width - 16 - 104, height - 16 - 34, 104, 34 };
+	restart.r = (struct draw_rect){ power_off.r.x - 8 - 104, power_off.r.y, 104, 34 };
 }
 
 static void draw(struct gui_window *w, struct draw *d, void *arg)
@@ -90,6 +103,10 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 	ui_entry_draw(d, &name);
 	ui_entry_draw(d, &password);
 	ui_button_draw(d, &sign_in);
+	if (power >= 0) {
+		ui_button_draw(d, &restart);
+		ui_button_draw(d, &power_off);
+	}
 
 	struct sysinfo si;
 	if (sys_sysinfo(&si) == 0) {
@@ -148,6 +165,16 @@ static bool inside(struct draw_rect r, int x, int y)
 	return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
+/* Restart or power off (init does not answer if it does). */
+static void end_system(int how)
+{
+	struct ipc_msg m = { .tag = INIT_REBOOT, .w = { how } };
+	if (ipc_rpc(power, &m) < 0) {
+		message = "Cannot end the system";
+		gui_redraw(win);
+	}
+}
+
 static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg)
 {
 	(void)w, (void)arg;
@@ -156,6 +183,18 @@ static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg
 		try();
 	else if (r & UI_REDRAW)
 		gui_damage(win, sign_in.r);
+	if (power >= 0) {
+		r = ui_button_pointer(&restart, p);
+		if (r & UI_ACTIVATE)
+			end_system(RB_AUTOBOOT);
+		else if (r & UI_REDRAW)
+			gui_damage(win, restart.r);
+		r = ui_button_pointer(&power_off, p);
+		if (r & UI_ACTIVATE)
+			end_system(RB_POWEROFF);
+		else if (r & UI_REDRAW)
+			gui_damage(win, power_off.r);
+	}
 	if (p->type == GUI_BUTTON && p->down) {
 		if (inside(name.r, p->x, p->y))
 			focus(&name);
@@ -218,6 +257,7 @@ int main(void)
 	static const struct gui_handlers handlers = {
 		.draw = draw, .resized = resized, .key = key, .pointer = pointer,
 	};
+	power = startup_handle("power");
 	gui = gui_open();
 	if (!gui) {
 		perror("greeter: the display");
@@ -231,8 +271,10 @@ int main(void)
 	if (!win)
 		return 1;
 	gui_set_fullscreen(win, true);
-	gui_timer(gui, 1000, true, tick, NULL);
+	gui_every_second(gui, tick, NULL);
 	gui_run(gui);
 	gui_close(gui);                 /* (its window goes) */
+	if (power >= 0)
+		sys_handle_close(power);
 	return signed_in ? session() : 1;
 }

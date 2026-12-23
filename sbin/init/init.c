@@ -59,6 +59,7 @@ static int vfs = -1;
 static int seat = -1;                   /* the seat's service handle */
 static bool have_display;
 static int logins = -1;                 /* keep_logins' endpoint */
+static int ns_ep = -1;                  /* the name service's (ns.c) */
 static volatile bool gui_wanted;        /* the login screen on the display */
 
 /* Start a program from the initrd; returns its process handle. */
@@ -158,9 +159,15 @@ long login_window(bool on)
 static int start_login(int b)
 {
 	if (b == GUI_EXITED) {
+		/* The greeter may end the system: there is no one signed in to ask. */
 		static const struct ucred nobody = { .uid = NOBODY, .gid = NOBODY };
-		return start("sbin/greeter", (char *[]){ "greeter", NULL },
-			     &(struct spawn_opts){ .cred = &nobody, .cwd = "/" }, NULL);
+		struct spawn_handle power = { "power", sys_handle_dup(ns_ep, BADGE_POWER) };
+		int r = start("sbin/greeter", (char *[]){ "greeter", NULL },
+			      &(struct spawn_opts){ .cred = &nobody, .cwd = "/",
+						    .handles = &power, .nhandles = 1 }, NULL);
+		if (power.handle >= 0)
+			sys_handle_close(power.handle);
+		return r;
 	}
 	char num[4];
 	snprintf(num, sizeof(num), "%d", b + 1);
@@ -427,7 +434,7 @@ int main(int argc, char **argv)
 {
 	initrd_init();
 
-	int ns = sys_endpoint_create();
+	int ns = ns_ep = sys_endpoint_create();
 	if (ns < 0) {
 		printf("init: cannot create the name service endpoint\n");
 		return 1;

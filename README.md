@@ -339,7 +339,8 @@ The protocols between processes are in `include/inix/proto.h`:
 - **The desktop**: the display frames windows with rounded title bars
   and casts soft shadows, over a shaded background. `greeter` is the
   login screen, which init runs as `nobody` (authd makes it the user
-  who signs in); it starts the session, `panel`, a bar along the top
+  who signs in, and a handle from init, badged for that alone, lets it
+  restart and power off); it starts the session, `panel`, a bar along the top
   (the display's panel role, like layer-shell's: maximized windows
   leave it room) with a menu of programs, the date and time, and Log
   out, which ends the session's process group. The programs are

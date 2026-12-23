@@ -5,7 +5,9 @@
  * order simple: clients can start before the servers they need.
  *
  * It also takes INIT_REBOOT, which ends the system, and INIT_GUI, for
- * the display's login screen (see init.c).
+ * the display's login screen (see init.c).  Root may end the system,
+ * and so may whoever has a handle badged BADGE_POWER: the greeter, so
+ * that the login screen can power off and restart without being root.
  *
  * The table is shared with init's boot thread, which registers the
  * servers it starts; a spinlock protects it.  Only root may register:
@@ -186,7 +188,9 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	case NS_LIST:
 		return list(req->w[0], reply);
 	case INIT_REBOOT:
-		return caller_is_root(req->token) ? shutdown_system(req->w[0]) : -EPERM;
+		if (!caller_is_root(req->token) && req->badge != BADGE_POWER)
+			return -EPERM;
+		return shutdown_system(req->w[0]);
 	case INIT_GUI:
 		return caller_is_root(req->token) ? login_window(req->w[0] != 0) : -EPERM;
 	default:

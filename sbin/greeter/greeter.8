@@ -8,7 +8,12 @@ checks them and makes greeter the user, which then starts the user's
 session: panel(1), in their home directory, with HOME, USER, LOGNAME,
 SHELL and PATH set, leading a process group of its own.
 
+Restart and Power off, at the bottom right, end the system as
+shutdown(8) does.  init gives greeter a handle for that alone, since
+nobody may not otherwise; it is closed before a session starts, so that
+users end the system as root, as on the console.
+
 The session lasts as long as the panel does.  When it exits (Log out),
 greeter ends what is left in the panel's process group, and exits; init
 starts another.
-.see panel(1) gui(8) init(8) login(1)
+.see panel(1) gui(8) init(8) login(1) shutdown(8)

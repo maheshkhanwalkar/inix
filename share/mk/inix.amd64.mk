@@ -36,7 +36,7 @@ QEMU_FLAGS = -machine q35 $(QEMU_ACCEL) -smp $(QEMU_SMP) -m $(QEMU_MEM) $(QEMU_N
 	-drive if=pflash,format=raw,file=$(O)/OVMF_VARS.fd \
 	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
 	-device ide-hd,drive=disk0,bus=ide.0 \
-	-serial stdio -no-reboot $(QEMU_EXTRA)
+	-serial stdio $(QEMU_EXTRA)
 
 $(O)/OVMF_VARS.fd:
 	@mkdir -p $(O)

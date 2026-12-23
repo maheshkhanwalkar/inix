@@ -16,6 +16,7 @@
 #define _INIX_PROTO_H_
 
 #define BADGE_SERVICE   1
+#define BADGE_POWER     2       /* init's, to the greeter: may INIT_REBOOT */
 
 /*
  * Server start-up: a server spawned with spawn_server() sends its
@@ -28,7 +29,8 @@
 #define NS_LOOKUP       0x0101  /* bulk: name, w0: wait until registered -> w3: handle */
 #define NS_LIST         0x0102  /* w0: index -> bulk: the name, -ENOENT past the end */
 #define INIT_REBOOT     0x0103  /* w0: RB_* (<sys/reboot.h>): unmount all, then restart
-				   or stop; root only, and no reply if it works */
+				   or stop; root only (or on a handle badged
+				   BADGE_POWER), and no reply if it works */
 #define INIT_GUI        0x0104  /* w0: 1: keep a login window on the display, and show
 				   it; 0: no more (root only; -ENODEV: no display) */
 

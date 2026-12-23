@@ -45,7 +45,7 @@ run: $(IMAGE) $(QEMU_DEPS)
 
 # Boot without a display and run tools/test/cases on the console; the
 # disk image is left as it was (-snapshot).  The console output is in
-# $(O)/test.log.
+# $(O)/test.log.  A restart (a crash, say) ends QEMU, as powering off does.
 test: $(IMAGE) $(QEMU_DEPS)
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
-		tools/test/cases -- $(QEMU) $(QEMU_FLAGS) -display none -snapshot
+		tools/test/cases -- $(QEMU) $(QEMU_FLAGS) -display none -snapshot -no-reboot

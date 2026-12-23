@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/reboot.h>
 #include <sys/wait.h>
 #include <inix/display.h>
 #include <inix/input.h>
@@ -98,6 +99,9 @@ static void console_checks(void)
 	struct input_event ev = { 0, EV_KEY, KEY_ENTER, 1 };
 	struct ipc_msg em = { .tag = SEAT_EVENTS, .sbuf = &ev, .slen = sizeof(ev) };
 	check("nor takes events from us", ipc_rpc(seat, &em) == -EPERM);
+
+	/* init: only root (and the greeter's power handle) ends the system. */
+	check("init does not halt for us", reboot(RB_HALT) < 0 && errno == EPERM);
 
 	/* The display: windows of our own, but no looking at others'. */
 	int dpy = ns_lookup("display", false);
