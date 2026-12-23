@@ -41,6 +41,11 @@ int auth_become(const char *user, const char *password)
 	return __seterr(call(AUTH_BECOME, user, password, NULL));
 }
 
+int auth_sudo(const char *user, const char *password)
+{
+	return __seterr(call(AUTH_SUDO, user, password, NULL));
+}
+
 int auth_passwd(const char *user, const char *old, const char *new)
 {
 	return __seterr(call(AUTH_PASSWD, user, new, old));

@@ -124,6 +124,7 @@ struct io_dirent {
  */
 #define AUTH_BECOME     0x0700  /* bulk: "user[\0password]": the caller becomes user */
 #define AUTH_PASSWD     0x0701  /* bulk: "user\0new[\0old]": change a password */
+#define AUTH_SUDO       0x0702  /* bulk: "user[\0own password]": become user, if in wheel */
 
 /*
  * Network interfaces: Ethernet drivers register each as net/en0, ...

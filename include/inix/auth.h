@@ -12,6 +12,12 @@
  */
 int auth_become(const char *user, const char *password);
 
+/*
+ * The same with the caller's own password, for members of the group
+ * wheel (EPERM for others): how sudo works.  Root may pass NULL.
+ */
+int auth_sudo(const char *user, const char *password);
+
 /* Change a password; root may pass NULL for the old one. */
 int auth_passwd(const char *user, const char *old, const char *new);
 
