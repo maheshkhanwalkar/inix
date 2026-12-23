@@ -1,0 +1,8 @@
+.brief run a shell as another user
+.usage su [-l] [user]
+.args user
+su asks for the user's password (root, unless named) and runs their
+shell as them.  Root is not asked.
+.opt -l
+A login shell, in the user's home directory; - does the same.
+.see sudo(1) login(1)

@@ -1,0 +1,17 @@
+.brief send ICMP echo requests
+.usage ping [-4 | -6] [-c count] [-i seconds] [-s size] host
+.args host
+ping sends an echo request to the host's first address every second, and
+shows each reply and how long it took.  ^C stops it and shows the
+statistics.
+.opt -c count
+Stop after count requests.
+.opt -i seconds
+Wait that long between requests.
+.opt -s size
+Send size bytes of data (56 unless said).
+.opt -4
+The host's IPv4 address.
+.opt -6
+Its IPv6 address (ICMPv6).
+.see host(1) ifconfig(8) route(8)

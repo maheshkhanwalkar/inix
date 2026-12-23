@@ -411,7 +411,8 @@ static int builtin(int argc, char **argv, bool *handled)
 		     "Syntax: cmd args < in > out >> append 2> err ; && || &\n"
 		     "Editing: Tab completes, Up/Down and ^R search the history, Right takes\n"
 		     "the grey suggestion, ^A ^E ^W ^U ^K ^Y as in other shells.\n"
-		     "Commands are in /bin and /sbin; try ls /bin.");
+		     "Commands are in /bin and /sbin; man sh, man ls, ... say more, and\n"
+		     "man -k word finds the pages about something.");
 		return 0;
 	}
 	*handled = false;

@@ -1,0 +1,19 @@
+.brief print lines that match a pattern
+.usage grep [-vicn] pattern [file ...]
+.args pattern file...
+grep prints the lines of the files (or standard input) that match the
+pattern, each after its file's name if there are several files.  The
+pattern is a basic regular expression, in part: c a character, . any,
+[abc] [a-z] [^...] a set, x* any number of x, ^ and $ the start and the
+end of the line, \c c itself.
+.opt -v
+The lines that do not match.
+.opt -i
+Ignore case.
+.opt -c
+Only count the lines, for each file.
+.opt -n
+Show each line's number.
+.sh EXIT STATUS
+0 if a line matched, 1 if none did, 2 for an error.
+.see find(1)

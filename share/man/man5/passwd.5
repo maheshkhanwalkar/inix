@@ -1,0 +1,10 @@
+.brief the user accounts
+.usage /etc/passwd
+.usage /etc/shadow
+/etc/passwd has a line for each user, of fields separated by colons:
+	name:x:uid:gid:full name:home:shell
+	root:x:0:0:Charlie Root:/root:/bin/sh
+The password hashes are in /etc/shadow, which only root may read, as
+name:hash.  The hashes are PBKDF2-SHA256 with a salt.  An account
+without one is locked.
+.see passwd(1) adduser(8) group(5)

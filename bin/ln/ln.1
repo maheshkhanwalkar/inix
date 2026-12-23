@@ -1,0 +1,13 @@
+.brief make links
+.usage ln [-sf] target name
+.usage ln [-sf] target ... directory
+.args file...
+ln makes a hard link, another name for the same file in the same file
+system, or with -s a symbolic link.  Given a directory last, the links
+go in it, with the targets' names.
+.opt -s
+A symbolic link.  Its target is kept as given: a relative one is from
+the link's directory.
+.opt -f
+Replace what is there already.
+.see ls(1) stat(1)

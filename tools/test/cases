@@ -211,6 +211,22 @@ $ echo still up; ls /tmp/sectest
 ^still up$
 No such file
 
+== manual pages (man)
+$ man ls | head -n 20
+^LS\(1\) +General Commands Manual +LS\(1\)$
+^    ls - list directory contents$
+^    -l      The long format
+$ man -k sudo
+^sudo\(1\) - run a command as another user$
+^sudoers\(5\) - who may run what with sudo$
+$ man reboot | head -n 1
+^SHUTDOWN\(8\)
+$ man 5 passwd | grep -c shadow
+^[1-9]
+$ man nothing; echo $?
+no page for nothing
+^1$
+
 == job control
 $ sleep 30 &
 $ kill -STOP $!; sleep 1; jobs

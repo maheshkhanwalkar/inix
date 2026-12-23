@@ -1,0 +1,13 @@
+.brief send a signal to processes
+.usage kill [-s name | -name | -number] pid ...
+.usage kill -l [status]
+.args pid...
+kill sends a signal, TERM unless another is named, to each process.  A
+negative pid is a process group, and -1 is every process we may signal.
+Signals are named with or without SIG, in any case.
+.opt -s signal
+Send that signal; -name or -number does the same (kill -9 1234).
+.opt -l
+List the signals; with a number, or the exit status of a process killed
+by one, name that signal.
+.see ps(1) sh(1)

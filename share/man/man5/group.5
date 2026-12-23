@@ -1,0 +1,9 @@
+.brief the groups
+.usage /etc/group
+/etc/group has a line for each group, of fields separated by colons:
+	name:x:gid:members
+	wheel:x:0:root,user
+The members are user names, separated by commas.  A user is also in
+their own group, the gid of their line in /etc/passwd.  The members of
+wheel may run anything with sudo.
+.see passwd(5) sudoers(5) id(1)

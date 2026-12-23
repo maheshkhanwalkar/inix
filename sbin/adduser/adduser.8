@@ -1,0 +1,10 @@
+.brief add a user account
+.usage adduser [-c "full name"] name
+.args name
+adduser adds a user with the next free id from 1000 up, a group of
+their own with the same name and number, the home directory
+/home/name and the shell /bin/sh.  It asks for their password last;
+until one is set the account is locked.  Only root may add users.
+.opt -c comment
+The user's full name.
+.see passwd(1) passwd(5) group(5)

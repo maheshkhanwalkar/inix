@@ -1,4 +1,5 @@
 
 Welcome to Inix, a small Unix-like microkernel system.
-Type 'help' for the shell's builtins and 'ls /bin' for commands.
+Type 'help' for the shell's builtins, 'man -k' for the manual's pages
+and 'man ls' for one of them.
 

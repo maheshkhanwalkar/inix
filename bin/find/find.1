@@ -1,0 +1,13 @@
+.brief walk directory trees
+.usage find [path ...] [-maxdepth n] [-name pattern] [-type f|d|l|c|b]
+.args dir...
+find prints each file under the paths (. if none) that passes all the
+tests.  Symbolic links are not followed.
+.opt -name pattern
+The file's last name matches the shell pattern (quote it: '*.c').
+.opt -type f|d|l|c|b
+It is a regular file, directory, symbolic link, character or block
+device.
+.opt -maxdepth n
+Go no further than n levels below the paths.
+.see ls(1) grep(1)

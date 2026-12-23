@@ -1,0 +1,10 @@
+.brief sign in on a terminal
+.usage login [-t terminal]
+login asks for a name and a password until they match, then becomes
+that user and runs their shell as a login shell, in their home
+directory.  authd checks the password.  init keeps a login running on
+each of the console's terminals.
+.opt -t terminal
+Use the console's terminal number terminal (1 for Alt-F1, ...) as
+standard input and output, instead of those login was given.
+.see su(1) passwd(1) init(8)

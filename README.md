@@ -49,6 +49,12 @@ how the line may go on, from the history or a sole completion: Right
 takes it, ^Right takes a word of it. The history is kept in
 `~/.sh_history`. Alt-F1 to Alt-F4 switch between four terminals.
 
+Every command has a manual page: `man ls`, `man 5 sudoers`, and
+`man -k word` to find one. A page (`bin/ls/ls.1`, next to the program)
+is text with a few lines saying what the options and the operands are
+(`.opt -u user`, `.args command`), which `man` shows and the shell
+completes from; `man 5 man` describes the format.
+
 Things to try at the prompt:
 
     ls -l /bin
@@ -105,6 +111,7 @@ The layout follows the BSDs:
       libc/             the C library
       libfs/            the file system server framework and block cache
       libpci/           PCI for drivers, through the pci server
+      libman/           manual pages, for man and the shell
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
@@ -114,6 +121,7 @@ The layout follows the BSDs:
     etc/                configuration files for the root file system
     share/mk/           build system fragments
     share/data/         initial contents of the data partition
+    share/man/          manual pages that belong to no program
     tools/              host tools: kconfig, image building, font
                         conversion, the integration tests (test/)
 

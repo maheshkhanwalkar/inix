@@ -1,0 +1,15 @@
+.brief list directory contents
+.usage ls [-la1] [file ...]
+.args file...
+ls lists each directory named (. if none), and names each other file.
+Names are in columns on a terminal, coloured by type, and one a line
+otherwise.  Names starting with a dot are left out.  Symbolic links are
+listed as themselves; one named as an argument is followed, unless -l.
+.opt -l
+The long format: mode, links, owner, group, size, the time it last
+changed and the name (and a link's target).
+.opt -a
+Names starting with a dot too.
+.opt -1
+One name a line.
+.see stat(1) find(1) chmod(1)

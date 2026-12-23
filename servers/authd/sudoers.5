@@ -1,0 +1,27 @@
+.brief who may run what with sudo
+.usage /etc/sudoers
+/etc/sudoers has a rule a line:
+	who     host=(as whom) [NOPASSWD:] commands
+For example:
+	root    ALL=(ALL) ALL
+	%wheel  ALL=(ALL) ALL
+	bob     ALL=(root) /sbin/shutdown, /sbin/mount /dev/sd*
+	backup  ALL=(root) NOPASSWD: /bin/cat /root/log.*
+
+who is a user, a %group or ALL.  host is ALL: Inix has no host names,
+so a rule for another host is not for us.  as whom lists users, %groups
+or ALL, separated by commas; with no parentheses it is root.
+
+Commands, separated by commas, are ALL or an absolute path with an
+optional pattern for the arguments: with none, any arguments; "" for
+none at all.  Paths and arguments are patterns as fnmatch(3) takes
+them, but a * in the arguments also matches spaces, and a path ending
+in / stands for the programs in that directory.  NOPASSWD: before a
+command means no password for it and those after it, and PASSWD: undoes
+that; (as whom) may change between commands too.
+
+# starts a comment, and a backslash at the end of a line continues it.
+The last rule that matches decides.  Aliases, Defaults and the other
+tags are not supported: they are reported and passed over.  authd reads
+the file at each sudo, so changes count at once.
+.see sudo(1) group(5)

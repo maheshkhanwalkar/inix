@@ -1,0 +1,20 @@
+.brief connect to a TCP or UDP peer
+.usage nc [-4 | -6] [-u] [-v] host port
+.usage nc -l [-4 | -6] [-u] [-v] port
+.args host port
+nc connects its standard input and output to a peer: what comes in goes
+to standard output, and standard input goes out.  It tries the host's
+addresses in turn until one answers.  At the end of standard input a
+TCP connection is shut down for writing, and nc ends once the peer has
+closed its side too (at once, if standard input is a terminal).
+.opt -l
+Wait for one connection, or datagram, on port, over IPv6 and IPv4.
+.opt -u
+UDP instead of TCP.
+.opt -4
+IPv4 only.
+.opt -6
+IPv6 only.
+.opt -v
+Say what it connects to.
+.see fetch(1) netstat(1)

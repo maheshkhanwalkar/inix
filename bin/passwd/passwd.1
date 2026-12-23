@@ -1,0 +1,7 @@
+.brief change a password
+.usage passwd [user]
+.args user
+passwd asks for the new password twice and has authd keep its hash in
+/etc/shadow.  A user changes their own password and is asked for the old
+one first; only root may name another user.
+.see login(1) adduser(8) passwd(5)

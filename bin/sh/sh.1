@@ -1,0 +1,50 @@
+.brief the command interpreter
+.usage sh [-l]
+.usage sh -c commands
+.usage sh file
+.args file
+sh reads commands from the terminal, a file, or (with -c) its argument,
+and runs them.  A login shell (-l) shows /etc/motd first.
+.opt -c commands
+Run the commands and exit.
+.opt -l
+A login shell.
+.sh SYNTAX
+	cmd arg 'quoted' "with $VAR"   words; $VAR ${VAR} $? $!
+	*.c src/?/[a-m]*               wildcards
+	cmd < in > out >> log 2> err   redirection
+	cmd > log 2>&1   cmd >&2       standard error to output, and back
+	a | b | c                      pipelines
+	a ; b   a && b   a || b        sequences and conditionals
+	cmd &                          in the background ($! is its pid)
+	# comment
+.sh BUILTINS
+	cd [dir]                change directory (home if none)
+	pwd                     print it
+	export NAME=value       set an environment variable
+	unset NAME              remove one
+	set                     list them
+	source file, . file     run a file's commands in this shell
+	history [-c]            list (or forget) the lines run
+	jobs, fg [%n], bg [%n]  job control
+	help                    a summary
+	exit [status]           leave
+.sh JOB CONTROL
+An interactive shell runs each pipeline as a job, a process group of
+its own.  ^C interrupts the job in the foreground and ^Z stops it; fg
+brings a job back to the foreground and bg continues it in the
+background.
+.sh LINE EDITING
+Lines are edited as in readline: arrows, ^A ^E, ^W ^U ^K ^Y, Up and Down
+for the history (of lines that start as the one typed), ^R to search it.
+The history is kept in ~/.sh_history.  In grey after the cursor is a
+suggestion, from the history or the only completion: Right takes it.
+.sh COMPLETION
+Tab completes the word at the cursor: as far as the matches go alike,
+or else they are listed.  The first word of a command is completed
+from the builtins and the programs in $PATH, a word starting with $
+from the environment.  The rest come from the command's manual page:
+its options (listed with what they do), the values they take and its
+operands (files, users, signals, processes, ...).  For a command
+without a page, they are file names.
+.see man(1) more(1) man(5)

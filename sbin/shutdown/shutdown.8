@@ -1,0 +1,15 @@
+.brief end the system cleanly
+.usage shutdown -r | -h | -p [now]
+.usage reboot
+.usage poweroff
+.args now
+shutdown has init unmount every file system and then restart, halt or
+power off the machine.  reboot is shutdown -r, and poweroff shutdown -p.
+Only root may.
+.opt -r
+Restart.
+.opt -h
+Halt.
+.opt -p
+Power off.
+.see init(8)

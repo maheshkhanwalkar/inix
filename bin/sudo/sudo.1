@@ -1,0 +1,19 @@
+.brief run a command as another user
+.usage sudo [-u user] command [arg ...]
+.usage sudo [-u user] -s | -i [command [arg ...]]
+.usage sudo -l
+.args command
+sudo runs a command as root, or another user, if /etc/sudoers allows us
+to.  The password asked for, if any, is our own.  authd checks both and
+starts the command itself, with our terminal, working directory and a
+fresh environment; sudo only finds the command and waits for it.
+.opt -u user
+Run as user instead of root.
+.opt -s
+Run the user's shell (with -c and the command, if one is given).
+.opt -i
+The same, in the user's home directory: a login shell, without a
+command.
+.opt -l
+List what we may run.
+.see su(1) sudoers(5)

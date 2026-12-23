@@ -1,0 +1,15 @@
+.brief attach file systems
+.usage mount
+.usage mount [-r] -t type device directory
+.usage mount -b olddir directory
+.args disk dir
+mount lists what is mounted, or mounts the file system on a block
+device (such as blk/sd0p1, see lsblk(1)) at a directory.  The file
+system's server is /sbin/type; it runs until it is unmounted.
+.opt -t msdosfs|ext2fs
+The kind of file system.
+.opt -r
+Read-only.
+.opt -b
+Show directory olddir at directory too: a bind mount.
+.see umount(8) df(1) lsblk(1)

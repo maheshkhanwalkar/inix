@@ -1,0 +1,12 @@
+.brief show the routes, or set the default ones
+.usage route
+.usage route add default gateway
+.usage route delete default
+.usage route add -inet6 default router
+.usage route delete -inet6 default
+.args add|delete default|-inet6 default
+route shows the routing table, or sets or removes the default IPv4
+gateway or IPv6 router.  Without an IPv6 one set, the router
+advertisements say.  A link-local router needs its interface:
+fe80::1%en0.
+.see ifconfig(8)

@@ -1,0 +1,11 @@
+.brief get a file over HTTP
+.usage fetch [-q] [-o file] url
+.args url
+fetch gets url, as http://host[:port]/path, and writes it to standard
+output.  The host may be an IPv6 address in brackets, as in
+http://[fec0::2]:8080/.  Redirections are followed.
+.opt -o file
+Write it to file instead, and then say how much came how fast.
+.opt -q
+Say nothing on standard error but errors.
+.see nc(1) host(1)

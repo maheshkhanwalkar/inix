@@ -1,0 +1,10 @@
+.brief change file modes
+.usage chmod mode file ...
+.args mode file...
+chmod sets the permission bits of each file to mode, given in octal
+(755) or symbolically.  A symbolic mode is a list of clauses separated
+by commas: who ([ugoa], a if none), then +, - or =, then the bits
+[rwxst].  With no who, + and = leave out the bits the umask hides.
+	chmod 644 notes
+	chmod u+x,go-w script
+.see chown(1) ls(1) stat(1)

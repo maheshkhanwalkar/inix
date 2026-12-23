@@ -1,0 +1,13 @@
+.brief show text a screen at a time
+.usage more [file ...]
+.args file...
+more shows the files (or standard input) a screen at a time, with a
+header before each if there are several.  When its output is not a
+terminal it copies as cat does.
+.sh KEYS
+Keys come from the terminal on standard error, so that more can page
+what comes through a pipe.
+	Space     the next screen
+	Enter     the next line
+	q, ^C     quit
+.see cat(1) man(1)

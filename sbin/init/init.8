@@ -1,0 +1,12 @@
+.brief the first process
+.usage init
+The kernel starts init from the initrd.  Its main thread is the name
+service, through which programs find the servers.  Another starts the
+servers (the console, the keyboard, vfs, tarfs, pipes, PCI, the disk
+and network drivers, inet and authd), runs /etc/rc as a shell script,
+and then keeps a login running on each of the console's terminals.  On
+shutdown it unmounts every file system and then restarts or stops the
+machine.
+.sh FILES
+	/etc/rc     run at boot, as root, before login
+.see login(1) shutdown(8) mount(8)

@@ -1,0 +1,15 @@
+.brief show or configure network interfaces
+.usage ifconfig [iface]
+.usage ifconfig iface address [netmask mask]
+.usage ifconfig iface dhcp
+.usage ifconfig iface inet6 address[/len]
+.usage ifconfig iface -inet6 address
+.usage ifconfig iface up | down
+.args iface up|down|dhcp|inet6|-inet6|netmask
+ifconfig shows every network interface, or one; or sets its IPv4
+address and netmask, gets them by DHCP again, adds or removes an IPv6
+address (a /64 unless said), or brings it up or down.  IPv6 link-local
+addresses, and those from router advertisements, come by themselves.
+	ifconfig en0 10.0.2.20 netmask 255.255.255.0
+	ifconfig en0 inet6 2001:db8::1/64
+.see route(8) netstat(1) ping(1)
