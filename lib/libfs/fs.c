@@ -2,9 +2,12 @@
  * libfs: the server loop shared by file systems (see <inix/fs.h>).
  *
  * Badge BADGE_SERVICE (the handle the VFS holds) receives path requests;
- * every other badge is an open file, an index into the open file table.
- * Opening a file mints a new badged handle to our endpoint and moves it
- * to the caller.  Permissions are checked here, on path requests, with
+ * every other badge is an open file: an index into the open file table,
+ * and the generation of that slot, so that a handle to a file closed
+ * can never reach the next file to use the slot.  (Clients say when
+ * they close; one that says so too early would otherwise read whatever
+ * someone opens next.)  Opening a file mints a new badged handle to our
+ * endpoint and moves it to the caller.  Permissions are checked here, on path requests, with
  * the credentials the VFS sends along; an open file then allows what it
  * was opened for, as in Unix.
  */
@@ -22,12 +25,13 @@
 #include <inix/sys.h>
 #include <sys/ucred.h>
 
-#define FIRST_BADGE 2
+#define FIRST_BADGE 2           /* + index, + generation << 32 */
 
 struct open_file {
 	struct fs_node *node;       /* NULL: free slot */
 	int flags;
 	int refs;                   /* processes holding it (FILE_DUP/FILE_CLOSE) */
+	uint32_t gen;               /* of the slot: one more for each file */
 };
 
 static const struct fs_ops *ops;
@@ -59,7 +63,12 @@ static void put(struct fs_node *n)
 		ops->put(n);
 }
 
-/* Returns a badge for a new open file, or -errno. */
+static uint64_t file_badge(size_t i)
+{
+	return FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
+}
+
+/* Returns the slot of a new open file, or -errno. */
 static long file_new(struct fs_node *n, int flags)
 {
 	size_t i;
@@ -75,8 +84,8 @@ static long file_new(struct fs_node *n, int flags)
 		files = f;
 		nfiles = nn;
 	}
-	files[i] = (struct open_file){ n, flags, 1 };
-	return i + FIRST_BADGE;
+	files[i] = (struct open_file){ n, flags, 1, files[i].gen + 1 };
+	return i;
 }
 
 static size_t open_files(void)
@@ -89,10 +98,11 @@ static size_t open_files(void)
 
 static struct open_file *file_get(uint64_t badge)
 {
-	if (badge < FIRST_BADGE || badge - FIRST_BADGE >= nfiles)
+	uint64_t i = (uint32_t)badge - (uint64_t)FIRST_BADGE;
+	if ((uint32_t)badge < FIRST_BADGE || i >= nfiles)
 		return NULL;
-	struct open_file *f = &files[badge - FIRST_BADGE];
-	return f->node ? f : NULL;
+	struct open_file *f = &files[i];
+	return f->node && f->gen == badge >> 32 ? f : NULL;
 }
 
 /* --------------------------------------------------------- permissions */
@@ -305,14 +315,14 @@ static long do_open(const char *path, int flags, mode_t mode, const struct ucred
 	    (err = ops->truncate ? ops->truncate(n, 0) : -EROFS))
 		goto fail;
 
-	long badge = file_new(n, flags);
-	if (badge < 0) {
-		err = badge;
+	long i = file_new(n, flags);
+	if (i < 0) {
+		err = i;
 		goto fail;
 	}
-	int h = sys_handle_dup(endpoint, badge);
+	int h = sys_handle_dup(endpoint, file_badge(i));
 	if (h < 0) {
-		files[badge - FIRST_BADGE].node = NULL;
+		files[i].node = NULL;
 		err = h;
 		goto fail;
 	}

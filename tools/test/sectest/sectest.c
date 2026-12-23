@@ -8,6 +8,7 @@
  *                      user space, which must kill it and nothing else
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -90,6 +91,34 @@ static void console_checks(void)
 		      con_call(fd.handle, CON_INPUT, "id > /tmp/sectest\r") < 0);
 }
 
+/* ------------------------------------------------------- stale handles */
+
+static long call(int h, uint64_t label)
+{
+	struct ipc_msg m = { .tag = label };
+	return ipc_rpc(h, &m);
+}
+
+/*
+ * A file we said we closed, but kept the handle to: the next file to
+ * be opened (the same slot, as likely as not) must not be reachable.
+ */
+static void file_checks(void)
+{
+	struct spawn_fd sf;
+	int fd = open("/etc/motd", O_RDONLY);
+	if (fd < 0 || dup2(fd, 0) < 0 || spawn_fd(0, &sf) < 0 || !sf.handle) {
+		check("open a file", false);
+		return;
+	}
+	call(sf.handle, FILE_CLOSE);
+	int other = open("/etc/passwd", O_RDONLY);
+	char buf[64];
+	struct ipc_msg m = { .tag = FILE_READ, .w = { 0, sizeof(buf) }, .rbuf = buf,
+			     .rmax = sizeof(buf) };
+	check("a file closed is not the next one opened", other >= 0 && ipc_rpc(sf.handle, &m) < 0);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
@@ -100,6 +129,7 @@ int main(int argc, char **argv)
 	}
 	kernel_checks(argv[0]);
 	console_checks();
+	file_checks();
 	printf("sectest: %d failed\n", failures);
 	return failures != 0;
 }
