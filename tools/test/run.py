@@ -103,17 +103,24 @@ class Console:
             time.sleep(0.2)
 
     def run(self, command, keyboard=False):
-        """Type a command line; what it printed, or None if no prompt came back."""
+        """Type a command line; what it printed, or None if no prompt came back.
+
+        The shell draws the line again as it is typed (and below any
+        message printed meanwhile), so what it printed starts after the
+        line as it was entered: the command, then a newline.
+        """
         start = self.mark()
         if keyboard:
             self.type_keyboard(command + '\n')
         else:
             self.type_serial(command + '\r')
-        m = self.wait(PROMPT.pattern, start)
+        echo = self.wait(re.escape(command) + r'[^\n]*\n', start)
+        if not echo:
+            return None
+        m = self.wait(PROMPT.pattern, echo.end() - 1)
         if not m:
             return None
-        out = self.text[start:m.start()].split('\n')
-        return out[1:]          # without our line's echo
+        return self.text[echo.end():m.start()].split('\n')
 
     def stop(self):
         if self.qemu.poll() is None:
@@ -201,6 +208,9 @@ def main():
         if not con.wait(PROMPT.pattern):
             print('FAIL login: no shell prompt')
             return 1
+        # The Internet server says when DHCP has given an address; let
+        # that not come in the middle of a command line.
+        con.wait(r'from DHCP', timeout=20)
 
         for name, commands in cases:
             why = None
