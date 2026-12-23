@@ -119,6 +119,32 @@ static void file_checks(void)
 	check("a file closed is not the next one opened", other >= 0 && ipc_rpc(sf.handle, &m) < 0);
 }
 
+static void pipe_checks(void)
+{
+	int ps = ns_lookup("pipe", false);
+	struct ipc_msg m = { .tag = PIPE_CREATE };
+	if (ps < 0 || ipc_rpc(ps, &m) < 0 || !(m.tag & IPC_TAG_HANDLE)) {
+		check("make a pipe", false);
+		return;
+	}
+	int rh = m.w[3];
+	m = (struct ipc_msg){ .tag = PIPE_WRITER, .w = { m.w[1] } };
+	check("a pipe's write end is not for anyone who names it", ipc_rpc(ps, &m) < 0);
+	m = (struct ipc_msg){ .tag = PIPE_WRITER };
+	check("but for who has its read end", ipc_rpc(rh, &m) == 0 && (m.tag & IPC_TAG_HANDLE));
+	int wh = m.w[3];
+	m = (struct ipc_msg){ .tag = PIPE_WRITER };
+	check("and only once", ipc_rpc(rh, &m) < 0);
+
+	/* Gone, though we keep the handles; then another pipe. */
+	call(rh, FILE_CLOSE);
+	call(wh, FILE_CLOSE);
+	m = (struct ipc_msg){ .tag = PIPE_CREATE };
+	ipc_rpc(ps, &m);
+	check("a pipe gone is not the next one made",
+	      call(rh, FILE_STAT) == -EBADF && call(wh, FILE_STAT) == -EBADF);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
@@ -130,6 +156,7 @@ int main(int argc, char **argv)
 	kernel_checks(argv[0]);
 	console_checks();
 	file_checks();
+	pipe_checks();
 	printf("sectest: %d failed\n", failures);
 	return failures != 0;
 }

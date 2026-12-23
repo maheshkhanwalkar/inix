@@ -292,8 +292,8 @@ int pipe(int fds[2])
 	if ((r = ipc_rpc(server, &m)) < 0)
 		return __seterr(r);
 	int rh = m.w[3];
-	m = (struct ipc_msg){ .tag = PIPE_WRITER, .w = { m.w[1] } };
-	if ((r = ipc_rpc(server, &m)) < 0) {
+	m = (struct ipc_msg){ .tag = PIPE_WRITER };
+	if ((r = ipc_rpc(rh, &m)) < 0) {
 		m = (struct ipc_msg){ .tag = FILE_CLOSE };
 		ipc_call(rh, &m);
 		sys_handle_close(rh);

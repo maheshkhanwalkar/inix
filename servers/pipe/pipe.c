@@ -2,9 +2,13 @@
  * pipe: the pipe server.
  *
  * PIPE_CREATE makes a pipe and returns a handle to its read end; the
- * write end is fetched with PIPE_WRITER (a message carries only one
- * handle).  The ends are badged handles: badge 2n + 2 reads pipe n,
- * 2n + 3 writes it.
+ * write end is fetched with PIPE_WRITER, sent on the read end (a message
+ * carries only one handle, and only who holds the pipe may have it).
+ * The ends are badged handles: 2n + 2 reads pipe n, 2n + 3 writes it,
+ * and the upper half of the badge is the generation of slot n, so that
+ * an end of a pipe that is gone never reaches the next one there.
+ * (Clients say when they close; one that says so too early would
+ * otherwise read what the next pipe carries.)
  *
  * Reads with nothing to read wait, unless no writer is left (end of
  * file).  Writes wait until the whole message fits; with no reader left
@@ -38,6 +42,7 @@ struct waiting {
 
 struct pipe {
 	bool used;
+	uint32_t gen;                   /* of the slot: one more for each pipe */
 	int readers, writers;           /* open references to each end */
 	char *buf;                      /* ring buffer */
 	size_t head, tail;              /* write at head, read at tail */
@@ -49,6 +54,11 @@ static struct pipe pipes[MAX_PIPES];
 static int endpoint;
 
 static size_t used(struct pipe *p) { return p->head - p->tail; }
+
+static uint64_t end_badge(int id, bool write_end)
+{
+	return 2 + 2 * id + write_end + ((uint64_t)pipes[id].gen << 32);
+}
 
 /* What poll sees at each end. */
 static unsigned read_ready(struct pipe *p)
@@ -129,7 +139,7 @@ static void progress(struct pipe *p)
 		server_unwatch(&p->rwatch);
 		server_unwatch(&p->wwatch);
 		free(p->buf);
-		*p = (struct pipe){ 0 };
+		*p = (struct pipe){ .gen = p->gen };
 	}
 }
 
@@ -141,7 +151,8 @@ static long create(struct ipc_msg *m)
 			continue;
 		if (!(p->buf = malloc(PIPE_SIZE)))
 			return -ENOMEM;
-		int h = sys_handle_dup(endpoint, 2 * i + 2);
+		p->gen++;
+		int h = sys_handle_dup(endpoint, end_badge(i, false));
 		if (h < 0) {
 			free(p->buf);
 			return h;
@@ -156,11 +167,12 @@ static long create(struct ipc_msg *m)
 	return -ENFILE;
 }
 
-static long writer(uint64_t id, struct ipc_msg *m)
+/* The write end, for who has the read end. */
+static long writer(int id, struct ipc_msg *m)
 {
-	if (id >= MAX_PIPES || !pipes[id].used || pipes[id].writers)
+	if (pipes[id].writers)
 		return -EINVAL;         /* only once per pipe */
-	int h = sys_handle_dup(endpoint, 2 * id + 3);
+	int h = sys_handle_dup(endpoint, end_badge(id, true));
 	if (h < 0)
 		return h;
 	pipes[id].writers = 1;
@@ -209,10 +221,13 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	case FILE_DUP:
 		write_end ? p->writers++ : p->readers++;
 		return 0;
-	case FILE_CLOSE:
-		write_end ? p->writers-- : p->readers--;
+	case FILE_CLOSE: {
+		int *refs = write_end ? &p->writers : &p->readers;
+		if (*refs > 0)
+			(*refs)--;
 		progress(p);
 		return 0;
+	}
 	case FILE_IOCTL:
 		return -ENOTTY;
 	default:
@@ -220,23 +235,19 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	}
 }
 
-/* Badges: BADGE_SERVICE, or 2 + 2 * pipe + 1 for its write end. */
+/* Badges: BADGE_SERVICE, or an end of a pipe (see end_badge). */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (req->badge == BADGE_SERVICE) {
-		switch (IPC_LABEL(req->tag)) {
-		case PIPE_CREATE:
-			return create(reply);
-		case PIPE_WRITER:
-			return writer(req->w[0], reply);
-		default:
-			return -ENOSYS;
-		}
-	}
-	uint64_t id = (req->badge - 2) / 2;
-	if (req->badge < 2 || id >= MAX_PIPES || !pipes[id].used)
+	if (req->badge == BADGE_SERVICE)
+		return IPC_LABEL(req->tag) == PIPE_CREATE ? create(reply) : -ENOSYS;
+	uint32_t low = req->badge;
+	uint64_t id = (low - 2) / 2;
+	bool write_end = low & 1;
+	if (low < 2 || id >= MAX_PIPES || !pipes[id].used || req->badge != end_badge(id, write_end))
 		return -EBADF;
-	return end_request(&pipes[id], req->badge & 1, req, buf, reply);
+	if (IPC_LABEL(req->tag) == PIPE_WRITER)
+		return write_end ? -EBADF : writer(id, reply);
+	return end_request(&pipes[id], write_end, req, buf, reply);
 }
 
 int main(void)

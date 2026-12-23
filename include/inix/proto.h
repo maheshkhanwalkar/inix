@@ -210,7 +210,7 @@ struct io_dirent {
 
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
-#define PIPE_WRITER     0x0601  /* w0: pipe id -> w3: write end handle */
+#define PIPE_WRITER     0x0601  /* on the read end -> w3: write end handle */
 
 /*
  * The console: terminals 0 to n - 1, each a badged handle; the service
