@@ -109,6 +109,13 @@ $(DESTDIR)/share/keymaps/%: share/keymaps/%
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(KEYMAPS))
 
+# Fonts, with their licence, in /share/fonts.
+FONTS := $(wildcard share/fonts/*)
+$(DESTDIR)/share/fonts/%: share/fonts/%
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+INSTALLED += $(addprefix $(DESTDIR)/,$(FONTS))
+
 ROOT_DIRS := boot data home mnt root tmp
 
 $(INITRD): $(INSTALLED)
