@@ -94,4 +94,10 @@ size_t kbd_tty(const struct kbd_key *key, char *buf);
 /* Encode a character in UTF-8 (1 to 4 bytes); returns the length. */
 size_t kbd_utf8(uint32_t c, char *buf);
 
+/*
+ * Linux's code (evdev) for a key or button, as Wayland gives clients (X
+ * adds 8); 0 for none.
+ */
+unsigned kbd_evdev(unsigned code);
+
 #endif
