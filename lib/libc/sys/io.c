@@ -79,6 +79,8 @@ static void ofile_release(struct ofile *of)
 		__epoll_free(of->epoll);
 	} else if (of->type == OF_MEMOBJ && of->handle) {
 		sys_handle_close(of->handle);   /* (mappings keep the pages) */
+	} else if (of->type == OF_PROC) {
+		sys_handle_close(of->handle);
 	}
 	free(of);
 }
@@ -107,6 +109,15 @@ ssize_t pread(int fd, void *buf, size_t n, off_t off)
 		return __seterr(-EBADF);
 	if (of->type == OF_KLOG)
 		return 0;       /* the kernel log has no input */
+	if (of->type == OF_PROC) {
+		if (n < sizeof(int))
+			return __seterr(-EINVAL);
+		long st = sys_wait(of->handle, 0);      /* (a signal: EINTR) */
+		if (st < 0)
+			return __seterr(st);
+		*(int *)buf = st;
+		return sizeof(int);
+	}
 	if (of->type != OF_FILE)
 		return __seterr(-EINVAL);
 	if ((of->flags & O_ACCMODE) == O_WRONLY)
@@ -134,7 +145,7 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 
 	if (!of)
 		return __seterr(-EBADF);
-	if (of->type == OF_EPOLL || of->type == OF_MEMOBJ)
+	if (of->type == OF_EPOLL || of->type == OF_MEMOBJ || of->type == OF_PROC)
 		return __seterr(-EINVAL);
 	if (of->type == OF_KLOG) {
 		while (done < n) {

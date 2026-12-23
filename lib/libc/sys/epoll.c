@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/wait.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/sys.h>
@@ -66,6 +67,13 @@ static unsigned from_server(unsigned ready, unsigned events)
  */
 static unsigned ask(struct ofile *of, unsigned events, uint64_t bits, uint64_t id, int ep)
 {
+	if (of->type == OF_PROC) {             /* readable once it has exited */
+		if (sys_wait(of->handle, WNOHANG) >= 0)
+			return events & EPOLLIN;
+		if (bits)
+			sys_proc_watch(of->handle, ep, bits);   /* (at once, if it has since) */
+		return 0;
+	}
 	if (of->type != OF_FILE)
 		return events & WANT;           /* the kernel log */
 	struct ipc_msg m = { .tag = FILE_POLL, .w = { events, bits, id, ep } };

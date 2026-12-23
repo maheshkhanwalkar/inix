@@ -20,8 +20,8 @@ extern char **environ;
 int spawn_fd(int fd, struct spawn_fd *out)
 {
 	struct ofile *of = fd < NSTDFDS ? __fd_get(fd) : NULL;
-	if (!of || of->type == OF_EPOLL || of->type == OF_MEMOBJ)
-		return -EBADF;          /* (an epoll instance, a memfd, are ours alone) */
+	if (!of || of->type == OF_EPOLL || of->type == OF_MEMOBJ || of->type == OF_PROC)
+		return -EBADF;          /* (an epoll instance, a memfd, a process, are ours alone) */
 	*out = (struct spawn_fd){ .fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
 				  .flags = of->flags, .offset = of->offset };
 	return 0;
@@ -224,6 +224,17 @@ int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
 			path++;
 	}
 	return r;
+}
+
+int proc_fd(int proc)
+{
+	struct ofile *of = __ofile_new(OF_PROC, proc, O_RDONLY);
+	int fd = of ? __fd_install(of, 0) : -ENOMEM;
+	if (fd < 0) {
+		free(of);
+		return __seterr(fd);
+	}
+	return fd;
 }
 
 int proc_wait(int proc)

@@ -62,6 +62,14 @@ int spawn_fd(int fd, struct spawn_fd *out);
 int startup_handle(const char *name);
 
 /*
+ * A descriptor for a process (whose handle it takes): epoll finds it
+ * readable once the process has exited, and a read then gives its
+ * status (an int; a read before waits).  It is ours alone: children
+ * are not given it.
+ */
+int proc_fd(int proc);
+
+/*
  * Wait for a process to exit (through signals), close its handle and return
  * its status, which <sys/wait.h> takes apart.
  */

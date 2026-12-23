@@ -21,6 +21,7 @@ enum ofile_type {
 	OF_FILE = 2,            /* served over IPC */
 	OF_EPOLL = 3,           /* an epoll instance (sys/poll.c); handle: its endpoint */
 	OF_MEMOBJ = 4,          /* memfd_create (sys/mman.c); handle: the object, 0: none yet */
+	OF_PROC = 5,            /* proc_fd (gen/spawn.c); handle: the process */
 };
 
 struct ofile {
