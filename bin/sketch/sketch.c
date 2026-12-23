@@ -74,7 +74,7 @@ static void stroke(float x, float y)
 static void menu_draw(struct gui_window *w, struct draw *d, void *arg)
 {
 	(void)w, (void)arg;
-	const struct font *f = font_builtin(1);
+	const struct font *f = font_named("sans", 13);
 	draw_fill(d, (struct draw_rect){ 0, 0, MENU_W, NITEMS * ITEM_H }, draw_rgb(0x4c566a));
 	for (int i = 0; i < NITEMS; i++) {
 		struct draw_rect r = { 1, i * ITEM_H + (i == 0), MENU_W - 2, ITEM_H - 1 - (i == 0) };

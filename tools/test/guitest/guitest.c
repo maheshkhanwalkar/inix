@@ -40,7 +40,8 @@ static long count(uint32_t color)
 }
 
 /* What the window draws, as the test goes. */
-static enum { FILL_RED, FILL_GREEN, SHAPES } mode;
+static enum { FILL_RED, FILL_GREEN, SHAPES, TRUETYPE } mode;
+static struct font *sans;
 static int draws, resizes, last_w, last_h, ticks;
 
 static void draw(struct gui_window *w, struct draw *d, void *arg)
@@ -55,6 +56,10 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 		return;
 	}
 	draw_fill(d, all, draw_rgb(WHITE));
+	if (mode == TRUETYPE) {
+		draw_text(d, sans, 10, 40, "Hello", draw_rgb(BLACK));
+		return;
+	}
 	draw_circle(d, 50, 50, 20, draw_rgb(BLUE));
 	draw_text(d, font_builtin(2), 100, 40, "Hi", draw_rgb(BLACK));
 }
@@ -112,6 +117,22 @@ int main(void)
 	check("a circle, its edge smoothed", blue > 3.14 * 19 * 19 && blue < 3.15 * 20 * 20);
 	check("text", black > 20 && black < 2 * 16 * 32);
 
+	struct face *face = face_open("DejaVuSans");
+	sans = font_new(face, 24);
+	check("a TrueType font", face && sans && sans->height == 29 && sans->ascent == 23);
+	if (sans) {
+		mode = TRUETYPE;
+		gui_redraw(w);
+		UNTIL(g, draws >= 4);
+		black = count(BLACK);
+		int width = text_width(sans, "Hello");
+		check("drawn, smoothed", width > 55 && width < 75 && black > 30 && black < 400);
+		font_free(sans);
+	}
+	face_close(face);
+	check("a font by name, or the built-in one", font_named("mono", 14) != font_builtin(1) &&
+						      font_named("no-such", 16) == font_builtin(1));
+
 	int id = gui_timer(g, 30, true, tick, NULL);
 	UNTIL(g, ticks >= 3);
 	gui_timer_cancel(g, id);
@@ -119,7 +140,8 @@ int main(void)
 
 	mode = FILL_RED;
 	gui_set_maximized(w, true);
-	UNTIL(g, resizes >= 1 && draws >= 4);
+	int before = draws;
+	UNTIL(g, resizes >= 1 && draws > before);
 	check("maximized: told the size", resizes == 1 && last_w == screen_w - 8 &&
 					  last_h == screen_h - 28 &&
 					  (gui_state(w) & DPY_CF_MAXIMIZED));
