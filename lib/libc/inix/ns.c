@@ -57,6 +57,14 @@ int handle_open(int handle, int flags)
 	return fd;
 }
 
+int fd_handle(int fd)
+{
+	struct ofile *of = __fd_get(fd);
+	if (!of || (of->type != OF_FILE && of->type != OF_MEMOBJ) || !of->handle)
+		return -EBADF;
+	return of->handle;
+}
+
 int spawn_server(const void *image, size_t len, char *const argv[],
 		 const struct spawn_opts *opts, int *ep)
 {

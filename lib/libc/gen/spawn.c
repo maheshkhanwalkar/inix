@@ -20,8 +20,8 @@ extern char **environ;
 int spawn_fd(int fd, struct spawn_fd *out)
 {
 	struct ofile *of = fd < NSTDFDS ? __fd_get(fd) : NULL;
-	if (!of || of->type == OF_EPOLL)
-		return -EBADF;          /* (an epoll instance is ours alone) */
+	if (!of || of->type == OF_EPOLL || of->type == OF_MEMOBJ)
+		return -EBADF;          /* (an epoll instance, a memfd, are ours alone) */
 	*out = (struct spawn_fd){ .fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
 				  .flags = of->flags, .offset = of->offset };
 	return 0;

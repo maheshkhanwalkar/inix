@@ -77,6 +77,8 @@ static void ofile_release(struct ofile *of)
 		sys_handle_close(of->handle);
 	} else if (of->type == OF_EPOLL) {
 		__epoll_free(of->epoll);
+	} else if (of->type == OF_MEMOBJ && of->handle) {
+		sys_handle_close(of->handle);   /* (mappings keep the pages) */
 	}
 	free(of);
 }
@@ -132,7 +134,7 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 
 	if (!of)
 		return __seterr(-EBADF);
-	if (of->type == OF_EPOLL)
+	if (of->type == OF_EPOLL || of->type == OF_MEMOBJ)
 		return __seterr(-EINVAL);
 	if (of->type == OF_KLOG) {
 		while (done < n) {
@@ -181,6 +183,15 @@ int fstat(int fd, struct stat *st)
 		st->st_mode = S_IFCHR | 0222;
 		return 0;
 	}
+	if (of->type == OF_MEMOBJ) {
+		memset(st, 0, sizeof(*st));
+		st->st_mode = S_IFREG | 0600;
+		st->st_size = of->handle ? sys_memobj_size(of->handle) : 0;
+		st->st_blksize = 4096;
+		return 0;
+	}
+	if (of->type != OF_FILE)
+		return __seterr(-EINVAL);
 	struct ipc_msg m = { .tag = FILE_STAT, .rbuf = st, .rmax = sizeof(*st) };
 	return __seterr(file_call(of, &m));
 }
@@ -215,6 +226,8 @@ off_t lseek(int fd, off_t off, int whence)
 int ftruncate(int fd, off_t len)
 {
 	struct ofile *of = __fd_get(fd);
+	if (of && of->type == OF_MEMOBJ)
+		return __seterr(__memfd_truncate(of, len));
 	if (!of || of->type != OF_FILE)
 		return __seterr(-EBADF);
 	struct ipc_msg m = { .tag = FILE_TRUNCATE, .w = { len } };

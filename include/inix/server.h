@@ -22,6 +22,8 @@ void ns_set_handle(int handle);
 
 /* Make a descriptor for an open file handle (e.g. one from a server). */
 int handle_open(int handle, int flags);
+/* The handle a descriptor is (a served file's, a memfd's object), -EBADF if none. */
+int fd_handle(int fd);
 
 /*
  * Start a server: spawn it and wait until it announces its endpoint

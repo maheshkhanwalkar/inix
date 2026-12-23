@@ -20,6 +20,7 @@ enum ofile_type {
 	OF_KLOG = 1,            /* write only: the kernel log */
 	OF_FILE = 2,            /* served over IPC */
 	OF_EPOLL = 3,           /* an epoll instance (sys/poll.c); handle: its endpoint */
+	OF_MEMOBJ = 4,          /* memfd_create (sys/mman.c); handle: the object, 0: none yet */
 };
 
 struct ofile {
@@ -43,6 +44,7 @@ int __vfs_handle(void);
 int __abspath(const char *path, char *out);   /* out: PATH_MAX bytes */
 long __seterr(long r);                         /* r < 0: errno = -r, return -1 */
 void __epoll_free(struct epoll *e);
+int __memfd_truncate(struct ofile *of, off_t len);
 
 /* Read a whole file into malloc'ed memory (spawn.c). */
 int __read_file(const char *path, void **data, size_t *len);

@@ -34,6 +34,7 @@ libc-y := \
 	lib/libc/sys/cred.c \
 	lib/libc/sys/file.c \
 	lib/libc/sys/io.c \
+	lib/libc/sys/mman.c \
 	lib/libc/sys/epoll.c \
 	lib/libc/sys/random.c \
 	lib/libc/sys/signal.c \

@@ -12,7 +12,11 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
@@ -172,6 +176,58 @@ static void sharing(char *self)
 	sys_handle_close(h);
 }
 
+/* Growing an object; memfd_create and mmap, as Wayland clients use them. */
+static void growing(void)
+{
+	int h = sys_memobj_create(PAGE);
+	char *a = (char *)sys_vm_map_obj(h, 0, PAGE, PROT_READ | PROT_WRITE);
+	strcpy(a, "before");
+	check("an object grows", sys_memobj_resize(h, 3 * PAGE + 1) == 0 &&
+				 sys_memobj_size(h) == 4 * PAGE);
+	check("and never shrinks", sys_memobj_resize(h, PAGE) == 0 &&
+				   sys_memobj_size(h) == 4 * PAGE);
+	check("what was mapped stays", strcmp(a, "before") == 0);
+	char *b = (char *)sys_vm_map_obj(h, 0, 4 * PAGE, PROT_READ);
+	bool zero = true;
+	for (int i = PAGE; i < 4 * PAGE; i++)
+		zero &= b[i] == 0;
+	check("the same pages, and new ones of zeros", (long)b > 0 &&
+	      strcmp(b, "before") == 0 && zero);
+	int ro = sys_handle_dup(h, MEMOBJ_RDONLY);
+	check("a read-only handle does not grow it", sys_memobj_resize(ro, 8 * PAGE) == -EPERM);
+	check("nor does too much", sys_memobj_resize(h, MEMOBJ_MAX + 1) == -EINVAL);
+	sys_vm_free(a, PAGE);
+	sys_vm_free(b, 4 * PAGE);
+	sys_handle_close(ro);
+	sys_handle_close(h);
+
+	int fd = memfd_create("pool", MFD_CLOEXEC);
+	struct stat st;
+	check("a memfd", fd >= 0 && fstat(fd, &st) == 0 && st.st_size == 0);
+	check("an empty one maps nothing",
+	      mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0) == MAP_FAILED);
+	check("ftruncate sizes it", ftruncate(fd, 2 * PAGE) == 0 && fstat(fd, &st) == 0 &&
+				    st.st_size == 2 * PAGE);
+	char *p = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	check("it maps", p != MAP_FAILED);
+	check("not copy on write",
+	      mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED && errno == EINVAL);
+	check("and grows", ftruncate(fd, 4 * PAGE) == 0 && ftruncate(fd, PAGE) < 0);
+	char *q = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 2 * PAGE);
+	check("its new part maps", q != MAP_FAILED);
+	if (p != MAP_FAILED && q != MAP_FAILED) {
+		strcpy(p, "pool");
+		check("the object is the descriptor's handle", fd_handle(fd) > 0 &&
+		      strcmp((char *)sys_vm_map_obj(fd_handle(fd), 0, PAGE, PROT_READ), "pool") == 0);
+		check("unmapped", munmap(p, 2 * PAGE) == 0 && munmap(q, 2 * PAGE) == 0);
+	}
+	check("a memfd is not written like a file", write(fd, "x", 1) < 0);
+	close(fd);
+	char *anon = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check("anonymous memory", anon != MAP_FAILED && anon[2 * PAGE] == 0 &&
+				  munmap(anon, 3 * PAGE) == 0);
+}
+
 /* Many objects made, mapped and dropped (in both orders): no memory lost. */
 static void lifetime(void)
 {
@@ -211,6 +267,7 @@ int main(int argc, char **argv)
 		return child_exit_mapped();
 	calls();
 	sharing(argv[0]);
+	growing();
 	lifetime();
 	printf("memtest: %d failed\n", failures);
 	return failures != 0;
