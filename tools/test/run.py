@@ -16,6 +16,7 @@ A cases file is a list of cases:
     % command               typed on the keyboard
     expected                a regular expression
     ...
+    ! command               a QEMU monitor command (mouse_move 10 5, ...)
 
 The expected lines of a command must each match (re.search) a line of
 what it printed, in order.  <Tab> in a command types a Tab, for the
@@ -25,6 +26,7 @@ the last case the system is powered off, which must go cleanly.
 
 Exits 0 if every case passes.
 """
+import codecs
 import os
 import re
 import socket
@@ -55,11 +57,13 @@ class Console:
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
+        # (A character may come in pieces, a byte at a time.)
+        utf8 = codecs.getincrementaldecoder('utf-8')('replace')
         while True:
             data = self.qemu.stdout.read1(4096)
             if not data:
                 break
-            s = data.decode('utf-8', 'replace')
+            s = utf8.decode(data)
             if self.log:
                 self.log.write(s)
                 self.log.flush()
@@ -104,6 +108,12 @@ class Console:
                 time.sleep(0.03)
             time.sleep(0.2)
 
+    def monitor_command(self, command):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(self.monitor)
+            sock.sendall((command + '\n').encode())
+            time.sleep(0.2)
+
     def run(self, command, keyboard=False):
         """Type a command line; what it printed, or None if no prompt came back.
 
@@ -115,10 +125,12 @@ class Console:
         if '\t' in command:
             return self.run_completed(command, start)
         if keyboard:
+            # (What a key types is the keymap's: the line need not be the command.)
             self.type_keyboard(command + '\n')
+            echo = self.wait(r'[^\n]*\n', start)
         else:
             self.type_serial(command + '\r')
-        echo = self.wait(re.escape(command) + r'[^\n]*\n', start)
+            echo = self.wait(re.escape(command) + r'[^\n]*\n', start)
         if not echo:
             return None
         m = self.wait(PROMPT.pattern, echo.end() - 1)
@@ -175,8 +187,8 @@ def parse(path):
             cases.append((line[3:].strip(), []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
-        elif line.startswith('$ ') or line.startswith('% '):
-            cases[-1][1].append((line[2:].replace('<Tab>', '\t'), line[0] == '%', []))
+        elif line[:2] in ('$ ', '% ', '! '):
+            cases[-1][1].append((line[2:].replace('<Tab>', '\t'), line[0], []))
         elif not cases[-1][1]:
             sys.exit('%s:%d: expected a command' % (path, n))
         else:
@@ -233,11 +245,14 @@ def main():
 
         for name, commands in cases:
             why = None
-            for command, keyboard, expected in commands:
-                if keyboard and not monitor:
-                    why = 'no QEMU monitor for the keyboard'
+            for command, how, expected in commands:
+                if how != '$' and not monitor:
+                    why = 'no QEMU monitor for the keyboard or mouse'
                     break
-                out = con.run(command, keyboard)
+                if how == '!':
+                    con.monitor_command(command)
+                    continue
+                out = con.run(command, how == '%')
                 if out is None:
                     why = '"%s" did not finish' % command
                     break
