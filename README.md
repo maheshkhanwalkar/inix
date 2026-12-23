@@ -31,7 +31,8 @@ serial line). Both take input.
 
 `make test` boots the system without a window, logs in and runs the
 commands in `tools/test/cases` (files on each file system, pipes,
-signals, users, the keyboard, networking), checking what they print.
+signals, users, the keyboard and mouse, the display, networking),
+checking what they print.
 It works on a snapshot, so the disk image is left as it was.
 
 Log in as `root` (password `root`) or `user` (password `user`), and
@@ -89,7 +90,7 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the loader: the preferred screen resolution;
 - the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard and
   mouse, SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
-  networking;
+  networking, the display;
 - the disk image: the sizes of the EFI system partition and of the data
   partition, and the data partition's file system (ext4 by default).
 
@@ -119,8 +120,8 @@ The layout follows the BSDs:
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
-    servers/            console, seat, vfs, tarfs, pipe, msdosfs, ext2fs,
-                        authd, inet, pci
+    servers/            console, seat, display, vfs, tarfs, pipe, msdosfs,
+                        ext2fs, authd, inet, pci
     drivers/            i8042, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
@@ -268,8 +269,8 @@ The protocols between processes are in `include/inix/proto.h`:
   (the PS/2 keyboard and mouse) sends it events: keys by where they
   are (USB HID codes), buttons, motion and the wheel
   (`include/inix/input.h`). The seat passes them to the *session* whose
-  virtual terminal is on the screen, the console's (1 to 4) or, later,
-  the display's: each session draws the whole screen while it has it,
+  virtual terminal is on the screen, the console's (1 to 4) or the
+  display's (5): each session draws the whole screen while it has it,
   and is told when it gets it and loses it, with the keys held down
   passed on so that modifiers stay right. Ctrl-Alt-F1 to F12 switch,
   whoever has the screen. The seat never waits for a session: it
@@ -284,10 +285,29 @@ The protocols between processes are in `include/inix/proto.h`:
   reads the terminal is stopped until it is brought to the foreground.
   A keymap (`libkbd`, keymap(5)) turns the keyboard's events into what
   a terminal sends, in UTF-8: US built in, others (UK, German, with
-  AltGr and dead keys) chosen with `keymap`. The screen shows the
+  AltGr and dead keys) chosen with `keymap` (`/etc/rc` sets it at
+  boot), one keymap for the console and the display. The screen shows the
   characters of Latin-1. Its handle in the name service is root's
   alone, and input comes only from the seat, so no program can type
   into another's terminal.
+- **The display** (`servers/display`, `include/inix/display.h`) puts
+  windows on the screen, as the seat's terminal 5 (Ctrl-Alt-F5). A
+  client draws into memory objects it shares with the display (which
+  maps them read-only) and sends commands in batches, one call a frame:
+  a surface (a window, or a popup such as a menu) is given a buffer and
+  the part that changed, and a commit shows it all at once. Once shown, a
+  buffer is the display's until it is given back, so a client draws in
+  another meanwhile; a client may ask to hear when its frame was shown,
+  to draw at the screen's pace (60 a second at most, and not at all
+  while the console has the screen). The display composites what
+  changed into a copy of the screen in memory and copies that to the
+  framebuffer; it draws windows' frames itself (title bar, close button,
+  border), and moves, resizes and raises them with the mouse
+  (Alt-drag, Alt-Tab too). Its events (configure, focus, pointer, keys
+  with the text they typed) are read from the connection as from a
+  file, so `epoll` waits for them. A client sees only its own windows
+  and the input given to them; one that breaks the protocol, or reads
+  too slowly, is cut off, and when one dies its windows go.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received

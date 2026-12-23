@@ -13,6 +13,12 @@ servers/seat_SRCS := servers/seat/seat.c
 servers/seat_DEST := sbin/seat
 servers/seat_LIBS := libkbd
 
+PROGS-$(CONFIG_SRV_DISPLAY) += servers/display
+servers/display_SRCS := servers/display/display.c servers/display/compose.c \
+	servers/display/wm.c sys/dev/wsfont/spleen8x16.c
+servers/display_DEST := sbin/display
+servers/display_LIBS := libkbd
+
 servers/pci_SRCS := servers/pci/pci.c
 servers/pci_DEST := sbin/pci
 

@@ -6,6 +6,7 @@
  *
  *   console   the text console (and serial line), our standard I/O
  *   seat      the input devices, and which session (the console) has them
+ *   display   windows on the screen, the seat's terminal 5
  *   i8042     the keyboard and mouse
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
@@ -45,6 +46,7 @@
 
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
+#define DISPLAY_VT      5       /* the display's terminal (the console has 1 to 4) */
 
 static int vfs = -1;
 
@@ -169,6 +171,23 @@ static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
 	return r < 0 ? (int)r : !(m.tag & IPC_TAG_HANDLE) ? -EPROTO : (int)m.w[3];
 }
 
+/* The display, with its session of the seat: terminal 5, after the console's. */
+static void start_display(int seat)
+{
+	struct sys_bootinfo bi = { 0 };
+	size_t len;
+	int display;
+	if (sys_bootinfo(&bi) < 0 || !bi.fb_phys || !initrd_find("sbin/display", &len))
+		return;
+	struct spawn_handle h[] = {
+		{ "framebuffer", devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) },
+		{ "seat", get_handle(seat, SEAT_SESSION, DISPLAY_VT, 1) },
+	};
+	/* (A driver, as the console is, to learn the framebuffer's shape.) */
+	if (start_driver("sbin/display", SPAWN_DRIVER, h, nitems(h), &display) >= 0)
+		ns_add("display", 7, display);
+}
+
 /*
  * The seat, the console's session of it (its terminals 1 to n), and the
  * keyboard and mouse driver.
@@ -190,6 +209,7 @@ static void start_input(int console)
 		if (session >= 0)
 			sys_handle_close(session);
 	}
+	start_display(seat);
 	size_t len;
 	if (!initrd_find("sbin/i8042", &len))
 		return;
