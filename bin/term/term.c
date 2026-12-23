@@ -302,7 +302,7 @@ int main(int argc, char **argv)
 	int proc = run(cmd);
 	if (proc < 0)
 		return 1;
-	window = gui_window(gui, login ? "login" : "term", 80 * cell_w + 2 * PAD,
+	window = gui_window(gui, login ? "login" : "Terminal", 80 * cell_w + 2 * PAD,
 			    24 * cell_h + 2 * PAD, &handlers, NULL);
 	if (!window)
 		return 1;
