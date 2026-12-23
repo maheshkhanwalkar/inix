@@ -8,16 +8,26 @@
 
 /*
  * Reply to 'token' (if not 0) with *m, closing a handle sent with it,
- * then wait for the next message on ep, received into buf.
+ * then wait for the next message on ep, received into buf, until
+ * 'deadline' (0: as long as it takes).
  */
-static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max)
+static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max,
+		       uint64_t deadline)
 {
 	int sent = token && (m->tag & IPC_TAG_HANDLE) ? (int)m->w[3] : 0;
-	m->rbuf = buf;
-	m->rmax = max;
+	long r;
 	m->sbuf = token ? m->sbuf : NULL;
 	m->slen = token ? m->slen : 0;
-	long r = ipc_reply_recv(token, ep, m);
+	if (!deadline) {
+		m->rbuf = buf;
+		m->rmax = max;
+		r = ipc_reply_recv(token, ep, m);
+	} else {
+		if (token)
+			ipc_reply(token, m);    /* (a caller gone is no matter) */
+		*m = (struct ipc_msg){ .rbuf = buf, .rmax = max };
+		r = ipc_recv_until(ep, deadline, m);
+	}
 	if (sent)
 		sys_handle_close(sent);
 	return r;
@@ -33,11 +43,17 @@ int server_take_handle(struct ipc_msg *req)
 
 void server_run(int ep, void *buf, size_t max, server_fn *fn)
 {
+	server_run_timer(ep, buf, max, fn, NULL);
+}
+
+void server_run_timer(int ep, void *buf, size_t max, server_fn *fn, server_tick_fn *tick)
+{
 	struct ipc_msg m = { 0 };
 	uint64_t token = 0;
 
 	for (;;) {
-		if (reply_recv(token, ep, &m, buf, max) < 0) {
+		uint64_t deadline = tick ? tick(sys_clock()) : 0;
+		if (reply_recv(token, ep, &m, buf, max, deadline) < 0) {
 			token = 0;      /* the caller is gone: nobody to answer */
 			m = (struct ipc_msg){ 0 };
 			continue;

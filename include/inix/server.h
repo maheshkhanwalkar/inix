@@ -63,6 +63,15 @@ int spawn_server(const void *image, size_t len, char *const argv[],
 
 typedef long server_fn(struct ipc_msg *req, void *buf, struct ipc_msg *reply);
 void server_run(int ep, void *buf, size_t max, server_fn *fn) __attribute__((noreturn));
+
+/*
+ * The same with a timer: before each wait, tick(now) does what is due
+ * and returns when it wants to be called next (sys_clock() time; 0: not
+ * until a message comes).  It is called after every message too.
+ */
+typedef uint64_t server_tick_fn(uint64_t now);
+void server_run_timer(int ep, void *buf, size_t max, server_fn *fn, server_tick_fn *tick)
+	__attribute__((noreturn));
 /* Keep the handle sent with req: returns it, or -EBADF if none came. */
 int server_take_handle(struct ipc_msg *req);
 
