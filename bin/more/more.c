@@ -77,12 +77,25 @@ static bool put(int c, int percent)
 	if (lines_left == 0 && (lines_left = prompt(percent)) == 0)
 		return false;
 	putchar(c);
-	if (c == '\t')
+	/* An escape sequence (colours, bold: man's) takes no room: ESC [ ... final byte. */
+	static enum { PLAIN, ESC, CSI } esc;
+	if (esc == ESC) {
+		esc = c == '[' ? CSI : PLAIN;
+		return true;
+	}
+	if (esc == CSI) {
+		if (c >= 0x40 && c <= 0x7e)
+			esc = PLAIN;
+		return true;
+	}
+	if (c == '\033')
+		esc = ESC;
+	else if (c == '\t')
 		col = (col + 8) & ~7;
 	else if (c == '\b')
 		col -= col > 0;
-	else if (c != '\n' && (c >= 0x20 || c == '\033'))
-		col++;          /* (escape sequences are counted short: wraps come early) */
+	else if (c != '\n' && c >= 0x20)
+		col++;
 	if (c == '\n' || col >= cols) {
 		col = 0;
 		lines_left--;
