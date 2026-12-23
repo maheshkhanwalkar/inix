@@ -4,7 +4,8 @@ BIN_PROGS := sh cat chmod chown cksum clear cp date df dmesg echo env false find
 	true uname uptime wc whoami
 BIN_PROGS-$(CONFIG_SRV_INET) := fetch host nc netstat ping
 BIN_PROGS-$(CONFIG_SRV_DISPLAY) += clock sketch
-BIN_PROGS += $(BIN_PROGS-y)
+BIN_PROGS-$(CONFIG_SRV_DISPLAY)$(CONFIG_SRV_PTY) += term
+BIN_PROGS += $(BIN_PROGS-y) $(BIN_PROGS-yy)
 
 $(foreach p,$(BIN_PROGS),$(eval PROGS += bin/$(p))$(eval bin/$(p)_SRCS := bin/$(p)/$(p).c))
 bin/sh_SRCS += bin/sh/edit.c
@@ -12,3 +13,5 @@ bin/sh_LIBS := libman
 bin/man_LIBS := libman
 bin/clock_LIBS := libgui libdraw
 bin/sketch_LIBS := libgui libdraw
+bin/term_SRCS += bin/term/screen.c
+bin/term_LIBS := libgui libdraw libkbd
