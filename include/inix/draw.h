@@ -53,6 +53,12 @@ void draw_unclip(struct draw *d, struct draw_rect old);
 void draw_fill(struct draw *d, struct draw_rect r, uint32_t color);
 void draw_box(struct draw *d, struct draw_rect r, int width, uint32_t color);  /* outline */
 void draw_gradient(struct draw *d, struct draw_rect r, uint32_t top, uint32_t bottom);
+/*
+ * A soft shadow round r (a rectangle with corners of radius), fading
+ * out over blur pixels from color; only outside r, which is for what
+ * casts it to cover.
+ */
+void draw_shadow(struct draw *d, struct draw_rect r, float radius, int blur, uint32_t color);
 void draw_line(struct draw *d, float x0, float y0, float x1, float y1, float width,
 	       uint32_t color);
 

@@ -1,4 +1,5 @@
 /* Rectangles, gradients and pixmaps (see <inix/draw.h>). */
+#include <math.h>
 #include <inix/draw.h>
 #include "draw_impl.h"
 
@@ -114,5 +115,35 @@ void draw_over(struct draw *d, int x, int y, const struct pixmap *src, struct dr
 		uint32_t *t = d->pm->px + (size_t)(r.y + j) * d->pm->stride + r.x;
 		for (int i = 0; i < r.w; i++)
 			t[i] = over(t[i], s[i]);
+	}
+}
+
+void draw_shadow(struct draw *d, struct draw_rect r, float radius, int blur, uint32_t color)
+{
+	if (blur < 1 || r.w <= 0 || r.h <= 0)
+		return;
+	struct draw_rect all = place(d, (struct draw_rect){ r.x - blur, r.y - blur,
+							    r.w + 2 * blur, r.h + 2 * blur });
+	radius = fminf(radius, fminf(r.w, r.h) / 2.0f);
+	/* The rectangle on the pixmap; distances from its rounded edge. */
+	float cx = r.x + d->ox + r.w / 2.0f, cy = r.y + d->oy + r.h / 2.0f;
+	float hx = r.w / 2.0f - radius, hy = r.h / 2.0f - radius;
+	unsigned alpha = color >> 24;
+	for (int y = all.y; y < all.y + all.h; y++) {
+		float qy = fabsf(y + 0.5f - cy) - hy;
+		uint32_t *px = d->pm->px + (size_t)y * d->pm->stride;
+		for (int x = all.x; x < all.x + all.w; x++) {
+			float qx = fabsf(x + 0.5f - cx) - hx;
+			if (qx < 0 && qy < 0)
+				continue;               /* (inside: covered) */
+			float ox = fmaxf(qx, 0), oy = fmaxf(qy, 0);
+			float dist = sqrtf(ox * ox + oy * oy) - radius;
+			if (dist <= 0 || dist >= blur)
+				continue;
+			float f = 1 - dist / blur;
+			unsigned a = (unsigned)(alpha * f * f + 0.5f);
+			if (a)
+				px[x] = over(px[x], premul(color | 0xff000000, a));
+		}
 	}
 }
