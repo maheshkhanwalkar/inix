@@ -61,6 +61,10 @@ static inline long sys_memobj_create(size_t size)
 static inline long sys_memobj_size(int h)
 { return __syscall1(SYS_memobj_size, h); }
 
+/* Grow the object to at least size bytes (never shrinks). */
+static inline long sys_memobj_resize(int h, size_t size)
+{ return __syscall2(SYS_memobj_resize, h, size); }
+
 /* Map [offset, offset + size) of the object (PROT_READ, PROT_WRITE) at an address of the kernel's choosing. */
 static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
 { return __syscall4(SYS_vm_map_obj, h, offset, size, prot); }

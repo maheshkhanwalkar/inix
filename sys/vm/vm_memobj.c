@@ -57,6 +57,45 @@ long sys_memobj_create(struct trap_frame *f)
 	return h;
 }
 
+/*
+ * (handle, size): make the object at least size bytes, the new pages
+ * zeroed (as ftruncate makes a file longer).  It only grows: mappings of
+ * it, in any process, keep the pages they have.  The handle must be one
+ * that may write.
+ */
+long sys_memobj_resize(struct trap_frame *f)
+{
+	uint64_t badge;
+	struct memobj *m = (struct memobj *)handle_get(curproc, frame_arg(f, 0), KOBJ_MEMOBJ,
+						       &badge);
+	size_t size = frame_arg(f, 1);
+	if (!m)
+		return -EBADF;
+	if (badge & MEMOBJ_RDONLY)
+		return -EPERM;
+	if (size > MEMOBJ_MAX)
+		return -EINVAL;
+	size_t n = ALIGN_UP(size, PAGE_SIZE) / PAGE_SIZE;
+	if (n <= m->mo_npages)
+		return 0;
+	paddr_t *pages = kmem_zalloc(n * sizeof(paddr_t));
+	if (!pages)
+		return -ENOMEM;
+	for (size_t i = m->mo_npages; i < n; i++) {
+		if (!(pages[i] = vm_phys_alloc_zeroed(0))) {
+			while (--i >= m->mo_npages)
+				vm_phys_free(pages[i], 0);
+			kmem_free(pages, n * sizeof(paddr_t));
+			return -ENOMEM;
+		}
+	}
+	memcpy(pages, m->mo_pages, m->mo_npages * sizeof(paddr_t));
+	kmem_free(m->mo_pages, m->mo_npages * sizeof(paddr_t));
+	m->mo_pages = pages;
+	m->mo_npages = n;
+	return 0;
+}
+
 /* (handle) -> the object's size in bytes. */
 long sys_memobj_size(struct trap_frame *f)
 {

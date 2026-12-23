@@ -58,7 +58,8 @@
 #define SYS_memobj_size     47   /* (handle) -> size */
 #define SYS_vm_map_obj      48   /* (handle, offset, size, prot) -> addr */
 #define SYS_ipc_watch       49   /* (reply token, endpoint, bits): notify when the caller exits */
-#define SYS_MAXSYSCALL      50
+#define SYS_memobj_resize   50   /* (handle, size): grow a memory object */
+#define SYS_MAXSYSCALL      51
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

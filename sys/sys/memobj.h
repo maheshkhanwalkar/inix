@@ -9,6 +9,8 @@
  * an object is shared.  The pages are freed when the last handle is
  * closed and the last mapping removed (vm_free), in either order.
  *
+ * An object may grow (memobj_resize), never shrink: what is mapped stays.
+ *
  * A handle whose badge has MEMOBJ_RDONLY set maps only read-only.  A
  * handle's badge, once set, cannot be changed (handle_dup keeps it), so
  * a holder of the object makes a read-only handle with

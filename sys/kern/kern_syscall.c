@@ -32,6 +32,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_memobj_size] = sys_memobj_size,
 	[SYS_vm_map_obj] = sys_vm_map_obj,
 	[SYS_ipc_watch] = sys_ipc_watch,
+	[SYS_memobj_resize] = sys_memobj_resize,
 	[SYS_spawn] = sys_spawn,
 	[SYS_wait] = sys_wait,
 	[SYS_proc_kill] = sys_proc_kill,
