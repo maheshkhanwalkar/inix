@@ -43,13 +43,17 @@ $ lsblk
 ^sd0p1
 ^sd0p2
 
-== files on ext2
+== files on ext4
 $ mkdir /tmp/t && echo one > /tmp/t/a && cat /tmp/t/a
 ^one$
 $ mv /tmp/t/a /tmp/t/b && cp /tmp/t/b /tmp/t/c && ls /tmp/t
 ^b +c$
 $ rm /tmp/t/b /tmp/t/c && rmdir /tmp/t && ls /tmp/t
 No such file
+
+== ext4 worked hard: big and sparse files, a deep extent tree, renames (fstest)
+$ /tests/fstest /tmp
+^fstest: 0 failed$
 
 == files on FAT
 $ echo two > /boot/test.txt && cat /boot/test.txt
