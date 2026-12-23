@@ -304,6 +304,11 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 			sched_wakeup(next);
 		return -ETIMEDOUT;
 	}
+	if (thread_interrupted(td)) {
+		if (next)
+			sched_wakeup(next);
+		return -EINTR;
+	}
 	sched_enqueue(&ep->ep_receivers, td);
 	if (deadline) {
 		td->td_wait_result = -ETIMEDOUT;        /* unless a message comes */
@@ -374,6 +379,8 @@ static long call(struct thread *td, struct trap_frame *f)
 	}
 
 	/* Wait for a receiver; it takes the message from our registers. */
+	if (thread_interrupted(td))
+		return -EINTR;
 	td->td_ipc_badge = badge;
 	return sched_wait(&ep->ep_senders);
 }

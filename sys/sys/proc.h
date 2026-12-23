@@ -136,6 +136,14 @@ struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, i
 void thread_exit(void) __dead;
 void thread_kill(struct thread *td);
 void thread_interrupt(struct thread *td);  /* stop waiting (EINTR), see userret() soon */
+/*
+ * Should td not start waiting (EINTR)?  It has been killed, or has a
+ * signal to take.  thread_interrupt() only wakes threads already
+ * blocked: a thread on its way to block, on another CPU, would miss a
+ * signal sent meanwhile, so each wait a signal interrupts asks this
+ * first (with the kernel lock, which senders hold too).
+ */
+bool thread_interrupted(const struct thread *td);
 void userret(void);
 
 /* kern_proc.c */

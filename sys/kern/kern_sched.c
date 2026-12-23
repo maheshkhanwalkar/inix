@@ -12,6 +12,7 @@
  * scheduler lock.
  */
 #include <sys/cpu.h>
+#include <sys/errno.h>
 #include <sys/kernel.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
@@ -280,6 +281,8 @@ int sched_sleep(uint64_t ns)
 	struct thread *td = curthread;
 	uint64_t now = nanouptime();
 
+	if (thread_interrupted(td))
+		return -EINTR;
 	td->td_wait_result = 0;
 	sched_timeout(td, ns > UINT64_MAX - now ? UINT64_MAX : now + ns);  /* (forever) */
 	sched_block();

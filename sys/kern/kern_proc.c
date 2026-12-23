@@ -91,6 +91,11 @@ void thread_kill(struct thread *td)
  * waits in the kernel (once the server is done with it, for an IPC
  * call: see kern_ipc.c), or have its CPU reschedule if it runs elsewhere.
  */
+bool thread_interrupted(const struct thread *td)
+{
+	return td->td_killed || (td->td_proc->p_sigpending & ~td->td_sigmask);
+}
+
 void thread_interrupt(struct thread *td)
 {
 	if (td->td_state == TDS_BLOCKED && !ipc_hold_interrupt(td))
@@ -189,6 +194,8 @@ long sys_wait(struct trap_frame *f)
 		}
 		if (options & WNOHANG)
 			return -EAGAIN;
+		if (thread_interrupted(curthread))
+			return -EINTR;
 		int err = sched_wait(&p->p_waiters);
 		if (err)
 			return err;
