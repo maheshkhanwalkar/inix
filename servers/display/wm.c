@@ -22,7 +22,9 @@
  *
  * The pointer goes to the surface under it, in that surface's own
  * coordinates.  While a button is held it stays with the surface the
- * press was in (an implicit grab), so that a drag ends where it began.
+ * press was in (an implicit grab), so that a drag ends where it began;
+ * but a popup that the press opens takes it, and the release goes to
+ * the popup, so that a menu can be pressed open, dragged and let go.
  * The display draws the pointer itself, above everything: one of its own
  * shapes, or a client's cursor surface while the pointer is over that
  * client's surfaces.
@@ -71,6 +73,8 @@ static struct {
 	int hot_x, hot_y;
 	struct rect r;                  /* where it was drawn */
 } cursor;
+
+static void pointer_moved(void);
 
 /* ------------------------------------------------------------ surfaces */
 
@@ -356,6 +360,10 @@ static void map(struct surface *s)
 	damage(wm_frame(s));
 	if (s->role != DPY_SUBSURFACE)
 		set_focus(s);
+	if (s->role == DPY_POPUP && grab && grab->c == s->c) {
+		grab = NULL;    /* a menu opened by a press: it has the pointer now */
+		pointer_moved();
+	}
 }
 
 static void unmap(struct surface *s)
@@ -776,6 +784,8 @@ static void release(unsigned code)
 			grab = NULL;
 			pointer_moved();
 		}
+	} else if (pointer_in && pointer_in->role == DPY_POPUP) {
+		event(pointer_in, DPY_EV_BUTTON, code, 0);      /* (the press opened it) */
 	}
 }
 
