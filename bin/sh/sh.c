@@ -904,6 +904,24 @@ static void on_interrupt(int sig)
 	(void)sig;
 }
 
+/*
+ * The terminal hung up (its window closed, its user logged out): the
+ * jobs are hung up too, as the foreground one was by the terminal, and
+ * the shell goes the way SIGHUP would take it.  (kill is all it calls,
+ * which a handler may.)
+ */
+static void on_hangup(int sig)
+{
+	for (int i = 0; i < MAX_JOBS; i++) {
+		if (jobs[i].pgid) {
+			kill(-jobs[i].pgid, SIGHUP);
+			kill(-jobs[i].pgid, SIGCONT);
+		}
+	}
+	signal(sig, SIG_DFL);
+	kill(getpid(), sig);
+}
+
 static int run_file(const char *path)
 {
 	FILE *f = fopen(path, "r");
@@ -943,10 +961,12 @@ int main(int argc, char **argv)
 		/*
 		 * ^C interrupts the line being read (the handler does nothing,
 		 * but the read stops); ^\ and kill's default signal do not
-		 * end an interactive shell.  Children start with defaults.
+		 * end an interactive shell, and a hangup ends the jobs with
+		 * it.  Children start with defaults.
 		 */
 		struct sigaction sa = { .sa_handler = on_interrupt };
 		sigaction(SIGINT, &sa, NULL);
+		signal(SIGHUP, on_hangup);
 		signal(SIGQUIT, SIG_IGN);
 		signal(SIGTERM, SIG_IGN);
 		signal(SIGTSTP, SIG_IGN);       /* (^Z stops jobs, not the shell) */

@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/epoll.h>
@@ -154,8 +155,28 @@ int main(int argc, char **argv)
 	close(pfd);
 	close(slave);
 
+	/* A shell hung up hangs up its jobs, which are not in the foreground. */
+	int job = 0;
+	if (pty_open(&master, &slave) == 0) {
+		proc = run_on(slave, (char *[]){ "/bin/sh", NULL });
+		drain(master, buf, sizeof(buf));
+		cmd = "sleep 30 &\necho job $!\n";
+		write(master, cmd, strlen(cmd));
+		drain(master, buf, sizeof(buf));
+		char *at = strstr(buf, "\njob ");
+		job = at ? atoi(at + 5) : 0;
+		close(master);
+		close(slave);
+		if (proc >= 0)
+			proc_wait(proc);
+	}
+	for (int i = 0; job > 0 && i < 100 && sys_kill(job, 0) != -ESRCH; i++)
+		sys_sleep(20000000);
+	check("a hung-up shell's jobs are hung up too", job > 0 && sys_kill(job, 0) == -ESRCH);
+
 	/* The master's opener dies without closing it: the pty hangs up all the same. */
-	int p[2], job = 0;
+	int p[2];
+	job = 0;
 	pipe(p);
 	struct spawn_fd out = { 1, fd_handle(p[1]), O_WRONLY, 0 };
 	proc = spawnv("/tests/ptytest", (char *[]){ "ptytest", "-orphan", NULL },
