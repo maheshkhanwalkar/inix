@@ -48,6 +48,19 @@
 #define TAILQ_EMPTY(head)       ((head)->tqh_first == NULL)
 #define TAILQ_NEXT(elm, field)  ((elm)->field.tqe_next)
 
+/*
+ * Backwards: an entry's tqe_prev (and the head's tqh_last) point at a
+ * pointer laid out as the start of a head, whose tqh_last is the one
+ * before that.
+ */
+#define TAILQ_LAST(head, headname)                                        \
+	(*(((struct headname *)((head)->tqh_last))->tqh_last))
+#define TAILQ_PREV(elm, headname, field)                                  \
+	(*(((struct headname *)((elm)->field.tqe_prev))->tqh_last))
+#define TAILQ_FOREACH_REVERSE(var, head, headname, field)                 \
+	for ((var) = TAILQ_LAST(head, headname); (var);                   \
+	     (var) = TAILQ_PREV(var, headname, field))
+
 #define TAILQ_INIT(head) do {                                             \
 	(head)->tqh_first = NULL;                                         \
 	(head)->tqh_last = &(head)->tqh_first;                            \
