@@ -14,6 +14,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
@@ -60,6 +63,33 @@ static void kernel_checks(char *self)
 	      proc >= 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
 }
 
+/* ----------------------------------------------------------- the console */
+
+static long con_call(int h, uint64_t label, const char *text)
+{
+	struct ipc_msg m = { .tag = label, .w = { strlen(text) } };
+	memcpy(&m.w[1], text, strlen(text) < 24 ? strlen(text) : 24);
+	return ipc_rpc(h, &m);
+}
+
+static void console_checks(void)
+{
+	int con = ns_lookup("console", false);
+	check("the console is in the name service", con > 0);
+	check("its service handle types nothing for us",
+	      con_call(con, CON_INPUT, "id > /tmp/sectest\r") == -EPERM);
+	check("nor opens terminals", con_call(con, CON_OPEN, "") == -EPERM);
+	check("nor switches them", con_call(con, CON_SWITCH, "") == -EPERM);
+	check("nor makes keyboard handles", con_call(con, CON_KEYBOARD, "") == -EPERM);
+	struct ipc_msg w = { .tag = FILE_WRITE, .sbuf = "x", .slen = 1 };
+	check("nor writes on terminal 0", ipc_rpc(con, &w) == -EPERM);
+
+	struct spawn_fd fd;
+	if (spawn_fd(0, &fd) == 0 && fd.handle)
+		check("our own terminal types nothing either",
+		      con_call(fd.handle, CON_INPUT, "id > /tmp/sectest\r") < 0);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
@@ -69,6 +99,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	kernel_checks(argv[0]);
+	console_checks();
 	printf("sectest: %d failed\n", failures);
 	return failures != 0;
 }

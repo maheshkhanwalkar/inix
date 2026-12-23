@@ -213,13 +213,16 @@ struct io_dirent {
 #define PIPE_WRITER     0x0601  /* w0: pipe id -> w3: write end handle */
 
 /*
- * The console: terminals 0 to n - 1, each a badged handle (2 + t); the
- * service handle is terminal 0 too.  Terminal 0 is also the serial line.
+ * The console: terminals 0 to n - 1, each a badged handle; the service
+ * handle, which only root may use, is terminal 0 too.  Terminal 0 is
+ * also the serial line.  CON_INPUT and CON_SWITCH go on the handle
+ * CON_KEYBOARD gives, the others on the service handle.
  */
 #define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes, for the terminal
-                                   on the screen (from keyboard drivers) */
+                                   on the screen */
 #define CON_SWITCH      0x0501  /* w0: terminal: show it (Alt-F1...) */
 #define CON_OPEN        0x0502  /* w0: terminal -> w3: a handle to it (an open file) */
 #define CON_TERMS       0x0503  /* -> w0: how many terminals there are */
+#define CON_KEYBOARD    0x0504  /* -> w3: a handle for a keyboard driver */
 
 #endif

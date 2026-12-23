@@ -9,6 +9,14 @@
  * badge says which terminal it is (CON_OPEN gives one); each speaks the
  * file protocol.
  *
+ * Who may do what goes by badge.  The service handle is in the name
+ * service, for anyone to find, so it is root's: we answer nobody else on
+ * it.  Root opens terminals with it (login, for the user it then
+ * becomes), and init and the servers write on it, as terminal 0.  Input
+ * and the terminal shown come only from a handle minted for a keyboard
+ * driver (CON_KEYBOARD), so that nobody can type into another's shell.
+ * A terminal's handle is a file and no more.
+ *
  * In cooked mode (the default) input is edited a line at a time: echo,
  * backspace, ^U (erase line), ^D (end of file), ^C (discard line); a
  * read returns at most one line, and ^C, ^\ and ^Z send SIGINT, SIGQUIT
@@ -49,7 +57,8 @@
 #define NOTIFY_SERIAL 0x1
 
 #define NTERMS      4
-#define BADGE_TERM  2       /* + terminal number */
+#define BADGE_INPUT 2       /* a keyboard driver's */
+#define BADGE_TERM  3       /* + terminal number */
 #define INPUT_SIZE  4096
 #define LINE_MAX    256
 #define MAX_READERS 32
@@ -346,15 +355,19 @@ static long term_request(struct term *t, struct ipc_msg *req, const char *buf,
 	}
 }
 
-static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+/* Is the caller root?  (Notifications have no caller.) */
+static bool from_root(const struct ipc_msg *req)
+{
+	struct ucred cr;
+	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
+}
+
+/* A keyboard driver's request: input for the terminal shown, or which one that is. */
+static long input_request(struct ipc_msg *req)
 {
 	uint64_t n = req->w[0];
 
 	switch (IPC_LABEL(req->tag)) {
-	case IPC_LABEL_NOTIFY:
-		if (req->w[0] & NOTIFY_SERIAL)
-			serial_input();
-		return 0;
 	case CON_INPUT: {
 		size_t len = n < 24 ? n : 24;
 		char bytes[24];
@@ -369,22 +382,50 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 		shown = n;
 		vt_show(terms[n].vt);
 		return 0;
+	}
+	return -ENOSYS;
+}
+
+/* A request on the service handle, from root. */
+static long service_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+{
+	uint64_t n = req->w[0];
+	int h;
+
+	switch (IPC_LABEL(req->tag)) {
 	case CON_TERMS:
 		return nterms;
-	case CON_OPEN: {
+	case CON_OPEN:
 		if (n >= (uint64_t)nterms)
 			return -ENXIO;
-		int h = sys_handle_dup(endpoint, BADGE_TERM + n);
-		if (h < 0)
-			return h;
-		reply->tag = IPC_TAG_HANDLE;
-		reply->w[3] = h;
+		h = sys_handle_dup(endpoint, BADGE_TERM + n);
+		break;
+	case CON_KEYBOARD:
+		h = sys_handle_dup(endpoint, BADGE_INPUT);
+		break;
+	default:
+		return term_request(&terms[0], req, buf, reply);
+	}
+	if (h < 0)
+		return h;
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;
+	return 0;
+}
+
+static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+{
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & NOTIFY_SERIAL)
+			serial_input();
 		return 0;
 	}
-	}
-	/* The service handle is terminal 0. */
-	uint64_t t = req->badge >= BADGE_TERM ? req->badge - BADGE_TERM : 0;
-	if (t >= (uint64_t)nterms)
+	if (req->badge == BADGE_INPUT)
+		return input_request(req);
+	if (req->badge == BADGE_SERVICE)
+		return from_root(req) ? service_request(req, buf, reply) : -EPERM;
+	uint64_t t = req->badge - BADGE_TERM;
+	if (req->badge < BADGE_TERM || t >= (uint64_t)nterms)
 		return -EBADF;
 	return term_request(&terms[t], req, buf, reply);
 }

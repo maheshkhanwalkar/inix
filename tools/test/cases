@@ -207,8 +207,9 @@ $ /tests/sigtest
 == what a user must not do (sectest)
 $ sudo -u user /tests/sectest
 ^sectest: 0 failed$
-$ echo still up
+$ echo still up; ls /tmp/sectest
 ^still up$
+No such file
 
 == job control
 $ sleep 30 &

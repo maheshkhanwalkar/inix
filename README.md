@@ -249,6 +249,9 @@ The protocols between processes are in `include/inix/proto.h`:
   first is also the serial line. ^Z stops the foreground job, and the
   shell's `jobs`, `fg` and `bg` manage them; a background job that
   reads the terminal is stopped until it is brought to the foreground.
+  Its handle in the name service is root's alone; keyboard input comes
+  on a handle only the keyboard driver is given, so no program can type
+  into another's terminal.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received

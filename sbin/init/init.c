@@ -175,8 +175,9 @@ static void boot(void *arg)
 	if (start_driver("sbin/console", SPAWN_DRIVER, con, bi.fb_phys ? 3 : 2, &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
+		struct ipc_msg m = { .tag = CON_KEYBOARD };
 		struct spawn_handle kbd[] = {
-			{ "console", sys_handle_dup(console, 0) },
+			{ "console", ipc_rpc(console, &m) == 0 ? (int)m.w[3] : 0 },
 			{ "irq", devres(DEVRES_ROOT_IRQ, 1, 1) },
 			{ "data", devres(DEVRES_ROOT_PORT, 0x60, 1) },
 			{ "command", devres(DEVRES_ROOT_PORT, 0x64, 1) },
