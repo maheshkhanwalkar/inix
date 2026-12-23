@@ -68,6 +68,7 @@
 #define IOCTL_TTY_RAW   2       /* w1: 1 raw, 0 cooked (line editing, echo) */
 #define IOCTL_TTY_SETPGRP 3     /* w1: the foreground process group (gets ^C) */
 #define IOCTL_TTY_GETPGRP 4     /* -> w1: the foreground process group */
+#define IOCTL_TTY_SETSIZE 5     /* w1: columns, w2: rows (a pty's master) */
 
 /* Directory entries as FILE_READDIR returns them, 8 byte aligned. */
 struct io_dirent {
@@ -211,6 +212,13 @@ struct io_dirent {
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
 #define PIPE_WRITER     0x0601  /* on the read end -> w3: write end handle */
+
+/*
+ * Pseudo-terminals (the pty server): the master is read and written by
+ * a terminal emulator; the slave is a terminal (FILE_IOCTL: IOCTL_TTY_*).
+ */
+#define PTY_OPEN        0x0d00  /* -> w3: a master handle, w1: pty number */
+#define PTY_SLAVE       0x0d01  /* on the master -> w3: a slave handle */
 
 /*
  * The console: terminals 0 to n - 1, each a badged handle; the service

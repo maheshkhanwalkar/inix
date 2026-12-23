@@ -57,6 +57,10 @@ $ sleep 1; cat /tmp/dpy; rm /tmp/dpy
 ^waiting$
 ^frame 1 enter 1 cursor 256 down 1 up 1 typed hi!$
 
+== pseudo-terminals (ptytest)
+$ /tests/ptytest
+^ptytest: 0 failed$
+
 == libgui and libdraw (guitest), on the display
 ! sendkey ctrl-alt-f5
 $ /tests/guitest

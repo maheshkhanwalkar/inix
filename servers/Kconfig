@@ -31,6 +31,13 @@ config SRV_DISPLAY
 	  terminal 5 (Ctrl-Alt-F5): clients draw windows in shared
 	  memory, and get the keyboard and the mouse.
 
+config SRV_PTY
+	bool "Pseudo-terminals (pty server)"
+	default y
+	help
+	  Terminals whose other side is a program, such as a terminal
+	  in a window (term) running a shell.
+
 config SRV_PIPE
 	bool "Pipes (pipe server)"
 	default y

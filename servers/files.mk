@@ -1,6 +1,7 @@
 # System servers, installed in /sbin.
 PROGS += servers/console servers/seat servers/vfs servers/tarfs servers/pci
 PROGS-$(CONFIG_SRV_PIPE) += servers/pipe
+PROGS-$(CONFIG_SRV_PTY) += servers/pty
 PROGS-$(CONFIG_FS_MSDOSFS) += servers/msdosfs
 PROGS-$(CONFIG_FS_EXT2FS) += servers/ext2fs
 
@@ -18,6 +19,10 @@ servers/display_SRCS := servers/display/display.c servers/display/compose.c \
 	servers/display/wm.c sys/dev/wsfont/spleen8x16.c
 servers/display_DEST := sbin/display
 servers/display_LIBS := libkbd
+
+servers/pty_SRCS := servers/pty/pty.c
+servers/pty_DEST := sbin/pty
+servers/pty_LIBS := libtty
 
 servers/pci_SRCS := servers/pci/pci.c
 servers/pci_DEST := sbin/pci

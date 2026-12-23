@@ -301,6 +301,45 @@ pid_t tcgetpgrp(int fd)
 	return r < 0 ? __seterr(r) : (pid_t)m.w[1];
 }
 
+int tty_setsize(int fd, int cols, int rows)
+{
+	struct ofile *of = __fd_get(fd);
+	if (!of || of->type != OF_FILE)
+		return __seterr(-ENOTTY);
+	struct ipc_msg m = { .tag = FILE_IOCTL, .w = { IOCTL_TTY_SETSIZE, cols, rows } };
+	return __seterr(file_call(of, &m));
+}
+
+/* A pty: its master and its slave, open files of the pty server. */
+int pty_open(int *master, int *slave)
+{
+	static int server;
+	struct ipc_msg m = { .tag = PTY_OPEN };
+	long r;
+
+	if (!server && (server = ns_lookup("pty", false)) < 0) {
+		r = server;
+		server = 0;
+		return __seterr(r);
+	}
+	if ((r = ipc_rpc(server, &m)) < 0)
+		return __seterr(r);
+	int mh = m.w[3];
+	m = (struct ipc_msg){ .tag = PTY_SLAVE };
+	if ((r = ipc_rpc(mh, &m)) < 0) {
+		m = (struct ipc_msg){ .tag = FILE_CLOSE };
+		ipc_call(mh, &m);
+		sys_handle_close(mh);
+		return __seterr(r);
+	}
+	int sh = m.w[3];
+	*master = __fd_install(__ofile_new(OF_FILE, mh, O_RDWR), 0);
+	*slave = __fd_install(__ofile_new(OF_FILE, sh, O_RDWR), 0);
+	if (*master < 0 || *slave < 0)
+		return __seterr(-EMFILE);   /* (leaks the ends; out of descriptors anyway) */
+	return 0;
+}
+
 /* A pipe: two open files of the pipe server, found through the name service. */
 int pipe(int fds[2])
 {

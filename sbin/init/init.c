@@ -11,6 +11,7 @@
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
+ *   pty       pseudo-terminals, for terminals in windows
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
  *   e1000     Ethernet controllers, registered as net/...
@@ -254,6 +255,10 @@ static void boot(void *arg)
 	int pipes;
 	if (start("sbin/pipe", (char *[]){ "pipe", NULL }, &server, &pipes) >= 0)
 		ns_add("pipe", 4, pipes);
+	int ptys;
+	if (initrd_find("sbin/pty", &len) &&
+	    start("sbin/pty", (char *[]){ "pty", NULL }, &server, &ptys) >= 0)
+		ns_add("pty", 3, ptys);
 
 	/*
 	 * The pci server needs no device privileges, only its resources:
