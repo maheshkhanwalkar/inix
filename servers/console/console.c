@@ -2,20 +2,25 @@
  * console: the system console's terminals.
  *
  * With a framebuffer there are NTERMS terminals, each a screen of its
- * own (vt.c), one shown at a time: Alt-F1 to Alt-F4 switch (CON_SWITCH,
- * from the keyboard driver), and keyboard input (CON_INPUT) goes to the
- * one shown.  Terminal 0 is also copied to the first serial port, and
- * takes its input; without a framebuffer it is the only one.  A handle's
- * badge says which terminal it is (CON_OPEN gives one); each speaks the
- * file protocol.
+ * own (vt.c), one shown at a time.  They are the seat's virtual
+ * terminals 1 to NTERMS (servers/seat): the seat says which is shown,
+ * and sends the keyboard's events while one is, which a keymap
+ * (libkbd) makes into what a terminal sends.  Alt-F1 to Alt-F4 (and the
+ * seat's own Ctrl-Alt-F1...) switch.  When the seat shows another
+ * session's terminal (the display's), the console leaves the screen
+ * alone.  Terminal 0 is also copied to the first serial port, and takes
+ * its input; without a framebuffer it is the only one.  A handle's badge
+ * says which terminal it is (CON_OPEN gives one); each speaks the file
+ * protocol.
  *
  * Who may do what goes by badge.  The service handle is in the name
  * service, for anyone to find, so it is root's: we answer nobody else on
  * it.  Root opens terminals with it (login, for the user it then
- * becomes), and init and the servers write on it, as terminal 0.  Input
- * and the terminal shown come only from a handle minted for a keyboard
- * driver (CON_KEYBOARD), so that nobody can type into another's shell.
- * A terminal's handle is a file and no more.
+ * becomes), and init and the servers write on it, as terminal 0.  Init
+ * gives us our session of the seat (CON_SEAT), and root may change the
+ * keymap (CON_KEYMAP).  Input comes only from the seat, so that nobody
+ * can type into another's shell.  A terminal's handle is a file and no
+ * more.
  *
  * In cooked mode (the default) input is edited a line at a time: echo,
  * backspace, ^U (erase line), ^D (end of file), ^C (discard line); a
@@ -34,7 +39,9 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/stat.h>
+#include <inix/input.h>
 #include <inix/ipc.h>
+#include <inix/kbd.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
@@ -55,9 +62,10 @@
 #define IRQ_COM1    4
 
 #define NOTIFY_SERIAL 0x1
+#define NOTIFY_SEAT   0x2
 
 #define NTERMS      4
-#define BADGE_INPUT 2       /* a keyboard driver's */
+#define BADGE_SEAT  2       /* the seat's, to notify us */
 #define BADGE_TERM  3       /* + terminal number */
 #define INPUT_SIZE  4096
 #define LINE_MAX    256
@@ -91,8 +99,11 @@ struct term {
 
 static struct term terms[NTERMS];
 static int nterms = 1;                  /* (NTERMS with a framebuffer) */
-static int shown;                       /* the terminal on the screen */
+static int shown;                       /* the terminal on the screen, -1: none of ours */
 static int endpoint;
+static int seat = -1;                   /* our session of the seat */
+static struct kbd kbd;                  /* the keyboard */
+static struct kbd_map keymap;           /* one loaded (CON_KEYMAP) */
 
 /* ---------------------------------------------------------------- output */
 
@@ -217,6 +228,17 @@ static void interrupt(struct term *t, int sig, const char *echoed)
 		sys_kill(-t->fg_pgrp, sig);
 }
 
+/* Erase the last character of the line being edited (its UTF-8 bytes). */
+static void erase_char(struct term *t)
+{
+	if (t->line_len == 0)
+		return;
+	while (t->line_len > 1 && (t->line[t->line_len - 1] & 0xc0) == 0x80)
+		t->line_len--;
+	t->line_len--;
+	echo(t, "\b \b", 3);
+}
+
 /* One byte of keyboard or serial input. */
 static void input_byte(struct term *t, char c)
 {
@@ -245,16 +267,11 @@ static void input_byte(struct term *t, char c)
 		break;
 	case '\b':
 	case 0x7f:
-		if (t->line_len > 0) {
-			t->line_len--;
-			echo(t, "\b \b", 3);
-		}
+		erase_char(t);
 		break;
 	case 0x15:                      /* ^U */
-		while (t->line_len > 0) {
-			t->line_len--;
-			echo(t, "\b \b", 3);
-		}
+		while (t->line_len > 0)
+			erase_char(t);
 		break;
 	case 0x04:                      /* ^D */
 		if (t->line_len == 0)
@@ -362,28 +379,87 @@ static bool from_root(const struct ipc_msg *req)
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
 }
 
-/* A keyboard driver's request: input for the terminal shown, or which one that is. */
-static long input_request(struct ipc_msg *req)
+/* Show terminal n (or none of ours: the seat shows another session's). */
+static void show(int n)
 {
-	uint64_t n = req->w[0];
+	shown = n;
+	vt_show(n >= 0 ? terms[n].vt : NULL);
+}
 
-	switch (IPC_LABEL(req->tag)) {
-	case CON_INPUT: {
-		size_t len = n < 24 ? n : 24;
-		char bytes[24];
-		memcpy(bytes, &req->w[1], sizeof(bytes));
-		for (size_t i = 0; i < len; i++)
+/* A key from the seat: Alt-Fn switches, the others type on the terminal shown. */
+static void key_event(const struct input_event *e)
+{
+	struct kbd_key k;
+	if (!kbd_event(&kbd, e, &k))
+		return;
+	if (k.code >= KEY_F1 && k.code <= KEY_F12 && (k.mods & KBD_ALT) && !(k.mods & KBD_CTRL)) {
+		struct ipc_msg m = { .tag = SEAT_ACTIVATE, .w = { k.code - KEY_F1 + 1 } };
+		ipc_call(seat, &m);
+		return;
+	}
+	char bytes[KBD_TTY_MAX];
+	size_t n = kbd_tty(&k, bytes);
+	if (shown >= 0)
+		for (size_t i = 0; i < n; i++)
 			input_byte(&terms[shown], bytes[i]);
-		return 0;
+}
+
+/* The seat has events for us: take them all. */
+static void seat_input(void)
+{
+	static struct input_event ev[256];
+	long n;
+	do {
+		struct ipc_msg m = { .tag = SEAT_FETCH, .rbuf = ev, .rmax = sizeof(ev) };
+		if ((n = ipc_rpc(seat, &m)) <= 0)
+			return;
+		for (long i = 0; i < n; i++) {
+			const struct input_event *e = &ev[i];
+			if (e->type == EV_SEAT && e->code == SEAT_ACTIVE && e->value >= 1 &&
+			    e->value <= nterms)
+				show(e->value - 1);
+			else if (e->type == EV_SEAT && e->code == SEAT_INACTIVE)
+				show(-1);
+			else if (e->type == EV_KEY)
+				key_event(e);
+		}
+	} while (n == (long)(sizeof(ev) / sizeof(ev[0])));
+}
+
+/* Our session of the seat, from init: terminals 1 to nterms. */
+static int attach_seat(struct ipc_msg *req)
+{
+	int h = server_take_handle(req);
+	if (h < 0)
+		return h;
+	int notify = sys_handle_dup(endpoint, BADGE_SEAT);
+	struct ipc_msg m = { .tag = SEAT_ATTACH | IPC_TAG_HANDLE, .w = { NOTIFY_SEAT, 0, 0, notify } };
+	long r = notify < 0 ? notify : ipc_rpc(h, &m);
+	if (notify >= 0)
+		sys_handle_close(notify);
+	if (r < 0) {
+		sys_handle_close(h);
+		return r;
 	}
-	case CON_SWITCH:
-		if (n >= (uint64_t)nterms)
-			return -EINVAL;
-		shown = n;
-		vt_show(terms[n].vt);
-		return 0;
+	if (seat >= 0)
+		sys_handle_close(seat);
+	seat = h;
+	return 0;
+}
+
+/* A new keymap (keymap(5)); on an error, reply's w1 is its line. */
+static int load_keymap(struct ipc_msg *req, const char *buf, struct ipc_msg *reply)
+{
+	static struct kbd_map m;
+	const char *why;
+	int line = kbd_parse(&m, buf, req->rlen, &why);
+	if (line) {
+		reply->w[1] = line;
+		return -EINVAL;
 	}
-	return -ENOSYS;
+	keymap = m;
+	kbd.map = &keymap;
+	return 0;
 }
 
 /* A request on the service handle, from root. */
@@ -400,9 +476,10 @@ static long service_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 			return -ENXIO;
 		h = sys_handle_dup(endpoint, BADGE_TERM + n);
 		break;
-	case CON_KEYBOARD:
-		h = sys_handle_dup(endpoint, BADGE_INPUT);
-		break;
+	case CON_SEAT:
+		return attach_seat(req);
+	case CON_KEYMAP:
+		return load_keymap(req, buf, reply);
 	default:
 		return term_request(&terms[0], req, buf, reply);
 	}
@@ -418,10 +495,12 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
 		if (req->w[0] & NOTIFY_SERIAL)
 			serial_input();
+		if ((req->w[0] & NOTIFY_SEAT) && seat >= 0)
+			seat_input();
 		return 0;
 	}
-	if (req->badge == BADGE_INPUT)
-		return input_request(req);
+	if (req->badge == BADGE_SEAT)
+		return -EPERM;          /* (for notifications only) */
 	if (req->badge == BADGE_SERVICE)
 		return from_root(req) ? service_request(req, buf, reply) : -EPERM;
 	uint64_t t = req->badge - BADGE_TERM;
@@ -481,6 +560,7 @@ int main(void)
 {
 	static char buf[IPC_MAX_BULK];
 	endpoint = sys_endpoint_create();
+	kbd_init(&kbd, NULL);
 
 	/* init gives us device resources: "serial", "irq" and "framebuffer". */
 	if (sys_ioport_enable(startup_handle("serial")) < 0)

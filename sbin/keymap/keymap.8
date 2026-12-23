@@ -1,0 +1,13 @@
+.brief choose what the keyboard types
+.usage keymap name|file
+.usage keymap -l
+.args us|uk|de
+keymap makes the console's keyboard type as the keymap says: one of
+/share/keymaps by name, or a file (a path with a slash in it).  The keymap
+is checked first, and a mistake reported with its line.  Only root may
+change the keymap.
+
+At boot the keymap is US.  /etc/rc may choose another.
+.opt -l
+List the keymaps in /share/keymaps.
+.see keymap(5)

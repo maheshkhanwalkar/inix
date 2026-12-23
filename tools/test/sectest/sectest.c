@@ -15,6 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <inix/input.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -77,18 +78,27 @@ static void console_checks(void)
 {
 	int con = ns_lookup("console", false);
 	check("the console is in the name service", con > 0);
-	check("its service handle types nothing for us",
-	      con_call(con, CON_INPUT, "id > /tmp/sectest\r") == -EPERM);
-	check("nor opens terminals", con_call(con, CON_OPEN, "") == -EPERM);
-	check("nor switches them", con_call(con, CON_SWITCH, "") == -EPERM);
-	check("nor makes keyboard handles", con_call(con, CON_KEYBOARD, "") == -EPERM);
+	check("its service handle opens no terminals for us", con_call(con, CON_OPEN, "") == -EPERM);
+	check("nor takes input from where we say", con_call(con, CON_SEAT, "") == -EPERM);
+	struct ipc_msg km = { .tag = CON_KEYMAP, .sbuf = "name x\n", .slen = 7 };
+	check("nor changes the keymap", ipc_rpc(con, &km) == -EPERM);
 	struct ipc_msg w = { .tag = FILE_WRITE, .sbuf = "x", .slen = 1 };
 	check("nor writes on terminal 0", ipc_rpc(con, &w) == -EPERM);
 
 	struct spawn_fd fd;
-	if (spawn_fd(0, &fd) == 0 && fd.handle)
-		check("our own terminal types nothing either",
-		      con_call(fd.handle, CON_INPUT, "id > /tmp/sectest\r") < 0);
+	if (spawn_fd(0, &fd) == 0 && fd.handle) {
+		km = (struct ipc_msg){ .tag = CON_KEYMAP, .sbuf = "name x\n", .slen = 7 };
+		check("our own terminal changes no keymap either", ipc_rpc(fd.handle, &km) < 0);
+	}
+
+	/* The seat: no typing into others' sessions, nor watching them. */
+	int seat = ns_lookup("seat", false);
+	check("the seat is in the name service", seat > 0);
+	check("it makes us no driver's handle", con_call(seat, SEAT_DRIVER, "") == -EPERM);
+	check("nor a session's", con_call(seat, SEAT_SESSION, "") == -EPERM);
+	struct input_event ev = { 0, EV_KEY, KEY_ENTER, 1 };
+	struct ipc_msg em = { .tag = SEAT_EVENTS, .sbuf = &ev, .slen = sizeof(ev) };
+	check("nor takes events from us", ipc_rpc(seat, &em) == -EPERM);
 }
 
 /* ------------------------------------------------------- stale handles */

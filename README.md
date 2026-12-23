@@ -87,8 +87,8 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the kernel: SMP and the CPU limit, the clock rate, the time slice, the
   thread limit, stack sizes, the framebuffer console, assertions;
 - the loader: the preferred screen resolution;
-- the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard,
-  SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
+- the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard and
+  mouse, SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
   networking;
 - the disk image: the sizes of the EFI system partition and of the data
   partition, and the data partition's file system (ext4 by default).
@@ -115,16 +115,18 @@ The layout follows the BSDs:
       libfs/            the file system server framework and block cache
       libpci/           PCI for drivers, through the pci server
       libman/           manual pages, for man and the shell
+      libkbd/           keymaps: what keys type, and what a terminal sends
     include/            user headers; <inix/...> are Inix interfaces
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
-    servers/            console, vfs, tarfs, pipe, msdosfs, ext2fs, authd,
-                        inet, pci
-    drivers/            ps2kbd, ahci, e1000
+    servers/            console, seat, vfs, tarfs, pipe, msdosfs, ext2fs,
+                        authd, inet, pci
+    drivers/            i8042, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
     share/data/         initial contents of the data partition
     share/man/          manual pages that belong to no program
+    share/keymaps/      keymaps, in /share/keymaps
     tools/              host tools: kconfig, image building, font
                         conversion, the integration tests (test/)
 
@@ -262,14 +264,29 @@ The protocols between processes are in `include/inix/proto.h`:
   the caller's descriptors and process group, and hands back the
   process to wait for: a rule may allow only some commands, which a
   caller given root's credentials could not be held to.
+- **Input** goes through the seat (`servers/seat`). The `i8042` driver
+  (the PS/2 keyboard and mouse) sends it events: keys by where they
+  are (USB HID codes), buttons, motion and the wheel
+  (`include/inix/input.h`). The seat passes them to the *session* whose
+  virtual terminal is on the screen, the console's (1 to 4) or, later,
+  the display's: each session draws the whole screen while it has it,
+  and is told when it gets it and loses it, with the keys held down
+  passed on so that modifiers stay right. Ctrl-Alt-F1 to F12 switch,
+  whoever has the screen. The seat never waits for a session: it
+  queues the events and sends a notification, and the session fetches
+  them. Only init makes drivers and sessions; a monitor session, which
+  sees every event, is for testing.
 - **The console** (`servers/console`) has four terminals on the
   framebuffer, each with an ANSI terminal emulator, a line discipline
   and a login of its own; Alt-F1 to Alt-F4 switch between them. The
   first is also the serial line. ^Z stops the foreground job, and the
   shell's `jobs`, `fg` and `bg` manage them; a background job that
   reads the terminal is stopped until it is brought to the foreground.
-  Its handle in the name service is root's alone; keyboard input comes
-  on a handle only the keyboard driver is given, so no program can type
+  A keymap (`libkbd`, keymap(5)) turns the keyboard's events into what
+  a terminal sends, in UTF-8: US built in, others (UK, German, with
+  AltGr and dead keys) chosen with `keymap`. The screen shows the
+  characters of Latin-1. Its handle in the name service is root's
+  alone, and input comes only from the seat, so no program can type
   into another's terminal.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
@@ -333,7 +350,8 @@ This is a hobby system and it has gaps:
   IPv6 without duplicate address detection, multicast listener reports
   (MLD), privacy addresses or DHCPv6, and with one default router;
 - no USB;
-- the console only knows US keyboard layouts;
+- the console's font has only Latin-1, and the shell takes every
+  character to be one column wide;
 - AHCI only for disks and the Intel e1000 family for Ethernet (no NVMe,
   no virtio);
 - libc makes paths canonical before the VFS sees them, so `..` after a

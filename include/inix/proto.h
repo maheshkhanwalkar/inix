@@ -215,14 +215,29 @@ struct io_dirent {
 /*
  * The console: terminals 0 to n - 1, each a badged handle; the service
  * handle, which only root may use, is terminal 0 too.  Terminal 0 is
- * also the serial line.  CON_INPUT and CON_SWITCH go on the handle
- * CON_KEYBOARD gives, the others on the service handle.
+ * also the serial line.  These go on the service handle.
  */
-#define CON_INPUT       0x0500  /* w0: count (<= 24), w1..w3: bytes, for the terminal
-                                   on the screen */
-#define CON_SWITCH      0x0501  /* w0: terminal: show it (Alt-F1...) */
 #define CON_OPEN        0x0502  /* w0: terminal -> w3: a handle to it (an open file) */
 #define CON_TERMS       0x0503  /* -> w0: how many terminals there are */
-#define CON_KEYBOARD    0x0504  /* -> w3: a handle for a keyboard driver */
+#define CON_SEAT        0x0505  /* w3: a session of the seat: take keyboard input from it */
+#define CON_KEYMAP      0x0506  /* bulk: a keymap (keymap(5)): use it -> w1: the line
+				   of an error */
+
+/*
+ * The seat (servers/seat): the input devices, and which session has
+ * them: the console, the display.  Sessions own virtual terminals,
+ * numbered from 1; the one shown has the input.  Events are struct
+ * input_event (<inix/input.h>).  On the service handle (root's):
+ */
+#define SEAT_DRIVER     0x0b00  /* -> w3: a handle for an input driver */
+#define SEAT_SESSION    0x0b01  /* w0: first terminal, w1: how many (0: a monitor, which
+				   sees every device's events) -> w3: a session handle */
+/* On a driver's handle: */
+#define SEAT_EVENTS     0x0b02  /* bulk: events */
+/* On a session's handle: */
+#define SEAT_ATTACH     0x0b03  /* w3: endpoint, w0: bits: notify it there when there
+				   are events to fetch */
+#define SEAT_FETCH      0x0b04  /* -> bulk: events (as many as fit) */
+#define SEAT_ACTIVATE   0x0b05  /* w0: terminal: show it (-ENXIO: no session has it) */
 
 #endif

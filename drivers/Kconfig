@@ -1,11 +1,11 @@
 # Drivers (drivers/files.mk): each is a program in the initrd.
 
-config DRV_PS2KBD
-	bool "PS/2 keyboard driver (ps2kbd)"
+config DRV_I8042
+	bool "PS/2 keyboard and mouse driver (i8042)"
 	default y
 	help
-	  Keyboard input for the console.  Without it the console still
-	  takes input from the serial line.
+	  The keyboard and mouse, for the seat.  Without it the console
+	  still takes input from the serial line.
 
 config DRV_AHCI
 	bool "SATA disk driver (ahci)"

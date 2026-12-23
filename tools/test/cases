@@ -9,13 +9,34 @@ $ id
 $ whoami
 ^root$
 
-== the keyboard (ps2kbd)
+== the keyboard (i8042, the seat, the console's keymap)
 % echo typed on the keyboard
 ^typed on the keyboard$
 
-== keymaps (kbdtest)
+== keymaps (kbdtest, keymap)
 $ /tests/kbdtest
 ^kbdtest: 0 failed$
+$ keymap de
+% echo zy =e
+^yz é$
+$ keymap us
+% echo zy
+^zy$
+$ keymap nonesuch
+No such file
+
+== the mouse (i8042), seen by a monitor of the seat
+$ /tests/inputtest > /tmp/input &
+! mouse_move 30 20
+! mouse_move 10 5
+! mouse_move 0 0 -1
+! mouse_button 1
+! mouse_button 0
+$ sleep 1; cat /tmp/input; rm /tmp/input
+^watching$
+^moved [1-9][0-9]* [1-9][0-9]*$
+^wheel -?[1-9]
+^left button down 1 up 1$
 
 == processes
 $ ps
@@ -33,8 +54,9 @@ $ cat /etc/passwd | grep root | wc -l
 ^ *1 *$
 
 == the initrd (tarfs)
-$ ls /sbin
- init .* vfs
+$ ls /sbin/init /sbin/vfs
+^/sbin/init$
+^/sbin/vfs$
 $ cat /sbin/nothing
 No such file
 

@@ -5,7 +5,8 @@
  * thread is the name service; a second thread brings up the system:
  *
  *   console   the text console (and serial line), our standard I/O
- *   ps2kbd    keyboard input for the console
+ *   seat      the input devices, and which session (the console) has them
+ *   i8042     the keyboard and mouse
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
@@ -160,6 +161,48 @@ static void keep_logins(int console)
 	}
 }
 
+/* A handle the server ep gives for request m (with w0, w1), or -errno. */
+static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
+{
+	struct ipc_msg m = { .tag = label, .w = { w0, w1 } };
+	long r = ipc_rpc(ep, &m);
+	return r < 0 ? (int)r : !(m.tag & IPC_TAG_HANDLE) ? -EPROTO : (int)m.w[3];
+}
+
+/*
+ * The seat, the console's session of it (its terminals 1 to n), and the
+ * keyboard and mouse driver.
+ */
+static void start_input(int console)
+{
+	int seat, r;
+	if (start("sbin/seat", (char *[]){ "seat", NULL }, &server, &seat) < 0)
+		return;
+	ns_add("seat", 4, seat);
+	if (console >= 0) {
+		struct ipc_msg m = { .tag = CON_TERMS };
+		long n = ipc_rpc(console, &m);
+		int session = n > 0 ? get_handle(seat, SEAT_SESSION, 1, n) : (int)n;
+		m = (struct ipc_msg){ .tag = CON_SEAT | IPC_TAG_HANDLE, .w = { 0, 0, 0, session } };
+		if (session < 0 || (r = ipc_rpc(console, &m)) < 0)
+			printf("init: the console has no keyboard: %s\n",
+			       strerror(session < 0 ? -session : -r));
+		if (session >= 0)
+			sys_handle_close(session);
+	}
+	size_t len;
+	if (!initrd_find("sbin/i8042", &len))
+		return;
+	struct spawn_handle dev[] = {
+		{ "seat", get_handle(seat, SEAT_DRIVER, 0, 0) },
+		{ "irq", devres(DEVRES_ROOT_IRQ, 1, 1) },
+		{ "irq12", devres(DEVRES_ROOT_IRQ, 12, 1) },
+		{ "data", devres(DEVRES_ROOT_PORT, 0x60, 1) },
+		{ "command", devres(DEVRES_ROOT_PORT, 0x64, 1) },
+	};
+	start_driver("sbin/i8042", 0, dev, nitems(dev), NULL);
+}
+
 static void boot(void *arg)
 {
 	int console = -1, root, disks;
@@ -175,15 +218,8 @@ static void boot(void *arg)
 	if (start_driver("sbin/console", SPAWN_DRIVER, con, bi.fb_phys ? 3 : 2, &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
-		struct ipc_msg m = { .tag = CON_KEYBOARD };
-		struct spawn_handle kbd[] = {
-			{ "console", ipc_rpc(console, &m) == 0 ? (int)m.w[3] : 0 },
-			{ "irq", devres(DEVRES_ROOT_IRQ, 1, 1) },
-			{ "data", devres(DEVRES_ROOT_PORT, 0x60, 1) },
-			{ "command", devres(DEVRES_ROOT_PORT, 0x64, 1) },
-		};
-		start_driver("sbin/ps2kbd", 0, kbd, nitems(kbd), NULL);
 	}
+	start_input(console);
 
 	if (start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs) >= 0) {
 		struct spawn_handle initrd = {
