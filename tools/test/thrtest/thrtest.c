@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <inix/sys.h>
+#include <inix/spawn.h>
 #include <inix/thread.h>
 #include <inix/sys/clone.h>
 
@@ -282,14 +283,59 @@ static void clear_tid(void)
 	check("exit: the word is cleared, and its waiter woken", tid_word == 0);
 }
 
-int main(void)
+/*
+ * The race with exit: while one thread exits, others make the calls
+ * that add to a process (endpoints, handles, timers), on other CPUs.
+ * The kernel asserts that nothing was added after the exit let go of
+ * it all, so a lost race panics.
+ */
+static volatile uint32_t racing;
+static void racer(void *arg)
 {
+	(void)arg;
+	__atomic_add_fetch(&racing, 1, __ATOMIC_SEQ_CST);
+	for (;;) {
+		long ep = sys_endpoint_create(), t = sys_timer_create(CLOCK_MONOTONIC, NULL);
+		if (ep > 0)
+			sys_handle_close(ep);
+		if (t >= 0)
+			sys_timer_delete(t);
+	}
+}
+
+static int race_child(void)
+{
+	for (int i = 0; i < 3; i++)
+		thread_create(racer, NULL, 0);
+	while (racing < 3)
+		sys_yield();
+	_exit(0);
+}
+
+static void exit_race(void)
+{
+	int exited = 0;
+	for (int i = 0; i < 200; i++) {
+		int proc = spawnv("/tests/thrtest", (char *[]){ "thrtest", "race", NULL }, NULL);
+		if (proc < 0)
+			break;
+		exited += sys_wait(proc, 0) == 0;
+		sys_handle_close(proc);
+	}
+	check("exit: threads calling meanwhile add nothing (200 times)", exited == 200);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1)
+		return race_child();
 	clones();
 	waits();
 	wakes();
 	mutex();
 	clear_tid();
 	interrupted();
+	exit_race();
 	printf("thrtest: %d failed\n", failures);
 	return failures != 0;
 }

@@ -65,6 +65,8 @@ static int grow(struct proc *p, int need)
 int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
 {
 	int h;
+	if (p->p_flags & P_EXITING)
+		return -ESRCH;          /* its handles are closed for good */
 	for (h = 1; h < p->p_nhandles; h++)
 		if (!p->p_handles[h].h_obj)
 			break;

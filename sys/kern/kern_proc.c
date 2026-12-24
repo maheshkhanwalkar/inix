@@ -132,6 +132,10 @@ void proc_zombie(struct proc *p)
 		panic("init exited with status %d", p->p_status);
 	if (!(p->p_flags & P_EXITING))
 		proc_exit(p, 0);
+	/* Nothing may have been added since proc_exit() let go of it all. */
+	KASSERT(!p->p_handles && LIST_EMPTY(&p->p_endpoints) && !p->p_itimer.t_when);
+	for (int i = 0; i < TIMER_MAX; i++)
+		KASSERT(!p->p_timers[i]);
 	vmspace_destroy(p->p_vmspace);
 	p->p_vmspace = NULL;
 	p->p_pmap = NULL;

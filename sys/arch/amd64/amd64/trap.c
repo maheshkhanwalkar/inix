@@ -190,7 +190,14 @@ void syscall_dispatch(struct trap_frame *f);
 void syscall_entry_c(struct trap_frame *f)
 {
 	kernel_lock();
-	syscall_dispatch(f);
+	/*
+	 * A killed thread makes no more calls.  Its process may have begun
+	 * to exit on another CPU while this one waited for the lock, and
+	 * proc_exit() has already let go of the handles, endpoints and
+	 * timers that a call could add to.
+	 */
+	if (!curthread->td_killed)
+		syscall_dispatch(f);
 	userret();
 	kernel_unlock();
 }
