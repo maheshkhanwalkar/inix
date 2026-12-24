@@ -157,7 +157,7 @@ void thread_exit(void)
 	if (td->td_cleartid && !(p->p_flags & P_EXITING)) {
 		uint32_t zero = 0;
 		if (copyout(&zero, (void *)td->td_cleartid, sizeof(zero)) == 0)
-			futex_wake(p->p_vmspace, td->td_cleartid, 1, 0, 0);
+			futex_wake_exit(p->p_vmspace, td->td_cleartid);
 	}
 	ipc_thread_exit(td);
 	td->td_state = TDS_ZOMBIE;

@@ -12,8 +12,9 @@
  *   futex(addr, FUTEX_CMP_REQUEUE, n, m, addr2, val)   the same, if
  *       *addr == val (else -EAGAIN).
  *
- * A futex is a word of the caller's address space: every futex is
- * private, and FUTEX_PRIVATE_FLAG changes nothing.
+ * With FUTEX_PRIVATE_FLAG a futex is a word of the caller's address
+ * space; without, a word of memory, which processes sharing it (a
+ * memory object mapped by each) wait on and wake together.
  */
 #ifndef _SYS_FUTEX_H_
 #define _SYS_FUTEX_H_

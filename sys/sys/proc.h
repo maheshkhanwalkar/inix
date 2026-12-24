@@ -68,7 +68,8 @@ struct thread {
 	struct ksiginfo td_siginfo[NSIG]; /* about each signal in td_sigpending */
 	uintptr_t td_altstack;          /* sigaltstack: the alternate stack, or 0 */
 	size_t td_altstack_size;
-	uintptr_t td_futex;             /* the futex we sleep on (kern_futex.c), or 0 */
+	uintptr_t td_futex;             /* the futex we sleep on (kern_futex.c), or 0, */
+	const void *td_futex_space;     /* ... in this address space (NULL: physical) */
 	uintptr_t td_cleartid;          /* zeroed, and woken as a futex, when we exit */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
@@ -165,7 +166,8 @@ void userret(void);
 /* kern_futex.c */
 void futex_init(void);
 /* Wake n sleepers on addr, move m more to addr2: the number woken and moved. */
-long futex_wake(struct vmspace *vs, uintptr_t addr, long n, long m, uintptr_t addr2);
+/* A thread's exit cleared its tid: wake whoever waits for that, privately or shared. */
+void futex_wake_exit(struct vmspace *vs, uintptr_t addr);
 
 /* kern_proc.c */
 struct proc *proc_create(const char *name, unsigned flags);

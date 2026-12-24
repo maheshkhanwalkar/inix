@@ -114,9 +114,9 @@ static void wakes(void)
 	check("wake: each woken once", results == 4);
 
 	start_sleepers(&a, 3);
-	long r = sys_futex(&a, FUTEX_CMP_REQUEUE, 1, 2, &b, 1);
+	long r = sys_futex(&a, FUTEX_CMP_REQUEUE | FUTEX_PRIVATE_FLAG, 1, 2, &b, 1);
 	check("cmp_requeue: the word has changed (EAGAIN)", r == -EAGAIN);
-	r = sys_futex(&a, FUTEX_CMP_REQUEUE, 1, 2, &b, 0);
+	r = sys_futex(&a, FUTEX_CMP_REQUEUE | FUTEX_PRIVATE_FLAG, 1, 2, &b, 0);
 	check("cmp_requeue: one woken, two moved", r == 3);
 	ms_sleep(20);
 	check("requeue: none left on the first word", futex_wake(&a, INT_MAX) == 0);
