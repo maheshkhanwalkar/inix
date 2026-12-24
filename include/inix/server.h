@@ -108,6 +108,12 @@ int server_announce(int ep);
  * describes it for listings, e.g. "msdosfs blk/sd0p1".
  */
 int vfs_mount(const char *path, int fs, const char *what);
+/*
+ * Show the file open on descriptor fd at 'path' (a terminal at
+ * /dev/tty): opening the path gives a copy of it while it is open
+ * somewhere.  Not a memfd or an epoll instance: a served file.
+ */
+int vfs_mount_file(const char *path, int fd, const char *what);
 /* Show directory 'dir' again at 'path' (a bind mount). */
 int vfs_bind(const char *path, const char *dir);
 /* Get the i-th mount: its path and description.  ENOENT past the end. */

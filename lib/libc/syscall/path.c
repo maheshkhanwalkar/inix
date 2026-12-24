@@ -505,7 +505,8 @@ int vfs_bind(const char *path, const char *dir)
 	return __seterr(two_strings(VFS_BIND, AT_FDCWD, path, AT_FDCWD, dir, true));
 }
 
-int vfs_mount(const char *path, int fs, const char *what)
+/* VFS_MOUNT of a file system's handle, or (flags VFS_MOUNT_FILE) a file's. */
+static int mount_handle(const char *path, int h, unsigned flags, const char *what)
 {
 	char buf[2 * PATH_MAX];
 	int vfs = vfs_handle();
@@ -519,9 +520,25 @@ int vfs_mount(const char *path, int fs, const char *what)
 	if (len + wlen > sizeof(buf))
 		return __seterr(-ENAMETOOLONG);
 	memcpy(buf + len, what, wlen);
-	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, fs },
+	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { flags, 0, 0, h },
 			     .sbuf = buf, .slen = len + wlen };
 	return __seterr(ipc_rpc(vfs, &m));
+}
+
+int vfs_mount(const char *path, int fs, const char *what)
+{
+	return mount_handle(path, fs, 0, what);
+}
+
+int vfs_mount_file(const char *path, int fd, const char *what)
+{
+	struct ofile *of = fd_get(fd);
+	int r = !of ? __seterr(-EBADF)
+	      : of->type != OF_FILE || !of->handle ? __seterr(-EINVAL)
+	      : mount_handle(path, of->handle, VFS_MOUNT_FILE, what);
+	if (of)
+		of_put(of);
+	return r;
 }
 
 int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)

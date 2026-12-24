@@ -39,6 +39,7 @@
  * done.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -63,17 +64,27 @@
 #define USER_LOOKUPS    (MAX_WORKERS / 4)       /* users' lookups waiting for a name */
 
 /*
- * A mount table entry is a file system or a bind: a directory of
- * another mount shown again elsewhere ("mount -b /data/home /home").
- * A bind forwards to the file system under it, with its directory put
- * in front of the path.  Entries may be in several tables (a namespace
+ * A mount table entry is a file system, a bind (a directory of another
+ * mount shown again elsewhere: "mount -b /data/home /home"), or a file
+ * (an open file shown at a path: a session's terminal at /dev/tty).
+ * A bind forwards to the mount under it, with its directory put in
+ * front of the path.  Entries may be in several tables (a namespace
  * made with VFS_NS_NEW binds its parent's file systems).
+ *
+ * A file's handle here is not counted by its server (no FILE_DUP): it
+ * holds nothing open, and a server that never answers cannot hold up
+ * the mount or its end.  Opening the path makes a counted copy.  So the
+ * file can be opened there while someone has it open (login, its
+ * terminal, for the session), and not once it is closed: file servers
+ * put a generation in each file's badge, so a slot reused for another
+ * file is not reached through this handle.
  */
 struct mount {
 	char path[PATH_MAX];        /* "/" or "/a/b": no trailing slash */
 	size_t len;
 	char what[64];              /* description, for listings */
-	int fs;                     /* handle to the file system (0: a bind) */
+	int fs;                     /* handle to the file system or file (0: a bind) */
+	bool file;                  /* fs is an open file, shown at path itself */
 	struct mount *under;        /* a bind: the file system mount it shows */
 	char sub[PATH_MAX];         /* a bind: the directory shown, within under */
 	int refs;                   /* tables, binds showing it, requests to it */
@@ -96,7 +107,28 @@ static struct ns system_ns = { .refs = 1, .used = true };   /* (never goes) */
 static struct ns spaces[MAX_NS];
 static int endpoint;                    /* ours, unbadged: it mints namespaces */
 
-static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
+/* A user's mount may have only so many requests waiting on it: one more? */
+static bool enter(struct mount *mp)
+{
+	if (!mp->user)
+		return true;
+	pthread_mutex_lock(&lock);
+	bool full = mp->waiting >= USER_WAITING;
+	mp->waiting += !full;
+	pthread_mutex_unlock(&lock);
+	return !full;
+}
+
+static void leave(struct mount *mp)
+{
+	if (mp->user) {
+		pthread_mutex_lock(&lock);
+		mp->waiting--;
+		pthread_mutex_unlock(&lock);
+	}
+}
+
+static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
 		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply);
 
 /*
@@ -114,7 +146,7 @@ static void put(struct mount *mp)
 	if (!last)
 		return;
 	if (mp->fs) {
-		if (!mp->unmounted && !mp->user)
+		if (!mp->unmounted && !mp->user && !mp->file)
 			ipc_call(mp->fs, &(struct ipc_msg){ .tag = VFS_UNMOUNT, .w = { 1 } });
 		sys_handle_close(mp->fs);
 	}
@@ -322,7 +354,7 @@ static long add_bind(struct ns *ns, const char *path, struct mount *under, const
 	return 0;
 }
 
-static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user)
+static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, bool file)
 {
 	const char *what = memchr(buf, '\0', len) ? buf + strlen(buf) + 1 : "";
 	long err;
@@ -333,6 +365,7 @@ static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user)
 		strlcpy(mp->what, what < buf + len ? what : "", sizeof(mp->what));
 		mp->fs = fs;
 		mp->user = user;
+		mp->file = file;
 	}
 	pthread_mutex_unlock(&lock);
 	if (!mp) {
@@ -356,7 +389,7 @@ static long do_bind(struct ns *ns, char *buf, size_t len, const struct cred *cr)
 	if (!under)
 		return -ENOENT;
 	/* It must be a directory the caller can reach, named without symbolic links. */
-	err = forward(under, VFS_STAT, sub, strlen(sub), &req, cr, &reply);
+	err = fs_call(under, VFS_STAT, sub, strlen(sub), &req, cr, &reply);
 	if (err == FS_FOLLOW)
 		err = -ELOOP;
 	else if (err >= 0 && (reply.slen != sizeof(struct io_stat) ||
@@ -412,7 +445,7 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 	if (!mp)
 		return err;
 
-	if (mp->fs) {
+	if (mp->fs && !mp->file) {
 		struct ipc_msg m = { .tag = VFS_UNMOUNT, .w = { force } };
 		long r = ipc_call(mp->fs, &m);
 		if (r == 0 && (long)m.w[0] < 0) {
@@ -503,7 +536,7 @@ static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *c
 	for (size_t i = 0; i < len; i += strlen(buf + i) + 1) {
 		const char *path = buf + i;
 		struct mount *under = path[0] == '/' ? resolve(ns, path, rel, &rest) : NULL;
-		err = under ? forward(under, VFS_STAT, rel, strlen(rel), &req, cr, &st) : -ENOENT;
+		err = under ? fs_call(under, VFS_STAT, rel, strlen(rel), &req, cr, &st) : -ENOENT;
 		if (err == FS_FOLLOW)
 			err = -ELOOP;
 		if (err >= 0)
@@ -535,15 +568,8 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 		char target[PATH_MAX];  /* of a link */
 	} in;
 
-	/* A user's server may have only so many requests waiting on it. */
-	if (mp->user) {
-		pthread_mutex_lock(&lock);
-		bool full = mp->waiting >= USER_WAITING;
-		mp->waiting += !full;
-		pthread_mutex_unlock(&lock);
-		if (full)
-			return -EAGAIN;
-	}
+	if (!enter(mp))
+		return -EAGAIN;
 	memcpy(out, cr, sizeof(*cr));
 	memcpy(out + sizeof(*cr), rel, rellen);
 	*reply = (struct ipc_msg){ .tag = label | (req->tag & IPC_TAG_HANDLE),
@@ -551,17 +577,74 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 				   .sbuf = out, .slen = sizeof(*cr) + rellen,
 				   .rbuf = &in, .rmax = sizeof(in) };
 	long r = ipc_call(mp->fs, reply);
-	if (mp->user) {
-		pthread_mutex_lock(&lock);
-		mp->waiting--;
-		pthread_mutex_unlock(&lock);
-	}
+	leave(mp);
 	if (r < 0)
 		return r;
 	reply->sbuf = reply->rlen ? &in : NULL;
 	reply->slen = reply->rlen;
 	reply->tag &= IPC_TAG_HANDLE;
 	return reply->w[0];
+}
+
+/*
+ * A path request for a file mounted at the path itself: open gives a
+ * copy of it (counted by its server: FILE_DUP), stat is its FILE_STAT.
+ * Nothing is below it, and it cannot be changed through the path.
+ */
+static long file_request(struct mount *mp, uint32_t label, size_t rellen,
+			 const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	static _Thread_local struct io_stat st;
+	struct ipc_msg m = { .tag = label == VFS_OPEN ? FILE_DUP : FILE_STAT,
+			     .rbuf = &st, .rmax = sizeof(st) };
+
+	if (rellen)
+		return -ENOTDIR;                /* (below it) */
+	switch (label) {
+	case VFS_OPEN:
+		if (req->w[0] & O_DIRECTORY)
+			return -ENOTDIR;
+		if ((req->w[0] & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
+			return -EEXIST;
+		break;
+	case VFS_STAT:
+	case VFS_LSTAT:
+		break;
+	case VFS_READLINK:
+		return -EINVAL;
+	default:
+		return -EPERM;
+	}
+	if (!enter(mp))
+		return -EAGAIN;
+	long r = ipc_call(mp->fs, &m);
+	leave(mp);
+	if (r < 0 || (r = m.w[0]) < 0)
+		return r == -EPIPE ? -ENXIO : r;        /* (its server is gone) */
+	if (label != VFS_OPEN) {
+		if (m.rlen != sizeof(st))
+			return -EIO;
+		reply->sbuf = &st;
+		reply->slen = sizeof(st);
+		return 0;
+	}
+	int h = sys_handle_dup(mp->fs, 0);
+	if (h < 0) {
+		ipc_call(mp->fs, &(struct ipc_msg){ .tag = FILE_CLOSE });
+		return h;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;                /* (moved to the caller) */
+	return 0;
+}
+
+/* A request for what mp holds: its file system's, or the file's own. */
+static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
+		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
+{
+	if (mp->file)
+		return file_request(mp, label, rellen, req, reply);
+	return forward(mp, label, rel, rellen, req, cr, reply);
 }
 
 /* Make an absolute path canonical in place: no ".", "..", or repeated slashes. */
@@ -670,7 +753,7 @@ static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
 				out[n++] = '\0';
 				n += strlcpy(out + n, npaths == 2 ? rel[1] : path[1], sizeof(out) - n);
 			}
-			r = forward(mp[0], label, out, n, req, cr, reply);
+			r = fs_call(mp[0], label, out, n, req, cr, reply);
 		}
 		put(mp[0]);
 		put(mp[1]);
@@ -712,7 +795,7 @@ static long ns_request(struct ns *ns, uint32_t label, const char *name,
 		return -EAGAIN;
 	}
 	struct mount *mp = resolve(ns, path, rel, &rest);
-	long r = mp ? forward(mp, label, rel, strlen(rel), req, cr, reply) : -ENOENT;
+	long r = mp ? fs_call(mp, label, rel, strlen(rel), req, cr, reply) : -ENOENT;
 	put(mp);
 	if (counted)
 		__atomic_sub_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
@@ -732,7 +815,8 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 	case VFS_MOUNT:
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		return do_mount(ns, buf, req->rlen, server_take_handle(req), cr->uid != 0);
+		return do_mount(ns, buf, req->rlen, server_take_handle(req), cr->uid != 0,
+				req->w[0] & VFS_MOUNT_FILE);
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);
 	case VFS_BIND:
