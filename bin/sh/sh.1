@@ -44,7 +44,8 @@ files, -v memory (those in KiB), -n open files, -u threads of the user
 (-f if none is named).  It shows the soft limit unless -H, the hard
 one; it sets both unless -H or -S says one.  -a shows them all.  The
 kernel holds a process to -t, -v, -s and -u, and libc to -n; the rest are kept, not enforced.  A soft limit may go up to
-the hard one, which only root may raise.
+the hard one, which only root may raise.  Sessions start with the
+limits /etc/limits gives (limits(5)).
 .sh LINE EDITING
 Lines are edited as in readline: arrows, ^A ^E, ^W ^U ^K ^Y, Up and Down
 for the history (of lines that start as the one typed), ^R to search it.

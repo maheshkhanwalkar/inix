@@ -21,8 +21,9 @@ int auth_become(const char *user, const char *password);
  * After auth_become, start a session in the new namespace: the terminal
  * on descriptor 0 (or else 1, or 2) is mounted at /dev/tty, and the
  * user's own tmp directory ($HOME/tmp, made if need be, mode 0700) is
- * bound over /tmp, as Plan 9 binds /usr/$user/tmp.  What cannot be done
- * (no terminal, no home directory) is left as the system has it.
+ * bound over /tmp, as Plan 9 binds /usr/$user/tmp, and the resource
+ * limits /etc/limits gives the user are set (limits(5)).  What cannot be
+ * done (no terminal, no home directory) is left as the system has it.
  * Programs that sudo runs have the system's namespace, and so its /tmp.
  */
 void auth_session(void);

@@ -131,6 +131,10 @@ address on the switch, and its own inet (see
 [networking.md](networking.md)).  It reaches only what that address
 can, and its root may configure only its own interface.
 
+Login sessions start with the resource limits `/etc/limits` gives
+their user or group (limits(5)): by default no core files, and 1024
+threads per user.
+
 A jail may also have limits on its memory, processes and threads
 (jail(8) `-m`, `-p`, `-t`; see [kernel.md](kernel.md)), which hold
 everything in it, its root and jails within it too.

@@ -1,11 +1,14 @@
 /* Clients of the authentication server (see <inix/auth.h>). */
+#include <ctype.h>
 #include <errno.h>
+#include <grp.h>
 #include <limits.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <inix/auth.h>
 #include <inix/ipc.h>
@@ -74,6 +77,113 @@ int auth_become(const char *user, const char *password)
 	return __seterr(r);
 }
 
+/* ------------------------------------------------------------ limits */
+
+/* /etc/limits' resources: name, resource and unit (as ulimit's). */
+static const struct {
+	const char *name;
+	int res;
+	unsigned unit;
+} resources[] = {
+	{ "cpu", RLIMIT_CPU, 1 },       { "fsize", RLIMIT_FSIZE, 1024 },
+	{ "data", RLIMIT_DATA, 1024 },  { "stack", RLIMIT_STACK, 1024 },
+	{ "core", RLIMIT_CORE, 1024 },  { "nofile", RLIMIT_NOFILE, 1 },
+	{ "nproc", RLIMIT_NPROC, 1 },   { "as", RLIMIT_AS, 1024 },
+};
+#define NRES (sizeof(resources) / sizeof(resources[0]))
+
+/* Is 'who' (a user, %group or *) us, pw? */
+static bool limits_match(const char *who, const struct passwd *pw)
+{
+	if (strcmp(who, "*") == 0)
+		return true;
+	if (who[0] != '%')
+		return strcmp(who, pw->pw_name) == 0;
+	struct group *gr = getgrnam(who + 1);
+	if (!gr)
+		return false;
+	if (gr->gr_gid == getgid())
+		return true;
+	gid_t groups[NGROUPS_MAX];
+	int n = getgroups(NGROUPS_MAX, groups);
+	for (int i = 0; i < n; i++)
+		if (groups[i] == gr->gr_gid)
+			return true;
+	return false;
+}
+
+/* A limit: a number (times unit), unlimited, or - (keep: *keep). */
+static bool limits_value(const char *s, unsigned unit, rlim_t *v, bool *keep)
+{
+	char *end;
+	*keep = strcmp(s, "-") == 0;
+	if (*keep)
+		return true;
+	if (strcmp(s, "unlimited") == 0) {
+		*v = RLIM_INFINITY;
+		return true;
+	}
+	if (!isdigit((unsigned char)*s))
+		return false;
+	unsigned long long n = strtoull(s, &end, 10);
+	*v = n * unit;
+	return !*end && n <= RLIM_INFINITY / unit;
+}
+
+/*
+ * Apply /etc/limits (see the file) for pw: the last line for each
+ * resource that matches.  Lines that make no sense are reported, and
+ * skipped; a limit that cannot be had (a hard one raised) is left.
+ */
+static void apply_limits(const struct passwd *pw)
+{
+	FILE *f = fopen("/etc/limits", "r");
+	struct want {
+		bool set, keep_cur, keep_max;
+		rlim_t cur, max;
+	} want[NRES] = { 0 };
+	char line[256], who[64], name[16], soft[32], hard[32];
+	int lineno = 0;
+
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		lineno++;
+		line[strcspn(line, "#\n")] = '\0';
+		int n = sscanf(line, "%63s %15s %31s %31s", who, name, soft, hard);
+		if (n <= 0)
+			continue;
+		size_t r;
+		for (r = 0; r < NRES && strcmp(resources[r].name, name) != 0; r++)
+			;
+		bool kc, km;
+		rlim_t cur, max;
+		if (n != 4 || r == NRES || !limits_value(soft, resources[r].unit, &cur, &kc) ||
+		    !limits_value(hard, resources[r].unit, &max, &km)) {
+			fprintf(stderr, "/etc/limits:%d: not a limit\n", lineno);
+			continue;
+		}
+		if (limits_match(who, pw))
+			want[r] = (struct want){ true, kc, km, cur, max };
+	}
+	fclose(f);
+
+	for (size_t r = 0; r < NRES; r++) {
+		struct rlimit rl;
+		if (!want[r].set || getrlimit(resources[r].res, &rl) < 0)
+			continue;
+		if (!want[r].keep_max)
+			rl.rlim_max = want[r].max;
+		if (!want[r].keep_cur)
+			rl.rlim_cur = want[r].cur;
+		if (rl.rlim_cur > rl.rlim_max)
+			rl.rlim_cur = rl.rlim_max;      /* (a soft limit above a new hard one) */
+		setrlimit(resources[r].res, &rl);
+	}
+}
+
+/* ----------------------------------------------------------- sessions */
+
 void auth_session(void)
 {
 	for (int fd = 0; fd < 3; fd++) {
@@ -87,6 +197,8 @@ void auth_session(void)
 	struct passwd *pw = getpwuid(getuid());
 	char tmp[PATH_MAX];
 	struct stat st;
+	if (pw)
+		apply_limits(pw);
 	if (!pw || !pw->pw_dir[0] || strcmp(pw->pw_dir, "/") == 0 ||
 	    snprintf(tmp, sizeof(tmp), "%s/tmp", pw->pw_dir) >= (int)sizeof(tmp))
 		return;

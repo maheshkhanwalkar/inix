@@ -346,7 +346,8 @@ limits raised up to the hard ones, hard ones raised only by root
   machine's root isn't held to it.
 
 libc holds new descriptors to `RLIMIT_NOFILE`.  The others are kept
-but not enforced.
+but not enforced.  A session starts with the limits `/etc/limits`
+gives its user (limits(5)), set by `auth_session` in login and su.
 
 **A domain's** limit what all of its processes, and those of domains
 nested in it, have together: memory, processes and threads

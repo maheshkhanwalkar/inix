@@ -1,0 +1,23 @@
+# /etc/limits: the resource limits a session starts with (login, su).
+#
+#   who       resource  soft       hard
+#
+# who is a user, %group or *.  resource is one of
+#
+#   cpu      CPU time (seconds)         nofile   open files
+#   fsize    file size (KiB)            nproc    threads of the user
+#   data     data (KiB)                 as       memory (KiB)
+#   stack    stack (KiB)                core     core files (KiB)
+#
+# as ulimit(1) has them (see sh(1)).  soft and hard are a number,
+# unlimited, or - to keep the limit the session has.  For each
+# resource the last line that matches counts.  A hard limit can only be
+# lowered here, as the session is the user's already; the machine's
+# root isn't held to nproc.  For example:
+#
+#   *         nproc     512        1024
+#   %guests   as        262144     262144
+#   bob       cpu       3600       -
+
+*         core      0          0
+*         nproc     1024       1024

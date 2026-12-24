@@ -1,0 +1,27 @@
+.brief the resource limits sessions start with
+.usage /etc/limits
+/etc/limits says what resource limits a session starts with, for login
+and su: a line for each, as
+	who       resource  soft       hard
+For example:
+	*         core      0          0
+	*         nproc     512        1024
+	%guests   as        262144     262144
+	bob       cpu       3600       -
+
+who is a user, a %group (the user's own or one of the others) or *.
+resource is one of cpu (CPU time, in seconds), fsize, data, stack,
+core, as (memory: those in KiB), nofile (open files) and nproc (threads
+of the user), as ulimit has them (sh(1)).  soft and hard are a number,
+unlimited, or - to keep what the session has.  For each resource the
+last line that matches counts.  Text after # is a comment.
+
+The limits are set as the session starts, by the user: so a hard limit
+can only be lowered, never raised, here (a soft one may go up to the
+hard one).  A soft limit above a new hard one comes down to it.  Lines
+that make no sense are reported as the session starts, and skipped.
+The kernel enforces cpu, as, stack and nproc (the machine's root is
+not held to nproc), and libc nofile; the others are kept, but nothing
+holds a program to them.  Programs run by sudo get authd's limits, not
+these.
+.see sh(1) login(1) su(1) sudoers(5)

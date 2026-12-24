@@ -506,9 +506,10 @@ ether 02:49:4e:00:00:01
 == CPU time and resource limits (limtest)
 $ /tests/limtest
 ^limtest: 0 failed$
-$ ulimit -n; ulimit -t 5; ulimit -t; ulimit -H -t
+$ ulimit -n; sh -c 'ulimit -t 5; ulimit -t; ulimit -H -t'; ulimit -t
 ^1024$
 ^5$
+^unlimited$
 
 == jails: limits
 $ jail -p 3 -n /bin -n /srv/pipe sh -c 'sleep 1 | sleep 1 | sleep 1; echo done'
@@ -527,3 +528,27 @@ $ jail -t 1 -n /bin true
 ^jail: true: Resource temporarily unavailable$
 $ jail -p 0 -n /bin true
 ^usage: jail
+
+== session limits (/etc/limits)
+$ ulimit -H -c; ulimit -u
+^0$
+^1024$
+$ su user
+$ ulimit -c; ulimit -H -u; ulimit -u 2000
+^0$
+^1024$
+ulimit: Operation not permitted
+$ ulimit -u 100; ulimit -u
+^100$
+$ exit
+$ sudo -u user sh -c 'ulimit -H -u; id'
+^unlimited$
+groups=1000\(user\),0\(wheel\)$
+$ cp /etc/limits /tmp/limits; echo 'user cpu x 5' >> /etc/limits; echo '%wheel cpu 7 9' >> /etc/limits
+$ su user
+^/etc/limits:24: not a limit$
+$ ulimit -t; ulimit -H -t
+^7$
+^9$
+$ exit
+$ cp /tmp/limits /etc/limits; rm /tmp/limits
