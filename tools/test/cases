@@ -347,6 +347,10 @@ $ /tests/sigtest
 $ /tests/thrtest
 ^thrtest: 0 failed$
 
+== the VFS while a file system hangs (vfstest)
+$ /tests/vfstest
+^vfstest: 0 failed$
+
 == the C library: musl over Inix (musltest)
 $ /tests/musltest
 ^musltest: 0 failed$
