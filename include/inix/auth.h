@@ -11,7 +11,9 @@
 /*
  * Make the calling process 'user': its user id, group and groups change
  * to theirs.  A password given is checked even for root (login runs as
- * root); root may pass NULL instead.
+ * root); root may pass NULL instead.  It gets a fresh namespace too:
+ * the system's for root, else one layered on it, so that nothing the
+ * one it was arranged follows it (share/doc/namespaces.md).
  */
 int auth_become(const char *user, const char *password);
 

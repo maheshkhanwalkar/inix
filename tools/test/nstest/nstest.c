@@ -11,6 +11,10 @@
  *   nstest lookup NAME         the name service has NAME
  *   nstest nolookup NAME       it has not (ENOENT)
  *   nstest noregister NAME     registering NAME is refused (EPERM)
+ *   nstest become USER PATH    after becoming USER (as root, with no
+ *                              password), PATH is not there, and the
+ *                              namespace is still ours to change (or the
+ *                              system's: root's alone, for USER root)
  *   nstest hold                as many namespaces as we may make: their number
  *   nstest hang                a server of ours that never answers, mounted in
  *                              a namespace of ours: how many requests wait on
@@ -23,6 +27,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <inix/auth.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -58,6 +63,18 @@ static int bind_child(const char *path, const char *dir)
 	char marker[256];
 	snprintf(marker, sizeof(marker), "%s/marker", path);
 	return vfs_bind(path, dir) == 0 && there(marker) ? 0 : 1;
+}
+
+static int become_child(const char *user, const char *path)
+{
+	if (auth_become(user, NULL) < 0)
+		return 1;
+	if (there(path))
+		return 2;               /* (the namespace it had followed it) */
+	int r = vfs_bind("/tmp/ns.a", "/tmp/ns.b");
+	if (getuid() == 0)
+		return r == 0 && vfs_unmount("/tmp/ns.a") == 0 ? 0 : 3;
+	return r == 0 && there("/tmp/ns.a/marker") ? 0 : 4;
 }
 
 static int hold_child(void)
@@ -199,6 +216,19 @@ static void srv(void)
 	      ns_lookup("../tests", false) == -EINVAL && ns_lookup("", false) == -EINVAL);
 }
 
+/* Becoming someone leaves behind the namespace one had. */
+static void become(void)
+{
+	int ns = ns_fork();
+	check("(a bind in a namespace)", run(ns, 0, "bind", "/tmp/ns.c", "/tmp/ns.b") == 0);
+	check("a user become has a fresh namespace, theirs to change",
+	      run(ns, 0, "become", "user", "/tmp/ns.c/marker") == 0);
+	check("and root become has the system's",
+	      run(ns, 0, "become", "root", "/tmp/ns.c/marker") == 0);
+	check("which the bind is still not in", !there("/tmp/ns.c/marker"));
+	sys_handle_close(ns);
+}
+
 static void freed(void)
 {
 	int made = 0;
@@ -231,6 +261,8 @@ int main(int argc, char **argv)
 	if (argc >= 3 && !strcmp(argv[1], "noregister"))
 		return ns_register(argv[2], sys_handle_dup(sys_endpoint_create(), BADGE_SERVICE))
 		       == -EPERM ? 0 : 1;
+	if (argc >= 4 && !strcmp(argv[1], "become"))
+		return become_child(argv[2], argv[3]);
 	if (argc >= 2 && !strcmp(argv[1], "hold"))
 		return hold_child();
 	if (argc >= 2 && !strcmp(argv[1], "hang"))
@@ -242,6 +274,7 @@ int main(int argc, char **argv)
 	only_some();
 	users();
 	srv();
+	become();
 	freed();
 	printf("nstest: %d failed\n", failures);
 	return failures != 0;

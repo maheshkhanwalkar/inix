@@ -9,6 +9,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
+#include <inix/sys.h>
 #include "libc.h"
 
 #define MAX_FIELD 256
@@ -28,8 +29,11 @@ static int server(void)
 	return auth;
 }
 
-/* Send up to three strings, '\0'-separated (up to the first NULL). */
-static long call(uint32_t label, const char *a, const char *b, const char *c)
+/*
+ * Send up to three strings, '\0'-separated (up to the first NULL); a
+ * handle in the answer goes in *h if h, else is closed.
+ */
+static long call(uint32_t label, const char *a, const char *b, const char *c, int *h)
 {
 	char buf[3 * MAX_FIELD];
 	const char *fields[] = { a, b, c };
@@ -48,12 +52,23 @@ static long call(uint32_t label, const char *a, const char *b, const char *c)
 	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
 	long r = ipc_rpc(auth, &m);
 	explicit_bzero(buf, sizeof(buf));
+	if (r >= 0 && (m.tag & IPC_TAG_HANDLE)) {
+		if (h)
+			*h = m.w[3];
+		else
+			sys_handle_close(m.w[3]);
+	}
 	return r;
 }
 
+/* We are someone else now, in the namespace authd gave us to go with it. */
 int auth_become(const char *user, const char *password)
 {
-	return __seterr(call(AUTH_BECOME, user, password, NULL));
+	int ns = 0;
+	long r = call(AUTH_BECOME, user, password, NULL, &ns);
+	if (r >= 0 && ns > 0)
+		ns_set(ns);
+	return __seterr(r);
 }
 
 /* Append a string and its '\0' to buf; false if it does not fit. */
@@ -139,5 +154,5 @@ ssize_t auth_sudo_list(char *buf, size_t len)
 
 int auth_passwd(const char *user, const char *old, const char *new)
 {
-	return __seterr(call(AUTH_PASSWD, user, new, old));
+	return __seterr(call(AUTH_PASSWD, user, new, old, NULL));
 }

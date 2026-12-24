@@ -67,6 +67,12 @@ int ns_new(const char *const paths[])
 	return ns_make(VFS_NS_NEW, buf, len);
 }
 
+int ns_dup(void)
+{
+	int vfs = vfs_handle();
+	return __seterr(vfs < 0 ? vfs : sys_handle_dup(vfs, 0));
+}
+
 int ns_set(int handle)
 {
 	if (handle <= 0)

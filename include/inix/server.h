@@ -121,11 +121,12 @@ int vfs_unmount(const char *path);
  * one layered on ours (it sees ours, and its own changes shadow it);
  * ns_new one with only the paths given (a NULL-terminated list), each
  * where it is in ours ("/srv/pipe" keeps that service).  Both return a
- * handle, for ns_set (make it ours) or spawn_opts.ns, or -1 with errno.
- * ns_set closes our old handle.
+ * handle, for ns_set (make it ours) or spawn_opts.ns, or -1 with errno;
+ * so does ns_dup, a copy of ours.  ns_set closes our old handle.
  */
 int ns_fork(void);
 int ns_new(const char *const paths[]);
+int ns_dup(void);
 int ns_set(int handle);
 
 #endif

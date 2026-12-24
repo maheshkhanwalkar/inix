@@ -7,7 +7,8 @@
  * user: Inix has no set-user-id programs.  For sudo, it starts the
  * command itself, as /etc/sudoers allows (sudo.c).
  *
- *   AUTH_BECOME  "user[\0password]"    the caller becomes user
+ *   AUTH_BECOME  "user[\0password]"    the caller becomes user, in a
+ *                                      fresh namespace
  *   AUTH_PASSWD  "user\0new[\0old]"    change user's password
  *   AUTH_SUDO_*                        see sudo.c
  *
@@ -140,11 +141,27 @@ void user_cred(const struct passwd *pw, struct cred *cr)
 }
 
 /* Give the caller the credentials of user pw. */
-static long become(uint64_t token, const struct passwd *pw)
+/*
+ * The caller becomes pw's user, and gets a namespace to go with it
+ * (share/doc/namespaces.md): not the one it has, which whoever it was
+ * may have arranged to fool the new user, but the system's (root), or
+ * one layered on it (anyone else, whose changes stay their own).
+ */
+static long become(uint64_t token, const struct passwd *pw, struct ipc_msg *reply)
 {
 	struct cred cr;
+	int ns = pw->pw_uid == 0 ? ns_dup() : ns_fork();
+	if (ns < 0)
+		return -errno;
 	user_cred(pw, &cr);
-	return sys_ipc_setcred(token, &cr);
+	long r = sys_ipc_setcred(token, &cr);
+	if (r < 0) {
+		sys_handle_close(ns);
+		return r;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = ns;               /* (moved to the caller) */
+	return 0;
 }
 
 /*
@@ -196,7 +213,7 @@ static long set_password(const char *user, const char *hash)
 	return r;
 }
 
-static long check(const struct ipc_msg *req, char *buf, uint64_t token)
+static long check(const struct ipc_msg *req, char *buf, uint64_t token, struct ipc_msg *reply)
 {
 	char *f[MAX_FIELDS] = { 0 };
 	struct cred cr;
@@ -215,10 +232,10 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 		if (!(pw = getpwnam(f[0])))
 			return -EACCES;
 		if (n < 2)
-			return cr.uid == 0 ? become(token, pw) : -EACCES;
+			return cr.uid == 0 ? become(token, pw, reply) : -EACCES;
 		if (guess_barred(cr.uid, f[0]) || !password_ok(f[0], f[1]))
 			return refuse(token, cr.uid, f[0]);
-		return become(token, pw);
+		return become(token, pw, reply);
 	case AUTH_PASSWD: {
 		/* f[1]: the new password; f[2]: the old one, which only root may leave out */
 		char hash[PW_HASH_MAX];
@@ -258,7 +275,7 @@ static long request(struct ipc_msg *req, void *data, struct ipc_msg *reply)
 			r = sudo_request(req, buf, &cr, r, reply);
 		break;
 	default:
-		r = req->tag & IPC_TAG_HANDLE ? -EINVAL : check(req, buf, req->token);
+		r = req->tag & IPC_TAG_HANDLE ? -EINVAL : check(req, buf, req->token, reply);
 	}
 	explicit_bzero(buf, req->rlen);         /* passwords */
 	return r;
