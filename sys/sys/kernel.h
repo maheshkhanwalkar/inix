@@ -17,6 +17,7 @@ void hardclock(void);
  * to a tick late.  (Machine dependent.)
  */
 void clock_wakeup_at(uint64_t deadline);
+uint64_t clock_events(uint64_t now);    /* kern_clock.c: from the clock interrupt */
 
 /* Monotonic time since boot in nanoseconds (machine dependent). */
 uint64_t nanouptime(void);

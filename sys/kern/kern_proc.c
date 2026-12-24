@@ -112,6 +112,7 @@ void proc_exit(struct proc *p, int status)
 		return;
 	p->p_flags |= P_EXITING;
 	p->p_status = status;
+	proc_alarm_clear(p);
 
 	struct thread *td;
 	LIST_FOREACH(td, &p->p_threads, td_plist)

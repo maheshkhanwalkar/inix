@@ -1,4 +1,7 @@
-/* Time values: in nanoseconds (futex timeouts), in microseconds (socket timeouts). */
+/*
+ * Time values: in nanoseconds (futex timeouts), in microseconds (socket
+ * timeouts, interval timers).
+ */
 #ifndef _SYS_TIME_H_
 #define _SYS_TIME_H_
 
@@ -13,5 +16,17 @@ struct timeval {
 	time_t tv_sec;
 	suseconds_t tv_usec;
 };
+
+/*
+ * An interval timer (SYS_setitimer): it expires after it_value, and then
+ * every it_interval (0: once).  Only ITIMER_REAL exists, which sends
+ * SIGALRM.
+ */
+struct itimerval {
+	struct timeval it_interval;
+	struct timeval it_value;
+};
+
+#define ITIMER_REAL     0
 
 #endif

@@ -69,7 +69,9 @@
 #define SYS_clone           58   /* (flags, stack, ptid, ctid, tls): <sys/clone.h> */
 #define SYS_waitpid         59   /* (pid, options, int *status) -> pid */
 #define SYS_vm_protect      60   /* (addr, size, prot) */
-#define SYS_MAXSYSCALL      61
+#define SYS_getitimer       61   /* (which, struct itimerval *) */
+#define SYS_setitimer       62   /* (which, new, old) */
+#define SYS_MAXSYSCALL      63
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

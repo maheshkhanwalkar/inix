@@ -10,6 +10,8 @@ struct trap_frame;
 
 /* kern_clock.c */
 long sys_clock(struct trap_frame *f);
+long sys_getitimer(struct trap_frame *f);
+long sys_setitimer(struct trap_frame *f);
 
 /* kern_devres.c */
 long sys_devres_create(struct trap_frame *f);

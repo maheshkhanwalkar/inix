@@ -91,6 +91,13 @@ static inline long sys_wait(int proc, int options)
 static inline long sys_waitpid(long pid, int options, int *status)
 { return __inix_syscall3(SYS_waitpid, pid, options, (long)status); }
 
+/* The interval timer (ITIMER_REAL: SIGALRM), as getitimer and setitimer. */
+static inline long sys_getitimer(int which, void *value)
+{ return __inix_syscall2(SYS_getitimer, which, (long)value); }
+
+static inline long sys_setitimer(int which, const void *value, void *old)
+{ return __inix_syscall3(SYS_setitimer, which, (long)value, (long)old); }
+
 /* Kill a process we hold a handle to (no permission check: the handle is it). */
 static inline long sys_proc_kill(int proc)
 { return __inix_syscall1(SYS_proc_kill, proc); }

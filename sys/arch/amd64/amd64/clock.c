@@ -100,7 +100,7 @@ static void clock_intr(void *arg)
 		if (next_tick[id] <= now)       /* (ticks missed: on from now) */
 			next_tick[id] = now + tick_ns;
 	}
-	uint64_t wake = sched_wakeups(now);
+	uint64_t wake = clock_events(now);
 	arm(wake < next_tick[id] ? wake : next_tick[id]);
 }
 

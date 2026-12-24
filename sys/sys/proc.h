@@ -115,6 +115,9 @@ struct proc {
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
 	struct threadq p_childq;        /* our threads in SYS_waitpid, for our children */
+	uint64_t p_alarm;               /* when ITIMER_REAL expires (nanouptime), 0: off */
+	uint64_t p_alarm_interval;      /* ... and then every so often (ns), 0: once */
+	TAILQ_ENTRY(proc) p_alarmq;     /* (in the queue of timers, while on) */
 	struct threadq p_stopq;         /* our threads, while we are stopped */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
@@ -168,6 +171,7 @@ struct proc *proc_create(const char *name, unsigned flags);
 struct proc *proc_find(int pid);             /* NULL if there is none */
 void proc_exit(struct proc *p, int status); /* status: W_EXITCODE (<sys/wait.h>) */
 void proc_zombie(struct proc *p);
+void proc_alarm_clear(struct proc *p);     /* kern_clock.c: its interval timer off */
 
 /* kern_exec.c: load an ELF image from 'src' (NULL: kernel memory). */
 struct vmspace;
