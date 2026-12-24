@@ -109,7 +109,7 @@ $(DESTDIR)/share/keymaps/%: share/keymaps/%
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(KEYMAPS))
 
-ROOT_DIRS := boot data home mnt root tmp
+ROOT_DIRS := boot data home mnt root srv tmp
 
 $(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"

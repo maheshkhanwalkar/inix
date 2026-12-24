@@ -25,7 +25,18 @@
  */
 #define SRV_ANNOUNCE    0x0010  /* w3: endpoint handle */
 
-/* Name service (init).  Names are bulk strings without a terminator. */
+/*
+ * Name service (init).  Names are bulk strings without a terminator.
+ *
+ * The names are files in /srv (share/doc/namespaces.md), and a process
+ * sends these to its namespace, the VFS, which passes them on to what
+ * is mounted at /srv/<name> for it: init's name service (on its
+ * BADGE_MOUNT handle, with the caller's credentials in front as for any
+ * file system), or a server of the process's own.  INIT_REBOOT goes to
+ * the name "init" (badge BADGE_CONTROL).
+ */
+#define BADGE_MOUNT     2       /* init's handle for the VFS */
+#define BADGE_CONTROL   3       /* init's handle for INIT_REBOOT */
 #define NS_REGISTER     0x0100  /* bulk: name, w3: handle */
 #define NS_LOOKUP       0x0101  /* bulk: name, w0: wait until registered -> w3: handle */
 #define NS_LIST         0x0102  /* w0: index -> bulk: the name, -ENOENT past the end */

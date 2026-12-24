@@ -261,7 +261,7 @@ $ /tests/thrtest
 $ /tests/vfstest
 ^vfstest: 0 failed$
 
-== namespaces: layered, with only some paths, a user's own, freed (nstest)
+== namespaces: layered, with only some paths, a user's own, /srv, freed (nstest)
 $ /tests/nstest
 ^nstest: 0 failed$
 

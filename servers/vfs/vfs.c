@@ -22,6 +22,10 @@
  * makes may have only a few requests waiting on it, so that a server
  * that never answers cannot take every thread.
  *
+ * The name service's requests (NS_*) come here too, and go on to what
+ * is mounted at /srv/<name> in the caller's namespace (init's name
+ * service, usually), as path requests do.
+ *
  * Symbolic links are followed here, since one may lead to another file
  * system: a file system that meets one answers FS_FOLLOW, and the
  * request is sent again with the path going through the link's target.
@@ -56,6 +60,7 @@
 #define MAX_NS_USER     64      /* ... made by one user (not root) */
 #define NS_BADGE        0x100   /* + index, generation << 32 */
 #define USER_WAITING    (MAX_WORKERS / 4)       /* requests on a user's mount */
+#define USER_LOOKUPS    (MAX_WORKERS / 4)       /* users' lookups waiting for a name */
 
 /*
  * A mount table entry is a file system or a bind: a directory of
@@ -515,8 +520,9 @@ static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *c
 
 /*
  * Pass a request on to a file system, with the client's credentials in
- * front of the path.  The reply goes back as it is: a handle moves on,
- * and bulk data (a struct io_stat, say) is copied.  (Its buffers are
+ * front of the path, and the request's handle if it has one.  The reply
+ * goes back as it is: a handle moves on, and bulk data (a struct
+ * io_stat, say) is copied.  (Its buffers are
  * each thread's own: the reply is sent from them after we return.)
  */
 static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
@@ -540,7 +546,8 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 	}
 	memcpy(out, cr, sizeof(*cr));
 	memcpy(out + sizeof(*cr), rel, rellen);
-	*reply = (struct ipc_msg){ .tag = label, .w = { req->w[0], req->w[1], req->w[2] },
+	*reply = (struct ipc_msg){ .tag = label | (req->tag & IPC_TAG_HANDLE),
+				   .w = { req->w[0], req->w[1], req->w[2], req->w[3] },
 				   .sbuf = out, .slen = sizeof(*cr) + rellen,
 				   .rbuf = &in, .rmax = sizeof(in) };
 	long r = ipc_call(mp->fs, reply);
@@ -678,6 +685,40 @@ static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
 	}
 }
 
+/*
+ * A name service request: for /srv/<name> (NS_LIST: /srv) in ns.  A
+ * name is a path within /srv, canonical and not empty.  Lookups that
+ * wait hold a thread each, so users may have only a few waiting.
+ */
+static long ns_request(struct ns *ns, uint32_t label, const char *name,
+		       const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
+{
+	static _Thread_local char path[PATH_MAX], rel[PATH_MAX];
+	static int lookups;
+	const char *rest;
+
+	if (label == NS_LIST) {
+		strcpy(path, "/srv");
+	} else {
+		if (snprintf(path, sizeof(path), "/srv/%s", name) >= (int)sizeof(path))
+			return -ENAMETOOLONG;
+		canonical(path);
+		if (!*name || strncmp(path, "/srv/", 5) != 0 || strcmp(path + 5, name) != 0)
+			return -EINVAL;
+	}
+	bool counted = label == NS_LOOKUP && req->w[0] && cr->uid != 0;
+	if (counted && __atomic_add_fetch(&lookups, 1, __ATOMIC_SEQ_CST) > USER_LOOKUPS) {
+		__atomic_sub_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
+		return -EAGAIN;
+	}
+	struct mount *mp = resolve(ns, path, rel, &rest);
+	long r = mp ? forward(mp, label, rel, strlen(rel), req, cr, reply) : -ENOENT;
+	put(mp);
+	if (counted)
+		__atomic_sub_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
+	return r == -ENOSYS || r == FS_FOLLOW ? -ENOENT : r;  /* (not a name service) */
+}
+
 static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const struct cred *cr,
 			struct ipc_msg *reply)
 {
@@ -702,6 +743,10 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 		return do_ns_fork(ns, cr, reply);
 	case VFS_NS_NEW:
 		return do_ns_new(ns, buf, req->rlen, cr, reply);
+	case NS_REGISTER:
+	case NS_LOOKUP:
+	case NS_LIST:
+		return ns_request(ns, label, buf, req, cr, reply);
 	case VFS_RENAME:
 	case VFS_LINK:
 	case VFS_SYMLINK:

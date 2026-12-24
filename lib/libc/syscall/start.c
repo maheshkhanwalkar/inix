@@ -22,7 +22,7 @@ int __libc_start_main(int (*)(int, char **, char **), int, char **,
 		      void (*)(void), void (*)(void), void (*)(void));
 extern const Elf64_Ehdr __ehdr_start;   /* (the linker's: the headers are mapped) */
 
-int __ns_handle, __boot_handle, __vfs_handle;
+int __ns_handle, __boot_handle;
 
 static const struct startup_hdr *block;         /* NULL: none (the first process) */
 static const struct startup_handle *named;
@@ -75,10 +75,8 @@ void __libc_start(void *start, size_t len)
 		argc = h->argc;
 		envc = h->envc;
 		int ns = startup_handle("ns"), boot = startup_handle("boot");
-		int vfs = startup_handle("vfs");
-		__ns_handle = ns > 0 ? ns : 0;
+		__ns_handle = ns > 0 ? ns : 0;          /* our namespace (path.c) */
 		__boot_handle = boot > 0 ? boot : 0;
-		__vfs_handle = vfs > 0 ? vfs : 0;       /* (our namespace: see path.c) */
 	}
 	sys_getcred(&cr);
 	sys_getrandom(random, sizeof(random));

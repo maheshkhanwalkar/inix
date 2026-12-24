@@ -1,4 +1,7 @@
-/* The name service and starting servers (see <inix/server.h>). */
+/*
+ * The name service and starting servers (see <inix/server.h>).  Names
+ * are asked of our namespace, which passes them on to its /srv.
+ */
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,11 +36,6 @@ int ns_list(int i, char *buf, size_t len)
 	struct ipc_msg m = { .tag = NS_LIST, .w = { i } };
 	long r = ipc_rpc_str(__ns_handle, &m, buf, len);
 	return r < 0 ? r : 0;
-}
-
-void ns_set_handle(int handle)
-{
-	__ns_handle = handle;
 }
 
 int spawn_server(const void *image, size_t len, char *const argv[],

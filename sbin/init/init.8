@@ -1,7 +1,10 @@
 .brief the first process
 .usage init
 The kernel starts init from the initrd.  Its main thread is the name
-service, through which programs find the servers.  Another starts the
+service, through which programs find the servers: the files of /srv,
+where blk/sd0 is /srv/blk/sd0.  Programs reach it through their
+namespace, which may have another /srv, or only some of its names.
+Another starts the
 servers (the console, the seat and the keyboard and mouse, vfs, tarfs,
 pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
@@ -10,4 +13,5 @@ On shutdown it unmounts every file system and then restarts
 or stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
+	/srv/init   init itself, for reboot(2)
 .see login(1) shutdown(8) mount(8)

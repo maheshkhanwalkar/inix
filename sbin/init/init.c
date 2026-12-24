@@ -2,12 +2,15 @@
  * init: the first process.
  *
  * The kernel starts it from the initrd with device privileges.  Its main
- * thread is the name service; a second thread brings up the system:
+ * thread is the name service, the files of /srv; a second thread brings
+ * up the system:
  *
  *   console   the text console (and serial line), our standard I/O
  *   seat      the input devices, and which session (the console) has them
  *   i8042     the keyboard and mouse
- *   vfs       the file name space
+ *   vfs       the file name space: from here on, what each process is
+ *             given as its namespace (share/doc/namespaces.md), and how
+ *             it reaches the name service, mounted at /srv
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
  *   local     local sockets (AF_UNIX)
@@ -50,7 +53,8 @@
 #define MAX_MOUNTS      32
 #define MAX_TERMS       63      /* keep_logins' bits: one for each terminal */
 
-static int vfs = -1;
+static int vfs = -1;                    /* the system's namespace */
+static int names;                       /* the name service's endpoint (ours) */
 static int seat = -1;                   /* the seat's service handle */
 static int logins = -1;                 /* keep_logins' endpoint */
 
@@ -116,15 +120,16 @@ static void use_console(int console)
 	}
 }
 
-/* Mount the initrd file system as the root. */
-static void mount_root(int vfs, int root)
+/* Mount file system fs ("path\0description", len bytes) in the system's namespace. */
+static void mount_fs(const char *what, size_t len, int fs)
 {
-	static const char what[] = "/\0tarfs initrd";
-	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, root },
-			     .sbuf = what, .slen = sizeof(what) - 1 };
-	long r = ipc_rpc(vfs, &m);
+	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, fs },
+			     .sbuf = what, .slen = len };
+	long r = fs < 0 ? fs : ipc_rpc(vfs, &m);
 	if (r < 0)
-		printf("init: cannot mount the root file system: %s\n", strerror(-r));
+		printf("init: cannot mount %s: %s\n", what, strerror(-r));
+	if (fs >= 0)
+		sys_handle_close(fs);
 }
 
 /* Start login on terminal t + 1; returns its process handle. */
@@ -238,8 +243,11 @@ static void boot(void *arg)
 			"initrd", devres(DEVRES_ROOT_MEM, bi.initrd_phys, bi.initrd_size)
 		};
 		if (start_driver("sbin/tarfs", 0, &initrd, 1, &root) >= 0)
-			mount_root(vfs, root);
-		ns_add("vfs", 3, vfs);
+			mount_fs("/\0tarfs initrd", 15, root);
+		mount_fs("/srv\0init names", 15, sys_handle_dup(names, BADGE_MOUNT));
+		ns_add("init", 4, sys_handle_dup(names, BADGE_CONTROL));
+		/* Everything from now on is in the system's namespace, names too. */
+		ns_set(sys_handle_dup(vfs, 0));
 	}
 
 	size_t len;
@@ -298,11 +306,7 @@ static void boot(void *arg)
 	keep_logins(console);
 }
 
-/*
- * The mount points, in mount table order, into paths; returns how many.
- * (init cannot use libc's vfs_getmount: that looks the VFS up in the name
- * service, which is us.)
- */
+/* The mount points, in mount table order, into paths; returns how many. */
 static int list_mounts(char paths[][PATH_MAX])
 {
 	int n = 0;
@@ -325,7 +329,8 @@ static long force_unmount(const char *path)
  * data back and is left clean, then restart or stop.  Binds come after
  * what they show in the mount table, so going backwards takes them
  * first; passes go on while they free something.  The unmounts are
- * forced: files still open do not stop them.
+ * forced: files still open do not stop them.  /srv is ours, and we are
+ * busy here: it stays, with nothing to write back.
  */
 long shutdown_system(unsigned how)
 {
@@ -341,12 +346,13 @@ long shutdown_system(unsigned how)
 		progress = false;
 		n = list_mounts(paths);
 		for (int i = n - 1; i >= 0; i--)
-			if (strcmp(paths[i], "/") != 0 && force_unmount(paths[i]) == 0)
+			if (strcmp(paths[i], "/") != 0 && strcmp(paths[i], "/srv") != 0 &&
+			    force_unmount(paths[i]) == 0)
 				progress = true;
 	}
 	n = vfs >= 0 ? list_mounts(paths) : 0;
 	for (int i = 0; i < n; i++)
-		if (strcmp(paths[i], "/") != 0)
+		if (strcmp(paths[i], "/") != 0 && strcmp(paths[i], "/srv") != 0)
 			printf("init: %s is still mounted\n", paths[i]);
 	return sys_reboot(how);
 }
@@ -355,13 +361,17 @@ int main(int argc, char **argv)
 {
 	initrd_init();
 
-	int ns = sys_endpoint_create();
-	if (ns < 0) {
+	names = sys_endpoint_create();
+	if (names < 0) {
 		printf("init: cannot create the name service endpoint\n");
 		return 1;
 	}
-	/* Children get a badged handle to us (unbadged ones can mint badges). */
-	ns_set_handle(sys_handle_dup(ns, BADGE_SERVICE));
+	/*
+	 * Until there is a VFS, children get a badged handle to us (unbadged
+	 * ones can mint badges) for their namespace.
+	 */
+	ns_init(names);
+	ns_set(sys_handle_dup(names, BADGE_SERVICE));
 	setenv("PATH", "/bin:/sbin", 1);
 	setenv("HOME", "/", 1);
 
@@ -369,5 +379,5 @@ int main(int argc, char **argv)
 		printf("init: cannot create the boot thread\n");
 		return 1;
 	}
-	ns_serve(ns);
+	ns_serve();
 }

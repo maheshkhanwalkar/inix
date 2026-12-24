@@ -10,15 +10,14 @@
 #include <inix/spawn.h>
 
 /*
- * The name service.  ns_lookup returns a handle to the named service
- * (waiting for it to appear if 'wait'), or a negative errno.
+ * The name service: the services in /srv, as our namespace has them.
+ * ns_lookup returns a handle to the named service (waiting for it to
+ * appear if 'wait'), or a negative errno.
  */
 int ns_lookup(const char *name, bool wait);
 int ns_register(const char *name, int handle);
 /* Copy the i-th registered name into buf; -ENOENT past the end. */
 int ns_list(int i, char *buf, size_t len);
-/* Set the name service handle (for init, which implements it). */
-void ns_set_handle(int handle);
 
 /* Make a descriptor for an open file handle (e.g. one from a server). */
 int handle_open(int handle, int flags);
@@ -121,8 +120,9 @@ int vfs_unmount(const char *path);
  * ours in any other) are seen by everyone in it.  ns_fork makes a new
  * one layered on ours (it sees ours, and its own changes shadow it);
  * ns_new one with only the paths given (a NULL-terminated list), each
- * where it is in ours.  Both return a handle, for ns_set (make it ours)
- * or spawn_opts.ns, or -1 with errno.  ns_set closes our old handle.
+ * where it is in ours ("/srv/pipe" keeps that service).  Both return a
+ * handle, for ns_set (make it ours) or spawn_opts.ns, or -1 with errno.
+ * ns_set closes our old handle.
  */
 int ns_fork(void);
 int ns_new(const char *const paths[]);

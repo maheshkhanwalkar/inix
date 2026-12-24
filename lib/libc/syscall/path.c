@@ -24,19 +24,10 @@
 char __cwd[PATH_MAX] = "/";
 static mode_t cmask = 022;
 
-/*
- * Our handle to the VFS, which is our namespace: the one we were given
- * (our parent's), or the system's.
- */
+/* Our handle to the VFS, which is our namespace (our parent's, to start with). */
 int vfs_handle(void)
 {
-	if (!__vfs_handle) {
-		int h = ns_lookup("vfs", 1);
-		if (h < 0)
-			return h;
-		__vfs_handle = h;
-	}
-	return __vfs_handle;
+	return __ns_handle ? __ns_handle : -ENOENT;
 }
 
 /* A new namespace made by a request on ours, or -1 with errno. */
@@ -80,8 +71,8 @@ int ns_set(int handle)
 {
 	if (handle <= 0)
 		return __seterr(-EBADF);
-	int old = __vfs_handle;
-	__vfs_handle = handle;
+	int old = __ns_handle;
+	__ns_handle = handle;
 	if (old)
 		sys_handle_close(old);
 	return 0;

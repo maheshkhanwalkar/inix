@@ -6,10 +6,17 @@
 #include <sys/reboot.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/server.h>
+#include <inix/sys.h>
 #include "../../inix/libc.h"
 
 int reboot(int how)
 {
+	int init = ns_lookup("init", 0);
+	if (init < 0)
+		return __seterr(init);
 	struct ipc_msg m = { .tag = INIT_REBOOT, .w = { (unsigned)how } };
-	return __seterr(ipc_rpc(__ns_handle, &m));     /* no answer if it works */
+	long r = ipc_rpc(init, &m);             /* no answer if it works */
+	sys_handle_close(init);
+	return __seterr(r);
 }

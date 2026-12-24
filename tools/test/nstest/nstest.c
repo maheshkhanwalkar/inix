@@ -8,11 +8,15 @@
  *   nstest absent PATH         PATH is not (ENOENT)
  *   nstest bind PATH DIR       binding DIR at PATH works, and shows DIR's marker
  *   nstest nobind PATH DIR     binding is refused (EPERM)
+ *   nstest lookup NAME         the name service has NAME
+ *   nstest nolookup NAME       it has not (ENOENT)
+ *   nstest noregister NAME     registering NAME is refused (EPERM)
  *   nstest hold                as many namespaces as we may make: their number
  *   nstest hang                a server of ours that never answers, mounted in
  *                              a namespace of ours: how many requests wait on
  *                              it before more fail with EAGAIN
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -166,6 +170,35 @@ static void users(void)
 	      r == 8 * 16 + 4);
 }
 
+/* Does directory dir have an entry name? */
+static bool listed(const char *dir, const char *name)
+{
+	DIR *d = opendir(dir);
+	bool found = false;
+	for (struct dirent *e; d && !found && (e = readdir(d));)
+		found = strcmp(e->d_name, name) == 0;
+	if (d)
+		closedir(d);
+	return found;
+}
+
+static void srv(void)
+{
+	struct stat st;
+	check("/srv is a directory", stat("/srv", &st) == 0 && S_ISDIR(st.st_mode));
+	check("a service is a file in it",
+	      stat("/srv/auth", &st) == 0 && S_ISSOCK(st.st_mode));
+	check("and listed", listed("/srv", "auth") && listed("/srv", "pipe"));
+	int ns = ns_new((const char *[]){ "/tests", "/srv/pipe", NULL });
+	check("a namespace with one service has it", run(ns, 0, "lookup", "pipe", NULL) == 0);
+	check("and no other", run(ns, 0, "nolookup", "auth", NULL) == 0);
+	sys_handle_close(ns);
+	check("a user may not register a name",
+	      run(0, USER, "noregister", "nstest", NULL) == 0);
+	check("names must be canonical",
+	      ns_lookup("../tests", false) == -EINVAL && ns_lookup("", false) == -EINVAL);
+}
+
 static void freed(void)
 {
 	int made = 0;
@@ -191,6 +224,13 @@ int main(int argc, char **argv)
 		return bind_child(argv[2], argv[3]);
 	if (argc >= 4 && !strcmp(argv[1], "nobind"))
 		return vfs_bind(argv[2], argv[3]) < 0 && errno == EPERM ? 0 : 1;
+	if (argc >= 3 && !strcmp(argv[1], "lookup"))
+		return ns_lookup(argv[2], false) > 0 ? 0 : 1;
+	if (argc >= 3 && !strcmp(argv[1], "nolookup"))
+		return ns_lookup(argv[2], false) == -ENOENT ? 0 : 1;
+	if (argc >= 3 && !strcmp(argv[1], "noregister"))
+		return ns_register(argv[2], sys_handle_dup(sys_endpoint_create(), BADGE_SERVICE))
+		       == -EPERM ? 0 : 1;
 	if (argc >= 2 && !strcmp(argv[1], "hold"))
 		return hold_child();
 	if (argc >= 2 && !strcmp(argv[1], "hang"))
@@ -201,6 +241,7 @@ int main(int argc, char **argv)
 	layered();
 	only_some();
 	users();
+	srv();
 	freed();
 	printf("nstest: %d failed\n", failures);
 	return failures != 0;

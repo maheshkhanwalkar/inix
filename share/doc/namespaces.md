@@ -91,18 +91,29 @@ the caller's credentials in front, as for any path request.  So:
   give their own programs services of their choosing (to test, or to
   log what a program asks).  Only their own processes see it.
 
-init's endpoint has two kinds of clients now, and the badge tells them
-apart:
+init's endpoint has several kinds of clients now, and the badge tells
+them apart:
 
 - `BADGE_SERVICE`: processes started before the VFS (the console, the
-  seat, the keyboard driver) and init's own threads.  They use the name
-  service directly, as today, with the caller's credentials from the
-  kernel;
+  seat, the keyboard driver, the VFS itself).  They may use the name
+  service directly, with the caller's credentials from the kernel
+  (none of them does now);
 - `BADGE_MOUNT` (new, 2): the VFS alone, for `/srv`.  Requests carry
   the client's credentials in front of the path, which init trusts on
-  this badge alone, as libfs does on its own service badge.
+  this badge alone, as libfs does on its own service badge;
+- `BADGE_CONTROL` (new, 3): the name `init`, which takes only
+  `INIT_REBOOT` (root's).  `reboot()` looks it up, so it needs `/srv/init`;
+- a badge for each directory of `/srv` opened, to read it with.
 
 `vfs` is no longer a name: a process's VFS handle is its `ns` handle.
+init starts the VFS right after the console and its input, mounts the
+root and `/srv`, and then makes the VFS its own `ns` handle, so that
+everything it starts after is in ns 0.  At shutdown it leaves `/srv`
+mounted: it is busy shutting down, and there is nothing to write back.
+
+A lookup that waits for a name holds one of the VFS's threads until the
+name is registered, so users (not root) may have at most 8 waiting at
+once, past which a lookup that would wait fails with `EAGAIN`.
 
 ### Starting processes
 
