@@ -11,7 +11,7 @@
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include "fd.h"
-#include "startup.h"
+#include "../syscall/startup.h"
 
 extern char **environ;
 
@@ -224,6 +224,26 @@ int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
 			path++;
 	}
 	return r;
+}
+
+int handle_open(int handle, int flags)
+{
+	struct ofile *of = __ofile_new(OF_FILE, handle, flags);
+	int fd = __fd_install(of, 0);
+	if (fd < 0) {
+		free(of);
+		errno = -fd;
+		return -1;
+	}
+	return fd;
+}
+
+int fd_handle(int fd)
+{
+	struct ofile *of = __fd_get(fd);
+	if (!of || (of->type != OF_FILE && of->type != OF_MEMOBJ) || !of->handle)
+		return -EBADF;
+	return of->handle;
 }
 
 int proc_fd(int proc)

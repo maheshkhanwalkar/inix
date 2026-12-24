@@ -9,7 +9,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
-#include "../gen/fd.h"
+#include "libc.h"
 
 #define MAX_FIELD 256
 

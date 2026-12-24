@@ -6,7 +6,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
-#include "../gen/fd.h"
+#include "libc.h"
 
 int ns_lookup(const char *name, bool wait)
 {
@@ -43,26 +43,6 @@ int ns_list(int i, char *buf, size_t len)
 void ns_set_handle(int handle)
 {
 	__ns_handle = handle;
-}
-
-int handle_open(int handle, int flags)
-{
-	struct ofile *of = __ofile_new(OF_FILE, handle, flags);
-	int fd = __fd_install(of, 0);
-	if (fd < 0) {
-		free(of);
-		errno = -fd;
-		return -1;
-	}
-	return fd;
-}
-
-int fd_handle(int fd)
-{
-	struct ofile *of = __fd_get(fd);
-	if (!of || (of->type != OF_FILE && of->type != OF_MEMOBJ) || !of->handle)
-		return -EBADF;
-	return of->handle;
 }
 
 int spawn_server(const void *image, size_t len, char *const argv[],

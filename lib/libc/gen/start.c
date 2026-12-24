@@ -9,7 +9,7 @@
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include "fd.h"
-#include "startup.h"
+#include "../syscall/startup.h"
 
 int main(int argc, char **argv, char **envp);
 

@@ -4,7 +4,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
-#include "../gen/fd.h"
+#include "libc.h"
 
 /*
  * Reply to 'token' (if not 0) with *m, closing a handle sent with it,

@@ -2,7 +2,7 @@
 #include <sys/reboot.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
-#include "../gen/fd.h"
+#include "libc.h"
 
 int reboot(int how)
 {
