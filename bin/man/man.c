@@ -16,10 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <inix/man.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
-#include <inix/tty.h>
 
 static int cols = 80;
 static bool bold_ok;            /* the output is a terminal */
@@ -322,7 +322,9 @@ int main(int argc, char **argv)
 
 	if (isatty(1)) {
 		bold_ok = true;
-		tty_getsize(1, &cols, &(int){ 0 });
+		struct winsize ws;
+		if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+			cols = ws.ws_col;
 		if (cols > WIDTH)
 			cols = WIDTH;
 	}

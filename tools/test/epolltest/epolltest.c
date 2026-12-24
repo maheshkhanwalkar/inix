@@ -3,6 +3,7 @@
  * per check, "ok" or "FAIL", then "epolltest: N failed".
  */
 #include <errno.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -34,7 +35,6 @@ static void later(void *arg)
 	sys_sleep(100 * 1000000ull);
 	write((int)(long)arg, "x", 1);
 	done = 1;
-	sys_thread_exit();
 }
 
 static void write_later(int fd)

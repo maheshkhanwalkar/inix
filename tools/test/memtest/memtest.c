@@ -8,6 +8,7 @@
  * mappings; and no memory lost after many objects come and go.  Prints
  * "memtest: N failed".
  */
+#define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>

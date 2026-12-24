@@ -52,12 +52,14 @@
 #include <grp.h>
 #include <pwd.h>
 #include <signal.h>
+#include <termios.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <inix/inet.h>
 #include <inix/man.h>
 #include <inix/server.h>
+#include <inix/signame.h>
 #include <inix/sys.h>
-#include <inix/tty.h>
 #include "edit.h"
 
 #define EDIT_MAX    4096        /* the longest line (as sh's MAX_LINE) */
@@ -703,7 +705,8 @@ static void complete_files(const char *t, bool dirs_only, struct cands *c)
 		    strcmp(e->d_name, "..") == 0 || (e->d_name[0] == '.' && base[0] != '.'))
 			continue;           /* dot files only for a word starting with a dot */
 		char full[PATH_MAX];
-		snprintf(full, sizeof(full), "%s%s", dir, e->d_name);
+		if (snprintf(full, sizeof(full), "%s%s", dir, e->d_name) >= (int)sizeof(full))
+			continue;           /* (too long to be a path) */
 		bool is_dir = e->d_type == DT_DIR;
 		struct stat st;
 		if ((e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) && stat(full, &st) == 0)
@@ -1220,21 +1223,36 @@ static void browse(struct line *l, int dir, int *hist, char *typed)
 	set_line(l, *hist < nhistory ? history[*hist] : typed);
 }
 
+/* The terminal raw while a line is edited (keys as typed, no echo), and back. */
+static struct termios cooked;
+
+static int set_raw(void)
+{
+	struct termios t;
+	if (tcgetattr(0, &cooked) < 0)
+		return -1;
+	t = cooked;
+	t.c_iflag &= ~(ICRNL | IXON);
+	t.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN);
+	return tcsetattr(0, TCSANOW, &t);
+}
+
 char *edit_line(const char *prompt)
 {
 	static struct line l;
 	static char typed[EDIT_MAX];
-	int cols, rows, hist = nhistory;
+	struct winsize ws;
+	int hist = nhistory;
 	char *result = l.buf;
 
 	fflush(stdout);
 	fflush(stderr);
-	if (!isatty(0) || tty_setraw(0, 1) < 0)
+	if (!isatty(0) || set_raw() < 0)
 		return plain_line(prompt);
 	memset(&l, 0, sizeof(l));
 	l.prompt = prompt;
 	l.plen = width(prompt);
-	l.cols = tty_getsize(0, &cols, &rows) == 0 && cols > 0 ? cols : 80;
+	l.cols = ioctl(0, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 ? ws.ws_col : 80;
 	commands_stale = true;
 	npages = 0;
 	refresh(&l);
@@ -1369,6 +1387,6 @@ done:
 	refresh(&l);
 	leave(&l);
 out:
-	tty_setraw(0, 0);
+	tcsetattr(0, TCSANOW, &cooked);
 	return result;
 }

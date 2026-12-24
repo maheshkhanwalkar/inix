@@ -204,7 +204,7 @@ static inline long sys_ipc_cred(uint64_t token, struct cred *cr)
 { return __inix_syscall2(SYS_ipc_cred, token, (long)cr); }
 
 /* Restart or stop the machine (RB_*, <sys/reboot.h>); root only. */
-static inline long sys_reboot(int how)
+static inline long sys_reboot(unsigned how)
 { return __inix_syscall1(SYS_reboot, how); }
 
 /* Up to 256 random bytes. */

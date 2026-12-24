@@ -76,9 +76,8 @@ static int holding(const char *path)
 
 	if (path[0] == '/')
 		strlcpy(abs, path, sizeof(abs));
-	else if (getcwd(cwd, sizeof(cwd)))
-		snprintf(abs, sizeof(abs), "%s/%s", cwd, path);
-	else
+	else if (!getcwd(cwd, sizeof(cwd)) ||
+		 snprintf(abs, sizeof(abs), "%s/%s", cwd, path) >= (int)sizeof(abs))
 		return -1;
 	for (int i = 0; i < nmounts; i++) {
 		size_t n = strlen(mounts[i].path);
@@ -103,7 +102,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	while (nmounts < MAX_MOUNTS &&
-	       getmount(nmounts, mounts[nmounts].path, PATH_MAX, mounts[nmounts].what,
+	       vfs_getmount(nmounts, mounts[nmounts].path, PATH_MAX, mounts[nmounts].what,
 			sizeof(mounts[0].what)) == 0)
 		nmounts++;
 	printf("%-20s %*s %*s %*s Use%% Mounted on\n", "File system", human ? 6 : 10,

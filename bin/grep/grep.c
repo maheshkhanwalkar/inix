@@ -9,6 +9,7 @@
  * Kernighan and Pike's "The Practice of Programming", with sets added.
  */
 #include <ctype.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 

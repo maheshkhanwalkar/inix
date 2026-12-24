@@ -6,12 +6,13 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
-#include <sys/clone.h>
+#include <inix/sys/clone.h>
 
 #define STR(x)  STR_(x)
 #define STR_(x) #x
@@ -170,24 +171,6 @@ static void mutex(void)
 	check("a futex mutex: four threads add 20000 each", counter == ADDERS * ADDS);
 }
 
-/* A thread that sets its clear-tid word and exits. */
-static volatile uint32_t tid_word = 1, its_tid;
-static void exiter(void *arg)
-{
-	(void)arg;
-	its_tid = sys_set_tid_address(&tid_word);
-	ms_sleep(20);
-}
-
-static void clear_tid(void)
-{
-	long tid = thread_create(exiter, NULL, 0);
-	wait_zero(&tid_word);
-	check("set_tid_address: our own tid", its_tid == (uint32_t)tid);
-	check("tids fit in 30 bits", tid > 0 && tid < (1l << 30));
-	check("exit: the word is cleared, and its waiter woken", tid_word == 0);
-}
-
 /* A signal interrupts a wait. */
 static void on_usr1(int sig)
 {
@@ -273,6 +256,30 @@ static void clones(void)
 	check("clone: it saw its tid already there", seen_tid == (uint32_t)tid);
 	check("clone: its thread pointer", seen_tp == &tls_block);
 	check("clone: its exit cleared the word", ctid == 0);
+}
+
+/*
+ * A thread that sets its clear-tid word and exits: a bare kernel thread
+ * (the C library's threads keep that word for themselves).
+ */
+static volatile uint32_t tid_word = 1, its_tid;
+static int exiter(void *arg)
+{
+	(void)arg;
+	its_tid = sys_set_tid_address(&tid_word);
+	ms_sleep(20);
+	return 0;
+}
+
+static void clear_tid(void)
+{
+	static char stack[16384] __attribute__((aligned(16)));
+	long tid = clone_run(exiter, stack + sizeof(stack), CLONE_THREADS | CLONE_SYSVSEM,
+			     NULL, NULL, NULL, NULL);
+	wait_zero(&tid_word);
+	check("set_tid_address: our own tid", its_tid == (uint32_t)tid);
+	check("tids fit in 30 bits", tid > 0 && tid < (1l << 30));
+	check("exit: the word is cleared, and its waiter woken", tid_word == 0);
 }
 
 int main(void)

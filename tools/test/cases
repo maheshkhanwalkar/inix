@@ -410,7 +410,7 @@ $ cat chain absdir/rel; ls bin/sh
 ^one$
 ^bin/sh$
 $ cat self
-Too many levels of symbolic links
+Symbolic link loop
 $ echo two >chain; cat f
 ^two$
 $ ln f hard; stat hard | grep -c 'Links: 2'

@@ -23,11 +23,11 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/epoll.h>
-#include <sys/queue.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <inix/sys/queue.h>
 #include <inix/gui.h>
 
 #define NBUF            3

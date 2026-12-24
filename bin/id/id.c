@@ -3,7 +3,7 @@
 #include <pwd.h>
 #include <stdio.h>
 #include <unistd.h>
-#include <sys/ucred.h>
+#include <inix/sys/ucred.h>
 
 static void group(gid_t gid)
 {

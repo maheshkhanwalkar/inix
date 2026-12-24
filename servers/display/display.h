@@ -9,11 +9,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/queue.h>
 #include <inix/display.h>
 #include <inix/input.h>
 #include <inix/kbd.h>
 #include <inix/server.h>
+#include <inix/sys/queue.h>
 
 #define MAX_CLIENTS     32
 #define MAX_SURFACES    64      /* a client's */

@@ -39,7 +39,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
-#include <sys/param.h>
 #include <sys/reboot.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -47,6 +46,8 @@
 #include <inix/sys.h>
 #include <inix/thread.h>
 #include "init.h"
+
+#define nitems(a) (sizeof(a) / sizeof((a)[0]))
 
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
@@ -377,7 +378,7 @@ static void boot(void *arg)
 
 /*
  * The mount points, in mount table order, into paths; returns how many.
- * (init cannot use libc's getmount: that looks the VFS up in the name
+ * (init cannot use libc's vfs_getmount: that looks the VFS up in the name
  * service, which is us.)
  */
 static int list_mounts(char paths[][PATH_MAX])
@@ -406,16 +407,16 @@ static long force_unmount(const char *path)
  * first; passes go on while they free something.  The unmounts are
  * forced: files still open do not stop them.
  */
-long shutdown_system(int how)
+long shutdown_system(unsigned how)
 {
 	static char paths[MAX_MOUNTS][PATH_MAX];
 	bool progress = true;
 	int n;
 
-	if (how != RB_AUTOBOOT && how != RB_HALT && how != RB_POWEROFF)
+	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
-	printf("\ninit: %s; unmounting file systems\n",
-	       how == RB_AUTOBOOT ? "restarting" : how == RB_HALT ? "halting" : "powering off");
+	printf("\ninit: %s; unmounting file systems\n", how == RB_AUTOBOOT ? "restarting" :
+	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	while (vfs >= 0 && progress) {
 		progress = false;
 		n = list_mounts(paths);

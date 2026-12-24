@@ -15,32 +15,34 @@
 #include <unistd.h>
 #include <sys/reboot.h>
 
-/* How shutdown's arguments end the system, or -1 if they are wrong. */
-static int parse(int argc, char **argv)
+#define WRONG 0                 /* (no RB_* we use is 0) */
+
+/* How shutdown's arguments end the system (RB_*), or WRONG. */
+static unsigned parse(int argc, char **argv)
 {
 	if (argc < 2 || argc > 3 || (argc == 3 && strcmp(argv[2], "now") != 0))
-		return -1;
+		return WRONG;
 	if (strcmp(argv[1], "-r") == 0)
 		return RB_AUTOBOOT;
 	if (strcmp(argv[1], "-h") == 0)
-		return RB_HALT;
+		return RB_HALT_SYSTEM;
 	if (strcmp(argv[1], "-p") == 0)
-		return RB_POWEROFF;
-	return -1;
+		return RB_POWER_OFF;
+	return WRONG;
 }
 
 int main(int argc, char **argv)
 {
-	const char *name = getprogname();
-	int how;
+	const char *slash = strrchr(argv[0], '/'), *name = slash ? slash + 1 : argv[0];
+	unsigned how;
 
 	if (strcmp(name, "reboot") == 0)
-		how = argc == 1 ? RB_AUTOBOOT : -1;
+		how = argc == 1 ? RB_AUTOBOOT : WRONG;
 	else if (strcmp(name, "poweroff") == 0)
-		how = argc == 1 ? RB_POWEROFF : -1;
+		how = argc == 1 ? RB_POWER_OFF : WRONG;
 	else
 		how = parse(argc, argv);
-	if (how < 0) {
+	if (how == WRONG) {
 		if (strcmp(name, "shutdown") == 0)
 			fprintf(stderr, "usage: shutdown -r|-h|-p [now]\n");
 		else

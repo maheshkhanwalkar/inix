@@ -12,7 +12,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	for (int i = 1; i < argc; i++) {
-		if (unmount(argv[i]) < 0) {
+		if (vfs_unmount(argv[i]) < 0) {
 			warn("%s", argv[i]);
 			status = 1;
 		}

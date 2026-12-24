@@ -23,7 +23,7 @@
 static int list(void)
 {
 	char path[PATH_MAX], what[128];
-	for (int i = 0; getmount(i, path, sizeof(path), what, sizeof(what)) == 0; i++)
+	for (int i = 0; vfs_getmount(i, path, sizeof(path), what, sizeof(what)) == 0; i++)
 		printf("%-20s %s\n", path, what);
 	return 0;
 }
@@ -46,7 +46,7 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "-b") == 0) {
 		if (argc != 4)
 			return usage();
-		if (mount_bind(argv[3], argv[2]) < 0)
+		if (vfs_bind(argv[3], argv[2]) < 0)
 			err(1, "%s", argv[3]);
 		return 0;
 	}
@@ -78,7 +78,7 @@ int main(int argc, char **argv)
 			proc == -ECHILD ? "it exited" : strerror(-proc));
 	}
 	sys_handle_close(proc);         /* it runs on its own */
-	int r = mount(dir, fs, what);
+	int r = vfs_mount(dir, fs, what);
 	sys_handle_close(fs);
 	if (r < 0)
 		err(1, "%s", dir);

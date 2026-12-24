@@ -10,6 +10,7 @@
  * which the test sends through QEMU's monitor while the display is on
  * the screen (Ctrl-Alt-F5), and says what came.
  */
+#define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>

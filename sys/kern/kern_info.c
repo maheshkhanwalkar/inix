@@ -78,13 +78,14 @@ long sys_console_release(struct trap_frame *f)
  */
 long sys_reboot(struct trap_frame *f)
 {
-	int how = frame_arg(f, 0);
+	unsigned how = frame_arg(f, 0);
 
 	if (curproc->p_cred.uid != 0)
 		return -EPERM;
-	if (how != RB_AUTOBOOT && how != RB_HALT && how != RB_POWEROFF)
+	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
-	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" : how == RB_HALT ? "halting" : "powering off");
+	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" :
+	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	cpu_halt_others();
 	cpu_reboot(how);
 }

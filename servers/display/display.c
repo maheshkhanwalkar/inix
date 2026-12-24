@@ -23,11 +23,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
-#include <sys/memobj.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/sys/memobj.h>
 #include "display.h"
 
 #define BADGE_SEAT      2       /* the seat's, to notify us */

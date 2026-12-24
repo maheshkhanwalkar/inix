@@ -10,7 +10,7 @@ void initrd_init(void);
 const void *initrd_find(const char *path, size_t *size);
 
 /* init.c: unmount everything, then restart or stop; returns only on failure. */
-long shutdown_system(int how);
+long shutdown_system(unsigned how);
 /* init.c: keep a login window on the display (and show it), or no more. */
 long login_window(bool on);
 

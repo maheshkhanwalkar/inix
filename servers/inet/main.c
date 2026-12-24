@@ -14,11 +14,11 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/ucred.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <inix/sys/ucred.h>
 #include <inix/thread.h>
 #include "inet.h"
 

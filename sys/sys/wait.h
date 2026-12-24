@@ -21,6 +21,6 @@
 /* SYS_wait options */
 #define WNOHANG   1             /* do not wait: EAGAIN if nothing happened */
 #define WUNTRACED 2             /* report a stop (once) as well */
-#define WCONTINUED 4            /* and being continued after one (status 0xffff) */
+#define WCONTINUED 8            /* and being continued after one (status 0xffff) */
 
 #endif

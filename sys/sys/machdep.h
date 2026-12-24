@@ -48,7 +48,7 @@ void cpu_boot_secondary_processors(void);
 void cpu_halt_others(void);
 
 /* Restart, halt or power off (RB_*, <sys/reboot.h>); only other CPUs stopped. */
-void cpu_reboot(int how) __dead;
+void cpu_reboot(unsigned how) __dead;
 
 /* Stop this CPU for good (interrupts disabled). */
 void arch_halt(void) __dead;

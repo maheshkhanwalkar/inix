@@ -271,7 +271,7 @@ static int read_sector(void *ctx, uint64_t lba, void *buf)
 /* Add a disk and its partitions as devices. */
 static void add_disk(struct port *p)
 {
-	char name[16], pname[16], desc[64];
+	char name[16], pname[20], desc[64];
 	struct partition parts[MAX_PARTS];
 
 	snprintf(name, sizeof(name), "sd%d", ndisks++);

@@ -6,7 +6,7 @@
 #   PROGS += servers/vfs
 #   servers/vfs_SRCS := servers/vfs/vfs.c
 #   servers/vfs_DEST := sbin/vfs        (default: the program's name)
-#   servers/vfs_LIBS := libfs           (besides libc)
+#   servers/vfs_LIBS := libfs           (besides the C library)
 #
 # and installed into $(DESTDIR).  A program's manual page sits beside
 # its source (bin/ls/ls.1) and is installed in /share/man/man1.  Libraries are lib/<name>, with their
@@ -16,26 +16,24 @@
 DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
 
-# <sys/...> for user code is the kernel's sys/sys, as in BSD.  The
-# kernel's interface is <inix/sys/...> too, for code built with a C
-# library that has its own <sys/...>.
-USER_SYS_LINK := $(O)/usr/include/sys $(O)/usr/include/inix/sys
-$(USER_SYS_LINK):
-	@mkdir -p $(dir $@)
-	$(Q)ln -sfn $(CURDIR)/sys/sys $@
+# The C library: musl, over Inix's system interface (lib/libc/musl.mk).
+# Programs see its headers, then the compiler's (stddef.h...), then
+# Inix's own for <inix/...>; the kernel's interface is <inix/sys/...>.
+include lib/libc/musl.mk
 
-USER_CFLAGS := $(BASE_CFLAGS) $(USER_MD_CFLAGS) -nostdinc \
-	-isystem $(shell $(CC) -print-file-name=include) \
-	-Iinclude -I$(O)/usr/include -Icommon
+USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
+	-nostdinc -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include) \
+	-idirafter include -Icommon
 USER_LDS    := lib/csu/$(MACHINE)/ld.script
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
+USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))
 
-$(O)/user/%.c.o: %.c $(CONFIG_H) | $(MACHINE_LINK) $(USER_SYS_LINK)
+$(O)/user/%.c.o: %.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(USER_CFLAGS) -c $< -o $@
 
-$(O)/user/%.S.o: %.S $(CONFIG_H) | $(MACHINE_LINK) $(USER_SYS_LINK)
+$(O)/user/%.S.o: %.S $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys
 	@mkdir -p $(dir $@)
 	@echo "  AS      $<"
 	$(Q)$(CC) $(USER_CFLAGS) -c $< -o $@
@@ -44,7 +42,7 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.
-LIBRARIES := libc libfs libpci libman libkbd libtty libdraw libgui libui
+LIBRARIES := libfs libpci libman libkbd libtty libdraw libgui libui
 define user-lib
 include lib/$(1)/files.mk
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
@@ -53,9 +51,6 @@ $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
 	$(Q)$(AR) rcs $$@.new $$^ && mv $$@.new $$@
 endef
 $(foreach l,$(LIBRARIES),$(eval $(call user-lib,$(l))))
-
-# The C library to come: musl with Inix's system interface.
-include lib/libc/musl.mk
 
 # Programs; optional ones are added to PROGS-y by their configuration option.
 PROGS :=
@@ -67,17 +62,14 @@ include drivers/files.mk
 include tools/test/files.mk
 PROGS += $(PROGS-y)
 
-# (A program with <prog>_LIBC := musl is built with musl instead: see musl.mk.)
 define user-prog
 $(1)_DEST ?= $(1)
-$(1)_OBJDIR := $(if $(filter musl,$($(1)_LIBC)),$(O)/muser,$(O)/user)
-$(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) \
-	$(if $(filter musl,$($(1)_LIBC)),$(LIBC_A),$(O)/lib/libc.a)
-$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$$($(1)_OBJDIR)/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
+$(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(LIBC_A)
+$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
 	@mkdir -p $$(dir $$@)
 	@echo "  LD      $$@"
 	$(Q)$(LD) -nostdlib -static -z noexecstack -T $(USER_LDS) -o $$@ \
-		$(CRT0) $(patsubst %,$$($(1)_OBJDIR)/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
+		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
 
 $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 	@mkdir -p $$(dir $$@)

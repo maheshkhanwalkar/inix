@@ -48,7 +48,7 @@ $(LIBC_INC)/bits/syscall.h: $(MUSL)/arch/x86_64/bits/syscall.h.in
 	@mkdir -p $(dir $@)
 	@echo "  GEN     $@"
 	$(Q)cp $< $@ && sed -n -e s/__NR_/SYS_/p < $< >> $@
-# The kernel's interface (see USER_SYS_LINK).
+# The kernel's interface, as <inix/sys/...>.
 $(LIBC_INC)/inix/sys:
 	@mkdir -p $(dir $@)
 	$(Q)ln -sfn $(CURDIR)/sys/sys $@
@@ -128,17 +128,3 @@ $(LIBC_A): $(LIBC_OBJS)
 	$(Q)rm -f $@.new && $(AR) rcs $@.new $^ && mv $@.new $@
 
 -include $(LIBC_OBJS:.o=.d)
-
-# ------------------------------------------------------------- programs
-
-# Programs built with it: its headers, then the compiler's (stddef.h...),
-# then Inix's for <inix/...>.
-LIBC_USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
-	-nostdinc -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include) \
-	-idirafter include -Icommon
-
-$(O)/muser/%.c.o: %.c $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
-		  | $(MACHINE_LINK) $(LIBC_INC)/inix/sys
-	@mkdir -p $(dir $@)
-	@echo "  CC      $<"
-	$(Q)$(CC) $(LIBC_USER_CFLAGS) -c $< -o $@

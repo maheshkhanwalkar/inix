@@ -166,9 +166,9 @@ static void pc_reset(void)
 	__asm__ volatile("lidt %0; int3" : : "m"(null_idt));
 }
 
-void cpu_reboot(int how)
+void cpu_reboot(unsigned how)
 {
-	if (how == RB_POWEROFF)
+	if (how == RB_POWER_OFF)
 		acpi_poweroff();
 	if (how == RB_AUTOBOOT)
 		pc_reset();

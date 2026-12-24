@@ -34,7 +34,7 @@
 #include <inix/sys.h>
 #include <inix/ui.h>
 #include <sys/reboot.h>
-#include <sys/spawn.h>
+#include <inix/sys/spawn.h>
 
 #define CARD_W          360
 #define CARD_H          320
@@ -63,7 +63,7 @@ static struct draw_rect power_r;
 static bool power_hot;
 static struct gui_window *menu_win;
 static const char *const menu_items[] = { "Restart", "Power off" };
-static const int menu_how[] = { RB_AUTOBOOT, RB_POWEROFF };
+static const int menu_how[] = { RB_AUTOBOOT, RB_POWER_OFF };
 static struct ui_menu menu = { .items = menu_items, .n = 2, .hot = -1 };
 static int confirming = -1;             /* RB_* asked about; -1: none */
 static struct ui_button cancel = { .label = "Cancel" };
@@ -126,7 +126,7 @@ static void draw_confirm(struct draw *d)
 	draw_fill(d, (struct draw_rect){ 0, 0, width, height }, 0x99000000);
 	struct draw_rect c = { (width - CONFIRM_W) / 2, (height - CONFIRM_H) / 2, CONFIRM_W,
 			       CONFIRM_H };
-	bool off = confirming == RB_POWEROFF;
+	bool off = confirming == RB_POWER_OFF;
 	draw_shadow(d, (struct draw_rect){ c.x, c.y + 6, c.w, c.h }, 14, 28, 0x90000000);
 	draw_round_rect(d, c, 14, draw_rgb(0x2e3440));
 	ui_label(d, ui_bold(18), (struct draw_rect){ c.x, c.y + 22, c.w, 28 },

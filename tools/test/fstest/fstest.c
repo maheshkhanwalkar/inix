@@ -15,6 +15,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +39,7 @@ static void check(const char *what, bool ok)
 
 static char *path(const char *name)
 {
-	static char buf[2][512];
+	static char buf[2][1024];
 	static int k;
 	k ^= 1;
 	snprintf(buf[k], sizeof(buf[k]), "%s/%s", top, name);

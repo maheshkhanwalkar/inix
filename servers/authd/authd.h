@@ -4,7 +4,7 @@
 
 #include <pwd.h>
 #include <inix/ipc.h>
-#include <sys/ucred.h>
+#include <inix/sys/ucred.h>
 
 /* Does the password match the user's?  Locked and unknown users never do. */
 bool password_ok(const char *user, const char *password);

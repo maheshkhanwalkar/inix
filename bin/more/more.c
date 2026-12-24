@@ -10,12 +10,14 @@
  */
 #include <err.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <inix/tty.h>
 
 #define KEYS 2                  /* the terminal, for keys */
 
@@ -24,9 +26,22 @@ static int cols = 80, rows = 25;
 static int col;                 /* where output is on its line */
 static int lines_left;          /* lines to show before the next prompt */
 
+static struct termios keys_cooked;     /* the terminal as it was */
+
 static void cooked(void)
 {
-	tty_setraw(KEYS, 0);
+	tcsetattr(KEYS, TCSANOW, &keys_cooked);
+}
+
+/* Keys as they are typed, without echo. */
+static int raw(void)
+{
+	struct termios t;
+	if (tcgetattr(KEYS, &keys_cooked) < 0)
+		return -1;
+	t = keys_cooked;
+	t.c_lflag &= ~(ICANON | ECHO);
+	return tcsetattr(KEYS, TCSANOW, &t);
 }
 
 static void quit(int sig)
@@ -122,11 +137,15 @@ int main(int argc, char **argv)
 
 	paging = isatty(1) && isatty(KEYS);
 	if (paging) {
-		tty_getsize(1, &cols, &rows);
+		struct winsize ws;
+		if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
+			cols = ws.ws_col;
+			rows = ws.ws_row;
+		}
 		lines_left = rows - 1;
 		signal(SIGTERM, quit);
 		signal(SIGHUP, quit);
-		if (tty_setraw(KEYS, 1) < 0)
+		if (raw() < 0)
 			paging = false;
 	}
 	if (argc == 1) {

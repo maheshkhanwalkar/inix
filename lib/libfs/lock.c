@@ -17,7 +17,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
-#include <sys/sysinfo.h>
+#include <inix/sys/sysinfo.h>
 #include "lock.h"
 
 #define END     UINT64_MAX      /* (a range to the end of the file) */

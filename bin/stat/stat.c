@@ -29,7 +29,7 @@ int main(int argc, char **argv)
 		printf("  File: %s%s%s\n  Size: %ld\tBlocks: %ld\tType: %s\n"
 		       "Inode: %lu\tLinks: %u\tMode: %04o\tUid: %u\tGid: %u\n",
 		       argv[i], n > 0 ? " -> " : "", target, (long)st.st_size, (long)st.st_blocks, type(st.st_mode),
-		       (unsigned long)st.st_ino, st.st_nlink, st.st_mode & 07777,
+		       (unsigned long)st.st_ino, (unsigned)st.st_nlink, st.st_mode & 07777,
 		       st.st_uid, st.st_gid);
 	}
 	return status;

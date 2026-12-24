@@ -16,10 +16,10 @@ libc-y := \
 	lib/libc/gen/time.c \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/inet.c \
+	lib/libc/inix/init.c \
 	lib/libc/math/math.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
-	lib/libc/inix/reboot.c \
 	lib/libc/inix/server.c \
 	lib/libc/inix/sha256.c \
 	lib/libc/inix/thread.c \

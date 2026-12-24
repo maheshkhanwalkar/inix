@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -18,6 +19,7 @@
 #include <inix/sys.h>
 #include "fd.h"
 #include "lx.h"
+#include "../inix/libc.h"
 
 char __cwd[PATH_MAX] = "/";
 static mode_t cmask = 022;
@@ -445,4 +447,54 @@ long lx_truncate(const char *path, off_t len)
 	long r = lx_ftruncate(fd, len);
 	lx_close(fd);
 	return r;
+}
+
+/* --------------------------------------- mounts (Inix's, <inix/server.h>) */
+
+int vfs_bind(const char *path, const char *dir)
+{
+	return __seterr(two_strings(VFS_BIND, AT_FDCWD, path, AT_FDCWD, dir, true));
+}
+
+int vfs_mount(const char *path, int fs, const char *what)
+{
+	char buf[2 * PATH_MAX];
+	int vfs = vfs_handle();
+	long r;
+
+	if (vfs < 0)
+		return __seterr(vfs);
+	if ((r = abspath(AT_FDCWD, path, buf)) < 0)
+		return __seterr(r);
+	size_t len = strlen(buf) + 1, wlen = what ? strlen(what) : 0;
+	if (len + wlen > sizeof(buf))
+		return __seterr(-ENAMETOOLONG);
+	memcpy(buf + len, what, wlen);
+	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, fs },
+			     .sbuf = buf, .slen = len + wlen };
+	return __seterr(ipc_rpc(vfs, &m));
+}
+
+int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)
+{
+	char buf[2 * PATH_MAX];
+	int vfs = vfs_handle();
+
+	if (vfs < 0)
+		return __seterr(vfs);
+	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i }, .rbuf = buf, .rmax = sizeof(buf) - 1 };
+	long r = ipc_rpc(vfs, &m);
+	if (r < 0)
+		return __seterr(r);
+	buf[m.rlen] = '\0';
+	size_t plen = strlen(buf);
+	snprintf(path, pathlen, "%s", buf);
+	snprintf(what, whatlen, "%s", plen < m.rlen ? buf + plen + 1 : "");
+	return 0;
+}
+
+int vfs_unmount(const char *path)
+{
+	struct ipc_msg m;
+	return __seterr(vfs_call(VFS_UNMOUNT, AT_FDCWD, path, 0, 0, NULL, 0, &m, 0));
 }

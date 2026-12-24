@@ -1,5 +1,6 @@
 /* wc: count lines, words and bytes.  -l, -w, -c: only those. */
 #include <ctype.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 

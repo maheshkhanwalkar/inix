@@ -10,13 +10,14 @@
 #include <grp.h>
 #include <limits.h>
 #include <pwd.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <inix/tty.h>
 
 struct entry {
 	char *name;
@@ -103,7 +104,7 @@ static void print_long(const struct entry *e)
 
 	mode_string(e->st.st_mode, mode);
 	localtime_r(&e->st.st_mtime, &tm);
-	printf("%s %2u %-8s %-8s %9ld %s %2d %04d %02d:%02d ", mode, e->st.st_nlink,
+	printf("%s %2u %-8s %-8s %9ld %s %2d %04d %02d:%02d ", mode, (unsigned)e->st.st_nlink,
 	       user_name(e->st.st_uid), group_name(e->st.st_gid), (long)e->st.st_size,
 	       months[tm.tm_mon], tm.tm_mday, tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
 	print_name(e);
@@ -122,9 +123,10 @@ static void print_entries(struct entry *v, size_t n)
 			print_long(&v[i]);
 		return;
 	}
-	int width = 0, cols = 80, rows;
-	if (opt_one || !isatty(1) || tty_getsize(1, &cols, &rows) < 0)
-		cols = 0;
+	struct winsize ws;
+	int width = 0, cols = 0;
+	if (!opt_one && isatty(1) && ioctl(1, TIOCGWINSZ, &ws) == 0)
+		cols = ws.ws_col;
 	for (size_t i = 0; i < n; i++)
 		if ((int)strlen(v[i].name) > width)
 			width = strlen(v[i].name);

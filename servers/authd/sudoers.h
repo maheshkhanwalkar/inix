@@ -7,6 +7,7 @@
 #define _AUTHD_SUDOERS_H_
 
 #include <pwd.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 #define SUDOERS "/etc/sudoers"

@@ -4,6 +4,7 @@
  *   chmod u+x,go-w file...     symbolic: [ugoa]* then + - or = then [rwxst]*
  */
 #include <err.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -4,17 +4,19 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pty.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
-#include <inix/tty.h>
 
 static int failures;
 
@@ -67,7 +69,7 @@ static int run_on(int slave, char *const argv[])
 static int orphan(void)
 {
 	int master, slave, pid = 0;
-	if (pty_open(&master, &slave) < 0)
+	if (openpty(&master, &slave, NULL, NULL, NULL) < 0)
 		return 1;
 	struct spawn_fd fds[3];
 	for (int i = 0; i < 3; i++)
@@ -91,7 +93,7 @@ int main(int argc, char **argv)
 		return orphan();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
-	check("opens a pty", pty_open(&master, &slave) == 0);
+	check("opens a pty", openpty(&master, &slave, NULL, NULL, NULL) == 0);
 	check("the slave is a terminal", isatty(slave));
 	check("nothing to read yet", !readable(master, 50));
 
@@ -106,17 +108,21 @@ int main(int argc, char **argv)
 	n = drain(master, buf, sizeof(buf));
 	check("and echoed", strcmp(buf, "ab\b \bc\n") == 0);
 
-	tty_setraw(slave, 1);
+	struct termios cooked, raw;
+	tcgetattr(slave, &cooked);
+	raw = cooked;
+	raw.c_lflag &= ~(ICANON | ECHO);
+	tcsetattr(slave, TCSANOW, &raw);
 	write(master, "x\033[A", 4);
 	n = read(slave, buf, sizeof(buf));
 	check("raw: bytes as they come, no echo",
 	      n == 4 && memcmp(buf, "x\033[A", 4) == 0 && !readable(master, 50));
-	tty_setraw(slave, 0);
+	tcsetattr(slave, TCSANOW, &cooked);
 
-	int cols = 0, rows = 0;
-	tty_setsize(master, 100, 30);
-	check("the master says the size", tty_getsize(slave, &cols, &rows) == 0 && cols == 100 &&
-					  rows == 30);
+	struct winsize ws = { 0 };
+	ioctl(master, TIOCSWINSZ, &(struct winsize){ .ws_col = 100, .ws_row = 30 });
+	check("the master says the size", ioctl(slave, TIOCGWINSZ, &ws) == 0 && ws.ws_col == 100 &&
+					  ws.ws_row == 30);
 
 	/* A shell on it, as a terminal emulator would run one. */
 	int proc = run_on(slave, (char *[]){ "/bin/sh", NULL });
@@ -157,7 +163,7 @@ int main(int argc, char **argv)
 
 	/* A shell hung up hangs up its jobs, which are not in the foreground. */
 	int job = 0;
-	if (pty_open(&master, &slave) == 0) {
+	if (openpty(&master, &slave, NULL, NULL, NULL) == 0) {
 		proc = run_on(slave, (char *[]){ "/bin/sh", NULL });
 		drain(master, buf, sizeof(buf));
 		cmd = "sleep 30 &\necho job $!\n";

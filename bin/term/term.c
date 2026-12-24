@@ -19,18 +19,19 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pty.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <inix/gui.h>
 #include <inix/input.h>
 #include <inix/kbd.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
-#include <inix/tty.h>
-#include <sys/spawn.h>
+#include <inix/sys/spawn.h>
 #include "screen.h"
 
 #define PAD     4                       /* around the cells, in pixels */
@@ -262,7 +263,7 @@ static void resized(struct gui_window *w, int width, int height, void *arg)
 	screen_resize(scr, cols, rows);
 	sel_from = sel_to;                      /* (the lines are not what they were) */
 	selecting = false;
-	tty_setsize(master, scr->cols, scr->rows);
+	ioctl(master, TIOCSWINSZ, &(struct winsize){ .ws_col = scr->cols, .ws_row = scr->rows });
 	gui_redraw(window);
 }
 
@@ -379,11 +380,11 @@ static void exited(int fd, unsigned ev, void *arg)
 static int run(char *const argv[])
 {
 	int slave, pid = 0;
-	if (pty_open(&master, &slave) < 0) {
+	struct winsize ws = { .ws_col = scr->cols, .ws_row = scr->rows };
+	if (openpty(&master, &slave, NULL, NULL, &ws) < 0) {
 		perror("term: a pty");
 		return -1;
 	}
-	tty_setsize(master, scr->cols, scr->rows);
 	struct spawn_fd fds[3];
 	for (int i = 0; i < 3; i++)
 		fds[i] = (struct spawn_fd){ i, fd_handle(slave), O_RDWR, 0 };

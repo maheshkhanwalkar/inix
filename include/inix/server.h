@@ -114,11 +114,11 @@ int server_announce(int ep);
  * Mount the file system served by 'fs' at 'path' (see the VFS); 'what'
  * describes it for listings, e.g. "msdosfs blk/sd0p1".
  */
-int mount(const char *path, int fs, const char *what);
+int vfs_mount(const char *path, int fs, const char *what);
 /* Show directory 'dir' again at 'path' (a bind mount; root only). */
-int mount_bind(const char *path, const char *dir);
-/* Get the i-th mount: its path and description.  -ENOENT past the end. */
-int getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
-int unmount(const char *path);
+int vfs_bind(const char *path, const char *dir);
+/* Get the i-th mount: its path and description.  ENOENT past the end. */
+int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
+int vfs_unmount(const char *path);
 
 #endif

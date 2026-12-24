@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inix/signame.h>
 
 /* A signal by name ("TERM", "SIGTERM", any case) or number; -1 if neither. */
 static int parse_signal(const char *s)

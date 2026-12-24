@@ -26,12 +26,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/spawn.h>
 #include <sys/stat.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/sys/spawn.h>
 #include "authd.h"
 #include "sudoers.h"
 

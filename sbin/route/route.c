@@ -7,6 +7,7 @@
  *   route add -inet6 default fe80::1%en0      set the IPv6 default router
  *   route delete -inet6 default               (back to router advertisements)
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
