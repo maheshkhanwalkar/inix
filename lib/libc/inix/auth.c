@@ -130,11 +130,10 @@ ssize_t auth_sudo_list(char *buf, size_t len)
 	int auth = server();
 	if (auth < 0)
 		return __seterr(auth);
-	struct ipc_msg m = { .tag = AUTH_SUDO_LIST, .rbuf = buf, .rmax = len - 1 };
-	long r = ipc_rpc(auth, &m);
+	struct ipc_msg m = { .tag = AUTH_SUDO_LIST };
+	long r = ipc_rpc_str(auth, &m, buf, len);
 	if (r < 0)
 		return __seterr(r);
-	buf[m.rlen] = '\0';
 	return m.rlen;
 }
 

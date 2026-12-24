@@ -29,9 +29,8 @@ int main(void)
 		if (h < 0)
 			continue;
 		char desc[65];
-		struct ipc_msg m = { .tag = BLK_INFO, .rbuf = desc, .rmax = sizeof(desc) - 1 };
-		if (ipc_rpc(h, &m) == 0) {
-			desc[m.rlen] = '\0';
+		struct ipc_msg m = { .tag = BLK_INFO };
+		if (ipc_rpc_str(h, &m, desc, sizeof(desc)) == 0) {
 			printf("%-10s %10llu %6llu  %s\n", names[i] + 4,
 			       (unsigned long long)(m.w[1] * m.w[2] >> 20),
 			       (unsigned long long)m.w[2], desc);

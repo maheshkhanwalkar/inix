@@ -9,6 +9,7 @@
 #ifndef _INIX_IPC_H_
 #define _INIX_IPC_H_
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <inix/sys/ipc.h>
@@ -30,6 +31,22 @@ static inline long ipc_call(int ep, struct ipc_msg *m)
 static inline long ipc_rpc(int ep, struct ipc_msg *m)
 {
 	long r = ipc_call(ep, m);
+	return r < 0 ? r : (long)m->w[0];
+}
+
+/*
+ * ipc_rpc, with the reply's bulk data a string: at most len - 1 bytes of
+ * it in buf, then a '\0' ("" if the call fails).  -EINVAL if buf has no
+ * room even for that.  m's rbuf and rmax are set here.
+ */
+static inline long ipc_rpc_str(int ep, struct ipc_msg *m, char *buf, size_t len)
+{
+	if (len == 0)
+		return -EINVAL;
+	m->rbuf = buf;
+	m->rmax = len - 1;
+	long r = ipc_call(ep, m);
+	buf[r < 0 ? 0 : m->rlen] = '\0';
 	return r < 0 ? r : (long)m->w[0];
 }
 

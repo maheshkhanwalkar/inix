@@ -482,11 +482,10 @@ int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)
 
 	if (vfs < 0)
 		return __seterr(vfs);
-	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i }, .rbuf = buf, .rmax = sizeof(buf) - 1 };
-	long r = ipc_rpc(vfs, &m);
+	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i } };
+	long r = ipc_rpc_str(vfs, &m, buf, sizeof(buf));
 	if (r < 0)
 		return __seterr(r);
-	buf[m.rlen] = '\0';
 	size_t plen = strlen(buf);
 	snprintf(path, pathlen, "%s", buf);
 	snprintf(what, whatlen, "%s", plen < m.rlen ? buf + plen + 1 : "");

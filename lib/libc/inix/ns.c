@@ -30,14 +30,9 @@ int ns_list(int i, char *buf, size_t len)
 {
 	if (!__ns_handle)
 		return -ENOENT;
-	if (len == 0)
-		return -EINVAL;
-	struct ipc_msg m = { .tag = NS_LIST, .w = { i }, .rbuf = buf, .rmax = len - 1 };
-	long r = ipc_rpc(__ns_handle, &m);
-	if (r < 0)
-		return r;
-	buf[m.rlen] = '\0';
-	return 0;
+	struct ipc_msg m = { .tag = NS_LIST, .w = { i } };
+	long r = ipc_rpc_str(__ns_handle, &m, buf, len);
+	return r < 0 ? r : 0;
 }
 
 void ns_set_handle(int handle)

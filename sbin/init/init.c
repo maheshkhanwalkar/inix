@@ -390,11 +390,9 @@ static int list_mounts(char paths[][PATH_MAX])
 {
 	int n = 0;
 	for (; n < MAX_MOUNTS; n++) {
-		struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { n }, .rbuf = paths[n],
-				     .rmax = PATH_MAX - 1 };
-		if (ipc_rpc(vfs, &m) < 0)
-			break;
-		paths[n][m.rlen] = '\0';      /* (the path ends at its own '\0') */
+		struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { n } };
+		if (ipc_rpc_str(vfs, &m, paths[n], PATH_MAX) < 0)
+			break;                  /* (the path ends at its own '\0') */
 	}
 	return n;
 }
