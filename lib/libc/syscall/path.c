@@ -372,7 +372,7 @@ long lx_unlinkat(int dirfd, const char *path, int flags)
 
 /* A request with two strings: a path and b (a path too, unless a symlink's target). */
 static long two_strings(uint32_t label, int adir, const char *a, int bdir, const char *b,
-			bool b_is_path)
+			bool b_is_path, uint64_t w0)
 {
 	char buf[2 * PATH_MAX];
 	int vfs = vfs_handle();
@@ -392,26 +392,26 @@ static long two_strings(uint32_t label, int adir, const char *a, int bdir, const
 	if (r < 0)
 		return r;
 	len += strlen(buf + len);
-	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
+	struct ipc_msg m = { .tag = label, .w = { w0 }, .sbuf = buf, .slen = len };
 	return ipc_rpc(vfs, &m);
 }
 
 long lx_renameat2(int olddir, const char *old, int newdir, const char *new, unsigned flags)
 {
-	return flags ? -EINVAL : two_strings(VFS_RENAME, olddir, old, newdir, new, true);
+	return flags ? -EINVAL : two_strings(VFS_RENAME, olddir, old, newdir, new, true, 0);
 }
 
 long lx_linkat(int olddir, const char *old, int newdir, const char *new, int flags)
 {
 	if (flags & ~AT_SYMLINK_FOLLOW)
 		return -EINVAL;
-	return two_strings(VFS_LINK, olddir, old, newdir, new, true);
+	return two_strings(VFS_LINK, olddir, old, newdir, new, true, 0);
 }
 
 /* The target is kept as it is given: a relative one is from the link's directory. */
 long lx_symlinkat(const char *target, int dirfd, const char *path)
 {
-	return two_strings(VFS_SYMLINK, dirfd, path, AT_FDCWD, target, false);
+	return two_strings(VFS_SYMLINK, dirfd, path, AT_FDCWD, target, false, 0);
 }
 
 long lx_umask(mode_t mask)
@@ -503,7 +503,12 @@ long lx_truncate(const char *path, off_t len)
 
 int vfs_bind(const char *path, const char *dir)
 {
-	return __seterr(two_strings(VFS_BIND, AT_FDCWD, path, AT_FDCWD, dir, true));
+	return __seterr(two_strings(VFS_BIND, AT_FDCWD, path, AT_FDCWD, dir, true, 0));
+}
+
+int vfs_union(const char *path, const char *dir, unsigned where)
+{
+	return __seterr(two_strings(VFS_BIND, AT_FDCWD, path, AT_FDCWD, dir, true, where));
 }
 
 /* VFS_MOUNT of a file system's handle, or (flags VFS_MOUNT_FILE) a file's. */

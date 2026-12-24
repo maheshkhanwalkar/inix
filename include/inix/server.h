@@ -116,6 +116,12 @@ int vfs_mount(const char *path, int fs, const char *what);
 int vfs_mount_file(const char *path, int fd, const char *what);
 /* Show directory 'dir' again at 'path' (a bind mount). */
 int vfs_bind(const char *path, const char *dir);
+/*
+ * Make 'path' a union of what it shows now and directory 'dir', put in
+ * front of it (VFS_BIND_BEFORE: searched first, and where new names are
+ * made) or behind (VFS_BIND_AFTER), as Plan 9's bind -b and -a.
+ */
+int vfs_union(const char *path, const char *dir, unsigned where);
 /* Get the i-th mount: its path and description.  ENOENT past the end. */
 int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
 /* The same, of process pid's namespace (/proc/N/ns): its user's or root's. */

@@ -188,7 +188,9 @@ struct io_dirent {
 #define VFS_STAT        0x0309  /* bulk: path -> bulk: struct io_stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
-#define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too */
+#define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too;
+				   w0: 0 in place of what is there, or
+				   VFS_BIND_BEFORE or _AFTER: in a union with it */
 #define VFS_LSTAT       0x030d  /* bulk: path -> bulk: struct io_stat (of a link itself) */
 #define VFS_READLINK    0x030e  /* bulk: path -> w0: length, bulk: a link's target */
 #define VFS_SYMLINK     0x030f  /* bulk: "path\0target": make a symbolic link */
@@ -209,6 +211,8 @@ struct io_dirent {
 #define IO_NOFOLLOW     1
 
 #define VFS_MOUNT_FILE  1
+#define VFS_BIND_BEFORE 1       /* in front: searched first, and new names made there */
+#define VFS_BIND_AFTER  2       /* behind */
 
 #define FS_FOLLOW       (-512)  /* (an answer, not an error: see above) */
 

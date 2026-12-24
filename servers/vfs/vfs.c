@@ -22,6 +22,12 @@
  * makes may have only a few requests waiting on it, so that a server
  * that never answers cannot take every thread.
  *
+ * A union directory (Plan 9's bind -a and -b) is an entry of several
+ * directories, searched in order: a path below it goes to the first
+ * that has its first component (or, if none has, to the first, where new
+ * names are made).  Opened itself, the union is a directory we serve,
+ * listing each in turn, without the names an earlier one has.
+ *
  * The name service's requests (NS_*) come here too, and go on to what
  * is mounted at /srv/<name> in the caller's namespace (init's name
  * service, usually), as path requests do.
@@ -50,6 +56,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
+#include <sys/epoll.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <inix/sys/ucred.h>
@@ -62,14 +69,18 @@
 #define NS_BADGE        0x100   /* + index, generation << 32 */
 #define USER_WAITING    (MAX_WORKERS / 4)       /* requests on a user's mount */
 #define USER_LOOKUPS    (MAX_WORKERS / 4)       /* users' lookups waiting for a name */
+#define MAX_UNION       8       /* directories in one union */
+#define MAX_UDIRS       256     /* union directories open */
+#define UDIR_BADGE      0x1000  /* + index, generation << 32 (after the namespaces') */
 
 /*
  * A mount table entry is a file system, a bind (a directory of another
  * mount shown again elsewhere: "mount -b /data/home /home"), or a file
  * (an open file shown at a path: a session's terminal at /dev/tty).
  * A bind forwards to the mount under it, with its directory put in
- * front of the path.  Entries may be in several tables (a namespace
- * made with VFS_NS_NEW binds its parent's file systems).
+ * front of the path.  A union is a list of binds, which are in no table.
+ * Entries may be in several tables (a namespace made with VFS_NS_NEW
+ * binds its parent's file systems).
  *
  * A file's handle here is not counted by its server (no FILE_DUP): it
  * holds nothing open, and a server that never answers cannot hold up
@@ -87,6 +98,8 @@ struct mount {
 	bool file;                  /* fs is an open file, shown at path itself */
 	struct mount *under;        /* a bind: the file system mount it shows */
 	char sub[PATH_MAX];         /* a bind: the directory shown, within under */
+	struct mount *member[MAX_UNION]; /* a union: binds, in the order searched */
+	int nmembers;               /* (0: not a union) */
 	int refs;                   /* tables, binds showing it, requests to it */
 	bool user;                  /* mounted by a user, not root: waiting limited */
 	bool unmounted;             /* told so (VFS_UNMOUNT) */
@@ -151,6 +164,8 @@ static void put(struct mount *mp)
 		sys_handle_close(mp->fs);
 	}
 	put(mp->under);
+	for (int i = 0; i < mp->nmembers; i++)
+		put(mp->member[i]);
 	free(mp);
 }
 
@@ -243,11 +258,23 @@ static long hand_out(struct ns *ns, struct ipc_msg *reply)
 	return 0;
 }
 
-/* No handle to these namespaces is left. */
+static bool is_udir(uint64_t badge);
+static struct udir *udir_get(uint64_t badge);
+static void udir_put(struct udir *d);
+
+/* No handle to these namespaces, or open union directories, is left. */
 static void released(void)
 {
 	uint64_t badge;
 	while (sys_badge_released(endpoint, &badge) == 0) {
+		if (is_udir(badge)) {
+			struct udir *d = udir_get(badge);
+			if (d) {
+				udir_put(d);    /* (ours) */
+				udir_put(d);    /* (its handles') */
+			}
+			continue;
+		}
 		pthread_mutex_lock(&lock);
 		struct ns *ns = ns_find(badge);
 		pthread_mutex_unlock(&lock);
@@ -271,7 +298,8 @@ static bool below(const char *path, const struct mount *mp)
  * when done).  The longest mount point wins, of ns and those it is
  * layered on; of two the same, the nearer.  rel (PATH_MAX bytes) gets
  * the path within the file system; *rest is the part of path below the
- * mount point ("": path is a mount point itself).
+ * mount point ("": path is a mount point itself).  A union is returned
+ * itself, with rel the part below it: walk() goes on into a member.
  */
 static struct mount *resolve(struct ns *ns, const char *path, char *rel, const char **rest)
 {
@@ -289,7 +317,9 @@ static struct mount *resolve(struct ns *ns, const char *path, char *rel, const c
 			r++;
 		*rest = r;
 		fs = best;
-		if (!best->under) {
+		if (best->nmembers) {
+			strlcpy(rel, r, PATH_MAX);      /* (walk chooses the member) */
+		} else if (!best->under) {
 			strlcpy(rel, r, PATH_MAX);
 		} else {
 			const char *sep = *best->sub && *r ? "/" : "";
@@ -301,6 +331,51 @@ static struct mount *resolve(struct ns *ns, const char *path, char *rel, const c
 	if (fs)
 		fs->refs++;
 	pthread_mutex_unlock(&lock);
+	return fs;
+}
+
+/* Count one more reference to mp. */
+static struct mount *get(struct mount *mp)
+{
+	pthread_mutex_lock(&lock);
+	mp->refs++;
+	pthread_mutex_unlock(&lock);
+	return mp;
+}
+
+/* "sub/name" (name len bytes) into buf (PATH_MAX): its length, or -1. */
+static int join(char *buf, const char *sub, const char *name, size_t len)
+{
+	int n = snprintf(buf, PATH_MAX, "%s%s%.*s", sub, *sub && len ? "/" : "", (int)len, name);
+	return n < PATH_MAX ? n : -1;
+}
+
+/*
+ * resolve(), and below a union, into the member that has the path's
+ * first component (asking each, as the caller), or else the first: the
+ * one new names are made in.  A union point itself stays the union.
+ */
+static struct mount *walk(struct ns *ns, const char *path, char *rel, const char **rest,
+			  const struct cred *cr)
+{
+	static _Thread_local char probe[PATH_MAX];
+	struct mount *u = resolve(ns, path, rel, rest);
+	if (!u || !u->nmembers || !**rest)
+		return u;
+	size_t first = strcspn(*rest, "/");
+	int chosen = 0;
+	for (int i = 0; i < u->nmembers; i++) {
+		struct mount *m = u->member[i];
+		struct ipc_msg req = { 0 }, reply;
+		int n = join(probe, m->sub, *rest, first);
+		if (n >= 0 && fs_call(m->under, VFS_LSTAT, probe, n, &req, cr, &reply) != -ENOENT) {
+			chosen = i;
+			break;
+		}
+	}
+	struct mount *m = u->member[chosen];
+	struct mount *fs = join(rel, m->sub, *rest, strlen(*rest)) >= 0 ? get(m->under) : NULL;
+	put(u);
 	return fs;
 }
 
@@ -375,42 +450,173 @@ static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, bo
 	return 0;
 }
 
-/* Show directory 'target' again at 'path' (bulk "path\0target"). */
-static long do_bind(struct ns *ns, char *buf, size_t len, const struct cred *cr)
+/*
+ * Look up a directory, as the caller: counted, in *mp (rel: the path
+ * within it).  It must be there and named without symbolic links.
+ */
+static long find_dir(struct ns *ns, const char *path, char *rel, const struct cred *cr,
+		     struct mount **mp)
 {
-	char *path = buf, *target = buf + strlen(buf) + 1, sub[PATH_MAX];
 	struct ipc_msg req = { 0 }, reply;
 	const char *rest;
 	long err;
 
-	if (target >= buf + len)
-		return -EINVAL;
-	struct mount *under = resolve(ns, target, sub, &rest);
-	if (!under)
+	if (!(*mp = walk(ns, path, rel, &rest, cr)))
 		return -ENOENT;
-	/* It must be a directory the caller can reach, named without symbolic links. */
-	err = fs_call(under, VFS_STAT, sub, strlen(sub), &req, cr, &reply);
+	err = fs_call(*mp, VFS_STAT, rel, strlen(rel), &req, cr, &reply);
 	if (err == FS_FOLLOW)
 		err = -ELOOP;
 	else if (err >= 0 && (reply.slen != sizeof(struct io_stat) ||
 			      !S_ISDIR(((const struct io_stat *)reply.sbuf)->mode)))
 		err = -ENOTDIR;
 	if (err < 0) {
-		put(under);
-		return err;
+		put(*mp);
+		*mp = NULL;
 	}
-	return add_bind(ns, path, under, sub, target);
+	return err;
 }
 
-/* Is mp shown by a bind, in any namespace?  (The table locked.) */
+/*
+ * What mp (counted; the reference is taken) and rel show, as members of
+ * a union, in v[0..MAX_UNION): a union's members (counted again), or a
+ * new bind.  How many, or -errno.
+ */
+static int members(struct mount *mp, const char *rel, const char *what, struct mount **v)
+{
+	int n = 0;
+	if (mp->nmembers) {
+		pthread_mutex_lock(&lock);
+		for (; n < mp->nmembers; n++) {
+			v[n] = mp->member[n];
+			v[n]->refs++;
+		}
+		pthread_mutex_unlock(&lock);
+		put(mp);
+		return n;
+	}
+	struct mount *b = calloc(1, sizeof(*b));
+	if (!b) {
+		put(mp);
+		return -ENOMEM;
+	}
+	b->refs = 1;
+	b->under = mp;
+	strlcpy(b->sub, rel, sizeof(b->sub));
+	strlcpy(b->what, what, sizeof(b->what));
+	v[0] = b;
+	return 1;
+}
+
+/*
+ * Make a union of v[0..n) (counted; the references are taken) at path in
+ * ns's own table: in place of the entry there if 'replace', else only if
+ * there is none.
+ */
+static long set_union(struct ns *ns, const char *path, struct mount **v, int n, bool replace)
+{
+	struct mount *u = n <= MAX_UNION ? calloc(1, sizeof(*u)) : NULL, *old = NULL;
+	long err = n <= MAX_UNION ? -ENOMEM : -E2BIG;
+
+	if (u) {
+		u->refs = 1;
+		u->len = strlen(path);
+		strlcpy(u->path, path, sizeof(u->path));
+		strlcpy(u->what, "union", sizeof(u->what));
+		for (int i = 0; i < n; i++) {
+			strlcat(u->what, " ", sizeof(u->what));
+			strlcat(u->what, v[i]->what, sizeof(u->what));
+			u->member[i] = v[i];
+		}
+		u->nmembers = n;
+		pthread_mutex_lock(&lock);
+		int slot = -1;
+		err = -ENOSPC;
+		for (int i = 0; i < MAX_MOUNTS; i++) {
+			if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0) {
+				slot = replace ? i : -1;
+				err = -EBUSY;
+				break;
+			}
+			if (!ns->mounts[i] && slot < 0)
+				slot = i;
+		}
+		if (slot >= 0) {
+			old = ns->mounts[slot];
+			ns->mounts[slot] = u;
+			err = 0;
+		}
+		pthread_mutex_unlock(&lock);
+		put(old);
+		if (err == 0)
+			return 0;
+		free(u);
+	}
+	for (int i = 0; i < n; i++)
+		put(v[i]);
+	return err;
+}
+
+/*
+ * Show directory 'target' again at 'path' (bulk "path\0target"): in its
+ * place (a bind; a union is copied), or with VFS_BIND_BEFORE or _AFTER
+ * in a union with what path shows now, in front or behind.
+ */
+static long do_bind(struct ns *ns, char *buf, size_t len, unsigned flags, const struct cred *cr)
+{
+	static _Thread_local char sub[PATH_MAX];
+	char *path = buf, *target = buf + strlen(buf) + 1;
+	struct mount *mp, *v[2 * MAX_UNION];
+	long err;
+
+	if (target >= buf + len || (flags & ~(VFS_BIND_BEFORE | VFS_BIND_AFTER)) ||
+	    flags == (VFS_BIND_BEFORE | VFS_BIND_AFTER))
+		return -EINVAL;
+	if ((err = find_dir(ns, target, sub, cr, &mp)) < 0)
+		return err;
+	if (!flags && !mp->nmembers)
+		return add_bind(ns, path, mp, sub, target);
+	int nt = members(mp, sub, target, v);
+	if (nt < 0)
+		return nt;
+	if (!flags)
+		return set_union(ns, path, v, nt, false);
+
+	/* What path shows now joins it, before or after. */
+	int nc = (err = find_dir(ns, path, sub, cr, &mp)) < 0 ? (int)err
+							       : members(mp, sub, path, v + nt);
+	if (nc < 0) {
+		for (int i = 0; i < nt; i++)
+			put(v[i]);
+		return nc;
+	}
+	if (flags & VFS_BIND_BEFORE)
+		return set_union(ns, path, v, nt + nc, true);
+	struct mount *w[2 * MAX_UNION];
+	memcpy(w, v + nt, nc * sizeof(*w));
+	memcpy(w + nc, v, nt * sizeof(*w));
+	return set_union(ns, path, w, nt + nc, true);
+}
+
+/* Does entry e show mp (a bind of it, or a union with one)? */
+static bool shows(const struct mount *e, const struct mount *mp)
+{
+	if (!e)
+		return false;
+	for (int i = 0; i < e->nmembers; i++)
+		if (e->member[i]->under == mp)
+			return true;
+	return e->under == mp;
+}
+
+/* Is mp shown by a bind or a union, in any namespace?  (The table locked.) */
 static bool shown(const struct mount *mp)
 {
 	for (int j = 0; j < MAX_MOUNTS; j++)
-		if (system_ns.mounts[j] && system_ns.mounts[j]->under == mp)
+		if (shows(system_ns.mounts[j], mp))
 			return true;
 	for (int i = 0; i < MAX_NS; i++)
 		for (int j = 0; j < MAX_MOUNTS; j++)
-			if (spaces[i].mounts[j] && spaces[i].mounts[j]->under == mp)
+			if (shows(spaces[i].mounts[j], mp))
 				return true;
 	return false;
 }
@@ -560,14 +766,19 @@ static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *c
 		return err;
 	for (size_t i = 0; i < len; i += strlen(buf + i) + 1) {
 		const char *path = buf + i;
-		struct mount *under = path[0] == '/' ? resolve(ns, path, rel, &rest) : NULL;
+		struct mount *under = path[0] == '/' ? walk(ns, path, rel, &rest, cr) : NULL;
 		err = under ? fs_call(under, VFS_STAT, rel, strlen(rel), &req, cr, &st) : -ENOENT;
 		if (err == FS_FOLLOW)
 			err = -ELOOP;
-		if (err >= 0)
-			err = add_bind(new, path, under, rel, path);
-		else
+		if (err < 0) {
 			put(under);
+		} else if (!under->nmembers) {
+			err = add_bind(new, path, under, rel, path);
+		} else {
+			struct mount *v[MAX_UNION];
+			int n = members(under, rel, path, v);
+			err = n < 0 ? n : set_union(new, path, v, n, false);
+		}
 		if (err < 0) {
 			ns_put(new);
 			return err;
@@ -663,10 +874,251 @@ static long file_request(struct mount *mp, uint32_t label, size_t rellen,
 	return 0;
 }
 
-/* A request for what mp holds: its file system's, or the file's own. */
+/* ------------------------------------------------------ union directories */
+
+/*
+ * An open union directory: each member's directory open, read in turn.
+ * Its handles are watched; it goes when the last is closed.
+ */
+struct udir {
+	struct mount *member[MAX_UNION];    /* counted */
+	int dir[MAX_UNION];                 /* each one's directory, open */
+	int n;
+	int refs;                           /* its handles (one for all), requests */
+	uint32_t gen;                       /* in the badge */
+	bool used;
+};
+
+static struct udir udirs[MAX_UDIRS];
+
+#define COOKIE_BITS     56      /* a member's cookie; the member is above */
+#define COOKIE_MASK     ((1ull << COOKIE_BITS) - 1)
+
+static bool is_udir(uint64_t badge)
+{
+	return (uint32_t)badge >= UDIR_BADGE && (uint32_t)badge < UDIR_BADGE + MAX_UDIRS;
+}
+
+/* The open union directory of a badge, counted (udir_put() it), or NULL. */
+static struct udir *udir_get(uint64_t badge)
+{
+	if (!is_udir(badge))
+		return NULL;
+	struct udir *d = &udirs[(uint32_t)badge - UDIR_BADGE];
+	pthread_mutex_lock(&lock);
+	bool ok = d->used && d->gen == badge >> 32;
+	if (ok)
+		d->refs++;
+	pthread_mutex_unlock(&lock);
+	return ok ? d : NULL;
+}
+
+/* The last reference closes the members' directories (telling their servers, but a user's). */
+static void udir_put(struct udir *d)
+{
+	pthread_mutex_lock(&lock);
+	bool last = --d->refs == 0;
+	pthread_mutex_unlock(&lock);
+	if (!last)
+		return;
+	for (int i = 0; i < d->n; i++) {
+		if (!d->member[i]->under->user)
+			ipc_call(d->dir[i], &(struct ipc_msg){ .tag = FILE_CLOSE });
+		sys_handle_close(d->dir[i]);
+		put(d->member[i]);
+	}
+	pthread_mutex_lock(&lock);
+	d->n = 0;
+	d->gen++;
+	d->used = false;
+	pthread_mutex_unlock(&lock);
+}
+
+/*
+ * Open union u's directory, as the caller: each member's directory (the
+ * first must open; one of the others that does not is left out), and a
+ * handle of ours for them all.
+ */
+static long udir_open(struct mount *u, const struct ipc_msg *req, const struct cred *cr,
+		      struct ipc_msg *reply)
+{
+	struct udir *d = NULL;
+	long err = 0;
+
+	if ((req->w[0] & O_ACCMODE) != O_RDONLY)
+		return -EISDIR;
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < MAX_UDIRS && !d; i++)
+		if (!udirs[i].used)
+			d = &udirs[i];
+	if (d)
+		*d = (struct udir){ .refs = 1, .gen = d->gen, .used = true };
+	pthread_mutex_unlock(&lock);
+	if (!d)
+		return -ENFILE;
+	for (int i = 0; i < u->nmembers && err == 0; i++) {
+		struct mount *m = u->member[i];
+		struct ipc_msg open = { .tag = VFS_OPEN, .w = { O_RDONLY | O_DIRECTORY } }, r;
+		long e = fs_call(m->under, VFS_OPEN, m->sub, strlen(m->sub), &open, cr, &r);
+		if (e >= 0 && (r.tag & IPC_TAG_HANDLE)) {
+			d->member[d->n] = get(m);
+			d->dir[d->n++] = r.w[3];
+		} else if (i == 0) {
+			err = e < 0 ? e : -EIO;
+		}
+	}
+	int h = err ? (int)err : sys_handle_dup_watched(endpoint, UDIR_BADGE + (d - udirs) +
+							       ((uint64_t)d->gen << 32));
+	if (h < 0) {
+		udir_put(d);
+		return h;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;                /* (moved to the caller) */
+	return 0;
+}
+
+/* Is the entry of member k hidden by one of an earlier member, of the same name? */
+static bool hidden(struct udir *d, int k, const struct io_dirent *e, const struct cred *cr)
+{
+	static _Thread_local char path[PATH_MAX];
+	if ((e->namelen == 1 && e->name[0] == '.') ||
+	    (e->namelen == 2 && e->name[0] == '.' && e->name[1] == '.'))
+		return true;                    /* (the first member's are the union's) */
+	for (int j = 0; j < k; j++) {
+		struct ipc_msg req = { 0 }, reply;
+		int n = join(path, d->member[j]->sub, e->name, e->namelen);
+		if (n >= 0 && fs_call(d->member[j]->under, VFS_LSTAT, path, n, &req, cr,
+				      &reply) != -ENOENT)
+			return true;
+	}
+	return false;
+}
+
+/* A file request on a member's open directory: its result. */
+static long udir_call(struct udir *d, int k, struct ipc_msg *m)
+{
+	struct mount *fs = d->member[k]->under;
+	if (!enter(fs))
+		return -EAGAIN;
+	long r = ipc_call(d->dir[k], m);
+	leave(fs);
+	return r < 0 ? r : (long)m->w[0];
+}
+
+/*
+ * FILE_READDIR: the members in turn, from the cookie on (the member in
+ * its top bits, the member's own cookie below), without the names of
+ * earlier members.  An empty answer only at the end.
+ */
+static long udir_readdir(struct udir *d, const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	static _Thread_local char in[IPC_MAX_BULK], out[IPC_MAX_BULK]
+		__attribute__((aligned(8)));
+	size_t max = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK, len = 0;
+	int k = req->w[0] >> COOKIE_BITS;
+	uint64_t cookie = req->w[0] & COOKIE_MASK;
+	struct cred cr;
+
+	if (sys_ipc_cred(req->token, &cr) < 0)
+		return -ESRCH;
+	while (k < d->n && len == 0) {
+		struct ipc_msg m = { .tag = FILE_READDIR, .w = { cookie, max },
+				     .rbuf = in, .rmax = max };
+		long r = udir_call(d, k, &m);
+		if (r < 0)
+			return r;
+		if (m.rlen == 0) {              /* that one is done */
+			k++;
+			cookie = 0;
+			continue;
+		}
+		if (m.w[1] > COOKIE_MASK)
+			return -EOVERFLOW;
+		for (size_t at = 0; at + sizeof(struct io_dirent) <= m.rlen; ) {
+			const struct io_dirent *e = (const void *)(in + at);
+			if (e->reclen == 0 || at + e->reclen > m.rlen)
+				break;
+			if (k == 0 || !hidden(d, k, e, &cr)) {
+				memcpy(out + len, e, e->reclen);
+				len += e->reclen;
+			}
+			at += e->reclen;
+		}
+		cookie = m.w[1];
+	}
+	reply->w[1] = (uint64_t)k << COOKIE_BITS | (k < d->n ? cookie : 0);
+	reply->sbuf = out;
+	reply->slen = len;
+	return len;
+}
+
+/* A request on an open union directory. */
+static long udir_request(struct ipc_msg *req, struct ipc_msg *reply)
+{
+	static _Thread_local struct io_stat st;
+	struct udir *d = udir_get(req->badge);
+	long r;
+
+	if (!d)
+		return -EBADF;
+	switch (IPC_LABEL(req->tag)) {
+	case FILE_READDIR:
+		r = udir_readdir(d, req, reply);
+		break;
+	case FILE_STAT: {               /* the first member's */
+		struct ipc_msg m = { .tag = FILE_STAT, .rbuf = &st, .rmax = sizeof(st) };
+		r = udir_call(d, 0, &m);
+		if (r >= 0 && m.rlen != sizeof(st))
+			r = -EIO;
+		if (r >= 0) {
+			reply->sbuf = &st;
+			reply->slen = sizeof(st);
+		}
+		break;
+	}
+	case FILE_DUP:
+	case FILE_CLOSE:                /* (it goes with its last handle) */
+	case FILE_SYNC:
+		r = 0;
+		break;
+	case FILE_POLL:
+		r = req->w[0] & (EPOLLIN | EPOLLOUT);   /* (never waits) */
+		break;
+	case FILE_READ:
+	case FILE_WRITE:
+	case FILE_TRUNCATE:
+		r = -EISDIR;
+		break;
+	case FILE_IOCTL:
+		r = -ENOTTY;
+		break;
+	default:
+		r = -ENOSYS;
+	}
+	udir_put(d);
+	return r;
+}
+
+/*
+ * A path request for a union point itself: open makes a union directory;
+ * the rest are the first member's.
+ */
+static long union_request(struct mount *u, uint32_t label, const struct ipc_msg *req,
+			  const struct cred *cr, struct ipc_msg *reply)
+{
+	if (label == VFS_OPEN)
+		return udir_open(u, req, cr, reply);
+	struct mount *m = u->member[0];
+	return fs_call(m->under, label, m->sub, strlen(m->sub), req, cr, reply);
+}
+
+/* A request for what mp holds: its file system's, the file's own, or the union's. */
 static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
 		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
 {
+	if (mp->nmembers)
+		return union_request(mp, label, req, cr, reply);
 	if (mp->file)
 		return file_request(mp, label, rellen, req, reply);
 	return forward(mp, label, rel, rellen, req, cr, reply);
@@ -763,7 +1215,7 @@ static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
 		long r = 0;
 		mp[0] = mp[1] = NULL;
 		for (int i = 0; i < npaths && r == 0; i++) {
-			if (!(mp[i] = resolve(ns, path[i], rel[i], &rest[i])))
+			if (!(mp[i] = walk(ns, path[i], rel[i], &rest[i], cr)))
 				r = -ENOENT;
 			else if (changes_dir && !*rest[i])
 				r = -EBUSY;         /* the mount point itself */
@@ -819,7 +1271,7 @@ static long ns_request(struct ns *ns, uint32_t label, const char *name,
 		__atomic_sub_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
 		return -EAGAIN;
 	}
-	struct mount *mp = resolve(ns, path, rel, &rest);
+	struct mount *mp = walk(ns, path, rel, &rest, cr);
 	long r = mp ? fs_call(mp, label, rel, strlen(rel), req, cr, reply) : -ENOENT;
 	put(mp);
 	if (counted)
@@ -845,7 +1297,7 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);
 	case VFS_BIND:
-		return do_bind(ns, buf, req->rlen, cr);
+		return do_bind(ns, buf, req->rlen, req->w[0], cr);
 	case VFS_MOUNTS:
 		if (req->w[1])
 			return list_proc_mount(req->w[1], req->w[0], cr, buf, reply);
@@ -919,8 +1371,10 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	}
 	if (__atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST) == 0)
 		add_worker();
-	struct ns *ns = ns_get(req->badge);
-	if (!ns)
+	struct ns *ns = is_udir(req->badge) ? NULL : ns_get(req->badge);
+	if (is_udir(req->badge))
+		r = udir_request(req, reply);
+	else if (!ns)
 		r = -EBADF;
 	else if (sys_ipc_cred(req->token, &cr) < 0)
 		r = -ESRCH;
