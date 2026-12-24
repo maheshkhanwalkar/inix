@@ -1,0 +1,15 @@
+.brief the devices in /dev
+.usage /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty
+/dev is served by devfs, which init mounts there at boot.
+	null      reads nothing (end of file); every write is taken and dropped
+	zero      reads zeros; writes are dropped
+	full      reads zeros; every write fails with ENOSPC (no space)
+	random    random bytes; writes are dropped
+	urandom   the same as random
+	tty       the session's terminal
+Each login session has a namespace of its own, and login and su put
+the session's terminal at /dev/tty in it, so each session's /dev/tty
+is its own.  Outside a session (the servers, the commands sudo runs)
+/dev/tty is a stand-in whose reads and writes fail with ENXIO, as a
+process without a controlling terminal finds on Unix.
+.see ns(1) init(8)

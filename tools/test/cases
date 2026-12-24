@@ -68,6 +68,12 @@ $ echo hello | wc -c
 $ cat /etc/passwd | grep root | wc -l
 ^ *1 *$
 
+== /dev (devfs)
+$ ls /dev | wc -l
+^ *6 *$
+$ echo hello > /dev/null && cat /dev/null | wc -c
+^ *0 *$
+
 == the initrd (tarfs)
 $ ls /sbin/init /sbin/vfs
 ^/sbin/init$

@@ -12,6 +12,7 @@
  *             given as its namespace (share/doc/namespaces.md), and how
  *             it reaches the name service, mounted at /srv
  *   tarfs     the initrd as the root file system
+ *   devfs     /dev: null, zero, random, ...
  *   pipe      pipes
  *   local     local sockets (AF_UNIX)
  *   pty       pseudo-terminals
@@ -245,6 +246,9 @@ static void boot(void *arg)
 		if (start_driver("sbin/tarfs", 0, &initrd, 1, &root) >= 0)
 			mount_fs("/\0tarfs initrd", 15, root);
 		mount_fs("/srv\0init names", 15, sys_handle_dup(names, BADGE_MOUNT));
+		int dev;
+		if (start("sbin/devfs", (char *[]){ "devfs", NULL }, &server, &dev) >= 0)
+			mount_fs("/dev\0devfs", 10, dev);
 		ns_add("init", 4, sys_handle_dup(names, BADGE_CONTROL));
 		/* Everything from now on is in the system's namespace, names too. */
 		ns_set(sys_handle_dup(vfs, 0));

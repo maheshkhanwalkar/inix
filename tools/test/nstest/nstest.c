@@ -216,6 +216,31 @@ static void srv(void)
 	      ns_lookup("../tests", false) == -EINVAL && ns_lookup("", false) == -EINVAL);
 }
 
+/* /dev's devices. */
+static void devices(void)
+{
+	char buf[64];
+	int fd = open("/dev/zero", O_RDONLY);
+	memset(buf, 1, sizeof(buf));
+	bool zeros = fd >= 0 && read(fd, buf, sizeof(buf)) == sizeof(buf);
+	for (size_t i = 0; i < sizeof(buf); i++)
+		zeros &= buf[i] == 0;
+	check("/dev/zero reads zeros", zeros);
+	close(fd);
+	fd = open("/dev/null", O_RDWR);
+	check("/dev/null takes writes and reads nothing",
+	      fd >= 0 && write(fd, "x", 1) == 1 && read(fd, buf, 1) == 0);
+	close(fd);
+	fd = open("/dev/full", O_WRONLY);
+	check("/dev/full refuses writes", fd >= 0 && write(fd, "x", 1) < 0 && errno == ENOSPC);
+	close(fd);
+	char a[16] = { 0 }, b[16] = { 0 };
+	fd = open("/dev/random", O_RDONLY);
+	check("/dev/random reads", fd >= 0 && read(fd, a, sizeof(a)) == sizeof(a) &&
+				   read(fd, b, sizeof(b)) == sizeof(b) && memcmp(a, b, sizeof(a)));
+	close(fd);
+}
+
 /* Becoming someone leaves behind the namespace one had. */
 static void become(void)
 {
@@ -274,6 +299,7 @@ int main(int argc, char **argv)
 	only_some();
 	users();
 	srv();
+	devices();
 	become();
 	freed();
 	printf("nstest: %d failed\n", failures);
