@@ -3,11 +3,6 @@
 # The keyboard: what its keys type (keymap(8); keymap -l lists them).
 keymap us
 
-# Log in on the display (Ctrl-Alt-F5), in a window, and show it (gui(8)).
-# Without this line the console is shown; its terminals (Ctrl-Alt-F1 to
-# F4) have logins either way.
-gui on
-
 # The EFI system partition and the data partition of the boot disk.
 mount -t msdosfs blk/sd0p1 /boot
 mount -t ext2fs blk/sd0p2 /data

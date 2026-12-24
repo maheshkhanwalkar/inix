@@ -42,7 +42,7 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.
-LIBRARIES := libfs libpci libman libkbd libtty libdraw libgui libui
+LIBRARIES := libfs libpci libman libkbd libtty
 define user-lib
 include lib/$(1)/files.mk
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
@@ -108,13 +108,6 @@ $(DESTDIR)/share/keymaps/%: share/keymaps/%
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(KEYMAPS))
-
-# Fonts, with their licence, in /share/fonts.
-FONTS := $(wildcard share/fonts/*)
-$(DESTDIR)/share/fonts/%: share/fonts/%
-	@mkdir -p $(dir $@)
-	$(Q)cp $< $@
-INSTALLED += $(addprefix $(DESTDIR)/,$(FONTS))
 
 ROOT_DIRS := boot data home mnt root tmp
 

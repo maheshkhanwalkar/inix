@@ -2,14 +2,12 @@
 .usage init
 The kernel starts init from the initrd.  Its main thread is the name
 service, through which programs find the servers.  Another starts the
-servers (the console, the seat and the keyboard and mouse, the display,
-vfs, tarfs, pipes, ptys, PCI, the disk and network drivers, inet and
+servers (the console, the seat and the keyboard and mouse, vfs, tarfs,
+pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
-and then keeps a login running on each of the console's terminals, and,
-once /etc/rc says gui on, the display's login screen (greeter, as
-nobody, which may restart and power off the machine on a handle init
-gives it).  On shutdown it unmounts every file system and then restarts
+and then keeps a login running on each of the console's terminals.
+On shutdown it unmounts every file system and then restarts
 or stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
-.see login(1) greeter(8) gui(8) shutdown(8) mount(8)
+.see login(1) shutdown(8) mount(8)

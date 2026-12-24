@@ -7,7 +7,7 @@
  * Reads a keymap (keymap(5)): /share/keymaps/name, or a file named by
  * a path with a slash in it.  It is checked here, so that a mistake is
  * reported with its line, and then given to the seat, for every session
- * (the console, the display).  -l lists the keymaps there are.
+ * (the console).  -l lists the keymaps there are.
  */
 #include <dirent.h>
 #include <errno.h>

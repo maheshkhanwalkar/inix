@@ -26,15 +26,13 @@ Then:
     make
     make run            # boots build/disk.img in QEMU
 
-`make run` boots into the display, at its login screen, on the QEMU
-window; the console is on its terminals (Ctrl-Alt-F1 to F4) and on your
-terminal (the serial line), and takes input from both. `gui on` in
-`/etc/rc` is what boots into the display: take it out to boot to the
-console. Once logged in, `term &` opens another terminal window.
+`make run` boots to the console, at a login prompt: on its terminals in
+the QEMU window (Ctrl-Alt-F1 to F4) and on your terminal (the serial
+line), and takes input from both.
 
 `make test` boots the system without a window, logs in and runs the
 commands in `tools/test/cases` (files on each file system, pipes,
-signals, users, the keyboard and mouse, the display, networking),
+signals, users, the keyboard and mouse, networking),
 checking what they print.
 It works on a snapshot, so the disk image is left as it was.
 
@@ -93,7 +91,7 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the loader: the preferred screen resolution;
 - the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard and
   mouse, SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
-  local sockets, networking, the display;
+  local sockets, networking, pseudo-terminals;
 - the disk image: the sizes of the EFI system partition and of the data
   partition, and the data partition's file system (ext4 by default).
 
@@ -121,13 +119,11 @@ The layout follows the BSDs:
       libman/           manual pages, for man and the shell
       libkbd/           keymaps: what keys type, and what a terminal sends
       libtty/           the terminal line discipline, for the console and ptys
-      libdraw/          drawing: anti-aliased shapes, pixmaps, text
-      libgui/           windows on the display, for programs
     include/inix/       Inix's own interfaces, <inix/...>
     contrib/            code from elsewhere: musl
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
-    servers/            console, seat, display, vfs, tarfs, pipe, local,
+    servers/            console, seat, vfs, tarfs, pipe, local,
                         pty, msdosfs, ext2fs, authd, inet, pci
     drivers/            i8042, ahci, e1000
     etc/                configuration files for the root file system
@@ -135,7 +131,6 @@ The layout follows the BSDs:
     share/data/         initial contents of the data partition
     share/man/          manual pages that belong to no program
     share/keymaps/      keymaps, in /share/keymaps
-    share/fonts/        fonts (DejaVu, under its own licence), in /share/fonts
     tools/              host tools: kconfig, image building, font
                         conversion, the integration tests (test/)
 
@@ -232,8 +227,7 @@ system call about 35 ns.
 `init` is the first process and also the *name service*, which maps
 names such as `vfs`, `console` or `blk/sd0p1` to handles (only root may
 register them). A second thread of init starts the servers from the
-initrd, runs `/etc/rc` and keeps `login` running on the console, and
-`greeter` on the display if `/etc/rc` asks (`gui on`). Asked
+initrd, runs `/etc/rc` and keeps `login` running on the console. Asked
 by `shutdown` and friends, init unmounts every file system, so each is
 written back and left clean, and then has the kernel restart or power
 off the machine (through ACPI).
@@ -282,8 +276,8 @@ The protocols between processes are in `include/inix/proto.h`:
   (the PS/2 keyboard and mouse) sends it events: keys by where they
   are (USB HID codes), buttons, motion and the wheel
   (`include/inix/input.h`). The seat passes them to the *session* whose
-  virtual terminal is on the screen, the console's (1 to 4) or the
-  display's (5): each session draws the whole screen while it has it,
+  virtual terminal is on the screen, the console's (1 to 4): a session
+  draws the whole screen while it has it,
   and is told when it gets it and loses it, with the keys held down
   passed on so that modifiers stay right. Ctrl-Alt-F1 to F12 switch,
   whoever has the screen. The seat never waits for a session: it
@@ -299,72 +293,14 @@ The protocols between processes are in `include/inix/proto.h`:
   A keymap (`libkbd`, keymap(5)) turns the keyboard's events into what
   a terminal sends, in UTF-8: US built in, others (UK, German, with
   AltGr and dead keys) chosen with `keymap` (`/etc/rc` sets it at
-  boot), one keymap for the console and the display. The screen shows the
+  boot). The screen shows the
   characters of Latin-1. Its handle in the name service is root's
   alone, and input comes only from the seat, so no program can type
   into another's terminal.
-- **The display** (`servers/display`, `include/inix/display.h`) puts
-  windows on the screen, as the seat's terminal 5 (Ctrl-Alt-F5). A
-  client draws into memory objects it shares with the display (which
-  maps them read-only) and sends commands in batches, one call a frame:
-  a surface (a window, or a popup such as a menu) is given a buffer and
-  the part that changed, and a commit shows it all at once. Once shown, a
-  buffer is the display's until it is given back, so a client draws in
-  another meanwhile; a client may ask to hear when its frame was shown,
-  to draw at the screen's pace (60 a second at most, and not at all
-  while the console has the screen). The display composites what
-  changed into a copy of the screen in memory and copies that to the
-  framebuffer; it draws windows' frames itself (title bar, maximize and
-  close buttons, border) unless a client draws its own, and moves,
-  resizes, maximizes and raises them with the mouse (Alt-drag, Alt-Tab
-  too). Popups (menus) and subsurfaces (parts of a window, committed
-  with it) hang from windows, and a client may give the pointer its own
-  picture or one of the display's shapes. Its events (configure, focus,
-  pointer, keys with the text they typed) are read from the connection
-  as from a file, so `epoll` waits for them. A client sees only its
-  own windows and the input given to them; one that breaks the
-  protocol, or reads too slowly, is cut off, and when one dies its
-  windows go. On the clipboard, what is copied stays with the program
-  that copied it, offered in MIME types, and a program that pastes
-  gives the display a pipe's write end, which the owner is handed to
-  write it into, so no one waits on anyone and a paste can be any size.
-- **Programs with windows** use `libgui` (`include/inix/gui.h`): a
-  window has handlers (draw, resized, key, pointer, close), and the
-  loop calls the draw handler at the screen's pace with the part to
-  draw as the clip, the rest kept from the last frame; it runs timers
-  and watches the program's own descriptors too, and copies and pastes
-  text without blocking (even to itself). `libdraw`
-  (`include/inix/draw.h`) draws: rectangles, gradients, pixmaps, text,
-  and anti-aliased paths of lines and curves, filled or stroked, by
-  exact pixel coverage. Text is in TrueType fonts (DejaVu Sans and Sans
-  Mono, regular and bold, in `/share/fonts`), drawn unhinted by the same
-  coverage, kerned, or in the console's font at any whole size.
-  `libui` (`include/inix/ui.h`) has a few widgets on them (buttons,
-  text entries, menus) and the system's colors and fonts.
-- **The desktop**: the display frames windows with rounded title bars
-  and casts soft shadows, over a shaded background. `greeter` is the
-  login screen, which init runs as `nobody` (authd makes it the user
-  who signs in, and a handle from init, badged for that alone, lets it
-  restart and power off); it starts the session, `panel`, a bar along the top
-  (the display's panel role, like layer-shell's: maximized windows
-  leave it room) with a menu of programs, the date and time, and Log
-  out, which ends the session's process group. The programs are
-  `term`, `files` (folders and files, with their sizes and dates; a
-  file opens in `more`), `calendar` (the date and time and a month),
-  `calc`, `clock`, `sketch` and `timezone` (which writes
-  `/etc/localtime`). They draw
-  with `libui`'s widgets: buttons, entries (selecting with Shift or the
-  mouse; Ctrl-C, Ctrl-X, Ctrl-V), check boxes, lists with scrollbars
-  and menus, Tab moving the keyboard among them.
-- **Terminals in windows**: `term` runs a shell (or any command) on a
-  pseudo-terminal of the `pty` server, which has the same line
-  discipline as the console (`libtty`); it shows what is written as
-  xterm does (256 colors and RGB, the other screen, scrolling regions,
-  scrolling back), in DejaVu Sans Mono, and tells the shell when the
-  window changes size. The mouse selects, Ctrl-Shift-C copies, and
-  Ctrl-Shift-V, Shift-Insert or the middle button paste. When the window closes, or `term` dies, the pty
-  hangs up (SIGHUP). A program waits for a child as for a file, with
-  `proc_fd` and `epoll`.
+- **Pseudo-terminals** (`servers/pty`) have the same line discipline
+  as the console (`libtty`), with a program on the other side; when
+  that side closes, the terminal hangs up (SIGHUP). A program waits
+  for a child as for a file, with `proc_fd` and `epoll`.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the
   default card of QEMU's q35 machine, by MSI, and the older 8254x,
   polled), registered as `net/en0`, ... The driver leaves received

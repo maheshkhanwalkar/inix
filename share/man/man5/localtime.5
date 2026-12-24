@@ -21,7 +21,7 @@ Summer time with no days is the United States' (M3.2.0,M11.1.0).
 	AEST-10AEDT,M10.1.0,M4.1.0/3         Sydney
 A program reads the zone when it first needs it, and looks every half
 a second whether /etc/localtime has changed (its inode, size or time),
-so programs that run on (the panel, a clock) follow a change at once.
+so programs that run for long follow a change at once.
 (Write a new file and rename it over the old: one edited in place, to
 the same size in the same second, looks the same.)
-.see date(1) timezone(1)
+.see date(1)

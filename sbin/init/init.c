@@ -6,13 +6,12 @@
  *
  *   console   the text console (and serial line), our standard I/O
  *   seat      the input devices, and which session (the console) has them
- *   display   windows on the screen, the seat's terminal 5
  *   i8042     the keyboard and mouse
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
  *   local     local sockets (AF_UNIX)
- *   pty       pseudo-terminals, for terminals in windows
+ *   pty       pseudo-terminals
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
  *   e1000     Ethernet controllers, registered as net/...
@@ -20,10 +19,7 @@
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps login running on each of the console's terminals, and,
- * if /etc/rc asks (INIT_GUI, from gui(8)), the display's login screen,
- * greeter.  It runs as nobody: signing in needs no privilege (authd
- * makes the greeter the user).  On
+ * and then keeps login running on each of the console's terminals.  On
  * INIT_REBOOT (from shutdown, reboot or poweroff) it unmounts every file
  * system and then restarts or stops the machine.  Servers come from the
  * initrd directly, since there is no file system before vfs and tarfs.
@@ -52,17 +48,11 @@
 
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
-#define DISPLAY_VT      5       /* the display's terminal (the console has 1 to 4) */
-#define GUI_ASKED       62      /* keep_logins' bits: the login screen is wanted, */
-#define GUI_EXITED      63      /* or it has ended */
-#define NOBODY          65534   /* the login screen's user and group */
+#define MAX_TERMS       63      /* keep_logins' bits: one for each terminal */
 
 static int vfs = -1;
 static int seat = -1;                   /* the seat's service handle */
-static bool have_display;
 static int logins = -1;                 /* keep_logins' endpoint */
-static int ns_ep = -1;                  /* the name service's (ns.c) */
-static volatile bool gui_wanted;        /* the login screen on the display */
 
 /* Start a program from the initrd; returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
@@ -137,86 +127,34 @@ static void mount_root(int vfs, int root)
 		printf("init: cannot mount the root file system: %s\n", strerror(-r));
 }
 
-/* Show the seat's terminal n. */
-static void show_terminal(int n)
+/* Start login on terminal t + 1; returns its process handle. */
+static int start_login(int t)
 {
-	struct ipc_msg m = { .tag = SEAT_ACTIVATE, .w = { n } };
-	if (seat >= 0)
-		ipc_rpc(seat, &m);
-}
-
-/* (The name service's thread, for INIT_GUI.) */
-long login_window(bool on)
-{
-	if (!have_display)
-		return -ENODEV;
-	gui_wanted = on;
-	if (on && logins >= 0)
-		ipc_notify(logins, 1ull << GUI_ASKED);  /* (keep_logins starts it) */
-	show_terminal(on ? DISPLAY_VT : 1);
-	return 0;
-}
-
-/* Start what keep_logins keeps for bit b; returns its process handle. */
-static int start_login(int b)
-{
-	if (b == GUI_EXITED) {
-		/* The greeter may end the system: there is no one signed in to ask. */
-		static const struct cred nobody = { .uid = NOBODY, .gid = NOBODY };
-		struct spawn_handle power = { "power", sys_handle_dup(ns_ep, BADGE_POWER) };
-		int r = start("sbin/greeter", (char *[]){ "greeter", NULL },
-			      &(struct spawn_opts){ .cred = &nobody, .cwd = "/",
-						    .handles = &power, .nhandles = 1 }, NULL);
-		if (power.handle >= 0)
-			sys_handle_close(power.handle);
-		return r;
-	}
 	char num[4];
-	snprintf(num, sizeof(num), "%d", b + 1);
+	snprintf(num, sizeof(num), "%d", t + 1);
 	return start("bin/login", (char *[]){ "login", "-t", num, NULL },
 		     &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
 }
 
 /*
  * Keep login (which runs the user's shell) on each of the console's
- * terminals, and the login screen while it is wanted.  The kernel tells
- * our endpoint when one exits, with its bit, and another is started;
- * one that failed to start is tried again after five seconds.
+ * terminals.  The kernel tells our endpoint when one exits, with its
+ * bit, and another is started; one that failed to start is tried again
+ * after five seconds.
  */
 static void keep_logins(int console)
 {
 	struct ipc_msg m = { .tag = CON_TERMS };
 	long n = console >= 0 ? ipc_rpc(console, &m) : 1;
-	n = n < 1 ? 1 : n > GUI_ASKED ? GUI_ASKED : n;
+	n = n < 1 ? 1 : n > MAX_TERMS ? MAX_TERMS : n;
 	uint64_t start_now = (1ull << n) - 1, failed = 0;
-	bool window = false;                    /* (the login screen runs) */
-	uint64_t window_started = 0;
 
 	for (;;) {
-		/*
-		 * The window: once it is asked for, again when it ends (if
-		 * still wanted); one that ends at once waits, as a failure.
-		 */
-		uint64_t now = sys_clock();
-		if (start_now & (1ull << GUI_EXITED)) {
-			window = false;
-			if (now - window_started < 2000000000ull)
-				failed |= 1ull << GUI_EXITED;
-		}
-		start_now &= ~(1ull << GUI_EXITED | 1ull << GUI_ASKED);
-		if (gui_wanted && !window && !(failed & (1ull << GUI_EXITED))) {
-			start_now |= 1ull << GUI_EXITED;
-			window = true;
-			window_started = now;
-		}
 		for (uint64_t b = start_now; b; b &= b - 1) {
 			int t = __builtin_ctzll(b);
 			int login = start_login(t);
-			if (login < 0 || logins < 0 || sys_proc_watch(login, logins, 1ull << t) < 0) {
+			if (login < 0 || logins < 0 || sys_proc_watch(login, logins, 1ull << t) < 0)
 				failed |= 1ull << t;
-				if (t == GUI_EXITED)
-					window = false;
-			}
 			if (login >= 0)
 				sys_handle_close(login);
 		}
@@ -231,7 +169,6 @@ static void keep_logins(int console)
 				sys_sleep(5000000000ull);
 			start_now = failed;
 			failed = 0;
-			window_started = 0;     /* (no longer "at once") */
 		}
 	}
 }
@@ -242,25 +179,6 @@ static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
 	struct ipc_msg m = { .tag = label, .w = { w0, w1 } };
 	long r = ipc_rpc(ep, &m);
 	return r < 0 ? (int)r : !(m.tag & IPC_TAG_HANDLE) ? -EPROTO : (int)m.w[3];
-}
-
-/* The display, with its session of the seat: terminal 5, after the console's. */
-static void start_display(void)
-{
-	struct sys_bootinfo bi = { 0 };
-	size_t len;
-	int display;
-	if (sys_bootinfo(&bi) < 0 || !bi.fb_phys || !initrd_find("sbin/display", &len))
-		return;
-	struct spawn_handle h[] = {
-		{ "framebuffer", devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) },
-		{ "seat", get_handle(seat, SEAT_SESSION, DISPLAY_VT, 1) },
-	};
-	/* (A driver, as the console is, to learn the framebuffer's shape.) */
-	if (start_driver("sbin/display", SPAWN_DRIVER, h, nitems(h), &display) >= 0) {
-		ns_add("display", 7, display);
-		have_display = true;
-	}
 }
 
 /*
@@ -284,7 +202,6 @@ static void start_input(int console)
 		if (session >= 0)
 			sys_handle_close(session);
 	}
-	start_display();
 	size_t len;
 	if (!initrd_find("sbin/i8042", &len))
 		return;
@@ -371,7 +288,7 @@ static void boot(void *arg)
 	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
 		ns_add("auth", 4, auth);
 
-	logins = sys_endpoint_create();         /* (before /etc/rc, which may ask for a window) */
+	logins = sys_endpoint_create();
 	if (initrd_find("etc/rc", &len)) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL }, NULL, NULL);
 		if (rc >= 0)
@@ -438,7 +355,7 @@ int main(int argc, char **argv)
 {
 	initrd_init();
 
-	int ns = ns_ep = sys_endpoint_create();
+	int ns = sys_endpoint_create();
 	if (ns < 0) {
 		printf("init: cannot create the name service endpoint\n");
 		return 1;

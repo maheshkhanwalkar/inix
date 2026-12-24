@@ -3,7 +3,7 @@
  * timer the clock interrupt.  The timer is set once at a time, for the
  * CPU's next tick (hardclock, hz a second) or for the first sleeper's
  * wakeup if that comes sooner, so that sleeps end when they should and
- * not at the next tick: a display's frames, a clock's seconds.
+ * not at the next tick.
  *
  * Both are calibrated once against the legacy PIT (channel 2, the PC
  * speaker channel, which can be polled without interrupts).

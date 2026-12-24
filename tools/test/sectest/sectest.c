@@ -17,7 +17,6 @@
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <inix/auth.h>
-#include <inix/display.h>
 #include <inix/input.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -102,22 +101,8 @@ static void console_checks(void)
 	struct ipc_msg em = { .tag = SEAT_EVENTS, .sbuf = &ev, .slen = sizeof(ev) };
 	check("nor takes events from us", ipc_rpc(seat, &em) == -EPERM);
 
-	/* init: only root (and the greeter's power handle) ends the system. */
+	/* init: only root ends the system. */
 	check("init does not halt for us", reboot(RB_HALT_SYSTEM) < 0 && errno == EPERM);
-
-	/* The display: windows of our own, but no looking at others'. */
-	int dpy = ns_lookup("display", false);
-	if (dpy <= 0)
-		return;
-	struct ipc_msg om = { .tag = DPY_OPEN };
-	check("the display gives us a connection", ipc_rpc(dpy, &om) == 0 &&
-						     (om.tag & IPC_TAG_HANDLE));
-	if (om.tag & IPC_TAG_HANDLE)
-		sys_handle_close(om.w[3]);
-	int obj = sys_memobj_create(64 << 20);
-	struct ipc_msg sm = { .tag = DPY_SCREENSHOT | IPC_TAG_HANDLE, .w = { 0, 0, 0, obj } };
-	check("but no screenshot", obj > 0 && ipc_rpc(dpy, &sm) == -EPERM);
-	sys_handle_close(obj);
 }
 
 /* ------------------------------------------------------- stale handles */

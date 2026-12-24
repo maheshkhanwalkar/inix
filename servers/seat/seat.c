@@ -4,8 +4,8 @@
  * Input drivers send their events here (SEAT_EVENTS, <inix/input.h>),
  * and the seat passes them on to the session whose virtual terminal is
  * on the screen.  A session is a program that draws the whole screen
- * and takes the input while it does: the console (terminals 1 to 4),
- * the display.  Each owns a range of terminal numbers, given when init
+ * and takes the input while it does: the console (terminals 1 to 4).
+ * Each owns a range of terminal numbers, given when init
  * makes it (SEAT_SESSION, root only), and is told when one of its
  * terminals is shown (SEAT_ACTIVE) and when none is any more
  * (SEAT_INACTIVE): it draws only in between.
@@ -13,7 +13,7 @@
  * Ctrl-Alt-F1 to F12 show terminal 1 to 12, whoever has the input: the
  * seat takes those keys itself.  A session may also ask for a terminal
  * to be shown (SEAT_ACTIVATE): the console does, for Alt-F1..., and so
- * may root, on the service handle (init shows the display at boot).
+ * may root, on the service handle.
  *
  * The seat never waits for a session.  Events queue for it, and it is
  * sent a notification (SEAT_ATTACH says which), on which it comes and
@@ -253,7 +253,7 @@ static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg
 		return 0;
 	}
 	case SEAT_ACTIVATE:
-		return activate(req->w[0]);     /* (init: the display at boot) */
+		return activate(req->w[0]);
 	default:
 		return -ENOSYS;
 	}

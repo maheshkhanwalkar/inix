@@ -1,6 +1,6 @@
 /*
  * Input events: what input drivers send the seat (servers/seat), and
- * the seat its sessions (the console, the display).
+ * the seat its sessions (the console, and monitors).
  *
  * An event is a key or button going down or up, motion, or a turn of
  * the wheel.  Events that belong together (a mouse's motion in x and y

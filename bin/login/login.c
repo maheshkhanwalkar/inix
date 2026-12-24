@@ -7,7 +7,7 @@
  * and makes this process the user), then runs the user's shell as a
  * login shell in their home directory.  -t takes the console's terminal
  * (1 for Alt-F1, ...) as standard input and output; without it, login
- * uses those it was given (a pty, in the display's login window).  init
+ * uses those it was given (a pty, say).  init
  * keeps a login on each terminal, starting another whenever one exits.
  */
 #include <errno.h>

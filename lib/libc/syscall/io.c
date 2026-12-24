@@ -174,7 +174,7 @@ static long rw(int fd, void *buf, size_t n, bool writing)
 		UNLOCK(of->lock);
 	}
 	of_put(of);
-	/* (Not pwrite's: Linux has none on a pipe, and libgui counts on that.) */
+	/* (Not pwrite's: Linux has none on a pipe.) */
 	return writing && r == -EPIPE ? lx_epipe() : r;
 }
 

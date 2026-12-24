@@ -33,8 +33,8 @@ A login shell.
 An interactive shell runs each pipeline as a job, a process group of
 its own.  ^C interrupts the job in the foreground and ^Z stops it; fg
 brings a job back to the foreground and bg continues it in the
-background.  When the terminal hangs up (its window closes, its user
-logs out), the shell hangs up every job (SIGHUP), and then ends.
+background.  When the terminal hangs up (its user logs out, or a
+terminal emulator closes), the shell hangs up every job (SIGHUP), and then ends.
 .sh LINE EDITING
 Lines are edited as in readline: arrows, ^A ^E, ^W ^U ^K ^Y, Up and Down
 for the history (of lines that start as the one typed), ^R to search it.

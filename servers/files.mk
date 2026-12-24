@@ -15,12 +15,6 @@ servers/seat_SRCS := servers/seat/seat.c
 servers/seat_DEST := sbin/seat
 servers/seat_LIBS := libkbd
 
-PROGS-$(CONFIG_SRV_DISPLAY) += servers/display
-servers/display_SRCS := servers/display/display.c servers/display/compose.c \
-	servers/display/wm.c servers/display/clip.c
-servers/display_DEST := sbin/display
-servers/display_LIBS := libkbd libdraw
-
 servers/pty_SRCS := servers/pty/pty.c
 servers/pty_DEST := sbin/pty
 servers/pty_LIBS := libtty

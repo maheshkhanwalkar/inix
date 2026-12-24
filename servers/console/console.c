@@ -6,9 +6,8 @@
  * terminals 1 to NTERMS (servers/seat): the seat says which is shown,
  * and sends the keyboard's events while one is, which a keymap
  * (libkbd) makes into what a terminal sends.  Alt-F1 to Alt-F4 (and the
- * seat's own Ctrl-Alt-F1...) switch.  When the seat shows another
- * session's terminal (the display's), the console leaves the screen
- * alone.  Terminal 0 is also copied to the first serial port, and takes
+ * seat's own Ctrl-Alt-F1...) switch.  When the seat shows a terminal
+ * of no session's, the console leaves the screen alone.  Terminal 0 is also copied to the first serial port, and takes
  * its input; without a framebuffer it is the only one.  A handle's badge
  * says which terminal it is (CON_OPEN gives one); each speaks the file
  * protocol.

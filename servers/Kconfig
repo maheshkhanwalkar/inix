@@ -23,20 +23,13 @@ config SRV_INET
 	  interfaces drivers provide (and the loopback), with sockets for
 	  programs.
 
-config SRV_DISPLAY
-	bool "Windows on the screen (display server)"
-	default y
-	help
-	  A compositing window system on the framebuffer, the seat's
-	  terminal 5 (Ctrl-Alt-F5): clients draw windows in shared
-	  memory, and get the keyboard and the mouse.
-
 config SRV_PTY
 	bool "Pseudo-terminals (pty server)"
 	default y
 	help
-	  Terminals whose other side is a program, such as a terminal
-	  in a window (term) running a shell.
+	  Terminals whose other side is a program rather than the
+	  screen and keyboard: what a terminal emulator or a remote
+	  login would use.
 
 config SRV_PIPE
 	bool "Pipes (pipe server)"

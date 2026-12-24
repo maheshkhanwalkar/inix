@@ -14,7 +14,6 @@ libc-syscall-y := \
 	lib/libc/syscall/start.c \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/inet.c \
-	lib/libc/inix/init.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/password.c \
 	lib/libc/inix/server.c \
