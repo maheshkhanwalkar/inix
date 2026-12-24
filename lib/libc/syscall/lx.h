@@ -68,6 +68,7 @@ long lx_fchmod(int fd, mode_t mode);
 long lx_fchmodat(int dirfd, const char *path, mode_t mode);
 long lx_fchown(int fd, uid_t uid, gid_t gid);
 long lx_fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags);
+long lx_utimensat(int dirfd, const char *path, const struct timespec times[2], int flags);
 long lx_mkdirat(int dirfd, const char *path, mode_t mode);
 long lx_unlinkat(int dirfd, const char *path, int flags);
 long lx_renameat2(int olddir, const char *old, int newdir, const char *new, unsigned flags);

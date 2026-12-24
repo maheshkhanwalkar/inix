@@ -190,6 +190,13 @@ static void files(void)
 	check("dup shares the offset", fd2 >= 0 && lseek(fd2, 0, SEEK_CUR) == 9);
 	close(fd2);
 	check("fstat", fstat(fd, &st) == 0 && st.st_size == 9);
+	struct timespec ts[2] = { { 1000000, 0 }, { 2000000, 0 } };
+	check("utimensat", utimensat(AT_FDCWD, file, ts, 0) == 0 && stat(file, &st) == 0 &&
+	      st.st_atime == 1000000 && st.st_mtime == 2000000);
+	ts[0].tv_nsec = UTIME_OMIT;
+	ts[1].tv_nsec = UTIME_NOW;
+	check("futimens: now, and unchanged", futimens(fd, ts) == 0 && fstat(fd, &st) == 0 &&
+	      st.st_atime == 1000000 && st.st_mtime > time(NULL) - 60);
 	close(fd);
 
 	char cwd[PATH_MAX];

@@ -101,9 +101,9 @@ long abspath(int dirfd, const char *path, char *out)
 	return 0;
 }
 
-/* A VFS request about one path, with what it answers in m. */
+/* A VFS request about one path (with words w0-w2), with what it answers in m. */
 static long vfs_call(uint32_t label, int dirfd, const char *path, uint64_t w0, uint64_t w1,
-		     void *rbuf, size_t rmax, struct ipc_msg *m)
+		     void *rbuf, size_t rmax, struct ipc_msg *m, uint64_t w2)
 {
 	char abs[PATH_MAX];
 	int vfs = vfs_handle();
@@ -113,7 +113,7 @@ static long vfs_call(uint32_t label, int dirfd, const char *path, uint64_t w0, u
 		return vfs;
 	if ((r = abspath(dirfd, path, abs)) < 0)
 		return r;
-	*m = (struct ipc_msg){ .tag = label, .w = { w0, w1 }, .sbuf = abs, .slen = strlen(abs),
+	*m = (struct ipc_msg){ .tag = label, .w = { w0, w1, w2 }, .sbuf = abs, .slen = strlen(abs),
 			       .rbuf = rbuf, .rmax = rmax };
 	return ipc_rpc(vfs, m);
 }
@@ -131,7 +131,7 @@ long lx_openat(int dirfd, const char *path, int flags, mode_t mode)
 		return r;
 	if (flags & O_CREAT)
 		mode &= ~cmask;
-	r = vfs_call(VFS_OPEN, AT_FDCWD, abs, flags & OPEN_FLAGS, mode, NULL, 0, &m);
+	r = vfs_call(VFS_OPEN, AT_FDCWD, abs, flags & OPEN_FLAGS, mode, NULL, 0, &m, 0);
 	if (r < 0)
 		return r;
 	struct ofile *of = of_new(OF_FILE, m.w[3], flags & (O_ACCMODE | O_APPEND | O_NONBLOCK));
@@ -159,7 +159,7 @@ long lx_newfstatat(int dirfd, const char *path, struct stat *st, int flags)
 	if ((flags & AT_EMPTY_PATH) && !*path)
 		return lx_fstat(dirfd, st);
 	long r = vfs_call(flags & AT_SYMLINK_NOFOLLOW ? VFS_LSTAT : VFS_STAT, dirfd, path, 0, 0,
-			  &io, sizeof(io), &m);
+			  &io, sizeof(io), &m, 0);
 	if (r == 0 && m.rlen != sizeof(io))
 		r = -EIO;
 	if (r == 0)
@@ -183,7 +183,7 @@ long lx_readlinkat(int dirfd, const char *path, char *buf, size_t n)
 	struct ipc_msg m;
 	if ((long)n <= 0)
 		return -EINVAL;
-	long r = vfs_call(VFS_READLINK, dirfd, path, 0, 0, buf, n, &m);
+	long r = vfs_call(VFS_READLINK, dirfd, path, 0, 0, buf, n, &m, 0);
 	return r < 0 ? r : (long)m.rlen;
 }
 
@@ -195,7 +195,7 @@ long lx_readlink(const char *path, char *buf, size_t n)
 long lx_fchmodat(int dirfd, const char *path, mode_t mode)
 {
 	struct ipc_msg m;
-	return vfs_call(VFS_CHMOD, dirfd, path, 0, mode & 07777, NULL, 0, &m);
+	return vfs_call(VFS_CHMOD, dirfd, path, 0, mode & 07777, NULL, 0, &m, 0);
 }
 
 long lx_fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
@@ -205,7 +205,7 @@ long lx_fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 		return -EINVAL;
 	if ((flags & AT_EMPTY_PATH) && !*path)
 		return lx_fchown(dirfd, uid, gid);
-	return vfs_call(VFS_CHOWN, dirfd, path, uid, gid, NULL, 0, &m);
+	return vfs_call(VFS_CHOWN, dirfd, path, uid, gid, NULL, 0, &m, 0);
 }
 
 /* By the path the descriptor was opened as. */
@@ -270,10 +270,43 @@ long lx_faccessat(int dirfd, const char *path, int mode, int flags)
 	return (bits & mode & 7) == (unsigned)mode ? 0 : -EACCES;
 }
 
+/* A time for VFS_UTIMES (seconds: the file systems keep no finer times). */
+static int64_t io_time(const struct timespec *ts)
+{
+	return !ts || ts->tv_nsec == UTIME_NOW ? IO_TIME_NOW :
+	       ts->tv_nsec == UTIME_OMIT ? IO_TIME_OMIT : ts->tv_sec;
+}
+
+/* With no path, of the file dirfd is (futimens). */
+long lx_utimensat(int dirfd, const char *path, const struct timespec times[2], int flags)
+{
+	struct ipc_msg m;
+	long r;
+
+	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))
+		return -EINVAL;
+	for (int i = 0; times && i < 2; i++)
+		if (times[i].tv_nsec != UTIME_NOW && times[i].tv_nsec != UTIME_OMIT &&
+		    (times[i].tv_nsec < 0 || times[i].tv_nsec >= 1000000000))
+			return -EINVAL;
+	int64_t at = io_time(times ? &times[0] : NULL), mt = io_time(times ? &times[1] : NULL);
+	uint64_t nofollow = flags & AT_SYMLINK_NOFOLLOW ? IO_NOFOLLOW : 0;
+	if (!path || (!*path && (flags & AT_EMPTY_PATH))) {
+		struct ofile *of = fd_get(dirfd);
+		if (!of)
+			return -EBADF;
+		r = of->path ? vfs_call(VFS_UTIMES, AT_FDCWD, of->path, at, mt, NULL, 0, &m, 0) :
+		    -ENOSYS;
+		of_put(of);
+		return r;
+	}
+	return vfs_call(VFS_UTIMES, dirfd, path, at, mt, NULL, 0, &m, nofollow);
+}
+
 long lx_mkdirat(int dirfd, const char *path, mode_t mode)
 {
 	struct ipc_msg m;
-	return vfs_call(VFS_MKDIR, dirfd, path, 0, mode & ~cmask & 07777, NULL, 0, &m);
+	return vfs_call(VFS_MKDIR, dirfd, path, 0, mode & ~cmask & 07777, NULL, 0, &m, 0);
 }
 
 long lx_unlinkat(int dirfd, const char *path, int flags)
@@ -282,7 +315,7 @@ long lx_unlinkat(int dirfd, const char *path, int flags)
 	if (flags & ~AT_REMOVEDIR)
 		return -EINVAL;
 	return vfs_call(flags & AT_REMOVEDIR ? VFS_RMDIR : VFS_UNLINK, dirfd, path, 0, 0,
-			NULL, 0, &m);
+			NULL, 0, &m, 0);
 }
 
 /* A request with two strings: a path and b (a path too, unless a symlink's target). */
@@ -375,7 +408,7 @@ static long statfs_path(const char *path, struct statfs *sf)
 {
 	struct io_statvfs io;
 	struct ipc_msg m;
-	long r = vfs_call(VFS_STATFS, AT_FDCWD, path, 0, 0, &io, sizeof(io), &m);
+	long r = vfs_call(VFS_STATFS, AT_FDCWD, path, 0, 0, &io, sizeof(io), &m, 0);
 
 	if (r == 0 && m.rlen != sizeof(io))
 		r = -EIO;

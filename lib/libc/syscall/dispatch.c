@@ -97,6 +97,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_lchown:        return lx_fchownat(AT_FDCWD, P(a), b, c, AT_SYMLINK_NOFOLLOW);
 	case SYS_fchown:        return lx_fchown(a, b, c);
 	case SYS_fchownat:      return lx_fchownat(a, P(b), c, d, e);
+	case SYS_utimensat:     return lx_utimensat(a, P(b), P(c), d);
 	case SYS_mkdir:         return lx_mkdirat(AT_FDCWD, P(a), b);
 	case SYS_mkdirat:       return lx_mkdirat(a, P(b), c);
 	case SYS_rmdir:         return lx_unlinkat(AT_FDCWD, P(a), AT_REMOVEDIR);
