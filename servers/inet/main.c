@@ -1,11 +1,17 @@
 /*
  * inet: the Internet server.
  *
- * Takes every Ethernet interface the drivers registered (net/...) and
- * the loopback, configures them by DHCP, and serves sockets (TCP, UDP
- * and ping) to programs through the C library's socket calls.  See
- * INET_* and SOCK_* in <inix/proto.h> for the protocol, and inet.h for
- * how the server is put together.
+ * Takes every Ethernet interface registered as net/... (the switch's
+ * ports) and the loopback, configures them by DHCP, and serves sockets
+ * (TCP, UDP and ping) to programs through the C library's socket calls.
+ * See INET_* and SOCK_* in <inix/proto.h> for the protocol, and inet.h
+ * for how the server is put together.
+ *
+ * A jail's inet (jail(8)) is given its one interface instead, as the
+ * startup handle "net" (a switch port), and calls it vn0.  Either way,
+ * root of our own process domain may configure us: the machine's root
+ * for the system's, the jail's root for a jail's, whose interface is
+ * its own.
  *
  * Messages: requests on the service (badge BADGE_SERVICE) and on
  * sockets (their own badges), and notifications: TICK from our ticker
@@ -17,6 +23,7 @@
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/sys/ucred.h>
 #include <inix/thread.h>
@@ -28,7 +35,8 @@
 uint64_t now_ms;
 int endpoint;
 uint32_t caller_uid;
-bool caller_root;               /* the machine's root (cred_is_root) */
+bool caller_root;               /* root of our own process domain */
+static uint32_t our_domain;
 
 static void ticker(void *arg)
 {
@@ -174,7 +182,7 @@ static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *re
 	if (pid < 0)
 		return SERVER_DEFER;            /* the caller is gone already */
 	caller_uid = cr.uid;
-	caller_root = cred_is_root(&cr);
+	caller_root = cr.uid == 0 && cr.domain == our_domain;
 	if (req->badge == BADGE_SERVICE) {
 		r = service(req, buf, reply, pid);
 	} else if ((so = badge_socket(req->badge))) {
@@ -231,7 +239,10 @@ int main(void)
 	if ((endpoint = sys_endpoint_create()) < 0)
 		return 1;
 	now_ms = sys_clock() / 1000000;
-	if_attach_all(endpoint, NOTIFY_IF);
+	struct cred me;
+	if (sys_getcred(&me) == 0)
+		our_domain = me.domain;
+	if_attach_all(endpoint, NOTIFY_IF, startup_handle("net"));
 	for (int i = 1; i < nnetifs; i++) {
 		dhcp_start(&netifs[i]);
 		ip6_start(&netifs[i]);

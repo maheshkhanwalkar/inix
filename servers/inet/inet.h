@@ -64,7 +64,7 @@ static inline struct in6_addr addr_from4(in_addr_t a)
 extern uint64_t now_ms;                 /* milliseconds since boot, at the latest message */
 extern int endpoint;                    /* ours */
 extern uint32_t caller_uid;             /* who sent the request being handled */
-extern bool caller_root;                /* (and whether that is the machine's root) */
+extern bool caller_root;                /* (and whether that is root of our domain) */
 
 /* ------------------------------------------------------------- packets */
 
@@ -190,7 +190,8 @@ struct netif {
 extern struct netif netifs[MAX_IFS];
 extern int nnetifs;
 
-void if_attach_all(int endpoint, uint64_t first_bit);   /* find net/... and the loopback */
+/* The loopback, and the interface 'only' (a handle: vn0) or else every net/... */
+void if_attach_all(int endpoint, uint64_t first_bit, int only);
 void if_poll(int i);                    /* notification for interface i: fetch frames */
 void if_output(struct netif *ifp, const struct in6_addr *nexthop, struct pkt *p);  /* p: IP */
 void if_drain_loopback(void);           /* deliver what was sent to ourselves */

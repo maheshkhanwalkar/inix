@@ -377,7 +377,39 @@ void if_configure(struct netif *ifp, in_addr_t addr, in_addr_t mask)
 }
 
 /* The loopback, then every net/... a driver registered. */
-void if_attach_all(int endpoint, uint64_t first_bit)
+/* Attach to interface h (ours now) as name; false if it will not have us. */
+static bool if_attach(int endpoint, uint64_t first_bit, const char *name, int h)
+{
+	struct netif *ifp = &netifs[nnetifs];
+	struct ipc_msg m = { .tag = NET_INFO };
+	if (ipc_rpc(h, &m) < 0) {
+		sys_handle_close(h);
+		return false;
+	}
+	*ifp = (struct netif){ .driver = h };
+	strlcpy(ifp->info.name, name, sizeof(ifp->info.name));
+	ifp->info.mtu = m.w[1];
+	for (int b = 0; b < 6; b++)
+		ifp->info.mac[b] = m.w[2] >> (8 * b);
+	ifp->info.flags = IFF_UP | (m.w[0] ? IFF_RUNNING : 0);
+
+	/* The driver notifies us through a handle to our endpoint. */
+	int ep = sys_handle_dup(endpoint, BADGE_SERVICE);
+	m = (struct ipc_msg){ .tag = NET_ATTACH | IPC_TAG_HANDLE,
+			      .w = { first_bit << nnetifs, 0, 0, ep } };
+	long r = ep < 0 ? ep : ipc_rpc(h, &m);
+	if (ep >= 0)
+		sys_handle_close(ep);   /* the driver has its own copy */
+	if (r < 0) {
+		printf("inet: cannot attach to %s\n", name);
+		sys_handle_close(h);
+		return false;
+	}
+	nnetifs++;
+	return true;
+}
+
+void if_attach_all(int endpoint, uint64_t first_bit, int only)
 {
 	struct netif *lo = &netifs[nnetifs++];
 	strcpy(lo->info.name, "lo0");
@@ -388,38 +420,16 @@ void if_attach_all(int endpoint, uint64_t first_bit)
 	lo->info.addr6[0] = (struct inet_if6){ .addr = in6addr_loopback, .plen = 128 };
 	lo->driver = -1;
 
+	if (only > 0) {
+		if_attach(endpoint, first_bit, "vn0", only);
+		return;
+	}
 	char name[64];
 	for (int i = 0; ns_list(i, name, sizeof(name)) == 0 && nnetifs < MAX_IFS; i++) {
 		if (strncmp(name, "net/", 4) != 0 || strlen(name + 4) >= sizeof(lo->info.name))
 			continue;
 		int h = ns_lookup(name, false);
-		if (h < 0)
-			continue;
-		struct netif *ifp = &netifs[nnetifs];
-		struct ipc_msg m = { .tag = NET_INFO };
-		if (ipc_rpc(h, &m) < 0) {
-			sys_handle_close(h);
-			continue;
-		}
-		*ifp = (struct netif){ .driver = h };
-		strcpy(ifp->info.name, name + 4);
-		ifp->info.mtu = m.w[1];
-		for (int b = 0; b < 6; b++)
-			ifp->info.mac[b] = m.w[2] >> (8 * b);
-		ifp->info.flags = IFF_UP | (m.w[0] ? IFF_RUNNING : 0);
-
-		/* The driver notifies us through a handle to our endpoint. */
-		int ep = sys_handle_dup(endpoint, BADGE_SERVICE);
-		m = (struct ipc_msg){ .tag = NET_ATTACH | IPC_TAG_HANDLE,
-				      .w = { first_bit << nnetifs, 0, 0, ep } };
-		long r = ep < 0 ? ep : ipc_rpc(h, &m);
-		if (ep >= 0)
-			sys_handle_close(ep);   /* the driver has its own copy */
-		if (r < 0) {
-			printf("inet: cannot attach to %s\n", name);
-			sys_handle_close(h);
-			continue;
-		}
-		nnetifs++;
+		if (h >= 0)
+			if_attach(endpoint, first_bit, name + 4, h);
 	}
 }
