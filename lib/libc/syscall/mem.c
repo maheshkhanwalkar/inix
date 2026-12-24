@@ -3,14 +3,8 @@
  *
  * Anonymous memory and memfds (memory objects, shared) map directly; a
  * private mapping of another file is a copy of its contents, which is
- * what it would be once written to anyway.  Inix maps and unmaps whole
- * regions only, and never changes their protection, so munmap must
- * name what mmap made and mprotect says it cannot.  Anonymous memory is
- * therefore always readable and writable: musl maps memory PROT_NONE
- * to make it usable later, and when mprotect fails with ENOSYS takes it
- * to be usable already (as on a machine without an MMU).  Its threads'
- * stacks just have no guard page.  There is no program break: malloc
- * maps what it needs.
+ * what it would be once written to anyway.  There is no program break:
+ * malloc maps what it needs.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -21,6 +15,14 @@
 #include "lx.h"
 
 #define PAGE 4096ul
+
+/* Anonymous memory, at 'at' if not NULL (MAP_FIXED: replacing what is there). */
+static long alloc_at(void *at, size_t len, int prot)
+{
+	if (at)
+		sys_vm_free(at, len);
+	return sys_vm_alloc(at, len, prot);
+}
 
 long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
@@ -33,7 +35,7 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 		return -EINVAL;
 	prot &= PROT_READ | PROT_WRITE | PROT_EXEC;
 	if (flags & MAP_ANONYMOUS)
-		return sys_vm_alloc(at, len, prot | PROT_READ | PROT_WRITE);
+		return alloc_at(at, len, prot);
 
 	struct ofile *of = fd_get(fd);
 	if (!of)
@@ -46,7 +48,7 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 		else
 			r = sys_vm_map_obj(of->handle, off, len, prot & (PROT_READ | PROT_WRITE));
 	} else if (of->type == OF_FILE && type == MAP_PRIVATE) {
-		r = sys_vm_alloc(at, len, PROT_READ | PROT_WRITE | (prot & PROT_EXEC));
+		r = alloc_at(at, len, PROT_READ | PROT_WRITE | (prot & PROT_EXEC));
 		for (size_t done = 0; r >= 0 && done < len; ) {
 			long n = lx_pread64(fd, (char *)r + done, len - done, off + done);
 			if (n < 0) {
@@ -57,6 +59,8 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 				break;  /* (past the end: zeroes) */
 			done += n;
 		}
+		if (r >= 0 && (prot & (PROT_READ | PROT_WRITE)) != (PROT_READ | PROT_WRITE))
+			sys_vm_protect((void *)r, len, prot);
 	} else {
 		r = -ENODEV;
 	}
@@ -73,7 +77,9 @@ long lx_munmap(void *addr, size_t len)
 
 long lx_mprotect(void *addr, size_t len, int prot)
 {
-	return -ENOSYS;
+	if ((uintptr_t)addr % PAGE)
+		return -EINVAL;
+	return sys_vm_protect(addr, len, prot & (PROT_READ | PROT_WRITE | PROT_EXEC));
 }
 
 long lx_brk(void *end)

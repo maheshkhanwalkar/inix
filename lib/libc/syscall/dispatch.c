@@ -35,6 +35,19 @@ long __seterr(long r)
 	return r;
 }
 
+long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f);
+
+/* Inside a system call that is a cancellation point (see musl/thread/pthread_cancel.c). */
+hidden _Thread_local int __inix_in_cp;
+
+hidden long __syscall_dispatch_cp(long n, long a, long b, long c, long d, long e, long f)
+{
+	__inix_in_cp = 1;
+	long r = __syscall_dispatch(n, a, b, c, d, e, f);
+	__inix_in_cp = 0;
+	return r;
+}
+
 long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 {
 	switch (n) {

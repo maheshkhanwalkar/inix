@@ -4,12 +4,14 @@
  * directories, threads and thread-local storage, signals, processes,
  * pipes and poll, time.  Prints "ok" or "FAIL" for each check.
  */
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -81,6 +83,82 @@ static void library(void)
 	check("munmap", munmap(m, 1 << 16) == 0);
 	errno = 0;
 	check("strerror", strcmp(strerror(ENOENT), "No such file or directory") == 0);
+}
+
+/* -------------------------------------------- memory protection */
+
+static sigjmp_buf fault_jmp;
+static volatile void *fault_addr;
+
+static void on_fault(int sig, siginfo_t *si, void *uc)
+{
+	fault_addr = si->si_addr;
+	siglongjmp(fault_jmp, 1);
+}
+
+/* Whether touching p (reading, or writing) faults. */
+static bool faults(volatile char *p, bool write)
+{
+	fault_addr = NULL;
+	if (sigsetjmp(fault_jmp, 1))
+		return fault_addr == p;
+	if (write)
+		*p = 1;
+	else
+		(void)*p;
+	return false;
+}
+
+static void protection(void)
+{
+	struct sigaction sa = { .sa_sigaction = on_fault, .sa_flags = SA_SIGINFO };
+	sigaction(SIGSEGV, &sa, NULL);
+
+	char *m = mmap(NULL, 4 * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check("mmap PROT_NONE", m != MAP_FAILED);
+	check("PROT_NONE: no access", faults(m, false));
+	check("mprotect: writable", mprotect(m + 4096, 4096, PROT_READ | PROT_WRITE) == 0 &&
+	      !faults(m + 4096, true) && m[4096] == 1);
+	check("mprotect: the pages around unchanged", faults(m, false) && faults(m + 8192, false));
+	check("mprotect: read-only", mprotect(m + 4096, 4096, PROT_READ) == 0 &&
+	      faults(m + 4096, true) && !faults(m + 4096, false) && m[4096] == 1);
+	check("mprotect: a hole is ENOMEM", mprotect(m + 4 * 4096, 4096, PROT_READ) < 0 &&
+	      errno == ENOMEM);
+	check("munmap: part of a mapping", munmap(m + 4096, 4096) == 0 &&
+	      mprotect(m, 4096, PROT_READ) == 0 && !faults(m, false));
+	check("munmap: the rest", munmap(m, 4 * 4096) == 0);
+
+	sa.sa_handler = SIG_DFL;
+	sa.sa_flags = 0;
+	sigaction(SIGSEGV, &sa, NULL);
+}
+
+static void *stack_bottom(void *arg)
+{
+	pthread_attr_t a;
+	void *base;
+	size_t size;
+	pthread_getattr_np(pthread_self(), &a);
+	pthread_attr_getstack(&a, &base, &size);
+	*(char **)arg = base;
+	return NULL;
+}
+
+/* A thread's stack has a guard page below it. */
+static void guard(void)
+{
+	char *base = NULL;
+	pthread_t t;
+	struct sigaction sa = { .sa_sigaction = on_fault, .sa_flags = SA_SIGINFO };
+
+	pthread_create(&t, NULL, stack_bottom, &base);
+	pthread_join(t, NULL);
+	/* (Its memory is cached for the next thread, so still mapped.) */
+	sigaction(SIGSEGV, &sa, NULL);
+	check("threads: a guard page below the stack", base && faults(base - 1, false));
+	sa.sa_handler = SIG_DFL;
+	sa.sa_flags = 0;
+	sigaction(SIGSEGV, &sa, NULL);
 }
 
 /* ---------------------------------------------- files and directories */
@@ -182,6 +260,44 @@ static void threads(void)
 	check("thread-local storage", tls_ok && tls == 5);
 }
 
+/* Blocks reading the pipe arg[0]; with arg[1] set, cancellation disabled. */
+static void *reader(void *arg)
+{
+	int *a = arg;
+	char c;
+	if (a[1])
+		pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+	long n = read(a[0], &c, 1);
+	return (void *)n;
+}
+
+static void cancellation(void)
+{
+	int p[2], arg[2];
+	pthread_t t;
+	void *r = NULL;
+
+	pipe(p);
+	arg[0] = p[0];
+	arg[1] = 0;
+	pthread_create(&t, NULL, reader, arg);
+	usleep(100000);                 /* (blocked in read by now) */
+	pthread_cancel(t);
+	pthread_join(t, &r);
+	check("pthread_cancel: a thread blocked in read", r == PTHREAD_CANCELED);
+
+	arg[1] = 1;
+	pthread_create(&t, NULL, reader, arg);
+	usleep(100000);
+	pthread_cancel(t);
+	usleep(100000);
+	write(p[1], "x", 1);
+	pthread_join(t, &r);
+	check("pthread_cancel: disabled, read goes on", r == (void *)1);
+	close(p[0]);
+	close(p[1]);
+}
+
 /* ---------------------------------------------- signals, processes */
 
 static volatile sig_atomic_t got;
@@ -240,8 +356,11 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	startup(argc, argv);
 	library();
+	protection();
 	files();
 	threads();
+	guard();
+	cancellation();
 	processes();
 	timing();
 	printf("musltest: %d failed\n", failures);
