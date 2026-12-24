@@ -373,6 +373,10 @@ static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg
 		else if (inside(password.r, p->x, p->y))
 			focus(&password.focused);
 	}
+	if (ui_entry_pointer(&name, p) & UI_REDRAW)
+		gui_damage(win, name.r);
+	if (ui_entry_pointer(&password, p) & UI_REDRAW)
+		gui_damage(win, password.r);
 	gui_set_cursor(gui, inside(name.r, p->x, p->y) || inside(password.r, p->x, p->y) ?
 			    DPY_CURSOR_TEXT : DPY_CURSOR_ARROW);
 }
@@ -448,6 +452,7 @@ int main(void)
 		return 1;
 	gui_set_opaque(win, true);
 	gui_set_fullscreen(win, true);
+	name.win = password.win = win;          /* (pasting; the password is never copied) */
 	gui_every_second(gui, tick, NULL);
 	gui_run(gui);
 	gui_close(gui);                 /* (its window goes) */

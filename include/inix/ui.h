@@ -140,25 +140,36 @@ void ui_focus_set(struct ui_focus *f, bool *focused);
 int ui_focus_key(struct ui_focus *f, const struct gui_key *k);
 
 /*
- * A line of text to edit: typed characters go in at the cursor;
- * Backspace, Delete, Left, Right, Home and End do as usual; Ctrl-U
- * empties it; Enter activates it.  A secret one (a password) shows
- * dots, and is wiped by ui_entry_clear.
+ * A line of text to edit: typed characters go in at the cursor (over
+ * what is selected); Backspace, Delete, Left, Right, Home and End do as
+ * usual, and with Shift held select; Ctrl-A selects all, Ctrl-U empties
+ * it; Enter activates it.  A click puts the cursor, a drag selects.
+ * Given its window (win), Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste
+ * (a paste comes later, and draws the entry again itself).  A secret one
+ * (a password) shows dots, is not copied, and is wiped by
+ * ui_entry_clear.  Changes to the text say UI_CHANGE.
  */
-#define UI_ENTRY_MAX    128
+#define UI_ENTRY_MAX    256
 
 struct ui_entry {
 	struct draw_rect r;
 	char text[UI_ENTRY_MAX];
 	size_t len, cursor;             /* bytes */
+	size_t anchor;                  /* the selection is from here to the cursor */
 	const char *placeholder;        /* shown, dim, while it is empty */
 	bool secret;
 	bool focused;                   /* has the keyboard: the cursor shows */
+	bool dragging;                  /* selecting with the mouse */
+	struct gui_window *win;         /* for the clipboard (NULL: none) */
 };
 
 void ui_entry_draw(struct draw *d, const struct ui_entry *e);
 int ui_entry_key(struct ui_entry *e, const struct gui_key *k);
+int ui_entry_pointer(struct ui_entry *e, const struct gui_pointer *p);
 void ui_entry_clear(struct ui_entry *e);
+/* Put text (len bytes) in place of what is selected, at the cursor; to its first line end. */
+int ui_entry_insert(struct ui_entry *e, const char *text, size_t len);
+void ui_entry_set(struct ui_entry *e, const char *text);       /* all of it, the cursor at its end */
 
 /*
  * A menu: items in a column (a NULL label is a line between them), for

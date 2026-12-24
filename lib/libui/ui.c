@@ -2,6 +2,7 @@
  * libui: buttons, check boxes, entries, scrollbars, lists, menus, and
  * the keyboard's focus among them (see <inix/ui.h>).
  */
+#include <stdlib.h>
 #include <string.h>
 #include <inix/input.h>
 #include <inix/kbd.h>
@@ -115,6 +116,7 @@ int ui_button_pointer(struct ui_button *b, const struct gui_pointer *p)
 /* ------------------------------------------------------------- entries */
 
 #define DOT     "\xe2\x80\xa2"          /* U+2022, what a secret's characters show */
+#define CTRL(c) (KEY_A + ((c) - 'a'))   /* (HID codes: a to z in a row) */
 
 /* How wide the first n bytes of e look. */
 static int shown_width(const struct font *f, const struct ui_entry *e, size_t n)
@@ -127,6 +129,21 @@ static int shown_width(const struct font *f, const struct ui_entry *e, size_t n)
 	return chars * text_width(f, DOT);
 }
 
+/* Where the text starts: scrolled left, if need be, so that the cursor shows. */
+static int text_x(const struct font *f, const struct ui_entry *e)
+{
+	int cx = shown_width(f, e, e->cursor), room = e->r.w - 2 * PAD;
+	return e->r.x + PAD - (cx > room ? cx - room : 0);
+}
+
+/* The selection, [*from, *to); false if none. */
+static bool selection(const struct ui_entry *e, size_t *from, size_t *to)
+{
+	*from = e->anchor < e->cursor ? e->anchor : e->cursor;
+	*to = e->anchor < e->cursor ? e->cursor : e->anchor;
+	return *from != *to;
+}
+
 void ui_entry_draw(struct draw *d, const struct ui_entry *e)
 {
 	const struct font *f = ui_font(14);
@@ -137,11 +154,13 @@ void ui_entry_draw(struct draw *d, const struct ui_entry *e)
 
 	struct draw_rect old = draw_clip(d, (struct draw_rect){ e->r.x + PAD / 2, e->r.y,
 								e->r.w - PAD, e->r.h });
-	int y = baseline(f, e->r.y, e->r.h), x = e->r.x + PAD;
-	/* Scrolled, if need be, so that the cursor shows. */
-	int cx = shown_width(f, e, e->cursor), room = e->r.w - 2 * PAD;
-	if (cx > room)
-		x -= cx - room;
+	int y = baseline(f, e->r.y, e->r.h), x = text_x(f, e);
+	size_t from, to;
+	if (selection(e, &from, &to)) {
+		int x0 = x + shown_width(f, e, from), x1 = x + shown_width(f, e, to);
+		draw_fill(d, (struct draw_rect){ x0, y - f->ascent + 1, x1 - x0, f->height - 1 },
+			  e->focused ? UI_ACCENT_DARK : UI_LINE);
+	}
 	if (!e->len && e->placeholder && !e->focused) {
 		draw_text(d, f, x, y, e->placeholder, UI_DIM);
 	} else if (e->secret) {
@@ -153,8 +172,8 @@ void ui_entry_draw(struct draw *d, const struct ui_entry *e)
 		draw_text_n(d, f, x, y, e->text, e->len, UI_TEXT);
 	}
 	if (e->focused)
-		draw_fill(d, (struct draw_rect){ x + cx, y - f->ascent + 2, 2, f->height - 3 },
-			  UI_ACCENT);
+		draw_fill(d, (struct draw_rect){ x + shown_width(f, e, e->cursor),
+						 y - f->ascent + 2, 2, f->height - 3 }, UI_ACCENT);
 	draw_unclip(d, old);
 }
 
@@ -171,68 +190,172 @@ static size_t step(const struct ui_entry *e, size_t i, bool back)
 	return i;
 }
 
-/* Take out bytes [from, to). */
+/* Take out bytes [from, to); the cursor goes there. */
 static void cut(struct ui_entry *e, size_t from, size_t to)
 {
 	memmove(e->text + from, e->text + to, e->len - to);
 	e->len -= to - from;
 	memset(e->text + e->len, 0, to - from);
-	e->cursor = from;
+	e->cursor = e->anchor = from;
+}
+
+/* Take out what is selected; false if nothing was. */
+static bool cut_selection(struct ui_entry *e)
+{
+	size_t from, to;
+	if (!selection(e, &from, &to))
+		return false;
+	cut(e, from, to);
+	return true;
+}
+
+int ui_entry_insert(struct ui_entry *e, const char *text, size_t len)
+{
+	bool replaced = cut_selection(e);
+	size_t n = 0;
+	while (n < len && text[n] != '\n' && text[n] != '\r')
+		n++;
+	while (e->len + n >= UI_ENTRY_MAX)      /* (what fits, in whole characters) */
+		for (n--; n > 0 && ((unsigned char)text[n] & 0xc0) == 0x80; n--)
+			;
+	size_t at = e->cursor;
+	memmove(e->text + at + n, e->text + at, e->len - at);
+	for (size_t i = 0; i < n; i++)          /* (tabs and such as spaces) */
+		e->text[at + i] = (unsigned char)text[i] < 0x20 || text[i] == 0x7f ? ' ' : text[i];
+	e->len += n;
+	e->cursor = e->anchor = at + n;
+	return n || replaced ? UI_REDRAW | UI_CHANGE : 0;
+}
+
+void ui_entry_set(struct ui_entry *e, const char *text)
+{
+	ui_entry_clear(e);
+	ui_entry_insert(e, text, strlen(text));
+}
+
+static void pasted(const char *text, size_t len, void *arg)
+{
+	struct ui_entry *e = arg;
+	if (text && ui_entry_insert(e, text, len))
+		gui_damage(e->win, e->r);
+}
+
+/* Ctrl-C (and Ctrl-X): what is selected, to the clipboard. */
+static bool copy(struct ui_entry *e)
+{
+	size_t from, to;
+	if (!e->win || e->secret || !selection(e, &from, &to))
+		return false;
+	gui_copy(gui_of(e->win), e->text + from, to - from);
+	return true;
+}
+
+/* Move the cursor to i: with Shift, the selection grows; without, it goes. */
+static int move(struct ui_entry *e, size_t i, bool shift)
+{
+	size_t cursor = e->cursor, anchor = e->anchor;
+	e->cursor = i;
+	if (!shift)
+		e->anchor = i;
+	return e->cursor != cursor || e->anchor != anchor ? UI_REDRAW : 0;
 }
 
 int ui_entry_key(struct ui_entry *e, const struct gui_key *k)
 {
 	if (!k->value)
 		return 0;
-	size_t old = e->cursor;
+	bool shift = k->mods & KBD_SHIFT, ctrl = k->mods & KBD_CTRL;
+	size_t from, to;
+	bool sel = selection(e, &from, &to);
 	switch (k->code) {
 	case KEY_ENTER:
 	case KEY_KPENTER:
 		return UI_ACTIVATE;
 	case KEY_BACKSPACE:
+		if (cut_selection(e))
+			return UI_REDRAW | UI_CHANGE;
 		if (!e->cursor)
 			return 0;
 		cut(e, step(e, e->cursor, true), e->cursor);
-		return UI_REDRAW;
+		return UI_REDRAW | UI_CHANGE;
 	case KEY_DELETE:
+		if (cut_selection(e))
+			return UI_REDRAW | UI_CHANGE;
 		if (e->cursor == e->len)
 			return 0;
 		cut(e, e->cursor, step(e, e->cursor, false));
-		return UI_REDRAW;
-	case KEY_LEFT:
-		e->cursor = step(e, e->cursor, true);
-		break;
+		return UI_REDRAW | UI_CHANGE;
+	case KEY_LEFT:          /* (a selection: to its start) */
+		return move(e, sel && !shift ? from : step(e, e->cursor, true), shift);
 	case KEY_RIGHT:
-		e->cursor = step(e, e->cursor, false);
-		break;
+		return move(e, sel && !shift ? to : step(e, e->cursor, false), shift);
 	case KEY_HOME:
-		e->cursor = 0;
-		break;
+		return move(e, 0, shift);
 	case KEY_END:
-		e->cursor = e->len;
-		break;
-	default:
-		if ((k->mods & KBD_CTRL) && k->code == KEY_A + ('u' - 'a')) {
-			ui_entry_clear(e);
-			return UI_REDRAW;
-		}
-		size_t n = strlen(k->text);
-		if (!n || (unsigned char)k->text[0] < 0x20 || k->text[0] == 0x7f ||
-		    e->len + n >= UI_ENTRY_MAX)
-			return 0;
-		memmove(e->text + e->cursor + n, e->text + e->cursor, e->len - e->cursor);
-		memcpy(e->text + e->cursor, k->text, n);
-		e->len += n;
-		e->cursor += n;
-		return UI_REDRAW;
+		return move(e, e->len, shift);
 	}
-	return e->cursor != old ? UI_REDRAW : 0;
+	if (ctrl) {
+		switch (k->code) {
+		case CTRL('a'):
+			e->anchor = 0;
+			return move(e, e->len, true);
+		case CTRL('c'):
+			copy(e);
+			return 0;
+		case CTRL('x'):
+			return copy(e) && cut_selection(e) ? UI_REDRAW | UI_CHANGE : 0;
+		case CTRL('v'):
+			if (e->win)
+				gui_paste(gui_of(e->win), pasted, e);
+			return 0;
+		case CTRL('u'):
+			ui_entry_clear(e);
+			return UI_REDRAW | UI_CHANGE;
+		}
+		return 0;
+	}
+	size_t n = strlen(k->text);
+	if (!n || (unsigned char)k->text[0] < 0x20 || k->text[0] == 0x7f)
+		return 0;
+	return ui_entry_insert(e, k->text, n);
+}
+
+/* The byte offset whose place is nearest x. */
+static size_t offset_at(const struct ui_entry *e, int x)
+{
+	const struct font *f = ui_font(14);
+	int base = text_x(f, e), best = -1;
+	size_t at = 0;
+	for (size_t i = 0;; i = step(e, i, false)) {
+		int d = abs(base + shown_width(f, e, i) - x);
+		if (best < 0 || d < best) {
+			best = d;
+			at = i;
+		}
+		if (i >= e->len)
+			break;
+	}
+	return at;
+}
+
+int ui_entry_pointer(struct ui_entry *e, const struct gui_pointer *p)
+{
+	if (p->type == GUI_BUTTON && p->button == BTN_LEFT) {
+		if (p->down && inside(e->r, p->x, p->y)) {
+			e->dragging = true;
+			return move(e, offset_at(e, p->x), false) | UI_REDRAW;
+		}
+		e->dragging = false;
+	} else if (p->type == GUI_MOTION && e->dragging) {
+		return move(e, offset_at(e, p->x), true);
+	}
+	return 0;
 }
 
 void ui_entry_clear(struct ui_entry *e)
 {
 	explicit_bzero(e->text, sizeof(e->text));
-	e->len = e->cursor = 0;
+	e->len = e->cursor = e->anchor = 0;
 }
 
 /* ---------------------------------------------------------- check boxes */
