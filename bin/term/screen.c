@@ -141,6 +141,14 @@ const struct cell *screen_row(const struct screen *s, int y)
 	return s->cells + (size_t)(y - s->view) * s->cols;
 }
 
+const struct cell *screen_line(const struct screen *s, long line)
+{
+	if (line >= s->gone)
+		return line - s->gone < s->rows ? s->cells + (size_t)(line - s->gone) * s->cols : NULL;
+	long i = line - (s->gone - s->hist_len);
+	return i < 0 ? NULL : s->hist + (size_t)((s->hist_first + i) % HISTORY) * s->hist_cols;
+}
+
 void screen_scroll_view(struct screen *s, int n)
 {
 	int v = s->view + n;
@@ -166,6 +174,7 @@ static void keep_line(struct screen *s, const struct cell *line)
 	else
 		s->hist_len++;
 	memcpy(s->hist + (size_t)i * s->hist_cols, line, s->cols * sizeof(*line));
+	s->gone++;
 	if (s->view)                            /* (what is looked at stays put) */
 		screen_scroll_view(s, 1);
 }

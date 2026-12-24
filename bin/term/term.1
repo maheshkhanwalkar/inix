@@ -11,6 +11,13 @@ programs); the window can be made any size, and the command is told
 The font is DejaVu Sans Mono.  Shift-Page Up and Shift-Page Down, or the
 mouse wheel, scroll back through the last thousand lines that went off
 the top; typing scrolls back down.
+
+Dragging with the left button selects (back through those lines too);
+Ctrl-Shift-C copies the selection to the clipboard, a line end after
+each line, blanks at line ends left out.  Ctrl-Shift-V, Shift-Insert or
+the middle button paste the clipboard as if it were typed, a line end
+as Enter.  (The line discipline holds 4096 bytes not yet read: a longer
+paste into a line being edited is cut off there, as on Unix.)
 .opt -l
 Run login(1): a login window, for signing in on a pty.
 .opt -s size

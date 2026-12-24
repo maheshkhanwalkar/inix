@@ -12,6 +12,10 @@
  * The font is DejaVu Sans Mono.  Shift-Page Up and Page Down, or the
  * mouse wheel, scroll back through what went off the top; typing
  * scrolls back down.
+ *
+ * Dragging with the mouse selects; Ctrl-Shift-C copies what is selected,
+ * and Ctrl-Shift-V, Shift-Insert or the middle button paste (as typed,
+ * a line end as Enter).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -47,6 +51,34 @@ static const struct font *font, *bold_font;
 static int cell_w, cell_h;
 static int master = -1;
 static bool focused = true;
+
+/*
+ * The selection: from one place to another, a place being a line (see
+ * screen_line) and the gap before a column (cols: after the last).
+ */
+struct place { long line; int col; };
+static struct place sel_from, sel_to;   /* as dragged: either way round */
+static bool selecting;                  /* the button is down */
+
+static bool before(struct place a, struct place b)
+{
+	return a.line < b.line || (a.line == b.line && a.col < b.col);
+}
+
+/* The selection in order; false if it is empty. */
+static bool selection(struct place *a, struct place *b)
+{
+	bool fwd = before(sel_from, sel_to);
+	*a = fwd ? sel_from : sel_to;
+	*b = fwd ? sel_to : sel_from;
+	return before(*a, *b);
+}
+
+static bool selected(long line, int col)
+{
+	struct place a, b, p = { line, col };
+	return selection(&a, &b) && !before(p, a) && before(p, b);
+}
 
 /* ---------------------------------------------------------------- colors */
 
@@ -88,9 +120,15 @@ static void draw_row(struct draw *d, int y)
 {
 	const struct cell *row = screen_row(scr, y);
 	int top = PAD + y * cell_h, cursor_y = scr->cy + scr->view;
+	long line = screen_top(scr) + y;
 	for (int x = 0; x < scr->cols; x++) {
 		uint32_t fg, bg;
 		colors(&row[x], &fg, &bg);
+		if (selected(line, x)) {
+			uint32_t t = fg;
+			fg = bg;
+			bg = t;
+		}
 		bool cursor = y == cursor_y && x == scr->cx && scr->cursor_on;
 		if (cursor && focused) {        /* a block, the cell reversed */
 			fg = bg;
@@ -137,6 +175,82 @@ static void damage(void)
 	}
 }
 
+/* ------------------------------------------------------------- clipboard */
+
+/* Draw again the rows lines a to b show (either way round). */
+static void touch_lines(long a, long b)
+{
+	long top = screen_top(scr);
+	for (long l = a < b ? a : b; l <= (a < b ? b : a); l++)
+		if (l >= top && l < top + scr->rows)
+			scr->dirty[l - top] = 1;
+}
+
+static void unselect(void)
+{
+	touch_lines(sel_from.line, sel_to.line);
+	sel_from = sel_to;
+	damage();
+}
+
+/* Ctrl-Shift-C: the text selected, a line end after each line but the last. */
+static void copy(void)
+{
+	struct place a, b;
+	if (!selection(&a, &b))
+		return;
+	size_t cap = (size_t)(b.line - a.line + 1) * (scr->cols * 4 + 1), len = 0;
+	char *text = malloc(cap);
+	if (!text)
+		return;
+	for (long l = a.line; l <= b.line; l++) {
+		const struct cell *row = screen_line(scr, l);
+		int from = l == a.line ? a.col : 0, to = l == b.line ? b.col : scr->cols;
+		size_t end = len;                       /* (blanks at its end left out) */
+		for (int x = from; row && x < to; x++) {
+			uint32_t ch = row[x].ch ? row[x].ch : ' ';
+			len += kbd_utf8(ch, text + len);
+			if (ch != ' ')
+				end = len;
+		}
+		len = end;
+		if (l != b.line)
+			text[len++] = '\n';
+	}
+	gui_copy(gui, text, len);
+	free(text);
+}
+
+static void pasted(const char *text, size_t len, void *arg)
+{
+	(void)arg;
+	if (!text)
+		return;
+	char *buf = malloc(len);                /* (a line end is Enter: CR) */
+	if (!buf)
+		return;
+	for (size_t i = 0; i < len; i++)
+		buf[i] = text[i] == '\n' ? '\r' : text[i];
+	for (size_t i = 0; i < len;) {
+		ssize_t n = write(master, buf + i, len - i < 4096 ? len - i : 4096);
+		if (n <= 0)
+			break;
+		i += n;
+	}
+	free(buf);
+	screen_scroll_view(scr, -scr->view);
+	damage();
+}
+
+/* The place nearest the pointer. */
+static struct place place_at(int x, int y)
+{
+	int col = (x - PAD + cell_w / 2) / cell_w, row = (y - PAD) / cell_h;
+	col = col < 0 ? 0 : col > scr->cols ? scr->cols : col;
+	row = y < PAD ? -1 : row >= scr->rows ? scr->rows : row;
+	return (struct place){ screen_top(scr) + row, col };
+}
+
 /* ------------------------------------------------------------------ events */
 
 static void resized(struct gui_window *w, int width, int height, void *arg)
@@ -146,6 +260,8 @@ static void resized(struct gui_window *w, int width, int height, void *arg)
 	if (cols == scr->cols && rows == scr->rows)
 		return;
 	screen_resize(scr, cols, rows);
+	sel_from = sel_to;                      /* (the lines are not what they were) */
+	selecting = false;
 	tty_setsize(master, scr->cols, scr->rows);
 	gui_redraw(window);
 }
@@ -163,7 +279,16 @@ static void key(struct gui_window *w, const struct gui_key *k, void *arg)
 	(void)w, (void)arg;
 	if (!k->value)
 		return;
-	if ((k->mods & KBD_SHIFT) && (k->code == KEY_PAGEUP || k->code == KEY_PAGEDOWN)) {
+	bool shift = k->mods & KBD_SHIFT, ctrl_shift = shift && (k->mods & KBD_CTRL);
+	if (ctrl_shift && k->code == KEY_A + ('c' - 'a')) {
+		copy();
+		return;
+	}
+	if ((ctrl_shift && k->code == KEY_A + ('v' - 'a')) || (shift && k->code == KEY_INSERT)) {
+		gui_paste(gui, pasted, NULL);
+		return;
+	}
+	if (shift && (k->code == KEY_PAGEUP || k->code == KEY_PAGEDOWN)) {
 		screen_scroll_view(scr, (k->code == KEY_PAGEUP ? 1 : -1) * (scr->rows / 2));
 		damage();
 		return;
@@ -184,6 +309,7 @@ static void key(struct gui_window *w, const struct gui_key *k, void *arg)
 		buf[1] = 'O';
 	if (n) {
 		write(master, buf, n);
+		unselect();
 		screen_scroll_view(scr, -scr->view);
 		damage();
 	}
@@ -197,6 +323,20 @@ static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg
 		damage();
 	} else if (p->type == GUI_ENTER) {
 		gui_set_cursor(gui, DPY_CURSOR_TEXT);
+	} else if (p->type == GUI_BUTTON && p->button == BTN_MIDDLE && p->down) {
+		gui_paste(gui, pasted, NULL);
+	} else if (p->type == GUI_BUTTON && p->button == BTN_LEFT) {
+		if (p->down) {
+			unselect();
+			sel_from = sel_to = place_at(p->x, p->y);
+		}
+		selecting = p->down;
+	} else if (p->type == GUI_MOTION && selecting) {
+		struct place old = sel_to;
+		sel_to = place_at(p->x, p->y);
+		touch_lines(old.line, sel_to.line);
+		touch_lines(sel_from.line, sel_to.line);
+		damage();
 	}
 }
 

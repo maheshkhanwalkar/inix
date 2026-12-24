@@ -84,6 +84,16 @@ $ /tests/guitest
 ^guitest: 0 failed$
 ! sendkey ctrl-alt-f1
 
+== the clipboard: copied by one program, pasted in a terminal (term, Shift-Insert)
+! sendkey ctrl-alt-f5
+$ /tests/guitest -c 'one two three' & sleep 1; term sh -c 'cat > /tmp/pasted' & sleep 2
+! sendkey shift-insert
+! sendkey ret
+! sendkey ctrl-d
+$ sleep 1; cat /tmp/pasted; rm /tmp/pasted
+^one two three$
+! sendkey ctrl-alt-f1
+
 == the greeter: signing in starts a session (the panel); Log out ends it
 ! sendkey ctrl-alt-f5
 ! sendkey r

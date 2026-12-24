@@ -323,12 +323,18 @@ The protocols between processes are in `include/inix/proto.h`:
   with the text they typed) are read from the connection as from a
   file, so `epoll` waits for them. A client sees only its own windows
   and the input given to them; one that breaks the protocol, or reads
-  too slowly, is cut off, and when one dies its windows go.
+  too slowly, is cut off, and when one dies its windows go. The
+  clipboard is Wayland's selection: what is copied stays with the
+  program that copied it, offered in MIME types, and a program that
+  pastes gives the display a pipe's write end, which the owner is
+  handed to write it into, so no one waits on anyone and a paste can
+  be any size.
 - **Programs with windows** use `libgui` (`include/inix/gui.h`): a
   window has handlers (draw, resized, key, pointer, close), and the
   loop calls the draw handler at the screen's pace with the part to
   draw as the clip, the rest kept from the last frame; it runs timers
-  and watches the program's own descriptors too. `libdraw`
+  and watches the program's own descriptors too, and copies and pastes
+  text without blocking (even to itself). `libdraw`
   (`include/inix/draw.h`) draws: rectangles, gradients, pixmaps, text,
   and anti-aliased paths of lines and curves, filled or stroked, by
   exact pixel coverage. Text is in TrueType fonts (DejaVu Sans and Sans
@@ -346,14 +352,16 @@ The protocols between processes are in `include/inix/proto.h`:
   out, which ends the session's process group. The programs are
   `term`, `calendar` (the date and time and a month), `calc`, `clock`,
   `sketch` and `timezone` (which writes `/etc/localtime`). They draw
-  with `libui`'s widgets: buttons, entries, check boxes, lists with
-  scrollbars and menus, Tab moving the keyboard among them.
+  with `libui`'s widgets: buttons, entries (selecting with Shift or the
+  mouse; Ctrl-C, Ctrl-X, Ctrl-V), check boxes, lists with scrollbars
+  and menus, Tab moving the keyboard among them.
 - **Terminals in windows**: `term` runs a shell (or any command) on a
   pseudo-terminal of the `pty` server, which has the same line
   discipline as the console (`libtty`); it shows what is written as
   xterm does (256 colors and RGB, the other screen, scrolling regions,
   scrolling back), in DejaVu Sans Mono, and tells the shell when the
-  window changes size. When the window closes, or `term` dies, the pty
+  window changes size. The mouse selects, Ctrl-Shift-C copies, and
+  Ctrl-Shift-V, Shift-Insert or the middle button paste. When the window closes, or `term` dies, the pty
   hangs up (SIGHUP). A program waits for a child as for a file, with
   `proc_fd` and `epoll`.
 - **Network interfaces** come from the `e1000` driver (Intel 82574L, the

@@ -30,6 +30,7 @@ struct screen {
 	struct cell *hist;
 	int hist_cols, hist_len, hist_first;
 	int view;                       /* lines scrolled back (0: none) */
+	long gone;                      /* lines ever gone into it (see screen_line) */
 
 	/* The cursor, and the cell to put there. */
 	int cx, cy;
@@ -61,6 +62,14 @@ void screen_write(struct screen *s, const char *buf, size_t len);
 
 /* What row y of the window shows (scrolled back or not). */
 const struct cell *screen_row(const struct screen *s, int y);
+
+/*
+ * Lines by a number that stays theirs as they go off the top: the
+ * window's row y is line screen_top(s) + y.  screen_line is NULL for a
+ * line gone from the history, or not yet come.
+ */
+static inline long screen_top(const struct screen *s) { return s->gone - s->view; }
+const struct cell *screen_line(const struct screen *s, long line);
 
 /* Scroll back (n > 0) or forward through what went off the top. */
 void screen_scroll_view(struct screen *s, int n);
