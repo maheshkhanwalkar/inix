@@ -1,10 +1,10 @@
 /*
  * pty: pseudo-terminals.
  *
- * A pty is a terminal whose other side is a program: a terminal
- * emulator (term) holds the master, and what it writes there is typed on
- * the terminal, the slave, where a shell reads it; what the shell writes
- * is read from the master.  The slave has the line discipline (libtty,
+ * A pty is a terminal whose other side is a program: the program holds
+ * the master, and what it writes there is typed on the terminal, the
+ * slave, where a shell reads it; what the shell writes is read from the
+ * master.  The slave has the line discipline (libtty,
  * <inix/ldisc.h>), as the console's terminals do.
  *
  * Anyone may open one (PTY_OPEN, on the service handle): a pty is

@@ -7,9 +7,9 @@
  * can never reach the next file to use the slot.  (Clients say when
  * they close; one that says so too early would otherwise read whatever
  * someone opens next.)  Opening a file mints a new badged handle to our
- * endpoint and moves it to the caller.  Permissions are checked here, on path requests, with
- * the credentials the VFS sends along; an open file then allows what it
- * was opened for, as in Unix.
+ * endpoint and moves it to the caller.  Permissions are checked here,
+ * on path requests, with the credentials the VFS sends along; an open
+ * file then allows what it was opened for, as in Unix.
  */
 #include <errno.h>
 #include <sys/epoll.h>

@@ -1,6 +1,7 @@
 /*
- * Calls on paths: they go to the VFS server (found through the name
- * service), which forwards them to the file system holding the path.
+ * Calls on paths: they go to the VFS server, through our namespace
+ * handle (see vfs_handle), which forwards them to the file system
+ * holding the path.
  * The VFS takes absolute paths, so relative ones are made absolute
  * here, against the working directory or, for the *at calls, the path
  * the directory descriptor was opened as.

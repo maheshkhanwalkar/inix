@@ -3,8 +3,8 @@
  *
  * Every operation takes a struct ipc_msg (defined in <inix/sys/ipc.h>):
  *
- *	struct ipc_msg m = { .tag = FS_READ, .w = { fd, len }, .rbuf = buf, .rmax = len };
- *	if (ipc_call(fs, &m) == 0) ... m.rlen bytes are in buf ...
+ *	struct ipc_msg m = { .tag = FILE_READ, .w = { off, len }, .rbuf = buf, .rmax = len };
+ *	if (ipc_rpc(file, &m) >= 0) ... m.rlen bytes are in buf ...
  */
 #ifndef _INIX_IPC_H_
 #define _INIX_IPC_H_

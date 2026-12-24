@@ -5,10 +5,10 @@
  * own size: bread() returns a buffer that stays valid until brelse().
  * Modified buffers are marked with bdirty() and written by bflush() (or
  * when they are evicted, unless the file system keeps them for its
- * journal: bcache_keep_dirty).  libfs calls the file system's sync operation
- * after every modifying request and bsync() on an explicit sync, so file
- * systems just make their sync call bflush().  Servers are single threaded, so there is no
- * locking.
+ * journal: bcache_keep_dirty).  libfs calls the file system's sync
+ * operation after every modifying request and bsync() on an explicit
+ * sync, so file systems just make their sync call bflush().  Servers are
+ * single threaded, so there is no locking.
  */
 #ifndef _INIX_BCACHE_H_
 #define _INIX_BCACHE_H_
