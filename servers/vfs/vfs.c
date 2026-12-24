@@ -502,6 +502,31 @@ static long list_mount(struct ns *ns, uint64_t i, char *buf, struct ipc_msg *rep
 }
 
 /* VFS_NS_FORK: a namespace layered on ns. */
+/*
+ * Entry i of process pid's namespace, for /proc/N/ns: the one it said is
+ * its own (SYS_proc_ns).  Its user's, or root's, to see.
+ */
+static long list_proc_mount(int pid, uint64_t i, const struct cred *cr, char *buf,
+			    struct ipc_msg *reply)
+{
+	struct proc_info pi;
+	uint64_t badge;
+
+	if (pid <= 0 || sys_proc_info(pid - 1, &pi) != pid)
+		return -ESRCH;
+	if (cr->uid != 0 && cr->uid != pi.uid)
+		return -EACCES;
+	long r = sys_proc_ns(pid, endpoint, &badge);
+	if (r < 0)
+		return r;
+	struct ns *ns = ns_get(badge);
+	if (!ns)
+		return -ENOENT;
+	r = list_mount(ns, i, buf, reply);
+	ns_put(ns);
+	return r;
+}
+
 static long do_ns_fork(struct ns *ns, const struct cred *cr, struct ipc_msg *reply)
 {
 	long err;
@@ -822,6 +847,8 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 	case VFS_BIND:
 		return do_bind(ns, buf, req->rlen, cr);
 	case VFS_MOUNTS:
+		if (req->w[1])
+			return list_proc_mount(req->w[1], req->w[0], cr, buf, reply);
 		return list_mount(ns, req->w[0], buf, reply);
 	case VFS_NS_FORK:
 		return do_ns_fork(ns, cr, reply);

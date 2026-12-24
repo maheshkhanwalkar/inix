@@ -77,7 +77,9 @@
 #define SYS_timer_getoverrun 66  /* (id) -> overruns of the last signal taken */
 #define SYS_timer_delete    67   /* (id) */
 #define SYS_badge_released  68   /* (endpoint, uint64_t *badge): a watched badge released */
-#define SYS_MAXSYSCALL      69
+#define SYS_proc_setns      69   /* (handle): it is our namespace */
+#define SYS_proc_ns         70   /* (pid, endpoint, uint64_t *badge): its namespace's badge */
+#define SYS_MAXSYSCALL      71
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

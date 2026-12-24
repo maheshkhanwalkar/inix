@@ -35,6 +35,7 @@ struct proc_info {
 /* proc_info flags (the kernel's P_* of the same values). */
 #define PI_EXITING      0x2     /* its threads are dying */
 #define PI_ZOMBIE       0x4     /* gone, but for its exit status */
+#define PI_STOPPED      0x8     /* stopped (SIGSTOP, ...) */
 
 /* What SYS_bootinfo tells driver processes. */
 struct sys_bootinfo {

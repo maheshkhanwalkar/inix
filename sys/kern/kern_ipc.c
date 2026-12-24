@@ -271,6 +271,39 @@ long sys_badge_released(struct trap_frame *f)
 	return -EAGAIN;
 }
 
+/*
+ * A process's namespace is a handle to the VFS (share/doc/namespaces.md),
+ * which only libc knows to be the one: it says so (SYS_proc_setns), and
+ * the VFS asks (SYS_proc_ns), for /proc/N/ns.  The kernel only keeps the
+ * handle's number, so the answer is what the handle is when asked.
+ */
+long sys_proc_setns(struct trap_frame *f)
+{
+	int h = frame_arg(f, 0);
+	if (h && !handle_get(curproc, h, KOBJ_ENDPOINT, NULL))
+		return -EBADF;
+	curproc->p_ns = h;
+	return 0;
+}
+
+/* (pid, endpoint, uint64_t *badge): only to the endpoint's owner, and of a handle to it. */
+long sys_proc_ns(struct trap_frame *f)
+{
+	struct endpoint *ep = get_endpoint(frame_arg(f, 1), NULL);
+	struct proc *p = proc_find(frame_arg(f, 0));
+	uint64_t badge;
+
+	if (!ep)
+		return -EBADF;
+	if (ep->ep_owner != curproc)
+		return -EPERM;
+	if (!p || (p->p_flags & (P_EXITING | P_ZOMBIE)))
+		return -ESRCH;
+	if (!p->p_ns || handle_get(p, p->p_ns, KOBJ_ENDPOINT, &badge) != &ep->ep_kobj)
+		return -ENOENT;
+	return copyout(&badge, (void *)frame_arg(f, 2), sizeof(badge)) ? -EFAULT : 0;
+}
+
 /* --------------------------------------------------------------- transfer */
 
 /*

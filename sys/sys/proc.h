@@ -125,6 +125,7 @@ struct proc {
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
 	int p_pgid;                     /* process group (for signals) */
+	int p_ns;                       /* the handle that is our namespace (0: none said) */
 	struct sigaction p_sigacts[NSIG];
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
 	struct ksiginfo p_siginfo[NSIG]; /* about each signal in p_sigpending */

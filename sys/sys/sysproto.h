@@ -38,6 +38,8 @@ long sys_reboot(struct trap_frame *f);
 /* kern_ipc.c */
 long sys_handle_dup(struct trap_frame *f);
 long sys_badge_released(struct trap_frame *f);
+long sys_proc_setns(struct trap_frame *f);
+long sys_proc_ns(struct trap_frame *f);
 long sys_endpoint_create(struct trap_frame *f);
 long sys_ipc_call(struct trap_frame *f);
 long sys_ipc_recv(struct trap_frame *f);

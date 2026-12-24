@@ -182,7 +182,9 @@ struct io_dirent {
 #define VFS_RMDIR       0x0305  /* bulk: path */
 #define VFS_RENAME      0x0306  /* bulk: "old\0new" */
 #define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct io_statvfs */
-#define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
+#define VFS_MOUNTS      0x0308  /* w0: index, w1: pid (0: ours) -> bulk:
+				   "path\0description", of the namespace of
+				   process pid (its user's or root's to see) */
 #define VFS_STAT        0x0309  /* bulk: path -> bulk: struct io_stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */

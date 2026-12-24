@@ -113,7 +113,10 @@ A process (`sys/sys/proc.h`) is:
 - signal state;
 - timers;
 - a process group;
-- threads.
+- threads;
+- which of its handles is its namespace, as libc says (`proc_setns`).
+  The kernel only keeps the number, for the VFS to ask (`proc_ns`) when
+  `/proc/N/ns` is read.
 
 Each thread has its own kernel stack, with its user registers saved at
 the top on entry.
@@ -217,7 +220,7 @@ changed after.
 
 ## System calls
 
-There are 69 (`sys/sys/syscall.h`).  Each handler lives with what it
+There are 71 (`sys/sys/syscall.h`).  Each handler lives with what it
 works on; `sys/sys/sysproto.h` says where.  Handlers get the trap
 frame, fetch their arguments with `frame_arg`, and copy user memory
 with `copyin`/`copyout`.  The return value is a result or a negative
@@ -228,7 +231,7 @@ errno.
 | processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `getpid`, `getpgid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj` |
-| handles | `handle_close`, `handle_dup`, `badge_released` |
+| handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `vm_map_phys`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |
 | credentials | `getcred`, `setcred` |

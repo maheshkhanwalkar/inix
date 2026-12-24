@@ -199,6 +199,12 @@ static inline long sys_bootinfo(struct sys_bootinfo *bi)
 static inline long sys_proc_info(long after, struct proc_info *pi)
 { return __inix_syscall2(SYS_proc_info, after, (long)pi); }
 
+/* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
+static inline long sys_proc_setns(int h)
+{ return __inix_syscall1(SYS_proc_setns, h); }
+static inline long sys_proc_ns(int pid, int ep, uint64_t *badge)
+{ return __inix_syscall3(SYS_proc_ns, pid, ep, (long)badge); }
+
 /* Futexes: <sys/futex.h>. */
 static inline long sys_futex(volatile uint32_t *addr, int op, uint32_t val, long timeout_or_n,
 			     volatile uint32_t *addr2, uint32_t val3)

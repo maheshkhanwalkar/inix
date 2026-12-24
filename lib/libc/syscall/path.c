@@ -80,6 +80,7 @@ int ns_set(int handle)
 		return __seterr(-EBADF);
 	int old = __ns_handle;
 	__ns_handle = handle;
+	sys_proc_setns(handle);         /* (for /proc/N/ns) */
 	if (old)
 		sys_handle_close(old);
 	return 0;
@@ -543,12 +544,17 @@ int vfs_mount_file(const char *path, int fd, const char *what)
 
 int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen)
 {
+	return vfs_getmount_of(0, i, path, pathlen, what, whatlen);
+}
+
+int vfs_getmount_of(int pid, int i, char *path, size_t pathlen, char *what, size_t whatlen)
+{
 	char buf[2 * PATH_MAX];
 	int vfs = vfs_handle();
 
 	if (vfs < 0)
 		return __seterr(vfs);
-	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i } };
+	struct ipc_msg m = { .tag = VFS_MOUNTS, .w = { i, pid } };
 	long r = ipc_rpc_str(vfs, &m, buf, sizeof(buf));
 	if (r < 0)
 		return __seterr(r);

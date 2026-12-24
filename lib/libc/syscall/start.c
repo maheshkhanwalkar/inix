@@ -76,6 +76,8 @@ void __libc_start(void *start, size_t len)
 		envc = h->envc;
 		int ns = startup_handle("ns"), boot = startup_handle("boot");
 		__ns_handle = ns > 0 ? ns : 0;          /* our namespace (path.c) */
+		if (ns > 0)
+			sys_proc_setns(ns);             /* (for /proc/N/ns) */
 		__boot_handle = boot > 0 ? boot : 0;
 	}
 	sys_getcred(&cr);

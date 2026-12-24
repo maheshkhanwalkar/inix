@@ -118,6 +118,8 @@ int vfs_mount_file(const char *path, int fd, const char *what);
 int vfs_bind(const char *path, const char *dir);
 /* Get the i-th mount: its path and description.  ENOENT past the end. */
 int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
+/* The same, of process pid's namespace (/proc/N/ns): its user's or root's. */
+int vfs_getmount_of(int pid, int i, char *path, size_t pathlen, char *what, size_t whatlen);
 int vfs_unmount(const char *path);
 
 /*
