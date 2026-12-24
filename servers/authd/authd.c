@@ -149,13 +149,14 @@ static long become(uint64_t token, const struct passwd *pw)
 
 /*
  * Replace the user's hash in /etc/shadow (adding a line if they have
- * none): write a new file, then rename it over the old one, so that a
- * crash leaves one or the other.
+ * none): write a new file, on the disk before it is renamed over the old
+ * one, so that a crash leaves one or the other whole.  (Only we write
+ * it, one request at a time: the new file's name may be fixed.)
  */
 static long set_password(const char *user, const char *hash)
 {
-	char line[512];
-	size_t ulen = strlen(user);
+	char *line = NULL;
+	size_t cap = 0, ulen = strlen(user);
 	bool found = false;
 	long r = 0;
 
@@ -170,7 +171,7 @@ static long set_password(const char *user, const char *hash)
 			fclose(in);
 		return r;
 	}
-	while (in && fgets(line, sizeof(line), in)) {
+	while (in && getline(&line, &cap, in) > 0) {        /* (lines of any length) */
 		if (strncmp(line, user, ulen) == 0 && line[ulen] == ':') {
 			/* Keep the fields after the hash, if any. */
 			char *rest = strchr(line + ulen + 1, ':');
@@ -182,9 +183,10 @@ static long set_password(const char *user, const char *hash)
 	}
 	if (!found)
 		fprintf(out, "%s:%s:::::::\n", user, hash);     /* (shadow(5): nine fields) */
+	free(line);
 	if (in)
 		fclose(in);
-	if (fflush(out) != 0 || ferror(out))
+	if (fflush(out) != 0 || ferror(out) || fsync(fd) < 0)
 		r = -EIO;
 	fclose(out);
 	if (r == 0 && rename(SHADOW_NEW, SHADOW) < 0)
