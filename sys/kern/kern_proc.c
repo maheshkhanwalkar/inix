@@ -29,6 +29,42 @@ unsigned nprocs;
 static int next_pid = 1;
 
 
+/* ------------------------------------------------------------ domains */
+
+struct domain domain0 = { .d_id = 0, .d_refs = 1 };     /* (never goes) */
+static uint32_t next_domain = 1;
+
+bool domain_sees(const struct domain *d, const struct domain *of)
+{
+	for (; of; of = of->d_parent)
+		if (of == d)
+			return true;
+	return false;
+}
+
+struct domain *domain_new(struct domain *d)
+{
+	struct domain *n = kmem_zalloc(sizeof(*n));
+	if (!n)
+		return NULL;
+	n->d_id = next_domain++;
+	n->d_refs = 1;
+	n->d_parent = d;
+	d->d_refs++;
+	return n;
+}
+
+void domain_put(struct domain *d)
+{
+	while (d && --d->d_refs == 0) {
+		struct domain *parent = d->d_parent;
+		kmem_free(d, sizeof(*d));
+		d = parent;
+	}
+}
+
+/* --------------------------------------------------------- processes */
+
 static bool pid_in_use(int pid)
 {
 	struct proc *p;
@@ -54,6 +90,8 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_flags = flags;
 	p->p_ppid = curproc->p_pid;
 	p->p_cred = curproc->p_cred;    /* (the kernel's, for init: root) */
+	p->p_domain = curproc->p_domain;
+	p->p_domain->d_refs++;
 	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
@@ -162,6 +200,7 @@ void proc_free(struct proc *p)
 	KASSERT(p->p_flags & P_ZOMBIE);
 	LIST_REMOVE(p, p_list);
 	nprocs--;
+	domain_put(p->p_domain);
 	cpu_proc_free(p);
 	kmem_free(p, sizeof(*p));
 }
@@ -334,34 +373,65 @@ long sys_ipc_watch(struct trap_frame *f)
 long sys_getpgid(struct trap_frame *f)
 {
 	struct proc *p = frame_arg(f, 0) ? proc_find(frame_arg(f, 0)) : curproc;
-	return p && !(p->p_flags & P_ZOMBIE) ? p->p_pgid : -ESRCH;
+	return p && !(p->p_flags & P_ZOMBIE) && domain_sees(curproc->p_domain, p->p_domain)
+	       ? p->p_pgid : -ESRCH;
 }
 
 /*
- * Information about the process with the smallest pid above frame_arg(f, 0);
- * returns that pid, or 0 if there is none.  Iterating by pid rather than
- * by list position stays consistent while processes come and go.
+ * Information about the process with the smallest pid above 'after'
+ * that domain d sees, into upi; returns that pid, or 0 if there is none.
+ * Iterating by pid rather than by list position stays consistent while
+ * processes come and go.  A parent d does not see is pid 0.
  */
-long sys_proc_info(struct trap_frame *f)
+static long proc_info(const struct domain *d, pid_t after, void *upi)
 {
 	struct proc *p, *best = NULL;
-	pid_t after = frame_arg(f, 0);
 
 	LIST_FOREACH(p, &allproc, p_list)
-		if (p->p_pid > after && (!best || p->p_pid < best->p_pid))
+		if (p->p_pid > after && (!best || p->p_pid < best->p_pid) &&
+		    domain_sees(d, p->p_domain))
 			best = p;
 	if (!best)
 		return 0;
+	struct proc *parent = proc_find(best->p_ppid);
 	struct proc_info pi = {
 		.pid = best->p_pid,
-		.ppid = best->p_ppid,
+		.ppid = parent && domain_sees(d, parent->p_domain) ? best->p_ppid : 0,
 		.nthreads = best->p_nthreads,
 		.flags = best->p_flags,
 		.mem = best->p_vmspace ? best->p_vmspace->vs_size : 0,
 		.uid = best->p_cred.uid,
 		.gid = best->p_cred.gid,
 		.pgid = best->p_pgid,
+		.domain = best->p_domain->d_id,
 	};
 	strlcpy(pi.name, best->p_name, sizeof(pi.name));
-	return copyout(&pi, (void *)frame_arg(f, 1), sizeof(pi)) ? -EFAULT : best->p_pid;
+	return copyout(&pi, upi, sizeof(pi)) ? -EFAULT : best->p_pid;
+}
+
+/* (after pid, struct proc_info *): as our domain sees them. */
+long sys_proc_info(struct trap_frame *f)
+{
+	return proc_info(curproc->p_domain, frame_arg(f, 0), (void *)frame_arg(f, 1));
+}
+
+/*
+ * (domain, after pid, struct proc_info *): as domain sees them, for a
+ * server of the system's domain answering a client in it (procfs).
+ */
+long sys_proc_info_in(struct trap_frame *f)
+{
+	uint32_t id = frame_arg(f, 0);
+	struct domain *d = id == 0 ? &domain0 : NULL;
+	struct proc *p;
+
+	if (curproc->p_domain != &domain0)
+		return -EPERM;
+	LIST_FOREACH(p, &allproc, p_list)
+		for (struct domain *q = p->p_domain; q && !d; q = q->d_parent)
+			if (q->d_id == id)
+				d = q;
+	if (!d)
+		return -ESRCH;
+	return proc_info(d, frame_arg(f, 1), (void *)frame_arg(f, 2));
 }

@@ -59,6 +59,7 @@ long sys_ipc_watch(struct trap_frame *f);
 long sys_memobj_resize(struct trap_frame *f);
 long sys_getpgid(struct trap_frame *f);
 long sys_proc_info(struct trap_frame *f);
+long sys_proc_info_in(struct trap_frame *f);
 long sys_waitpid(struct trap_frame *f);
 
 /* kern_prot.c */

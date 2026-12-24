@@ -17,7 +17,7 @@ long sys_getcred(struct trap_frame *f)
 	return copyout(&curproc->p_cred, (void *)frame_arg(f, 0), sizeof(struct cred)) ? -EFAULT : 0;
 }
 
-/* Read new credentials from user space and check them. */
+/* Read new credentials from user space and check them (root's to give). */
 static int get_cred(uintptr_t uaddr, struct cred *cr)
 {
 	if (curproc->p_cred.uid != 0)
@@ -27,12 +27,15 @@ static int get_cred(uintptr_t uaddr, struct cred *cr)
 	return cr->ngroups <= CRED_NGROUPS ? 0 : -EINVAL;
 }
 
+/* Root's, in any domain: the domain stays. */
 long sys_setcred(struct trap_frame *f)
 {
 	struct cred cr;
 	int err = get_cred(frame_arg(f, 0), &cr);
-	if (err == 0)
+	if (err == 0) {
+		cr.domain = curproc->p_cred.domain;
 		curproc->p_cred = cr;
+	}
 	return err;
 }
 
@@ -48,10 +51,12 @@ long sys_ipc_setcred(struct trap_frame *f)
 {
 	struct cred cr;
 	struct proc *p = ipc_caller(frame_arg(f, 0));
-	int err = get_cred(frame_arg(f, 1), &cr);
+	int err = !cred_is_root(&curproc->p_cred) ? -EPERM : get_cred(frame_arg(f, 1), &cr);
 	if (err == 0 && !p)
 		err = -ESRCH;
-	if (err == 0)
+	if (err == 0) {
+		cr.domain = p->p_cred.domain;   /* (the machine's root's alone; the domain stays) */
 		p->p_cred = cr;
+	}
 	return err;
 }

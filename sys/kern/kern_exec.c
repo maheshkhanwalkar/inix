@@ -105,11 +105,12 @@ int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
  * lasts until its last process is reaped: the first command of a
  * pipeline may be done before the last is started.
  */
+/* Is pgid a process group we see? */
 static bool pgrp_exists(int pgid)
 {
 	struct proc *p;
 	LIST_FOREACH(p, &allproc, p_list)
-		if (p->p_pgid == pgid && p != &proc0)
+		if (p->p_pgid == pgid && p != &proc0 && domain_sees(curproc->p_domain, p->p_domain))
 			return true;
 	return false;
 }
@@ -132,6 +133,8 @@ long sys_spawn(struct trap_frame *f)
 		strlcpy(name, "?", sizeof(name));
 	if ((a.flags & SPAWN_DRIVER) && !(curproc->p_flags & P_DRIVER))
 		return -EPERM;
+	if ((a.flags & SPAWN_DRIVER) && (a.flags & SPAWN_ISOLATE))
+		return -EINVAL;
 	int prio = a.priority ? a.priority : PRIO_DEFAULT;
 	if (prio < 1 || prio >= NPRIO - 1 || (prio < PRIO_DEFAULT && !(curproc->p_flags & P_DRIVER)))
 		return -EPERM;
@@ -162,6 +165,16 @@ long sys_spawn(struct trap_frame *f)
 		return -ENOMEM;
 	if (a.flags & SPAWN_SETPGID)
 		p->p_pgid = a.pgid ? a.pgid : p->p_pid;
+	if (a.flags & SPAWN_ISOLATE) {
+		struct domain *d = domain_new(curproc->p_domain);
+		if (!d) {
+			err = -ENOMEM;
+			goto fail;
+		}
+		domain_put(p->p_domain);
+		p->p_domain = d;
+	}
+	cred.domain = p->p_domain->d_id;        /* (whatever was asked) */
 	p->p_cred = cred;
 	struct vmspace *src = curproc->p_vmspace;
 	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||

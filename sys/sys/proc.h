@@ -104,6 +104,28 @@ struct proc_watch {
 };
 #define PROC_WATCH_MAX  16              /* endpoints watching one process */
 
+/*
+ * A process domain: the processes a process can see and signal (by pid:
+ * its handles are its to use) are those in its domain and the domains
+ * nested in it.  A process is in its parent's, or in a new one nested in
+ * it (SPAWN_ISOLATE).  Root in any domain but domain0 is not the
+ * machine's root (<sys/ucred.h>).  Counted by its processes and nested
+ * domains.
+ */
+struct domain {
+	uint32_t d_id;
+	int d_refs;
+	struct domain *d_parent;
+};
+
+extern struct domain domain0;
+
+/* Is 'of' domain d or nested in it? */
+bool domain_sees(const struct domain *d, const struct domain *of);
+/* A new domain nested in d, counted once; NULL if out of memory. */
+struct domain *domain_new(struct domain *d);
+void domain_put(struct domain *d);
+
 struct proc {
 	struct kobj p_kobj;             /* must be first: processes are kernel objects */
 	int p_pid;
@@ -124,6 +146,7 @@ struct proc {
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
+	struct domain *p_domain;        /* (counted; p_cred.domain is its id) */
 	int p_pgid;                     /* process group (for signals) */
 	int p_ns;                       /* the handle that is our namespace (0: none said) */
 	struct sigaction p_sigacts[NSIG];

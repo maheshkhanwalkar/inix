@@ -198,6 +198,9 @@ static inline long sys_bootinfo(struct sys_bootinfo *bi)
 /* The first process with a pid above 'after': returns its pid, 0 at the end. */
 static inline long sys_proc_info(long after, struct proc_info *pi)
 { return __inix_syscall2(SYS_proc_info, after, (long)pi); }
+/* The same, as process domain 'domain' sees them (for servers of domain 0). */
+static inline long sys_proc_info_in(uint32_t domain, long after, struct proc_info *pi)
+{ return __inix_syscall3(SYS_proc_info_in, domain, after, (long)pi); }
 
 /* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
 static inline long sys_proc_setns(int h)

@@ -29,7 +29,7 @@
 #define TID_GEN_BITS   14
 #define TID_INDEX(tid) ((tid) & ((1u << TID_INDEX_BITS) - 1))
 
-struct proc proc0 = { .p_pid = 0, .p_name = "kernel" };
+struct proc proc0 = { .p_pid = 0, .p_name = "kernel", .p_domain = &domain0 };
 unsigned nthreads;
 
 static struct thread *thread_table[CONFIG_MAX_THREADS];

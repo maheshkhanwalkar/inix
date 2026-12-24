@@ -80,7 +80,7 @@ long sys_reboot(struct trap_frame *f)
 {
 	unsigned how = frame_arg(f, 0);
 
-	if (curproc->p_cred.uid != 0)
+	if (!cred_is_root(&curproc->p_cred))
 		return -EPERM;
 	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;

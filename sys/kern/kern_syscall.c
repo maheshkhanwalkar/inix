@@ -70,6 +70,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_klog_read] = sys_klog_read,
 	[SYS_bootinfo] = sys_bootinfo,
 	[SYS_proc_info] = sys_proc_info,
+	[SYS_proc_info_in] = sys_proc_info_in,
 	[SYS_set_tls] = sys_set_tls,
 	[SYS_console_release] = sys_console_release,
 	[SYS_proc_watch] = sys_proc_watch,

@@ -10,6 +10,8 @@
 				   (requires them ourselves; device access
 				   comes from device resources instead) */
 #define SPAWN_SETPGID     0x2   /* put the child in process group 'pgid' */
+#define SPAWN_ISOLATE     0x4   /* in a new process domain, nested in ours
+				   (<sys/proc.h>): it sees only its own */
 #define SPAWN_MAX_HANDLES 64
 #define SPAWN_MAX_STARTUP (64 * 1024)
 

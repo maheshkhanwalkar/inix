@@ -29,7 +29,7 @@ struct proc_info {
 	char name[16];
 	uint32_t uid, gid;
 	int32_t pgid;
-	uint32_t reserved;
+	uint32_t domain;        /* its process domain (0: the system's) */
 };
 
 /* proc_info flags (the kernel's P_* of the same values). */

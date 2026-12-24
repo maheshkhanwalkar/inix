@@ -268,6 +268,7 @@ void postsig(void)
 static bool may_signal(const struct proc *p)
 {
 	return p != &proc0 && p->p_pid != 1 && !(p->p_flags & P_ZOMBIE) &&
+	       domain_sees(curproc->p_domain, p->p_domain) &&
 	       (curproc->p_cred.uid == 0 || curproc->p_cred.uid == p->p_cred.uid);
 }
 
@@ -294,8 +295,9 @@ long sys_kill(struct trap_frame *f)
 	LIST_FOREACH(p, &allproc, p_list) {
 		bool match = pid > 0 ? p->p_pid == pid : pid == -1 ? p != curproc
 								    : p->p_pgid == group;
-		if (!match || p == &proc0 || (p->p_flags & P_ZOMBIE))
-			continue;
+		if (!match || p == &proc0 || (p->p_flags & P_ZOMBIE) ||
+		    !domain_sees(curproc->p_domain, p->p_domain))
+			continue;               /* (one we cannot see is not there) */
 		found++;
 		if (!may_signal(p))
 			continue;
