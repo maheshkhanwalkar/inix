@@ -2,8 +2,12 @@
  * guitest: libgui and libdraw, on the display (which must be on the
  * screen, Ctrl-Alt-F5, for frames to come).  Run as root: what is on
  * the screen is looked at with DPY_SCREENSHOT.
+ *
+ * guitest -c text puts text on the clipboard, and keeps it there (to be
+ * pasted elsewhere) for ten seconds.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <inix/gui.h>
 #include <inix/ipc.h>
@@ -83,6 +87,31 @@ static void tick(void *arg)
 	ticks++;
 }
 
+/* What a paste brought: pasted is set once it has come. */
+static bool pasted;
+static char *paste_text;
+static size_t paste_len;
+
+static void got_paste(const char *text, size_t len, void *arg)
+{
+	(void)arg;
+	pasted = true;
+	free(paste_text);
+	paste_text = text ? malloc(len + 1) : NULL;
+	if (paste_text)
+		memcpy(paste_text, text, len + 1);
+	paste_len = len;
+}
+
+/* Paste, and turn the loop till it has come (or two seconds go by). */
+static void paste(struct gui *g)
+{
+	pasted = false;
+	gui_paste(g, got_paste, NULL);
+	for (uint64_t end = sys_clock() + 2000000000ull; !pasted && sys_clock() < end;)
+		gui_dispatch(g, 10);
+}
+
 /* Turn the loop until cond holds (or a second goes by), and a little more. */
 #define UNTIL(g, cond) do {                                                  \
 	for (int i_ = 0; i_ < 50 && !(cond); i_++)                           \
@@ -91,10 +120,25 @@ static void tick(void *arg)
 		gui_dispatch(g, 10);                                         \
 } while (0)
 
-int main(void)
+/* guitest -c text */
+static int copy_for_a_while(const char *text)
+{
+	struct gui *g = gui_open();
+	if (!g)
+		return 1;
+	gui_copy(g, text, strlen(text));
+	for (uint64_t end = sys_clock() + 10000000000ull; sys_clock() < end;)
+		gui_dispatch(g, 100);
+	gui_close(g);
+	return 0;
+}
+
+int main(int argc, char **argv)
 {
 	static const struct gui_handlers handlers = { .draw = draw, .resized = resized };
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (argc == 3 && strcmp(argv[1], "-c") == 0)
+		return copy_for_a_while(argv[2]);
 	service = ns_lookup("display", false);
 	struct gui *g = gui_open();
 	check("opens the display", service > 0 && g);
@@ -179,6 +223,38 @@ int main(void)
 	gui_window_destroy(w);
 	UNTIL(g, count(RED) == 0);
 	check("destroying the window takes its popup", count(RED) == 0 && count(GREEN) == 0);
+
+	/* The clipboard: copied and pasted here, through the display and a pipe. */
+	gui_copy(g, "héllo", strlen("héllo"));
+	paste(g);
+	check("copy, then paste", pasted && paste_text && strcmp(paste_text, "héllo") == 0);
+	size_t big = 300000;                    /* (more than a pipe holds) */
+	char *text = malloc(big);
+	for (size_t i = 0; i < big; i++)
+		text[i] = 'a' + i % 26;
+	gui_copy(g, text, big);
+	paste(g);
+	check("a big paste, all of it", pasted && paste_len == big && paste_text &&
+					memcmp(paste_text, text, big) == 0);
+	free(text);
+	struct gui *g2 = gui_open();
+	if (g2) {
+		gui_copy(g2, "other", 5);
+		gui_dispatch(g2, 0);
+		/* (g pastes, g2 must answer: turn both) */
+		pasted = false;
+		gui_paste(g, got_paste, NULL);
+		for (int i = 0; i < 100 && !pasted; i++) {
+			gui_dispatch(g2, 5);
+			gui_dispatch(g, 5);
+		}
+		check("another program's copy, pasted", pasted && paste_text &&
+							strcmp(paste_text, "other") == 0);
+		gui_close(g2);
+	}
+	UNTIL(g, false);
+	paste(g);
+	check("its program gone, nothing to paste", pasted && !paste_text);
 	gui_close(g);
 	printf("guitest: %d failed\n", failures);
 	return failures != 0;

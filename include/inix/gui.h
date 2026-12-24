@@ -79,6 +79,17 @@ int gui_every_second(struct gui *g, void (*fn)(void *arg), void *arg);
 int gui_watch(struct gui *g, int fd, unsigned events, void (*fn)(int fd, unsigned ev, void *arg),
 	      void *arg);
 
+/*
+ * The clipboard.  gui_copy puts text on it: libgui keeps a copy, and the
+ * loop writes it to whoever pastes, meanwhile.  gui_paste asks for what
+ * is on it, as text, and calls done(text, len, arg) once all of it has
+ * come, the loop running on meanwhile (text NULL: nothing to paste, or
+ * nothing as text).  The text, NUL-ended, is done's only until it returns.
+ */
+#define GUI_PASTE_MAX   (16 << 20)      /* more is cut off */
+void gui_copy(struct gui *g, const char *text, size_t len);
+int gui_paste(struct gui *g, void (*done)(const char *text, size_t len, void *arg), void *arg);
+
 /* Windows. */
 struct gui_window *gui_window(struct gui *g, const char *title, int width, int height,
 			      const struct gui_handlers *h, void *arg);

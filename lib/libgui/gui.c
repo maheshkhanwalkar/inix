@@ -9,9 +9,15 @@
  * what changed is drawn again; it is drawn when the display says the
  * last was shown (FRAME), or at once when the window is new or has been
  * given a size (CONFIGURE), whose answer goes with it.
+ *
+ * The clipboard: what was copied is kept here, and a paste of it is
+ * written to the paster's pipe by a watch, a PIPE_BUF at a time, so
+ * that the loop never waits on another program (or on itself, pasting
+ * what it copied).  A paste is read the same way.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -19,6 +25,7 @@
 #include <sys/epoll.h>
 #include <sys/queue.h>
 #include <inix/ipc.h>
+#include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/gui.h>
@@ -27,6 +34,9 @@
 #define BATCH_WORDS     (IPC_MAX_BULK / 4)
 #define MAX_WATCH       16
 #define MAX_TIMERS      32
+#define MAX_SENDS       4       /* pastes of what we copied, being written */
+#define MAX_PASTES      4       /* our pastes, being read */
+#define TEXT_TYPE       "text/plain;charset=utf-8"
 
 struct gbuf {
 	uint32_t id;                    /* 0: none */
@@ -71,6 +81,16 @@ struct watch {
 	void *arg;
 };
 
+/* Text going to a pipe, or coming from one. */
+struct transfer {
+	int fd;                         /* -1: a free slot */
+	struct gui *g;
+	char *data;
+	size_t len, done, cap;          /* done: written (sends); cap: room (pastes) */
+	void (*fn)(const char *text, size_t len, void *arg);    /* pastes: who wants it */
+	void *arg;
+};
+
 struct gui {
 	int h, fd, ep;
 	bool dead, quit;
@@ -83,6 +103,10 @@ struct gui {
 	struct timer timers[MAX_TIMERS];
 	int next_timer;
 	struct watch watches[MAX_WATCH];
+	char *copied;                   /* what we offer on the clipboard (NULL: nothing) */
+	size_t copied_len;
+	uint32_t offer;                 /* its name */
+	struct transfer sends[MAX_SENDS], pastes[MAX_PASTES];
 };
 
 /* -------------------------------------------------------------- commands */
@@ -409,8 +433,21 @@ static void configure(struct gui_window *w, const struct dpy_event *e)
 	gui_redraw(w);
 }
 
+static void send_copied(struct gui *g, uint32_t offer, uint32_t transfer);
+
 static void event(struct gui *g, const struct dpy_event *e)
 {
+	if (e->type == DPY_EV_SEND) {
+		send_copied(g, e->id, e->b);
+		return;
+	}
+	if (e->type == DPY_EV_CANCELLED) {      /* someone else copied since */
+		if (e->id == g->offer) {
+			free(g->copied);
+			g->copied = NULL;
+		}
+		return;
+	}
 	if (e->type == DPY_EV_RELEASE) {
 		struct gui_window *w;
 		LIST_FOREACH(w, &g->windows, link)
@@ -467,6 +504,166 @@ static void event(struct gui *g, const struct dpy_event *e)
 	}
 }
 
+/* ------------------------------------------------------------- clipboard */
+
+static void transfer_end(struct gui *g, struct transfer *t)
+{
+	gui_watch(g, t->fd, 0, NULL, NULL);
+	close(t->fd);
+	free(t->data);
+	*t = (struct transfer){ .fd = -1 };
+}
+
+/* The paster's pipe has room: some more of it. */
+static void write_more(int fd, unsigned ev, void *arg)
+{
+	struct transfer *t = arg;
+	struct gui *g = t->g;
+	size_t n = t->len - t->done < PIPE_BUF ? t->len - t->done : PIPE_BUF;
+	/* (pwrite, not write: a paster gone is no reason for SIGPIPE) */
+	ssize_t r = n && !(ev & (EPOLLERR | EPOLLHUP)) ? pwrite(fd, t->data + t->done, n, 0) : -1;
+	if (r > 0)
+		t->done += r;
+	if (r <= 0 || t->done == t->len)
+		transfer_end(g, t);             /* (the close is the paster's end of file) */
+}
+
+/* Someone pastes what we offered: take their pipe, and fill it as it has room. */
+static void send_copied(struct gui *g, uint32_t offer, uint32_t id)
+{
+	flush(g);
+	struct ipc_msg m = { .tag = DPY_TRANSFER, .w = { id } };
+	char type[64];
+	m.rbuf = type;
+	m.rmax = sizeof(type);
+	if (ipc_rpc(g->h, &m) < 0 || !(m.tag & IPC_TAG_HANDLE))
+		return;
+	int fd = handle_open(m.w[3], O_WRONLY);
+	if (fd < 0) {
+		sys_handle_close(m.w[3]);
+		return;
+	}
+	struct transfer *t = NULL;
+	for (int i = 0; i < MAX_SENDS && !t; i++)
+		if (g->sends[i].fd < 0)
+			t = &g->sends[i];
+	/* Only text, and only what we still offer; else the paster has nothing. */
+	char *copy = t && offer == g->offer && g->copied ? malloc(g->copied_len + 1) : NULL;
+	if (!copy) {
+		close(fd);
+		return;
+	}
+	memcpy(copy, g->copied, g->copied_len);     /* (it may be copied over meanwhile) */
+	*t = (struct transfer){ .fd = fd, .g = g, .data = copy, .len = g->copied_len };
+	if (gui_watch(g, fd, EPOLLOUT, write_more, t) < 0)
+		transfer_end(g, t);
+}
+
+void gui_copy(struct gui *g, const char *text, size_t len)
+{
+	char *copy = malloc(len + 1);
+	if (!copy)
+		return;
+	memcpy(copy, text, len);
+	free(g->copied);
+	g->copied = copy;
+	g->copied_len = len;
+	g->offer = ++g->next_id;
+	static const char types[] = TEXT_TYPE "\0text/plain\0";
+	uint32_t a[(sizeof(types) + 3) / 4] = { 0 };
+	memcpy(a, types, sizeof(types));
+	cmd(g, DPY_SET_SELECTION, g->offer, sizeof(a) / 4, a);
+	flush(g);
+}
+
+static void paste_done(struct gui *g, struct transfer *t, bool ok)
+{
+	void (*fn)(const char *, size_t, void *) = t->fn;
+	void *arg = t->arg;
+	char *data = t->data;
+	size_t len = t->len;
+	t->data = NULL;
+	transfer_end(g, t);
+	if (data)
+		data[len] = '\0';
+	fn(ok ? (data ? data : "") : NULL, ok ? len : 0, arg);
+	free(data);
+}
+
+/* Some of the paste has come (or all: the end of the pipe). */
+static void read_more(int fd, unsigned ev, void *arg)
+{
+	(void)ev;
+	struct transfer *t = arg;
+	if (t->len == t->cap) {
+		size_t cap = t->cap ? t->cap * 2 : 4096;
+		char *d = cap <= GUI_PASTE_MAX ? realloc(t->data, cap + 1) : NULL;
+		if (!d) {                       /* (too much: what came) */
+			paste_done(t->g, t, true);
+			return;
+		}
+		t->data = d;
+		t->cap = cap;
+	}
+	ssize_t r = read(fd, t->data + t->len, t->cap - t->len);
+	if (r > 0)
+		t->len += r;
+	else
+		paste_done(t->g, t, r == 0);
+}
+
+/* Which text type the clipboard has: ours, plain text, or none (NULL). */
+static const char *text_type(struct gui *g)
+{
+	static char types[256];
+	struct ipc_msg m = { .tag = DPY_SELECTION_TYPES, .rbuf = types, .rmax = sizeof(types) - 1 };
+	if (ipc_rpc(g->h, &m) < 0)
+		return NULL;
+	types[m.rlen < sizeof(types) - 1 ? m.rlen : sizeof(types) - 1] = '\0';
+	const char *found = NULL;
+	for (size_t i = 0; i < m.rlen; i += strlen(types + i) + 1) {
+		if (strcmp(types + i, TEXT_TYPE) == 0)
+			return TEXT_TYPE;
+		if (strcmp(types + i, "text/plain") == 0)
+			found = "text/plain";
+	}
+	return found;
+}
+
+int gui_paste(struct gui *g, void (*done)(const char *text, size_t len, void *arg), void *arg)
+{
+	flush(g);                       /* (our own copy, if we just made one, first) */
+	struct transfer *t = NULL;
+	for (int i = 0; i < MAX_PASTES && !t; i++)
+		if (g->pastes[i].fd < 0)
+			t = &g->pastes[i];
+	const char *type = t ? text_type(g) : NULL;
+	int fds[2];
+	if (!type || pipe(fds) < 0) {
+		done(NULL, 0, arg);
+		return type ? -errno : 0;
+	}
+	/* The owner will close its copy of the write end: tell the pipe so. */
+	int wh = fd_handle(fds[1]);
+	struct ipc_msg ref = { .tag = FILE_DUP };
+	ipc_call(wh, &ref);
+	struct ipc_msg m = { .tag = DPY_RECEIVE | IPC_TAG_HANDLE, .w = { 0, 0, 0, wh },
+			     .sbuf = type, .slen = strlen(type) };
+	long r = ipc_rpc(g->h, &m);
+	if (r < 0) {                    /* (no owner will close it) */
+		ref = (struct ipc_msg){ .tag = FILE_CLOSE };
+		ipc_call(wh, &ref);
+	}
+	close(fds[1]);
+	*t = (struct transfer){ .fd = fds[0], .g = g, .fn = done, .arg = arg };
+	if (r < 0 || gui_watch(g, fds[0], EPOLLIN, read_more, t) < 0) {
+		t->fd = fds[0];
+		paste_done(g, t, false);
+		return r < 0 ? (int)r : -ENOSPC;
+	}
+	return 0;
+}
+
 /* ------------------------------------------------------------------ loop */
 
 struct gui *gui_open(void)
@@ -504,6 +701,10 @@ struct gui *gui_open(void)
 	}
 	for (int i = 0; i < MAX_WATCH; i++)
 		g->watches[i].fd = -1;
+	for (int i = 0; i < MAX_SENDS; i++)
+		g->sends[i].fd = -1;
+	for (int i = 0; i < MAX_PASTES; i++)
+		g->pastes[i].fd = -1;
 	LIST_INIT(&g->windows);
 	return g;
 }
@@ -513,6 +714,13 @@ void gui_close(struct gui *g)
 	while (!LIST_EMPTY(&g->windows))
 		gui_window_destroy(LIST_FIRST(&g->windows));
 	flush(g);
+	for (int i = 0; i < MAX_SENDS; i++)
+		if (g->sends[i].fd >= 0)
+			close(g->sends[i].fd);
+	for (int i = 0; i < MAX_PASTES; i++)
+		if (g->pastes[i].fd >= 0)
+			close(g->pastes[i].fd);
+	free(g->copied);
 	close(g->ep);
 	close(g->fd);           /* (the handle with it) */
 	free(g);
