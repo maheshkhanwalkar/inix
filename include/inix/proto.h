@@ -175,7 +175,8 @@ struct io_dirent {
 #define VFS_OPEN        0x0300  /* bulk: path, w0: flags, w1: mode -> w3: file handle */
 #define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle;
 				   w0: VFS_MOUNT_FILE: an open file instead, shown at
-				   path itself (open gives a copy, stat its status) */
+				   path itself (open gives a copy, stat its status);
+				   VFS_MOUNT_SERVICE: a service's handle */
 #define VFS_UNMOUNT     0x0302  /* bulk: path, w0: 1 to unmount even with files open */
 #define VFS_UNLINK      0x0303  /* bulk: path */
 #define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
@@ -211,6 +212,8 @@ struct io_dirent {
 #define IO_NOFOLLOW     1
 
 #define VFS_MOUNT_FILE  1
+#define VFS_MOUNT_SERVICE 2     /* a service's handle, shown at path itself as a
+				   name in /srv is (NS_LOOKUP there gives a copy) */
 #define VFS_BIND_BEFORE 1       /* in front: searched first, and new names made there */
 #define VFS_BIND_AFTER  2       /* behind */
 

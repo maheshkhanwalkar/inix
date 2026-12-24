@@ -275,6 +275,9 @@ made-up directory cannot be bound elsewhere or kept by `ns_new`
 - `mount` (no arguments) lists the caller's namespace.  `mount -b`
   binds in it, without root outside ns 0.  `sudo mount ...` changes
   ns 0, for everyone.
+- `VFS_MOUNT_SERVICE` mounts a service's handle at a path, which then
+  is a name, as those of init's `/srv` are: a lookup gives a copy of
+  the handle.  jail(8) puts a jail's own inet at its `/srv/inet` so.
 - `ns [-j] [-n path]... command [arg...]`: run a command in a new
   namespace, layered on ours, or with `-n` holding only the paths
   given.  `-j` (with `-n` only) also puts it in a process domain of its

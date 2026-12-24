@@ -103,6 +103,7 @@ struct mount {
 	char what[64];              /* description, for listings */
 	int fs;                     /* handle to the file system or file (0: a bind) */
 	bool file;                  /* fs is an open file, shown at path itself */
+	bool service;               /* fs is a service's handle, shown at path itself */
 	struct mount *under;        /* a bind: the file system mount it shows */
 	char sub[PATH_MAX];         /* a bind: the directory shown, within under */
 	struct mount *member[MAX_UNION]; /* a union: binds, in the order searched */
@@ -169,7 +170,7 @@ static void put(struct mount *mp)
 	if (!last)
 		return;
 	if (mp->fs) {
-		if (!mp->unmounted && !mp->user && !mp->file)
+		if (!mp->unmounted && !mp->user && !mp->file && !mp->service)
 			ipc_call(mp->fs, &(struct ipc_msg){ .tag = VFS_UNMOUNT, .w = { 1 } });
 		sys_handle_close(mp->fs);
 	}
@@ -503,18 +504,24 @@ static long add_bind(struct ns *ns, const char *path, struct mount *under, const
 	return 0;
 }
 
-static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, bool file)
+/* kind: 0, VFS_MOUNT_FILE or VFS_MOUNT_SERVICE. */
+static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, unsigned kind)
 {
 	const char *what = memchr(buf, '\0', len) ? buf + strlen(buf) + 1 : "";
 	long err;
 
+	if (kind != 0 && kind != VFS_MOUNT_FILE && kind != VFS_MOUNT_SERVICE) {
+		sys_handle_close(fs);
+		return -EINVAL;
+	}
 	pthread_mutex_lock(&lock);
 	struct mount *mp = new_mount(ns, buf, &err);
 	if (mp) {
 		strlcpy(mp->what, what < buf + len ? what : "", sizeof(mp->what));
 		mp->fs = fs;
 		mp->user = user;
-		mp->file = file;
+		mp->file = kind == VFS_MOUNT_FILE;
+		mp->service = kind == VFS_MOUNT_SERVICE;
 	}
 	pthread_mutex_unlock(&lock);
 	if (!mp) {
@@ -725,7 +732,7 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 	if (!mp)
 		return err;
 
-	if (mp->fs && !mp->file) {
+	if (mp->fs && !mp->file && !mp->service) {
 		struct ipc_msg m = { .tag = VFS_UNMOUNT, .w = { force } };
 		long r = ipc_call(mp->fs, &m);
 		if (r == 0 && (long)m.w[0] < 0) {
@@ -948,6 +955,50 @@ static long file_request(struct mount *mp, uint32_t label, size_t rellen,
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;                /* (moved to the caller) */
 	return 0;
+}
+
+/*
+ * A service mounted at its path (VFS_MOUNT_SERVICE): a name, as those of
+ * init's /srv are.  A lookup, or an open, gives a copy of its handle.
+ */
+static long service_request(struct mount *mp, uint32_t label, size_t rellen,
+			    const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	static _Thread_local struct io_stat st;
+
+	if (rellen)
+		return -ENOTDIR;                /* (below it) */
+	switch (label) {
+	case VFS_OPEN:
+		if (req->w[0] & O_DIRECTORY)
+			return -ENOTDIR;
+		/* FALLTHROUGH */
+	case NS_LOOKUP: {
+		int h = sys_handle_dup(mp->fs, 0);
+		if (h < 0)
+			return h;
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[3] = h;                /* (moved to the caller) */
+		return 0;
+	}
+	case VFS_STAT:
+	case VFS_LSTAT: {
+		uint64_t h = 14695981039346656037ull;  /* (FNV-1a of the path) */
+		for (const char *p = mp->path; *p; p++)
+			h = (h ^ (unsigned char)*p) * 1099511628211ull;
+		st = (struct io_stat){ .ino = h | 1ull << 63, .mode = S_IFSOCK | 0666,
+				       .nlink = 1, .blksize = 512 };
+		reply->sbuf = &st;
+		reply->slen = sizeof(st);
+		return 0;
+	}
+	case NS_LIST:
+		return -ENOTDIR;
+	case VFS_READLINK:
+		return -EINVAL;
+	default:
+		return -EPERM;
+	}
 }
 
 /* ------------------------------------------------------ union directories */
@@ -1361,6 +1412,8 @@ static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t re
 		return made_up_request(mp, label, req, reply);
 	if (mp->file)
 		return file_request(mp, label, rellen, req, reply);
+	if (mp->service)
+		return service_request(mp, label, rellen, req, reply);
 	return forward(mp, label, rel, rellen, req, cr, reply);
 }
 
@@ -1534,7 +1587,7 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
 		return do_mount(ns, buf, req->rlen, server_take_handle(req), !cred_is_root(cr),
-				req->w[0] & VFS_MOUNT_FILE);
+				req->w[0]);
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);
 	case VFS_BIND:
