@@ -9,13 +9,6 @@
  * read-only.  Everything else goes in batches of commands (DPY_BATCH),
  * typically one per frame.
  *
- * The protocol follows Wayland's model closely, so that Wayland clients
- * can be served through a bridge that translates one for one:
- * wl_surface, wl_subsurface, xdg_toplevel and xdg_popup are surfaces of
- * these roles; wl_shm_pool buffers are DPY_BUFFERs at offsets of one
- * memory object; xdg-decoration is DPY_DECORATION; cursor-shape is
- * DPY_SET_CURSOR.
- *
  * A surface is a rectangle of pixels with a role:
  *
  * - a toplevel: a window.  Unless it draws its own decorations, the
@@ -49,8 +42,8 @@
  * state, and the client answers with ACK_CONFIGURE and a commit of that
  * size.
  *
- * The clipboard is Wayland's selection: what is copied stays with the
- * client that copied it, which offers it in some types (MIME types:
+ * On the clipboard, what is copied stays with the client that copied
+ * it, which offers it in some types (MIME types:
  * "text/plain;charset=utf-8") with DPY_SET_SELECTION.  A client that
  * pastes makes a pipe and sends its write end, with the type it wants,
  * by DPY_RECEIVE; the owner is told (SEND), fetches the pipe with
@@ -89,7 +82,7 @@
 #define DPY_TRANSFER    0x0c07  /* w0: a SEND event's b -> w3: that pipe's write end,
 				   bulk: the type wanted */
 
-/* Pixel formats: 32 bits, 0xAARRGGBB as a uint32_t (wl_shm's two). */
+/* Pixel formats: 32 bits, 0xAARRGGBB as a uint32_t. */
 #define DPY_ARGB8888    0       /* alpha, premultiplied */
 #define DPY_XRGB8888    1       /* opaque */
 

@@ -219,7 +219,7 @@ IPC is synchronous and unbuffered, in the style of L4 and seL4
   handle made read-only (by its badge, which cannot be changed) maps
   only read-only, however far it is passed on. An object may grow, never
   shrink. libc makes them descriptors (`memfd_create`, `ftruncate`,
-  `mmap`), as POSIX and Wayland programs expect.
+  `mmap`), as POSIX programs expect.
 
 A round trip (call, reply) takes about 0.5 µs under KVM, and a null
 system call about 35 ns.
@@ -316,19 +316,15 @@ The protocols between processes are in `include/inix/proto.h`:
   resizes, maximizes and raises them with the mouse (Alt-drag, Alt-Tab
   too). Popups (menus) and subsurfaces (parts of a window, committed
   with it) hang from windows, and a client may give the pointer its own
-  picture or one of the display's shapes. The protocol follows
-  Wayland's model (surfaces, subsurfaces, xdg toplevels and popups, shm
-  pools as memfds at offsets, server or client decorations, cursor
-  shapes), so that a bridge can serve Wayland clients one for one. Its events (configure, focus, pointer, keys
-  with the text they typed) are read from the connection as from a
-  file, so `epoll` waits for them. A client sees only its own windows
-  and the input given to them; one that breaks the protocol, or reads
-  too slowly, is cut off, and when one dies its windows go. The
-  clipboard is Wayland's selection: what is copied stays with the
-  program that copied it, offered in MIME types, and a program that
-  pastes gives the display a pipe's write end, which the owner is
-  handed to write it into, so no one waits on anyone and a paste can
-  be any size.
+  picture or one of the display's shapes. Its events (configure, focus,
+  pointer, keys with the text they typed) are read from the connection
+  as from a file, so `epoll` waits for them. A client sees only its
+  own windows and the input given to them; one that breaks the
+  protocol, or reads too slowly, is cut off, and when one dies its
+  windows go. On the clipboard, what is copied stays with the program
+  that copied it, offered in MIME types, and a program that pastes
+  gives the display a pipe's write end, which the owner is handed to
+  write it into, so no one waits on anyone and a paste can be any size.
 - **Programs with windows** use `libgui` (`include/inix/gui.h`): a
   window has handlers (draw, resized, key, pointer, close), and the
   loop calls the draw handler at the screen's pace with the part to

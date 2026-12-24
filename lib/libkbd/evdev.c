@@ -1,7 +1,6 @@
 /*
  * Linux's key codes (evdev, <linux/input-event-codes.h>) for ours (USB
- * HID): what Wayland and X clients are given, X's being these plus 8.
- * The table is the one Linux keeps for USB keyboards (hid-input.c).
+ * HID).  The table is the one Linux keeps for USB keyboards (hid-input.c).
  */
 #include <inix/input.h>
 #include <inix/kbd.h>

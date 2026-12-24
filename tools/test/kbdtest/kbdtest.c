@@ -148,7 +148,7 @@ int main(void)
 	      types(&de, (unsigned[]){ KEY_CAPSLOCK, KEY_APOSTROPHE, KEY_LEFTBRACE, 0 },
 		    "\xc3\x84\xc3\x9c"));
 
-	/* Linux's codes, for Wayland and X clients. */
+	/* Linux's codes. */
 	check("evdev: a, z, 1, 0, Enter, Esc", kbd_evdev(KEY_A) == 30 && kbd_evdev(KEY_Z) == 44 &&
 	      kbd_evdev(KEY_1) == 2 && kbd_evdev(KEY_0) == 11 && kbd_evdev(KEY_ENTER) == 28 &&
 	      kbd_evdev(KEY_ESC) == 1);

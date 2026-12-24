@@ -176,7 +176,7 @@ static void sharing(char *self)
 	sys_handle_close(h);
 }
 
-/* Growing an object; memfd_create and mmap, as Wayland clients use them. */
+/* Growing an object; memfd_create and mmap. */
 static void growing(void)
 {
 	int h = sys_memobj_create(PAGE);
