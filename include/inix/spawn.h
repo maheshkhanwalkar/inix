@@ -36,6 +36,7 @@ struct spawn_opts {
 	const char *cwd;                /* its working directory; NULL: ours */
 	const struct spawn_fd *fds;     /* with nfds, its descriptors instead of our 0-2 */
 	int nfds;
+	int ns;                         /* its namespace (a VFS handle); 0: ours */
 };
 
 /*

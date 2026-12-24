@@ -104,7 +104,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	 * handle, the name service), then the descriptors'.  The child's
 	 * handle numbers start at 1, in this order.
 	 */
-	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - 2)
+	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - 3)
 		return -EINVAL;
 	for (int i = 0; i < opts->nhandles; i++)
 		named[nnamed++] = opts->handles[i];
@@ -112,6 +112,9 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		named[nnamed++] = (struct spawn_handle){ "boot", opts->boot };
 	if (__ns_handle)
 		named[nnamed++] = (struct spawn_handle){ "ns", __ns_handle };
+	/* Our namespace, or the one asked for (none known yet: the system's). */
+	if (opts->ns || __vfs_handle)
+		named[nnamed++] = (struct spawn_handle){ "vfs", opts->ns ? opts->ns : __vfs_handle };
 	for (int i = 0; i < nnamed; i++) {
 		handles[nhandles++] = named[i].handle;
 		strsize += strlen(named[i].name) + 1;

@@ -261,6 +261,10 @@ $ /tests/thrtest
 $ /tests/vfstest
 ^vfstest: 0 failed$
 
+== namespaces: layered, with only some paths, a user's own, freed (nstest)
+$ /tests/nstest
+^nstest: 0 failed$
+
 == the C library: musl over Inix (musltest)
 $ /tests/musltest
 ^musltest: 0 failed$

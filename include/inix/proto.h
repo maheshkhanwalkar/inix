@@ -143,7 +143,13 @@ struct io_dirent {
  * on with the client's credentials (struct cred, <sys/ucred.h>) in front
  * of the path; file systems check permissions against them.  They can
  * trust them because only the VFS holds a handle to their service.
- * Mounting and unmounting are for root only.
+ *
+ * A handle to the VFS is a namespace (share/doc/namespaces.md): its
+ * badge says which mount table the request's paths are resolved in.
+ * BADGE_SERVICE is the system's; VFS_NS_FORK and VFS_NS_NEW make
+ * others.  Mounting, binding and unmounting change the namespace they
+ * come on: root's alone in the system's, anyone's who holds it in the
+ * others.  A namespace goes when no handle to it is left.
  *
  * Symbolic links are followed by the VFS, so that a link may lead to
  * another file system.  A file system that meets one on a path answers
@@ -174,6 +180,10 @@ struct io_dirent {
 #define VFS_LINK        0x0310  /* bulk: "old\0new": another name for old (a hard link) */
 #define VFS_UTIMES      0x0311  /* bulk: path, w0: atime, w1: mtime (seconds, or IO_TIME_*),
 				   w2: IO_NOFOLLOW (of a link itself) */
+#define VFS_NS_FORK     0x0312  /* -> w3: a new namespace, layered on this one: it sees
+				   through to it, and its own entries shadow it */
+#define VFS_NS_NEW      0x0313  /* bulk: "path\0path..." -> w3: a new namespace with only
+				   those paths, each bound where it is in this one */
 
 /*
  * VFS_UTIMES's times: the time now (which whoever may write the file may

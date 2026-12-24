@@ -115,4 +115,17 @@ int vfs_bind(const char *path, const char *dir);
 int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
 int vfs_unmount(const char *path);
 
+/*
+ * Namespaces (share/doc/namespaces.md).  Ours is inherited, and changes
+ * to it (vfs_mount, vfs_bind, vfs_unmount: root's alone in the system's,
+ * ours in any other) are seen by everyone in it.  ns_fork makes a new
+ * one layered on ours (it sees ours, and its own changes shadow it);
+ * ns_new one with only the paths given (a NULL-terminated list), each
+ * where it is in ours.  Both return a handle, for ns_set (make it ours)
+ * or spawn_opts.ns, or -1 with errno.  ns_set closes our old handle.
+ */
+int ns_fork(void);
+int ns_new(const char *const paths[]);
+int ns_set(int handle);
+
 #endif

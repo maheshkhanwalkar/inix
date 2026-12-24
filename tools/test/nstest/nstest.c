@@ -1,0 +1,207 @@
+/*
+ * nstest: per-process namespaces (share/doc/namespaces.md), for make
+ * test (as root).  One line per check, "ok" or "FAIL", then "nstest: N
+ * failed".  The checks run children in namespaces made for them; a
+ * child says what it found by its exit status (0: as expected):
+ *
+ *   nstest see PATH            PATH is there
+ *   nstest absent PATH         PATH is not (ENOENT)
+ *   nstest bind PATH DIR       binding DIR at PATH works, and shows DIR's marker
+ *   nstest nobind PATH DIR     binding is refused (EPERM)
+ *   nstest hold                as many namespaces as we may make: their number
+ *   nstest hang                a server of ours that never answers, mounted in
+ *                              a namespace of ours: how many requests wait on
+ *                              it before more fail with EAGAIN
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
+#include <inix/spawn.h>
+#include <inix/sys.h>
+#include <inix/thread.h>
+
+#define USER 1000
+
+static int failures;
+
+static void check(const char *what, bool ok)
+{
+	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	failures += !ok;
+}
+
+static void ms_sleep(int ms)
+{
+	sys_sleep(ms * 1000000ull);
+}
+
+/* ------------------------------------------------------------- children */
+
+static bool there(const char *path)
+{
+	struct stat st;
+	return stat(path, &st) == 0;
+}
+
+static int bind_child(const char *path, const char *dir)
+{
+	char marker[256];
+	snprintf(marker, sizeof(marker), "%s/marker", path);
+	return vfs_bind(path, dir) == 0 && there(marker) ? 0 : 1;
+}
+
+static int hold_child(void)
+{
+	int n = 0;
+	while (n < 200 && ns_fork() > 0)
+		n++;
+	return n;
+}
+
+/* A server that keeps every request unanswered. */
+static int hang_ep;
+static volatile int waiting, again;
+
+static void hang_fs(void *arg)
+{
+	static char buf[IPC_MAX_BULK];
+	(void)arg;
+	for (;;) {
+		struct ipc_msg m = { .rbuf = buf, .rmax = sizeof(buf) };
+		if (ipc_recv(hang_ep, &m) == 0)
+			__atomic_add_fetch(&waiting, 1, __ATOMIC_SEQ_CST);
+	}
+}
+
+static void hang_client(void *arg)
+{
+	(void)arg;
+	if (!there("/hang/x") && errno == EAGAIN)
+		__atomic_add_fetch(&again, 1, __ATOMIC_SEQ_CST);
+}
+
+static int hang_child(void)
+{
+	hang_ep = sys_endpoint_create();
+	if (ns_set(ns_fork()) < 0 || vfs_mount("/hang", sys_handle_dup(hang_ep, BADGE_SERVICE),
+					       "nstest") < 0)
+		return 255;
+	thread_create(hang_fs, NULL, 0);
+	for (int i = 0; i < 12; i++)
+		thread_create(hang_client, NULL, 0);
+	ms_sleep(500);
+	return waiting * 16 + again;            /* (we exit: our server goes too) */
+}
+
+/* -------------------------------------------------------------- checks */
+
+/* Run a child of ours in namespace ns (0: ours), as uid (0: root); its status. */
+static int run(int ns, uid_t uid, const char *a1, const char *a2, const char *a3)
+{
+	struct cred user = { .uid = uid, .gid = uid };
+	struct spawn_opts opts = { .ns = ns, .cred = uid ? &user : NULL, .cwd = "/" };
+	int proc = spawnv("/tests/nstest", (char *[]){ "nstest", (char *)a1, (char *)a2,
+						       (char *)a3, NULL }, &opts);
+	if (proc < 0)
+		return -1;
+	long status = sys_wait(proc, 0);
+	sys_handle_close(proc);
+	return status < 0 || (status & 0x7f) ? -1 : (int)(status >> 8 & 0xff);
+}
+
+static void setup(void)
+{
+	mkdir("/tmp/ns.a", 0755);
+	mkdir("/tmp/ns.b", 0755);
+	mkdir("/tmp/ns.c", 0755);
+	close(open("/tmp/ns.b/marker", O_CREAT | O_WRONLY, 0644));
+}
+
+static void layered(void)
+{
+	int ns = ns_fork();
+	check("ns_fork: a namespace", ns > 0);
+	check("a bind in it works", run(ns, 0, "bind", "/tmp/ns.a", "/tmp/ns.b") == 0);
+	check("and is seen by others in it", run(ns, 0, "see", "/tmp/ns.a/marker", NULL) == 0);
+	check("but not in the namespace it came from", !there("/tmp/ns.a/marker"));
+
+	/* Later changes to its parent show through, unless its own shadow them. */
+	check("the parent binds later", vfs_bind("/tmp/ns.c", "/tmp/ns.b") == 0);
+	check("and the layered namespace sees it",
+	      run(ns, 0, "see", "/tmp/ns.c/marker", NULL) == 0);
+	check("the parent binds where the child has", vfs_bind("/tmp/ns.a", "/tmp/ns.c") == 0);
+	check("and the child's own bind wins", run(ns, 0, "see", "/tmp/ns.a/marker", NULL) == 0);
+	vfs_unmount("/tmp/ns.a");
+	vfs_unmount("/tmp/ns.c");
+	sys_handle_close(ns);
+}
+
+static void only_some(void)
+{
+	int ns = ns_new((const char *[]){ "/tests", "/tmp", NULL });
+	check("ns_new: a namespace with only some paths", ns > 0);
+	check("what it kept is there", run(ns, 0, "see", "/tmp/ns.b/marker", NULL) == 0);
+	check("and nothing else", run(ns, 0, "absent", "/etc/passwd", NULL) == 0);
+	sys_handle_close(ns);
+	check("ns_new: a path that is not there fails",
+	      ns_new((const char *[]){ "/nonesuch", NULL }) < 0 && errno == ENOENT);
+}
+
+static void users(void)
+{
+	int ns = ns_fork();
+	check("a user may bind in a namespace of their own",
+	      run(ns, USER, "bind", "/tmp/ns.a", "/tmp/ns.b") == 0);
+	sys_handle_close(ns);
+	check("but not in the system's", run(0, USER, "nobind", "/tmp/ns.a", "/tmp/ns.b") == 0);
+	check("a user may make 64 namespaces, no more", run(0, USER, "hold", NULL, NULL) == 64);
+	int r = run(0, USER, "hang", NULL, NULL);
+	check("a user's server that hangs: 8 requests wait on it, the rest fail (EAGAIN)",
+	      r == 8 * 16 + 4);
+}
+
+static void freed(void)
+{
+	int made = 0;
+	for (int i = 0; i < 1500; i++) {
+		int ns = -1;
+		for (int tries = 0; tries < 100 && (ns = ns_fork()) < 0 && errno == ENOSPC; tries++)
+			ms_sleep(10);           /* (the VFS hears of those let go a moment later) */
+		if (ns < 0)
+			break;
+		made++;
+		sys_handle_close(ns);
+	}
+	check("namespaces let go are freed (1500 made, 1024 at most at once)", made == 1500);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc >= 3 && !strcmp(argv[1], "see"))
+		return there(argv[2]) ? 0 : 1;
+	if (argc >= 3 && !strcmp(argv[1], "absent"))
+		return !there(argv[2]) && errno == ENOENT ? 0 : 1;
+	if (argc >= 4 && !strcmp(argv[1], "bind"))
+		return bind_child(argv[2], argv[3]);
+	if (argc >= 4 && !strcmp(argv[1], "nobind"))
+		return vfs_bind(argv[2], argv[3]) < 0 && errno == EPERM ? 0 : 1;
+	if (argc >= 2 && !strcmp(argv[1], "hold"))
+		return hold_child();
+	if (argc >= 2 && !strcmp(argv[1], "hang"))
+		return hang_child();
+
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	setup();
+	layered();
+	only_some();
+	users();
+	freed();
+	printf("nstest: %d failed\n", failures);
+	return failures != 0;
+}

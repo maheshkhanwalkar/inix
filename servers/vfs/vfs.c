@@ -1,7 +1,7 @@
 /*
- * vfs: the file name space.
+ * vfs: the file name space, a namespace for each process.
  *
- * Keeps the mount table and sends each path request to the file system
+ * Keeps mount tables and sends each path request to the file system
  * mounted at the longest matching prefix, with the path made relative to
  * that file system's root.  Opening a file returns a handle to the file
  * system server itself, so reads and writes do not pass through here.
@@ -9,7 +9,18 @@
  * Clients send absolute, canonical paths (libc makes them so).  Path
  * requests go on with the client's credentials, as the kernel reports
  * them, in front of the path, and the file system checks permissions.
- * Only root may mount and unmount.
+ *
+ * Namespaces (share/doc/namespaces.md): a handle to the VFS is one, and
+ * its badge says which.  The system's (BADGE_SERVICE) is init's and the
+ * servers'; others are made from one by VFS_NS_FORK (layered on it: an
+ * empty table that sees through to its parent's, its own entries
+ * shadowing them) or VFS_NS_NEW (only some paths of it, bound where they
+ * are).  Their badges are watched, and a namespace goes when the kernel
+ * says no handle to it is left.  Mounting, binding and unmounting change
+ * the namespace they come on: root's alone in the system's, anyone's who
+ * holds it in the others.  Since that needs no privilege, a mount a user
+ * makes may have only a few requests waiting on it, so that a server
+ * that never answers cannot take every thread.
  *
  * Symbolic links are followed here, since one may lead to another file
  * system: a file system that meets one answers FS_FOLLOW, and the
@@ -18,9 +29,10 @@
  * A request waits for its file system's answer, and a file system that
  * hangs must not hold up requests to the others.  So requests are served
  * by a pool of threads, which grows while all of them are busy.  They
- * share the mount table under a lock that is never held over a call to a
- * file system.  An entry is counted: one unmounted while requests to it
- * are under way lives until the last of them is done.
+ * share the tables under a lock that is never held over a call to a file
+ * system.  Entries and namespaces are counted: one unmounted, or let go,
+ * while requests to it are under way lives until the last of them is
+ * done.
  */
 #include <errno.h>
 #include <limits.h>
@@ -37,15 +49,20 @@
 #include <sys/statvfs.h>
 #include <inix/sys/ucred.h>
 
-#define MAX_MOUNTS  32
-#define MAX_LINKS   16          /* links followed for one request */
-#define MAX_WORKERS 32          /* threads serving requests */
+#define MAX_MOUNTS      32      /* entries in one namespace's own table */
+#define MAX_LINKS       16      /* links followed for one request */
+#define MAX_WORKERS     32      /* threads serving requests */
+#define MAX_NS          1024    /* namespaces besides the system's */
+#define MAX_NS_USER     64      /* ... made by one user (not root) */
+#define NS_BADGE        0x100   /* + index, generation << 32 */
+#define USER_WAITING    (MAX_WORKERS / 4)       /* requests on a user's mount */
 
 /*
  * A mount table entry is a file system or a bind: a directory of
  * another mount shown again elsewhere ("mount -b /data/home /home").
  * A bind forwards to the file system under it, with its directory put
- * in front of the path.
+ * in front of the path.  Entries may be in several tables (a namespace
+ * made with VFS_NS_NEW binds its parent's file systems).
  */
 struct mount {
 	char path[PATH_MAX];        /* "/" or "/a/b": no trailing slash */
@@ -54,13 +71,34 @@ struct mount {
 	int fs;                     /* handle to the file system (0: a bind) */
 	struct mount *under;        /* a bind: the file system mount it shows */
 	char sub[PATH_MAX];         /* a bind: the directory shown, within under */
-	int refs;                   /* the table, binds showing it, requests to it */
+	int refs;                   /* tables, binds showing it, requests to it */
+	bool user;                  /* mounted by a user, not root: waiting limited */
+	bool unmounted;             /* told so (VFS_UNMOUNT) */
+	int waiting;                /* requests under way (user's mounts only) */
 };
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* the table, and refs */
-static struct mount *mounts[MAX_MOUNTS];
+struct ns {
+	struct mount *mounts[MAX_MOUNTS];
+	struct ns *parent;          /* layered on (VFS_NS_FORK), or NULL */
+	int refs;                   /* its handles (one for all), layered children, requests */
+	uid_t maker;                /* for the limit on each user */
+	uint32_t gen;               /* in the badge: a slot reused is a new namespace */
+	bool used;
+};
 
-/* Done with an entry: the last reference closes its file system's handle. */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* the tables, and refs */
+static struct ns system_ns = { .refs = 1, .used = true };   /* (never goes) */
+static struct ns spaces[MAX_NS];
+static int endpoint;                    /* ours, unbadged: it mints namespaces */
+
+static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
+		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply);
+
+/*
+ * Done with an entry.  The last reference closes its file system's
+ * handle, after telling it to write back and go if nobody has (an entry
+ * of a namespace let go; not a user's own server, which may not answer).
+ */
 static void put(struct mount *mp)
 {
 	if (!mp)
@@ -70,11 +108,117 @@ static void put(struct mount *mp)
 	pthread_mutex_unlock(&lock);
 	if (!last)
 		return;
-	if (mp->fs)
+	if (mp->fs) {
+		if (!mp->unmounted && !mp->user)
+			ipc_call(mp->fs, &(struct ipc_msg){ .tag = VFS_UNMOUNT, .w = { 1 } });
 		sys_handle_close(mp->fs);
+	}
 	put(mp->under);
 	free(mp);
 }
+
+/* ------------------------------------------------------------ namespaces */
+
+/* The namespace a badge is (the table locked), or NULL. */
+static struct ns *ns_find(uint64_t badge)
+{
+	if (badge == BADGE_SERVICE)
+		return &system_ns;
+	uint64_t i = (uint32_t)badge - NS_BADGE;
+	if ((uint32_t)badge < NS_BADGE || i >= MAX_NS || !spaces[i].used ||
+	    spaces[i].gen != badge >> 32)
+		return NULL;
+	return &spaces[i];
+}
+
+static uint64_t ns_badge(const struct ns *ns)
+{
+	return (NS_BADGE + (uint64_t)(ns - spaces)) | (uint64_t)ns->gen << 32;
+}
+
+/* The namespace a request came on, counted (ns_put() it when done). */
+static struct ns *ns_get(uint64_t badge)
+{
+	pthread_mutex_lock(&lock);
+	struct ns *ns = ns_find(badge);
+	if (ns)
+		ns->refs++;
+	pthread_mutex_unlock(&lock);
+	return ns;
+}
+
+/* Done with a namespace: the last reference lets go of its table and parent. */
+static void ns_put(struct ns *ns)
+{
+	struct mount *mounts[MAX_MOUNTS];
+
+	if (!ns)
+		return;
+	pthread_mutex_lock(&lock);
+	bool last = --ns->refs == 0 && ns != &system_ns;
+	struct ns *parent = ns->parent;
+	if (last) {
+		memcpy(mounts, ns->mounts, sizeof(mounts));
+		memset(ns->mounts, 0, sizeof(ns->mounts));
+		ns->parent = NULL;
+		ns->used = false;
+		ns->gen++;
+	}
+	pthread_mutex_unlock(&lock);
+	if (!last)
+		return;
+	for (int i = 0; i < MAX_MOUNTS; i++)
+		put(mounts[i]);
+	ns_put(parent);
+}
+
+/* A new namespace (the table locked), its one reference its handles'. */
+static struct ns *ns_alloc(uid_t maker, long *err)
+{
+	struct ns *ns = NULL;
+	int mine = 0;
+
+	for (int i = 0; i < MAX_NS; i++) {
+		if (spaces[i].used)
+			mine += spaces[i].maker == maker;
+		else if (!ns)
+			ns = &spaces[i];
+	}
+	*err = -ENOSPC;
+	if (!ns || (maker != 0 && mine >= MAX_NS_USER))
+		return NULL;
+	ns->used = true;
+	ns->refs = 1;
+	ns->maker = maker;
+	return ns;
+}
+
+/* Give the caller a handle to a new namespace; let it go if that fails. */
+static long hand_out(struct ns *ns, struct ipc_msg *reply)
+{
+	int h = sys_handle_dup_watched(endpoint, ns_badge(ns));
+	if (h < 0) {
+		ns_put(ns);
+		return h;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;                /* (moved to the caller) */
+	return 0;
+}
+
+/* No handle to these namespaces is left. */
+static void released(void)
+{
+	uint64_t badge;
+	while (sys_badge_released(endpoint, &badge) == 0) {
+		pthread_mutex_lock(&lock);
+		struct ns *ns = ns_find(badge);
+		pthread_mutex_unlock(&lock);
+		ns_put(ns);                     /* (its handles' reference) */
+	}
+}
+
+/* ---------------------------------------------------------------- tables */
 
 /* Is 'path' at or below mount point 'mp'? */
 static bool below(const char *path, const struct mount *mp)
@@ -86,18 +230,22 @@ static bool below(const char *path, const struct mount *mp)
 }
 
 /*
- * Find the file system for path, counted (put() it when done).  rel
- * (PATH_MAX bytes) gets the path within it; *rest is the part of path
- * below the mount point ("": path is a mount point itself).
+ * Find the file system for path in namespace ns, counted (put() it
+ * when done).  The longest mount point wins, of ns and those it is
+ * layered on; of two the same, the nearer.  rel (PATH_MAX bytes) gets
+ * the path within the file system; *rest is the part of path below the
+ * mount point ("": path is a mount point itself).
  */
-static struct mount *resolve(const char *path, char *rel, const char **rest)
+static struct mount *resolve(struct ns *ns, const char *path, char *rel, const char **rest)
 {
 	struct mount *best = NULL, *fs = NULL;
 
 	pthread_mutex_lock(&lock);
-	for (int i = 0; i < MAX_MOUNTS; i++)
-		if (mounts[i] && below(path, mounts[i]) && (!best || mounts[i]->len > best->len))
-			best = mounts[i];
+	for (struct ns *n = ns; n; n = n->parent)
+		for (int i = 0; i < MAX_MOUNTS; i++)
+			if (n->mounts[i] && below(path, n->mounts[i]) &&
+			    (!best || n->mounts[i]->len > best->len))
+				best = n->mounts[i];
 	if (best) {
 		const char *r = path + best->len;
 		while (*r == '/')
@@ -120,10 +268,10 @@ static struct mount *resolve(const char *path, char *rel, const char **rest)
 }
 
 /*
- * A new table entry for mount point 'path' (the table locked), or NULL
- * with *err set.  The table holds its one reference.
+ * A new entry for mount point 'path' in ns's own table (the table
+ * locked), or NULL with *err set.  The table holds its one reference.
  */
-static struct mount *new_mount(const char *path, long *err)
+static struct mount *new_mount(struct ns *ns, const char *path, long *err)
 {
 	int free_slot = -1;
 
@@ -131,11 +279,11 @@ static struct mount *new_mount(const char *path, long *err)
 	if (path[0] != '/')
 		return NULL;
 	for (int i = 0; i < MAX_MOUNTS; i++) {
-		if (mounts[i] && strcmp(mounts[i]->path, path) == 0) {
+		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0) {
 			*err = -EBUSY;
 			return NULL;
 		}
-		if (!mounts[i] && free_slot < 0)
+		if (!ns->mounts[i] && free_slot < 0)
 			free_slot = i;
 	}
 	*err = -ENOSPC;
@@ -144,21 +292,42 @@ static struct mount *new_mount(const char *path, long *err)
 		mp->len = strlen(path);
 		mp->refs = 1;
 		strlcpy(mp->path, path, sizeof(mp->path));
-		mounts[free_slot] = mp;
+		ns->mounts[free_slot] = mp;
 	}
 	return mp;
 }
 
-static long do_mount(char *buf, size_t len, int fs)
+/* Show what 'target' resolves to (counted: under, sub) at 'path' too. */
+static long add_bind(struct ns *ns, const char *path, struct mount *under, const char *sub,
+		     const char *what)
+{
+	long err;
+	pthread_mutex_lock(&lock);
+	struct mount *mp = new_mount(ns, path, &err);
+	if (mp) {
+		mp->under = under;      /* (the caller's reference is now the bind's) */
+		strlcpy(mp->sub, sub, sizeof(mp->sub));
+		strlcpy(mp->what, what, sizeof(mp->what));
+	}
+	pthread_mutex_unlock(&lock);
+	if (!mp) {
+		put(under);
+		return err;
+	}
+	return 0;
+}
+
+static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user)
 {
 	const char *what = memchr(buf, '\0', len) ? buf + strlen(buf) + 1 : "";
 	long err;
 
 	pthread_mutex_lock(&lock);
-	struct mount *mp = new_mount(buf, &err);
+	struct mount *mp = new_mount(ns, buf, &err);
 	if (mp) {
 		strlcpy(mp->what, what < buf + len ? what : "", sizeof(mp->what));
 		mp->fs = fs;
+		mp->user = user;
 	}
 	pthread_mutex_unlock(&lock);
 	if (!mp) {
@@ -168,11 +337,8 @@ static long do_mount(char *buf, size_t len, int fs)
 	return 0;
 }
 
-static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
-		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply);
-
 /* Show directory 'target' again at 'path' (bulk "path\0target"). */
-static long do_bind(char *buf, size_t len, const struct cred *cr)
+static long do_bind(struct ns *ns, char *buf, size_t len, const struct cred *cr)
 {
 	char *path = buf, *target = buf + strlen(buf) + 1, sub[PATH_MAX];
 	struct ipc_msg req = { 0 }, reply;
@@ -181,7 +347,7 @@ static long do_bind(char *buf, size_t len, const struct cred *cr)
 
 	if (target >= buf + len)
 		return -EINVAL;
-	struct mount *under = resolve(target, sub, &rest);
+	struct mount *under = resolve(ns, target, sub, &rest);
 	if (!under)
 		return -ENOENT;
 	/* It must be a directory the caller can reach, named without symbolic links. */
@@ -195,29 +361,30 @@ static long do_bind(char *buf, size_t len, const struct cred *cr)
 		put(under);
 		return err;
 	}
+	return add_bind(ns, path, under, sub, target);
+}
 
-	pthread_mutex_lock(&lock);
-	struct mount *mp = new_mount(path, &err);
-	if (mp) {
-		mp->under = under;      /* (our reference is now the bind's) */
-		strlcpy(mp->sub, sub, sizeof(mp->sub));
-		strlcpy(mp->what, target, sizeof(mp->what));
-	}
-	pthread_mutex_unlock(&lock);
-	if (!mp) {
-		put(under);
-		return err;
-	}
-	return 0;
+/* Is mp shown by a bind, in any namespace?  (The table locked.) */
+static bool shown(const struct mount *mp)
+{
+	for (int j = 0; j < MAX_MOUNTS; j++)
+		if (system_ns.mounts[j] && system_ns.mounts[j]->under == mp)
+			return true;
+	for (int i = 0; i < MAX_NS; i++)
+		for (int j = 0; j < MAX_MOUNTS; j++)
+			if (spaces[i].mounts[j] && spaces[i].mounts[j]->under == mp)
+				return true;
+	return false;
 }
 
 /*
- * Unmount: the file system is asked first, and refuses while files are
- * open unless forced (at shutdown); otherwise it writes everything back
- * and exits.  A bind just goes.  The root stays, and so does a file
- * system shown by a bind.
+ * Unmount an entry of ns's own table: the file system is asked first,
+ * and refuses while files are open unless forced (at shutdown);
+ * otherwise it writes everything back and exits.  A bind just goes.
+ * The root stays; and, unless forced, so does a file system with
+ * another mounted inside it, or shown by a bind.
  */
-static long do_unmount(const char *path, bool force)
+static long do_unmount(struct ns *ns, const char *path, bool force)
 {
 	struct mount *mp = NULL;
 	long err = -EINVAL;
@@ -226,12 +393,14 @@ static long do_unmount(const char *path, bool force)
 		return -EBUSY;
 	pthread_mutex_lock(&lock);
 	for (int i = 0; i < MAX_MOUNTS && !mp; i++)
-		if (mounts[i] && strcmp(mounts[i]->path, path) == 0)
-			mp = mounts[i];
-	for (int j = 0; j < MAX_MOUNTS && mp; j++)
-		if (mounts[j] && mounts[j] != mp &&
-		    (mounts[j]->under == mp || (mounts[j]->len > mp->len && below(mounts[j]->path, mp))))
-			mp = NULL, err = -EBUSY;        /* something is mounted inside, or shows it */
+		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0)
+			mp = ns->mounts[i];
+	for (int j = 0; j < MAX_MOUNTS && mp && !force; j++)
+		if (ns->mounts[j] && ns->mounts[j] != mp && ns->mounts[j]->len > mp->len &&
+		    below(ns->mounts[j]->path, mp))
+			mp = NULL, err = -EBUSY;
+	if (mp && !force && shown(mp))
+		mp = NULL, err = -EBUSY;
 	if (mp)
 		mp->refs++;
 	pthread_mutex_unlock(&lock);
@@ -245,18 +414,103 @@ static long do_unmount(const char *path, bool force)
 			put(mp);
 			return m.w[0];  /* (a dead file system just goes) */
 		}
+		mp->unmounted = true;
 	}
 	/* Out of the table; requests under way still hold it. */
 	bool removed = false;
 	pthread_mutex_lock(&lock);
 	for (int i = 0; i < MAX_MOUNTS; i++)
-		if (mounts[i] == mp)
-			mounts[i] = NULL, removed = true;
+		if (ns->mounts[i] == mp)
+			ns->mounts[i] = NULL, removed = true;
 	pthread_mutex_unlock(&lock);
 	if (removed)
 		put(mp);                /* the table's reference */
 	put(mp);
 	return 0;
+}
+
+/* Was 'path' an entry of a namespace nearer than 'upto'?  (The table locked.) */
+static bool shadowed(const struct ns *ns, const struct ns *upto, const char *path)
+{
+	for (; ns != upto; ns = ns->parent)
+		for (int j = 0; j < MAX_MOUNTS; j++)
+			if (ns->mounts[j] && strcmp(ns->mounts[j]->path, path) == 0)
+				return true;
+	return false;
+}
+
+/* The i-th entry of what ns shows: its own, then what it sees through to. */
+static long list_mount(struct ns *ns, uint64_t i, char *buf, struct ipc_msg *reply)
+{
+	uint64_t n = 0;
+	long r = -ENOENT;
+
+	pthread_mutex_lock(&lock);
+	for (struct ns *s = ns; s && r < 0; s = s->parent) {
+		for (int j = 0; j < MAX_MOUNTS && r < 0; j++) {
+			struct mount *mp = s->mounts[j];
+			if (!mp || shadowed(ns, s, mp->path) || n++ < i)
+				continue;
+			size_t l1 = mp->len + 1, l2 = strlen(mp->what);
+			memcpy(buf, mp->path, l1);
+			memcpy(buf + l1, mp->what, l2);
+			reply->sbuf = buf;
+			reply->slen = l1 + l2;
+			r = 0;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	return r;
+}
+
+/* VFS_NS_FORK: a namespace layered on ns. */
+static long do_ns_fork(struct ns *ns, const struct cred *cr, struct ipc_msg *reply)
+{
+	long err;
+	pthread_mutex_lock(&lock);
+	struct ns *child = ns_alloc(cr->uid, &err);
+	if (child) {
+		child->parent = ns;
+		ns->refs++;
+	}
+	pthread_mutex_unlock(&lock);
+	return child ? hand_out(child, reply) : err;
+}
+
+/*
+ * VFS_NS_NEW: a namespace of only these paths (bulk "path\0path..."),
+ * from ns.  Each must be there for the caller, named without symbolic
+ * links; a file will do as well as a directory (a service in /srv).
+ */
+static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *cr,
+		      struct ipc_msg *reply)
+{
+	static _Thread_local char rel[PATH_MAX];
+	struct ipc_msg req = { 0 }, st;
+	const char *rest;
+	long err;
+
+	pthread_mutex_lock(&lock);
+	struct ns *new = ns_alloc(cr->uid, &err);
+	pthread_mutex_unlock(&lock);
+	if (!new)
+		return err;
+	for (size_t i = 0; i < len; i += strlen(buf + i) + 1) {
+		const char *path = buf + i;
+		struct mount *under = path[0] == '/' ? resolve(ns, path, rel, &rest) : NULL;
+		err = under ? forward(under, VFS_STAT, rel, strlen(rel), &req, cr, &st) : -ENOENT;
+		if (err == FS_FOLLOW)
+			err = -ELOOP;
+		if (err >= 0)
+			err = add_bind(new, path, under, rel, path);
+		else
+			put(under);
+		if (err < 0) {
+			ns_put(new);
+			return err;
+		}
+	}
+	return hand_out(new, reply);
 }
 
 /*
@@ -275,12 +529,26 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 		char target[PATH_MAX];  /* of a link */
 	} in;
 
+	/* A user's server may have only so many requests waiting on it. */
+	if (mp->user) {
+		pthread_mutex_lock(&lock);
+		bool full = mp->waiting >= USER_WAITING;
+		mp->waiting += !full;
+		pthread_mutex_unlock(&lock);
+		if (full)
+			return -EAGAIN;
+	}
 	memcpy(out, cr, sizeof(*cr));
 	memcpy(out + sizeof(*cr), rel, rellen);
 	*reply = (struct ipc_msg){ .tag = label, .w = { req->w[0], req->w[1], req->w[2] },
 				   .sbuf = out, .slen = sizeof(*cr) + rellen,
 				   .rbuf = &in, .rmax = sizeof(in) };
 	long r = ipc_call(mp->fs, reply);
+	if (mp->user) {
+		pthread_mutex_lock(&lock);
+		mp->waiting--;
+		pthread_mutex_unlock(&lock);
+	}
 	if (r < 0)
 		return r;
 	reply->sbuf = reply->rlen ? &in : NULL;
@@ -359,8 +627,8 @@ static size_t components(const char *rel)
  * system); symlink's second string, the target, goes along as it is.
  * Links on the way are followed until the file system answers.
  */
-static long path_request(uint32_t label, char *buf, size_t len, const struct ipc_msg *req,
-			 const struct cred *cr, struct ipc_msg *reply)
+static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
+			 const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
 {
 	static _Thread_local char path[2][PATH_MAX], rel[2][PATH_MAX], out[2 * PATH_MAX];
 	bool two = label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK;
@@ -380,7 +648,7 @@ static long path_request(uint32_t label, char *buf, size_t len, const struct ipc
 		long r = 0;
 		mp[0] = mp[1] = NULL;
 		for (int i = 0; i < npaths && r == 0; i++) {
-			if (!(mp[i] = resolve(path[i], rel[i], &rest[i])))
+			if (!(mp[i] = resolve(ns, path[i], rel[i], &rest[i])))
 				r = -ENOENT;
 			else if (changes_dir && !*rest[i])
 				r = -EBUSY;         /* the mount point itself */
@@ -410,41 +678,30 @@ static long path_request(uint32_t label, char *buf, size_t len, const struct ipc
 	}
 }
 
-static long vfs_request(struct ipc_msg *req, char *buf, const struct cred *cr,
+static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const struct cred *cr,
 			struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
+	bool changes = label == VFS_MOUNT || label == VFS_UNMOUNT || label == VFS_BIND;
 
 	buf[req->rlen] = '\0';
+	if (changes && ns == &system_ns && cr->uid != 0)
+		return -EPERM;          /* (the others are their holders' own) */
 	switch (label) {
 	case VFS_MOUNT:
-		if (cr->uid != 0)
-			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		return do_mount(buf, req->rlen, server_take_handle(req));
+		return do_mount(ns, buf, req->rlen, server_take_handle(req), cr->uid != 0);
 	case VFS_UNMOUNT:
-		return cr->uid == 0 ? do_unmount(buf, req->w[0] == 1) : -EPERM;
+		return do_unmount(ns, buf, req->w[0] == 1);
 	case VFS_BIND:
-		return cr->uid == 0 ? do_bind(buf, req->rlen, cr) : -EPERM;
-	case VFS_MOUNTS: {
-		uint64_t i = req->w[0], n = 0;
-		long r = -ENOENT;
-		pthread_mutex_lock(&lock);
-		for (int j = 0; j < MAX_MOUNTS; j++) {
-			if (!mounts[j] || n++ < i)
-				continue;
-			size_t l1 = mounts[j]->len + 1, l2 = strlen(mounts[j]->what);
-			memcpy(buf, mounts[j]->path, l1);
-			memcpy(buf + l1, mounts[j]->what, l2);
-			reply->sbuf = buf;
-			reply->slen = l1 + l2;
-			r = 0;
-			break;
-		}
-		pthread_mutex_unlock(&lock);
-		return r;
-	}
+		return do_bind(ns, buf, req->rlen, cr);
+	case VFS_MOUNTS:
+		return list_mount(ns, req->w[0], buf, reply);
+	case VFS_NS_FORK:
+		return do_ns_fork(ns, cr, reply);
+	case VFS_NS_NEW:
+		return do_ns_new(ns, buf, req->rlen, cr, reply);
 	case VFS_RENAME:
 	case VFS_LINK:
 	case VFS_SYMLINK:
@@ -459,7 +716,7 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct cred *cr,
 	case VFS_MKDIR:
 	case VFS_RMDIR:
 	case VFS_UNLINK:
-		return path_request(label, buf, req->rlen, req, cr, reply);
+		return path_request(ns, label, buf, req->rlen, req, cr, reply);
 	default:
 		return -ENOSYS;
 	}
@@ -467,7 +724,6 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct cred *cr,
 
 /* ------------------------------------------------------------ threads */
 
-static int endpoint;
 static int workers = 1, idle = 1;       /* (atomic) */
 
 static void worker(void *arg);
@@ -490,20 +746,33 @@ static void add_worker(void)
 	}
 }
 
-/* Every request is on behalf of its caller, whose credentials go along. */
+/*
+ * Every request is on behalf of its caller, whose credentials go along,
+ * in the namespace its handle is.  The kernel's notifications say which
+ * namespaces nobody holds any more.
+ */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	struct cred cr;
 	long r;
 
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
+		return 0;               /* (no one to answer) */
+	}
 	if (__atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST) == 0)
 		add_worker();
-	if (sys_ipc_cred(req->token, &cr) < 0)
+	struct ns *ns = ns_get(req->badge);
+	if (!ns)
+		r = -EBADF;
+	else if (sys_ipc_cred(req->token, &cr) < 0)
 		r = -ESRCH;
 	else if (req->tag & IPC_TAG_TRUNCATED)
 		r = -ENAMETOOLONG;
 	else
-		r = vfs_request(req, buf, &cr, reply);
+		r = vfs_request(ns, req, buf, &cr, reply);
+	ns_put(ns);
 	__atomic_add_fetch(&idle, 1, __ATOMIC_SEQ_CST);
 	return r;
 }

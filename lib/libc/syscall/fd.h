@@ -95,7 +95,7 @@ long lx_close(int fd);
 long proc_read(struct ofile *of, void *buf, size_t n);
 
 /* start.c */
-extern int __ns_handle, __boot_handle;
+extern int __ns_handle, __boot_handle, __vfs_handle;
 
 /* epoll.c, mem.c */
 void epoll_free(struct epoll *e);

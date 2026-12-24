@@ -24,16 +24,67 @@
 char __cwd[PATH_MAX] = "/";
 static mode_t cmask = 022;
 
+/*
+ * Our handle to the VFS, which is our namespace: the one we were given
+ * (our parent's), or the system's.
+ */
 int vfs_handle(void)
 {
-	static int vfs;
-	if (!vfs) {
+	if (!__vfs_handle) {
 		int h = ns_lookup("vfs", 1);
 		if (h < 0)
 			return h;
-		vfs = h;
+		__vfs_handle = h;
 	}
-	return vfs;
+	return __vfs_handle;
+}
+
+/* A new namespace made by a request on ours, or -1 with errno. */
+static int ns_make(uint32_t label, const void *paths, size_t len)
+{
+	int vfs = vfs_handle();
+	if (vfs < 0)
+		return __seterr(vfs);
+	struct ipc_msg m = { .tag = label, .sbuf = paths, .slen = len };
+	long r = ipc_rpc(vfs, &m);
+	if (r < 0)
+		return __seterr(r);
+	return (m.tag & IPC_TAG_HANDLE) ? (int)m.w[3] : __seterr(-EPROTO);
+}
+
+int ns_fork(void)
+{
+	return ns_make(VFS_NS_FORK, NULL, 0);
+}
+
+int ns_new(const char *const paths[])
+{
+	char buf[4 * PATH_MAX];
+	size_t len = 0;
+
+	for (int i = 0; paths[i]; i++) {
+		char abs[PATH_MAX];
+		long r = abspath(AT_FDCWD, paths[i], abs);
+		if (r < 0)
+			return __seterr(r);
+		size_t n = strlen(abs) + 1;
+		if (n > sizeof(buf) - len)
+			return __seterr(-E2BIG);
+		memcpy(buf + len, abs, n);
+		len += n;
+	}
+	return ns_make(VFS_NS_NEW, buf, len);
+}
+
+int ns_set(int handle)
+{
+	if (handle <= 0)
+		return __seterr(-EBADF);
+	int old = __vfs_handle;
+	__vfs_handle = handle;
+	if (old)
+		sys_handle_close(old);
+	return 0;
 }
 
 /*
