@@ -21,6 +21,7 @@
 #include <time.h>
 
 struct epoll_event;
+struct flock;
 struct itimerval;
 struct iovec;
 struct rlimit;
@@ -55,6 +56,8 @@ long lx_fsync(int fd);
 long lx_getdents64(int fd, void *buf, size_t n);
 long lx_ioctl(int fd, unsigned long req, long arg);
 long lx_pipe2(int fds[2], int flags);
+long lx_fcntl_lock(int fd, int cmd, struct flock *fl);
+long lx_flock(int fd, int how);
 
 /* path.c */
 long lx_open(const char *path, int flags, mode_t mode);

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -346,6 +347,83 @@ static void processes(void)
 	close(fds[1]);
 }
 
+/* ---------------------------------------------------------- locks */
+
+#define LOCKFILE "/tmp/musltest.lock"
+
+static int lock_fd(void)
+{
+	return open(LOCKFILE, O_RDWR | O_CREAT, 0644);
+}
+
+/*
+ * The child's side (musltest lock how): "try", a write lock where the
+ * parent holds one; "wait" for it; "hold" one and die holding it.
+ */
+static int lock_child(const char *how)
+{
+	int fd = lock_fd();
+	struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 10 };
+	if (!strcmp(how, "try")) {
+		struct flock q = fl;
+		bool busy = fcntl(fd, F_SETLK, &fl) < 0 && errno == EAGAIN;
+		bool told = fcntl(fd, F_GETLK, &q) == 0 && q.l_type == F_WRLCK &&
+			    q.l_pid == getppid();
+		bool other = (fl.l_start = 20, fcntl(fd, F_SETLK, &fl) == 0);
+		bool flock_busy = flock(fd, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+		return busy && told && other && flock_busy ? 0 : 1;
+	}
+	if (!strcmp(how, "wait"))
+		return fcntl(fd, F_SETLKW, &fl) == 0 ? 0 : 1;
+	if (!strcmp(how, "hold"))
+		_exit(fcntl(fd, F_SETLK, &fl) == 0 ? 0 : 1);
+	return 2;
+}
+
+static pid_t start_child(const char *self, const char *how)
+{
+	pid_t pid = -1;
+	char *argv[] = { (char *)self, "lock", (char *)how, NULL };
+	posix_spawn(&pid, self, NULL, NULL, argv, environ);
+	return pid;
+}
+
+static int child_status(pid_t pid)
+{
+	int status;
+	return waitpid(pid, &status, 0) == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void locks(const char *self)
+{
+	int fd = lock_fd();
+	struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 10 };
+
+	check("fcntl F_SETLK", fcntl(fd, F_SETLK, &fl) == 0);
+	check("flock LOCK_EX", flock(fd, LOCK_EX | LOCK_NB) == 0);
+	check("locks: another process finds them held",
+	      child_status(start_child(self, "try")) == 0);
+
+	pid_t waiter = start_child(self, "wait");
+	usleep(200000);
+	check("locks: F_SETLKW waits", waitpid(waiter, NULL, WNOHANG) == 0);
+	fl.l_type = F_UNLCK;
+	fcntl(fd, F_SETLK, &fl);
+	check("locks: ... until the lock is let go", child_status(waiter) == 0);
+
+	check("locks: a process dies holding one", child_status(start_child(self, "hold")) == 0);
+	fl.l_type = F_WRLCK;
+	bool freed = false;
+	for (int i = 0; i < 20 && !freed; i++) {
+		freed = fcntl(fd, F_SETLK, &fl) == 0;
+		if (!freed)
+			usleep(50000);
+	}
+	check("locks: ... and it is freed", freed);
+	close(fd);
+	unlink(LOCKFILE);
+}
+
 /* ---------------------------------------------------------- time */
 
 static volatile sig_atomic_t alarms;
@@ -391,6 +469,8 @@ static void timing(void)
 
 int main(int argc, char **argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "lock"))
+		return lock_child(argv[2]);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	startup(argc, argv);
 	library();
@@ -402,6 +482,7 @@ int main(int argc, char **argv)
 	processes();
 	timing();
 	timers();
+	locks(argv[0]);
 	printf("musltest: %d failed\n", failures);
 	return failures != 0;
 }

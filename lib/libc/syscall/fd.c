@@ -188,20 +188,19 @@ long lx_fcntl(int fd, int cmd, long arg)
 		UNLOCK(table_lock);
 		break;
 	case F_GETFL:
-		r = of->flags;
+		r = of->flags & ~O_TTY_RAW;
 		break;
 	case F_SETFL:
 		of->flags = (of->flags & ~SETFL_MASK) | (arg & SETFL_MASK);
 		break;
 	case F_GETLK:
-		/* Record locks are not kept: every region is free. */
-		((struct flock *)arg)->l_type = F_UNLCK;
-		break;
 	case F_SETLK:
 	case F_SETLKW:
+	case F_OFD_GETLK:
 	case F_OFD_SETLK:
 	case F_OFD_SETLKW:
-		break;          /* (nobody else holds one) */
+		r = lx_fcntl_lock(fd, cmd, (struct flock *)arg);   /* (io.c) */
+		break;
 	default:
 		r = -EINVAL;
 	}

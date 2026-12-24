@@ -75,7 +75,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_ioctl:         return lx_ioctl(a, b, c);
 	case SYS_pipe:          return lx_pipe2(P(a), 0);
 	case SYS_pipe2:         return lx_pipe2(P(a), b);
-	case SYS_flock:         return 0;       /* (no locks are kept; see fcntl) */
+	case SYS_flock:         return lx_flock(a, b);
 	case SYS_fadvise64:     return 0;
 
 	/* Paths (path.c). */

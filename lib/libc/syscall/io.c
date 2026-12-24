@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
@@ -276,6 +277,85 @@ long lx_ftruncate(int fd, off_t len)
 		struct ipc_msg m = { .tag = FILE_TRUNCATE, .w = { len } };
 		r = ipc_rpc(of->handle, &m);
 	}
+	of_put(of);
+	return r;
+}
+
+/* ------------------------------------------------------------ locks */
+
+/*
+ * A FILE_LOCK request (IO_LOCK_* op, type, range) on an open file.  A
+ * server that keeps no locks (a pipe's, a terminal's) has nothing that
+ * others could lock either: there, every lock is free and granted.
+ */
+static long file_lock(struct ofile *of, unsigned op, int type, uint64_t start, uint64_t len,
+		      struct ipc_msg *m)
+{
+	*m = (struct ipc_msg){ .tag = FILE_LOCK, .w = { op, type, start, len } };
+	long r = of->type == OF_FILE ? ipc_rpc(of->handle, m) : -ENOSYS;
+	if (r == -ENOSYS) {
+		m->w[1] = IO_LOCK_UN;
+		r = 0;
+	}
+	return r;
+}
+
+/* fcntl's F_GETLK, F_SETLK, F_SETLKW, and their F_OFD_ forms (whole-file owners). */
+long lx_fcntl_lock(int fd, int cmd, struct flock *fl)
+{
+	struct ofile *of = fd_get(fd);
+	struct ipc_msg m = { 0 };
+	struct stat st;
+	bool ofd = cmd == F_OFD_GETLK || cmd == F_OFD_SETLK || cmd == F_OFD_SETLKW;
+	unsigned op = cmd == F_GETLK || cmd == F_OFD_GETLK ? IO_LOCK_GET :
+		      cmd == F_SETLK || cmd == F_OFD_SETLK ? IO_LOCK_SET : IO_LOCK_WAIT;
+	long r = 0;
+	off_t base = 0;
+
+	if (!of)
+		return -EBADF;
+	if (fl->l_whence == SEEK_CUR)
+		base = of->offset;
+	else if (fl->l_whence == SEEK_END)
+		r = of_stat(of, &st), base = st.st_size;
+	else if (fl->l_whence != SEEK_SET)
+		r = -EINVAL;
+	off_t start = base + fl->l_start, len = fl->l_len;
+	if (len < 0) {
+		start += len;
+		len = -len;
+	}
+	if (r == 0 && (start < 0 || (ofd && fl->l_pid != 0)))
+		r = -EINVAL;
+	if (r == 0)
+		r = file_lock(of, op | (ofd ? IO_LOCK_FILE : 0), fl->l_type, start, len, &m);
+	if (r >= 0 && op == IO_LOCK_GET) {
+		fl->l_type = m.w[1];
+		if (m.w[1] != IO_LOCK_UN) {
+			fl->l_whence = SEEK_SET;
+			fl->l_start = m.w[2];
+			fl->l_len = m.w[3];
+			fl->l_pid = ofd ? -1 : r;
+		}
+		r = 0;
+	}
+	of_put(of);
+	return r;
+}
+
+/* flock: a whole-file lock of the open file. */
+long lx_flock(int fd, int how)
+{
+	struct ofile *of = fd_get(fd);
+	struct ipc_msg m;
+	int what = how & ~LOCK_NB;
+	int type = what == LOCK_SH ? IO_LOCK_RD : what == LOCK_EX ? IO_LOCK_WR : IO_LOCK_UN;
+
+	if (!of)
+		return -EBADF;
+	long r = what != LOCK_SH && what != LOCK_EX && what != LOCK_UN ? -EINVAL :
+		 file_lock(of, IO_LOCK_FILE | (how & LOCK_NB || what == LOCK_UN ? IO_LOCK_SET :
+					      IO_LOCK_WAIT), type, 0, 0, &m);
 	of_put(of);
 	return r;
 }
