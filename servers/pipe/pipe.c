@@ -10,6 +10,12 @@
  * (Clients say when they close; one that says so too early would
  * otherwise read what the next pipe carries.)
  *
+ * An end is open while its references are: one for each FILE_DUP, less
+ * one for each FILE_CLOSE.  A process that is killed says nothing, so
+ * the ends' badges are watched too: once no handle to an end is left
+ * anywhere, it is closed, whatever was said.  (Otherwise a reader would
+ * wait forever for the writer killed with the last write end.)
+ *
  * Reads with nothing to read wait, unless no writer is left (end of
  * file).  Writes wait until the whole message fits; with no reader left
  * they fail with EPIPE.  Waiting requests are answered as soon as the
@@ -154,7 +160,7 @@ static long create(struct ipc_msg *m)
 		if (!(p->buf = malloc(PIPE_SIZE)))
 			return -ENOMEM;
 		p->gen++;
-		int h = sys_handle_dup(endpoint, end_badge(i, false));
+		int h = sys_handle_dup_watched(endpoint, end_badge(i, false));
 		if (h < 0) {
 			free(p->buf);
 			return h;
@@ -174,7 +180,7 @@ static long writer(int id, struct ipc_msg *m)
 {
 	if (pipes[id].writers)
 		return -EINVAL;         /* only once per pipe */
-	int h = sys_handle_dup(endpoint, end_badge(id, true));
+	int h = sys_handle_dup_watched(endpoint, end_badge(id, true));
 	if (h < 0)
 		return h;
 	pipes[id].writers = 1;
@@ -248,19 +254,48 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	}
 }
 
+/* The pipe an end's badge is, if it is still there; its end in *write_end. */
+static struct pipe *pipe_of(uint64_t badge, bool *write_end)
+{
+	uint32_t low = badge;
+	uint64_t id = (low - 2) / 2;
+	*write_end = low & 1;
+	if (low < 2 || id >= MAX_PIPES || !pipes[id].used || badge != end_badge(id, *write_end))
+		return NULL;
+	return &pipes[id];
+}
+
+/* Ends nobody holds a handle to any more: closed, by everyone. */
+static void released(void)
+{
+	uint64_t badge;
+	bool write_end;
+	while (sys_badge_released(endpoint, &badge) == 0) {
+		struct pipe *p = pipe_of(badge, &write_end);
+		if (!p)
+			continue;               /* (a pipe gone already) */
+		*(write_end ? &p->writers : &p->readers) = 0;
+		progress(p);
+	}
+}
+
 /* Badges: BADGE_SERVICE, or an end of a pipe (see end_badge). */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
+		return 0;
+	}
 	if (req->badge == BADGE_SERVICE)
 		return IPC_LABEL(req->tag) == PIPE_CREATE ? create(reply) : -ENOSYS;
-	uint32_t low = req->badge;
-	uint64_t id = (low - 2) / 2;
-	bool write_end = low & 1;
-	if (low < 2 || id >= MAX_PIPES || !pipes[id].used || req->badge != end_badge(id, write_end))
+	bool write_end;
+	struct pipe *p = pipe_of(req->badge, &write_end);
+	if (!p)
 		return -EBADF;
 	if (IPC_LABEL(req->tag) == PIPE_WRITER)
-		return write_end ? -EBADF : writer(id, reply);
-	return end_request(&pipes[id], write_end, req, buf, reply);
+		return write_end ? -EBADF : writer(p - pipes, reply);
+	return end_request(p, write_end, req, buf, reply);
 }
 
 int main(void)

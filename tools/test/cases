@@ -69,6 +69,11 @@ $ cat /etc/passwd | grep root | wc -l
 ^ *1 *$
 $ cat /dev/zero | true; echo done
 ^done$
+# A writer killed says nothing, but its end of the pipe is closed all the same.
+$ sleep 30 | wc -c > /tmp/killed &
+$ sleep 1; kill -9 $!; sleep 1; cat /tmp/killed
+^ *0 *$
+$ rm /tmp/killed
 
 == /dev (devfs)
 $ ls /dev | wc -l

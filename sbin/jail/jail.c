@@ -196,8 +196,7 @@ static int run_inside(char **argv)
 	if (port > 0) {
 		/*
 		 * Its output goes to the kernel log, as the system's servers'
-		 * does: not to our descriptors, a pipe's end it would hold
-		 * open after we stop it (a process killed says no goodbyes).
+		 * does, rather than into whatever our output is.
 		 */
 		struct spawn_handle h = { "net", port };
 		struct spawn_fd log[] = { { .fd = 0, .flags = O_RDONLY }, { .fd = 1, .flags = O_WRONLY },
