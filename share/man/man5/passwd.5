@@ -5,6 +5,9 @@
 	name:x:uid:gid:full name:home:shell
 	root:x:0:0:Charlie Root:/root:/bin/sh
 The password hashes are in /etc/shadow, which only root may read, as
-name:hash.  The hashes are PBKDF2-SHA256 with a salt.  An account
-without one is locked.
+name:hash followed by seven fields for password ageing, which Inix
+leaves empty:
+	root:$pbkdf2-sha256$...:::::::
+The hashes are PBKDF2-SHA256 with a salt.  An account without one (*)
+is locked.
 .see passwd(1) adduser(8) group(5)

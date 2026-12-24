@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,7 +88,7 @@ int main(int argc, char **argv)
 	snprintf(line, sizeof(line), "%s:x:%u:%u:%s:%s:/bin/sh\n", name, id, id, gecos, home);
 	if (append("/etc/passwd", line) < 0)
 		fail("/etc/passwd");
-	snprintf(line, sizeof(line), "%s:*\n", name);
+	snprintf(line, sizeof(line), "%s:*:::::::\n", name);     /* (shadow(5): nine fields) */
 	if (append("/etc/shadow", line) < 0)
 		fail("/etc/shadow");
 	if ((mkdir(home, 0755) < 0 && errno != EEXIST) || chown(home, id, id) < 0)

@@ -102,7 +102,7 @@ static long set_password(const char *user, const char *hash)
 		}
 	}
 	if (!found)
-		fprintf(out, "%s:%s\n", user, hash);
+		fprintf(out, "%s:%s:::::::\n", user, hash);     /* (shadow(5): nine fields) */
 	if (in)
 		fclose(in);
 	if (fflush(out) != 0 || ferror(out))
