@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include "atomic.h"
@@ -272,6 +273,22 @@ int proc_wait(int proc)
 		;                       /* a signal came: keep waiting */
 	sys_handle_close(proc);
 	return r;
+}
+
+int handle_open(int handle, int flags)
+{
+	return __seterr(fd_install(of_new(OF_FILE, handle, flags), 0, false));
+}
+
+/* (The handle stays the descriptor's: good until it is closed.) */
+int fd_handle(int fd)
+{
+	struct ofile *of = fd_get(fd);
+	int h = of && (of->type == OF_FILE || of->type == OF_MEMOBJ) && of->handle ? of->handle
+										  : -EBADF;
+	if (of)
+		of_put(of);
+	return h;
 }
 
 /* ------------------------------------------------------- posix_spawn */

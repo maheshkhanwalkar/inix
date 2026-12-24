@@ -54,6 +54,7 @@ struct ofile *fd_get(int fd);           /* with a reference, or NULL */
 int fd_install(struct ofile *of, int min, bool cloexec);   /* takes over of's reference */
 int fd_install_at(struct ofile *of, int fd, bool cloexec);
 void fd_close_exec(void);               /* close those marked close-on-exec */
+void fd_close_all(void);                /* (exiting: servers let go of our files) */
 bool fd_cloexec(int fd);
 
 /* path.c */

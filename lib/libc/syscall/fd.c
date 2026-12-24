@@ -111,16 +111,27 @@ bool fd_cloexec(int fd)
 	return fd >= 0 && fd < FD_MAX && cloexec[fd];
 }
 
-void fd_close_exec(void)
+/* Close those marked close-on-exec, or all. */
+static void close_many(bool all)
 {
 	for (int fd = 0; fd < FD_MAX; fd++) {
 		struct ofile *of = NULL;
 		LOCK(table_lock);
-		if (cloexec[fd])
+		if (all || cloexec[fd])
 			of = place(NULL, fd, false);
 		UNLOCK(table_lock);
 		of_put(of);
 	}
+}
+
+void fd_close_exec(void)
+{
+	close_many(false);
+}
+
+void fd_close_all(void)
+{
+	close_many(true);
 }
 
 long lx_close(int fd)

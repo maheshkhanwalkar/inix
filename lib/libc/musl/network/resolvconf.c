@@ -3,7 +3,7 @@
  * those the network was configured with (by DHCP), before the local
  * host.
  */
-#include "network/lookup.h"
+#include "lookup.h"
 #include "stdio_impl.h"
 #include <ctype.h>
 #include <errno.h>

@@ -47,7 +47,12 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 			r = -ENXIO;     /* empty: no ftruncate yet */
 		else
 			r = sys_vm_map_obj(of->handle, off, len, prot & (PROT_READ | PROT_WRITE));
-	} else if (of->type == OF_FILE && type == MAP_PRIVATE) {
+	} else if (of->type == OF_FILE && (type == MAP_PRIVATE || !(prot & PROT_WRITE))) {
+		/*
+		 * A copy of the file: private, or shared but read only, where
+		 * it differs only in not seeing later changes (musl maps time
+		 * zone files so).
+		 */
 		r = alloc_at(at, len, PROT_READ | PROT_WRITE | (prot & PROT_EXEC));
 		for (size_t done = 0; r >= 0 && done < len; ) {
 			long n = lx_pread64(fd, (char *)r + done, len - done, off + done);

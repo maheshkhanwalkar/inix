@@ -10,7 +10,6 @@ libc-y := \
 	lib/libc/gen/getpass.c \
 	lib/libc/gen/localtime.c \
 	lib/libc/gen/pwd.c \
-	lib/libc/gen/sha256.c \
 	lib/libc/gen/spawn.c \
 	lib/libc/gen/start.c \
 	lib/libc/gen/strftime.c \
@@ -22,6 +21,7 @@ libc-y := \
 	lib/libc/inix/password.c \
 	lib/libc/inix/reboot.c \
 	lib/libc/inix/server.c \
+	lib/libc/inix/sha256.c \
 	lib/libc/inix/thread.c \
 	lib/libc/inix/watch.c \
 	lib/libc/net/inet.c \

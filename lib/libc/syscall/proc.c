@@ -153,8 +153,14 @@ long lx_exit(int status)
 	sys_thread_exit();
 }
 
+/*
+ * The process ends (exit and _exit both).  As the kernel would on Unix,
+ * we close the descriptors, so that the servers know the files are no
+ * longer ours: a pipe's reader sees the end, say.
+ */
 long lx_exit_group(int status)
 {
+	fd_close_all();
 	sys_exit(status & 0xff);
 }
 

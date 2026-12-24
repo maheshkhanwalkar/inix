@@ -101,8 +101,15 @@ LIBC_INIX_CFLAGS := $(filter-out -std=c99 $(addprefix -I,$(MUSL_INC_DIRS)),$(MUS
 	$(addprefix -isystem ,$(MUSL_INC_DIRS)) -std=gnu11 -D_GNU_SOURCE \
 	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -idirafter include
 
+# Copies of musl's files, changed a little, are built as musl's own,
+# beside the directory they come from.
+MUSL_COPIES := lib/libc/musl/network/resolvconf.c lib/libc/musl/thread/pthread_cancel.c \
+	lib/libc/musl/time/__tz.c
+
 $(MUSL_O)/obj/%.o: CFLAGS_LIBC = $(MUSL_CFLAGS)
 $(MUSL_O)/obj/lib/libc/%.o: CFLAGS_LIBC = $(LIBC_INIX_CFLAGS)
+$(foreach f,$(MUSL_COPIES),$(eval $(MUSL_O)/obj/$(f).o: CFLAGS_LIBC = $(MUSL_CFLAGS) \
+	-I$(MUSL)/src/$(patsubst lib/libc/musl/%/,%,$(dir $(f)))))
 $(filter %/memcpy.c.o %/memmove.c.o %/memcmp.c.o %/memset.c.o,$(LIBC_OBJS)): \
 	CFLAGS_LIBC += $(MUSL_MEMOPS)
 $(filter %/__libc_start_main.c.o %/__init_tls.c.o %/__stack_chk_fail.c.o \

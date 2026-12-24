@@ -12,6 +12,7 @@
  * (A cancellation that comes between the check at __cp_begin and the
  * call that blocks still waits until that call returns.)
  */
+#define _GNU_SOURCE
 #include <stdint.h>
 #include <string.h>
 #include "pthread_impl.h"
