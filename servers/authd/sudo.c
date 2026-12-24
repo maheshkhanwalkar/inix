@@ -223,9 +223,9 @@ static long sudo_run(struct ipc_msg *req, char *buf, const struct cred *cr, int 
 		r = -EAGAIN;
 		if (v == SUDO_PASSWD && !*password)
 			goto out;
-		r = -EACCES;
-		if (v == SUDO_PASSWD && !password_ok(me.name, password)) {
-			slow_down();
+		if (v == SUDO_PASSWD && (guess_barred(cr->uid, me.name) ||
+					 !password_ok(me.name, password))) {
+			r = refuse(req->token, cr->uid, me.name);
 			goto out;
 		}
 	}

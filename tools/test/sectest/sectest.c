@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
+#include <inix/auth.h>
 #include <inix/display.h>
 #include <inix/input.h>
 #include <inix/ipc.h>
@@ -23,6 +24,7 @@
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/thread.h>
 
 static int failures;
 
@@ -172,6 +174,53 @@ static void pipe_checks(void)
 	      call(rh, FILE_STAT) == -EBADF && call(wh, FILE_STAT) == -EBADF);
 }
 
+/* ------------------------------------------------------------ passwords */
+
+static uint64_t ms_since(uint64_t start)
+{
+	return (sys_clock() - start) / 1000000;
+}
+
+static volatile int wrong_errno, right_errno, guesses = 2;
+static volatile uint64_t wrong_ms;
+
+static void guess_wrong(void *arg)
+{
+	uint64_t start = sys_clock();
+	wrong_errno = auth_become("user", "wrong") < 0 ? errno : 0;
+	wrong_ms = ms_since(start);
+	__atomic_sub_fetch(&guesses, 1, __ATOMIC_SEQ_CST);
+}
+
+static void guess_right(void *arg)
+{
+	right_errno = auth_become("user", "user") < 0 ? errno : 0;
+	__atomic_sub_fetch(&guesses, 1, __ATOMIC_SEQ_CST);
+}
+
+/*
+ * A wrong password is answered after a second, and bars more guesses
+ * meanwhile, but holds up nobody else.  (We are "user", password "user":
+ * becoming ourselves changes nothing.)
+ */
+static void auth_checks(void)
+{
+	char list[256];
+
+	thread_create(guess_wrong, NULL, 0);
+	sys_sleep(100 * 1000000ull);
+	thread_create(guess_right, NULL, 0);
+	uint64_t start = sys_clock();
+	ssize_t n = auth_sudo_list(list, sizeof(list));
+	check("authd answers others while a wrong password waits", n >= 0 && ms_since(start) < 500);
+	while (guesses)
+		sys_sleep(10 * 1000000ull);
+	check("a wrong password is refused after a second",
+	      wrong_errno == EACCES && wrong_ms >= 900 && wrong_ms < 3000);
+	check("a guess meanwhile is not checked, even a right one", right_errno == EACCES);
+	check("after it, the right password is taken", auth_become("user", "user") == 0);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
@@ -184,6 +233,7 @@ int main(int argc, char **argv)
 	console_checks();
 	file_checks();
 	pipe_checks();
+	auth_checks();
 	printf("sectest: %d failed\n", failures);
 	return failures != 0;
 }

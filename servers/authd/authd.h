@@ -9,8 +9,14 @@
 /* Does the password match the user's?  Locked and unknown users never do. */
 bool password_ok(const char *user, const char *password);
 
-/* After a wrong password: wait a second, to slow guessing down. */
-void slow_down(void);
+/*
+ * Slowing guessing down (see authd.c).  May caller not check user's
+ * password now?  refuse() answers a wrong guess, or one made while
+ * barred: it bars caller for a while, and returns SERVER_DEFER to have
+ * the refusal (EACCES) sent at the end of it.
+ */
+bool guess_barred(uid_t caller, const char *user);
+long refuse(uint64_t token, uid_t caller, const char *user);
 
 /* The credentials of user pw: their user id, group and groups. */
 void user_cred(const struct passwd *pw, struct cred *cr);

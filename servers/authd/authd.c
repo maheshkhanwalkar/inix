@@ -13,11 +13,12 @@
  *
  * A password sent is always checked, even for root: login runs as root.
  * Root may leave it out.  A wrong one is answered after a second, to
- * slow guessing down (which delays everyone: the server is one thread).
+ * slow guessing down (see refuse()).
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <pwd.h>
 #include <signal.h>
 #include <shadow.h>
@@ -42,9 +43,87 @@ bool password_ok(const char *user, const char *password)
 	return sp && pw_check(password, sp->sp_pwdp);
 }
 
-void slow_down(void)
+/*
+ * Slowing guessing down.  A wrong password bars its caller's user from
+ * guessing that user's password again for a second: guesses made
+ * meanwhile are not checked, and are refused once the second is over.
+ * So each guesses once a second at most, however many threads it has.
+ *
+ * The refusals are answered later (SERVER_DEFER, then tick()) rather
+ * than slept on, so nobody else waits for them.  Only users who exist
+ * are barred, which keeps the table to a few entries for each caller;
+ * should it be full all the same, guesses go unchecked: we fail closed.
+ */
+#define BAR_NS      1000000000ull
+#define MAX_BARRED  64
+#define MAX_DELAYED 64
+
+static struct bar {
+	uid_t caller;
+	char user[LOGIN_NAME_MAX];
+	uint64_t until;                 /* 0: a free entry */
+} barred[MAX_BARRED];
+
+static struct {
+	uint64_t token;                 /* 0: a free entry */
+	uint64_t due;
+} delayed[MAX_DELAYED];
+
+/* The bar on caller's guessing user's password, or a free entry (or NULL). */
+static struct bar *bar_find(uid_t caller, const char *user, uint64_t now)
 {
-	sys_sleep(1000000000ull);       /* (delays everyone: we are one thread) */
+	struct bar *spare = NULL;
+	for (int i = 0; i < MAX_BARRED; i++) {
+		struct bar *b = &barred[i];
+		if (b->until <= now)
+			b->until = 0;           /* (over) */
+		if (b->until && b->caller == caller && strcmp(b->user, user) == 0)
+			return b;
+		if (!b->until && !spare)
+			spare = b;
+	}
+	return spare;
+}
+
+bool guess_barred(uid_t caller, const char *user)
+{
+	struct bar *b = bar_find(caller, user, sys_clock());
+	return !b || b->until;
+}
+
+long refuse(uint64_t token, uid_t caller, const char *user)
+{
+	uint64_t now = sys_clock();
+	struct bar *b = bar_find(caller, user, now);
+	if (b && !b->until && strlen(user) < sizeof(b->user)) {
+		*b = (struct bar){ .caller = caller, .until = now + BAR_NS };
+		strcpy(b->user, user);
+	}
+	for (int i = 0; i < MAX_DELAYED; i++) {
+		if (!delayed[i].token) {
+			delayed[i].token = token;
+			delayed[i].due = b && b->until ? b->until : now + BAR_NS;
+			return SERVER_DEFER;
+		}
+	}
+	return -EACCES;                 /* (too many waiting: no need to keep them) */
+}
+
+/* Answer the refusals that are due; the time of the next, or 0. */
+static uint64_t tick(uint64_t now)
+{
+	uint64_t next = 0;
+	for (int i = 0; i < MAX_DELAYED; i++) {
+		if (!delayed[i].token)
+			continue;
+		if (delayed[i].due <= now) {
+			ipc_reply(delayed[i].token, &(struct ipc_msg){ .w = { -EACCES } });
+			delayed[i].token = 0;
+		} else if (!next || delayed[i].due < next) {
+			next = delayed[i].due;
+		}
+	}
+	return next;
 }
 
 void user_cred(const struct passwd *pw, struct cred *cr)
@@ -131,9 +210,12 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 	switch (IPC_LABEL(req->tag)) {
 	case AUTH_BECOME:
 		/* f[1]: the password, which only root may leave out */
-		pw = getpwnam(f[0]);
-		if (!pw || (n < 2 ? cr.uid != 0 : !password_ok(f[0], f[1])))
-			break;
+		if (!(pw = getpwnam(f[0])))
+			return -EACCES;
+		if (n < 2)
+			return cr.uid == 0 ? become(token, pw) : -EACCES;
+		if (guess_barred(cr.uid, f[0]) || !password_ok(f[0], f[1]))
+			return refuse(token, cr.uid, f[0]);
 		return become(token, pw);
 	case AUTH_PASSWD: {
 		/* f[1]: the new password; f[2]: the old one, which only root may leave out */
@@ -142,9 +224,10 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 		if (n < 2 || !*f[1])
 			return -EINVAL;
 		pw = getpwnam(f[0]);
-		if (!pw || (cr.uid != 0 && cr.uid != pw->pw_uid) ||
-		    (n < 3 ? cr.uid != 0 : !password_ok(f[0], f[2])))
-			break;
+		if (!pw || (cr.uid != 0 && cr.uid != pw->pw_uid) || (n < 3 && cr.uid != 0))
+			return -EACCES;
+		if (n >= 3 && (guess_barred(cr.uid, f[0]) || !password_ok(f[0], f[2])))
+			return refuse(token, cr.uid, f[0]);
 		if ((r = pw_hash(f[1], hash, sizeof(hash))) < 0)
 			return r;
 		r = set_password(f[0], hash);
@@ -154,8 +237,6 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 	default:
 		return -ENOSYS;
 	}
-	slow_down();
-	return -EACCES;
 }
 
 /* Bulk data: NUL separated strings, which we terminate. */
@@ -190,5 +271,5 @@ int main(void)
 	signal(SIGCHLD, SIG_IGN);
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
-	server_run(ep, buf, sizeof(buf) - 1, request);
+	server_run_timer(ep, buf, sizeof(buf) - 1, request, tick);
 }
