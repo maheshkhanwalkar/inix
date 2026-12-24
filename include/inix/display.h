@@ -49,6 +49,18 @@
  * state, and the client answers with ACK_CONFIGURE and a commit of that
  * size.
  *
+ * The clipboard is Wayland's selection: what is copied stays with the
+ * client that copied it, which offers it in some types (MIME types:
+ * "text/plain;charset=utf-8") with DPY_SET_SELECTION.  A client that
+ * pastes makes a pipe and sends its write end, with the type it wants,
+ * by DPY_RECEIVE; the owner is told (SEND), fetches the pipe with
+ * DPY_TRANSFER, writes the data and closes it, and the paster reads to
+ * the end.  Nothing waits on another client, and the data can be any
+ * size.  (The write end is a served file: the paster sends it FILE_DUP
+ * first, for the owner's close, as spawn does.)  Every client hears
+ * when the clipboard changes (SELECTION); the owner, when it is no
+ * longer the owner (CANCELLED).  A client that ends takes its offer.
+ *
  * Ids of surfaces and buffers are the client's choice (not 0), so that
  * nothing waits for an answer.  A command of a batch that is wrong (an
  * id not there) ends the connection: -EPROTO from then on.  DPY_BUFFER
@@ -70,6 +82,12 @@
 				   w2: stride (bytes) | format << 32, w3: memory object */
 #define DPY_BATCH       0x0c03  /* bulk: commands */
 #define DPY_INFO        0x0c04  /* -> w1: the screen's width, w2: height */
+#define DPY_SELECTION_TYPES 0x0c05 /* -> bulk: the clipboard's types, each ended by a NUL
+				      (-ENOENT: it is empty) */
+#define DPY_RECEIVE     0x0c06  /* bulk: one of them; w3: a pipe's write end, for the owner
+				   to write it to (-ENOENT: empty, -EINVAL: no such type) */
+#define DPY_TRANSFER    0x0c07  /* w0: a SEND event's b -> w3: that pipe's write end,
+				   bulk: the type wanted */
 
 /* Pixel formats: 32 bits, 0xAARRGGBB as a uint32_t (wl_shm's two). */
 #define DPY_ARGB8888    0       /* alpha, premultiplied */
@@ -116,6 +134,8 @@ enum {
 	DPY_SUB_SYNC,           /* 1: commits wait for the parent's (the default), 0: not */
 	DPY_SET_CURSOR,         /* shape (DPY_CURSOR_*), hot x, y: the pointer's picture over
 				   our surfaces; id: a cursor surface, 0: the shape */
+	DPY_SET_SELECTION,      /* id: the client's name for its offer (0: none, which gives
+				   up ours); the types it is in, each ended by a NUL, to the end */
 };
 
 #define DPY_DECO_CLIENT 0       /* the client draws its own */
@@ -147,7 +167,7 @@ enum {
 struct dpy_event {
 	uint16_t type;
 	uint16_t flags;
-	uint32_t id;            /* the surface (RELEASE: the buffer) */
+	uint32_t id;            /* the surface (RELEASE: the buffer; SEND, CANCELLED: the offer) */
 	int32_t x, y;           /* pointer events: where, in the surface */
 	uint32_t a, b;          /* by type */
 	char text[8];           /* KEY: what it typed, UTF-8, NUL padded if shorter */
@@ -166,6 +186,9 @@ enum {
 	DPY_EV_SCROLL,          /* a: the wheel's turn (positive: away from the user) */
 	DPY_EV_KEY,             /* a: KEY_*, b: 1 down, 2 repeated, 0 up, flags: KBD_* held,
 				   text: what it typed */
+	DPY_EV_SEND,            /* id: our offer; a client pastes it: b names the transfer */
+	DPY_EV_CANCELLED,       /* id: our offer, which is no longer the clipboard */
+	DPY_EV_SELECTION,       /* the clipboard changed; a: 1 it has something, 0 not */
 };
 
 /* CONFIGURE flags: the window's state. */

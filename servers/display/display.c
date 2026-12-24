@@ -68,6 +68,13 @@ void send_event(struct client *c, const struct dpy_event *e)
 	c->events[(c->ev_head + c->ev_count++) % EVENT_QUEUE] = *e;
 }
 
+void send_all(const struct dpy_event *e)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (clients[i].used)
+			send_event(&clients[i], e);
+}
+
 static unsigned ready(const struct client *c)
 {
 	return c->dead ? EPOLLIN | EPOLLHUP | EPOLLERR : EPOLLOUT | (c->ev_count ? EPOLLIN : 0);
@@ -368,6 +375,8 @@ static bool command(struct client *c, const struct dpy_cmd *cmd)
 		c->hot_y = clamp_size(a[2]);
 		wm_cursor_changed(c);
 		return true;
+	case DPY_SET_SELECTION:
+		return clip_offer(c, cmd->id, (const char *)a, n * 4);
 	}
 	if (!s)
 		return false;
@@ -469,6 +478,7 @@ static void end_client(struct client *c)
 {
 	if (c->dead)
 		return;
+	clip_gone(c);
 	for (int i = 0; i < MAX_SURFACES; i++)
 		if (c->surfaces[i].id)
 			destroy_surface(&c->surfaces[i]);
@@ -553,6 +563,12 @@ static long client_request(struct client *c, struct ipc_msg *req, const void *bu
 		return 0;
 	case DPY_BUFFER:
 		return new_buffer(c, req);
+	case DPY_SELECTION_TYPES:
+		return clip_types(reply);
+	case DPY_RECEIVE:
+		return clip_receive(req, buf, req->rlen);
+	case DPY_TRANSFER:
+		return clip_transfer(c, (uint32_t)req->w[0], reply);
 	case DPY_BATCH:
 		for (size_t off = 0; off < req->rlen;) {
 			const struct dpy_cmd *cmd = (const void *)((const char *)buf + off);

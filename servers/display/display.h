@@ -108,6 +108,7 @@ struct client {
 extern struct surface_list stack;   /* every surface on the screen, bottom to top */
 extern struct kbd kbd;              /* the keyboard */
 void send_event(struct client *c, const struct dpy_event *e);
+void send_all(const struct dpy_event *e);   /* to every client */
 bool frames_wanted(void);           /* does a client wait for a frame? */
 void frames_shown(uint32_t ms);     /* one was shown: tell them */
 
@@ -133,6 +134,13 @@ struct rect wm_opaque(const struct surface *s); /* what of the frame hides what 
 void wm_draw_frame(const struct surface *s, uint32_t *dst, int stride, struct rect clip);
 struct rect wm_cursor(void);
 void wm_draw_cursor(uint32_t *dst, int stride, struct rect clip);
+
+/* clip.c: the clipboard */
+bool clip_offer(struct client *c, uint32_t id, const char *types, size_t len);
+long clip_types(struct ipc_msg *reply);
+long clip_receive(struct ipc_msg *req, const char *type, size_t len);
+long clip_transfer(struct client *c, uint32_t id, struct ipc_msg *reply);
+void clip_gone(struct client *c);       /* its offer and the pastes it owes go */
 
 /* compose.c: the picture */
 extern int screen_w, screen_h;

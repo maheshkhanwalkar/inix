@@ -16,7 +16,7 @@ servers/seat_LIBS := libkbd
 
 PROGS-$(CONFIG_SRV_DISPLAY) += servers/display
 servers/display_SRCS := servers/display/display.c servers/display/compose.c \
-	servers/display/wm.c
+	servers/display/wm.c servers/display/clip.c
 servers/display_DEST := sbin/display
 servers/display_LIBS := libkbd libdraw
 
