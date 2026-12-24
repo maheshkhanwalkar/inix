@@ -1,5 +1,6 @@
 /*
- * libui: buttons, entries and menus (see <inix/ui.h>).
+ * libui: buttons, check boxes, entries, scrollbars, lists, menus, and
+ * the keyboard's focus among them (see <inix/ui.h>).
  */
 #include <string.h>
 #include <inix/input.h>
@@ -41,6 +42,22 @@ void ui_label(struct draw *d, const struct font *f, struct draw_rect r, const ch
 	draw_text(d, f, x, baseline(f, r.y, r.h), text, color);
 }
 
+/* Space or Enter: what presses a button or checks a box. */
+static bool is_press(const struct gui_key *k)
+{
+	return k->code == KEY_SPACE || k->code == KEY_ENTER || k->code == KEY_KPENTER;
+}
+
+/* The keyboard's mark: an accent ring just outside r, a gap between. */
+static void focus_ring(struct draw *d, struct draw_rect r, int radius)
+{
+	struct draw_path p;
+	draw_path_init(&p);
+	draw_path_rect(&p, r.x - 2.5f, r.y - 2.5f, r.w + 5, r.h + 5, radius + 2.5f);
+	draw_stroke_path(d, &p, 2, UI_ACCENT);
+	draw_path_free(&p);
+}
+
 /* ------------------------------------------------------------- buttons */
 
 void ui_button_draw(struct draw *d, const struct ui_button *b)
@@ -50,12 +67,19 @@ void ui_button_draw(struct draw *d, const struct ui_button *b)
 		bg = b->down ? UI_ACCENT_DARK : b->hot ? 0xff9fd0de : UI_ACCENT;
 	else
 		bg = b->down ? UI_SURFACE : b->hot ? UI_RAISED : UI_SURFACE;
+	if (b->focused)                 /* a ring round it, a gap between */
+		focus_ring(d, b->r, RADIUS);
 	if (!b->primary)
 		draw_round_rect(d, b->r, RADIUS, UI_LINE);
 	struct draw_rect in = b->primary ? b->r : (struct draw_rect){ b->r.x + 1, b->r.y + 1,
 								      b->r.w - 2, b->r.h - 2 };
 	draw_round_rect(d, in, RADIUS - 1, bg);
 	ui_label(d, ui_bold(13), b->r, b->label, true, fg);
+}
+
+int ui_button_key(struct ui_button *b, const struct gui_key *k)
+{
+	return k->value == 1 && is_press(k) ? UI_ACTIVATE : 0;
 }
 
 int ui_button_pointer(struct ui_button *b, const struct gui_pointer *p)
@@ -209,6 +233,279 @@ void ui_entry_clear(struct ui_entry *e)
 {
 	explicit_bzero(e->text, sizeof(e->text));
 	e->len = e->cursor = 0;
+}
+
+/* ---------------------------------------------------------- check boxes */
+
+#define CHECK_SIZE      18
+
+static struct draw_rect check_box(const struct ui_check *c)
+{
+	return (struct draw_rect){ c->r.x, c->r.y + (c->r.h - CHECK_SIZE) / 2, CHECK_SIZE,
+				   CHECK_SIZE };
+}
+
+void ui_check_draw(struct draw *d, const struct ui_check *c)
+{
+	struct draw_rect b = check_box(c);
+	if (c->focused)
+		focus_ring(d, b, 4);
+	if (c->checked) {
+		draw_round_rect(d, b, 4, c->down ? UI_ACCENT_DARK : UI_ACCENT);
+		/* the tick: down to the bottom, a third in, and up to the right */
+		struct draw_path p;
+		draw_path_init(&p);
+		draw_move(&p, b.x + 4.5f, b.y + 9.5f);
+		draw_line_to(&p, b.x + 7.5f, b.y + 12.5f);
+		draw_line_to(&p, b.x + 13.5f, b.y + 5.5f);
+		draw_stroke_path(d, &p, 2.2f, UI_ON_ACCENT);
+		draw_path_free(&p);
+	} else {
+		draw_round_rect(d, b, 4, c->hot ? UI_ACCENT : UI_LINE);
+		draw_round_rect(d, (struct draw_rect){ b.x + 1, b.y + 1, b.w - 2, b.h - 2 }, 3,
+				c->down ? UI_RAISED : UI_SURFACE);
+	}
+	if (c->label)
+		ui_label(d, ui_font(13), (struct draw_rect){ b.x + CHECK_SIZE + 8, c->r.y,
+							     c->r.w - CHECK_SIZE - 8, c->r.h },
+			 c->label, false, UI_TEXT);
+}
+
+int ui_check_pointer(struct ui_check *c, const struct gui_pointer *p)
+{
+	struct ui_button b = { .r = c->r, .hot = c->hot, .down = c->down };
+	int r = ui_button_pointer(&b, p);       /* (a button, as far as the pointer goes) */
+	c->hot = b.hot;
+	c->down = b.down;
+	if (r & UI_ACTIVATE) {
+		c->checked = !c->checked;
+		r = UI_REDRAW | UI_CHANGE;
+	}
+	return r;
+}
+
+int ui_check_key(struct ui_check *c, const struct gui_key *k)
+{
+	if (k->value != 1 || k->code != KEY_SPACE)
+		return 0;
+	c->checked = !c->checked;
+	return UI_REDRAW | UI_CHANGE;
+}
+
+/* ---------------------------------------------------------- scrollbars */
+
+#define THUMB_MIN       24
+
+static bool scrolls(const struct ui_scroll *s)
+{
+	return s->total > s->shown && s->shown > 0;
+}
+
+/* The thumb: its top and height. */
+static int thumb(const struct ui_scroll *s, int *h)
+{
+	*h = (int)((long)s->r.h * s->shown / s->total);
+	if (*h < THUMB_MIN)
+		*h = THUMB_MIN < s->r.h ? THUMB_MIN : s->r.h;
+	return s->r.y + (int)((long)(s->r.h - *h) * s->pos / (s->total - s->shown));
+}
+
+void ui_scroll_draw(struct draw *d, const struct ui_scroll *s)
+{
+	if (!scrolls(s))
+		return;
+	int h, y = thumb(s, &h);
+	draw_round_rect(d, s->r, s->r.w / 2.0f, 0x14ffffff);
+	draw_round_rect(d, (struct draw_rect){ s->r.x + 1, y + 1, s->r.w - 2, h - 2 },
+			(s->r.w - 2) / 2.0f, s->dragging ? UI_ACCENT : s->hot ? 0xffb4bccb : UI_DIM);
+}
+
+int ui_scroll_to(struct ui_scroll *s, int pos)
+{
+	int max = s->total > s->shown ? s->total - s->shown : 0;
+	pos = pos < 0 ? 0 : pos > max ? max : pos;
+	if (pos == s->pos)
+		return 0;
+	s->pos = pos;
+	return UI_REDRAW | UI_CHANGE;
+}
+
+int ui_scroll_pointer(struct ui_scroll *s, const struct gui_pointer *p)
+{
+	if (!scrolls(s))
+		return 0;
+	int h, y = thumb(s, &h), r = 0;
+	bool hot = s->hot, dragging = s->dragging;
+	bool on_thumb = inside((struct draw_rect){ s->r.x, y, s->r.w, h }, p->x, p->y);
+	switch (p->type) {
+	case GUI_ENTER:
+	case GUI_MOTION:
+		s->hot = on_thumb;
+		if (s->dragging && s->r.h > h)
+			r |= ui_scroll_to(s, (int)((long)(p->y - s->grab - s->r.y) *
+						   (s->total - s->shown) / (s->r.h - h)));
+		break;
+	case GUI_LEAVE:
+		s->hot = false;
+		break;
+	case GUI_BUTTON:
+		if (p->button != BTN_LEFT)
+			break;
+		if (!p->down) {
+			s->dragging = false;
+		} else if (on_thumb) {
+			s->dragging = true;
+			s->grab = p->y - y;
+		} else if (inside(s->r, p->x, p->y)) {
+			r |= ui_scroll_to(s, s->pos + (p->y < y ? -s->shown : s->shown));
+		}
+		break;
+	}
+	if (hot != s->hot || dragging != s->dragging)
+		r |= UI_REDRAW;
+	return r;
+}
+
+/* --------------------------------------------------------------- lists */
+
+#define LIST_WHEEL      (3 * UI_ROW)    /* a turn of the wheel */
+
+void ui_list_reset(struct ui_list *l)
+{
+	l->hot = -1;
+	if (l->selected >= l->n)
+		l->selected = l->n - 1;
+	l->bar.r = (struct draw_rect){ l->r.x + l->r.w - UI_SCROLL_W - 3, l->r.y + 3, UI_SCROLL_W,
+				       l->r.h - 6 };
+	l->bar.total = l->n * UI_ROW;
+	l->bar.shown = l->r.h - 2;
+	ui_scroll_to(&l->bar, l->bar.pos);
+}
+
+void ui_list_draw(struct draw *d, const struct ui_list *l)
+{
+	const struct font *f = ui_font(14);
+	draw_round_rect(d, l->r, RADIUS, l->focused ? UI_ACCENT : UI_LINE);
+	struct draw_rect in = { l->r.x + 1, l->r.y + 1, l->r.w - 2, l->r.h - 2 };
+	draw_round_rect(d, in, RADIUS - 1, UI_SURFACE);
+	struct draw_rect old = draw_clip(d, in);
+	int w = in.w - (scrolls(&l->bar) ? UI_SCROLL_W + 6 : 0);
+	int first = l->bar.pos / UI_ROW;
+	for (int i = first; i < l->n && i * UI_ROW - l->bar.pos < in.h; i++) {
+		struct draw_rect row = { in.x, in.y + i * UI_ROW - l->bar.pos, w, UI_ROW };
+		uint32_t fg = UI_TEXT;
+		if (i == l->selected) {
+			draw_round_rect(d, (struct draw_rect){ row.x + 3, row.y + 1, row.w - 6,
+							       row.h - 2 }, 4,
+					l->focused ? UI_ACCENT : UI_LINE);
+			fg = l->focused ? UI_ON_ACCENT : UI_TEXT;
+		} else if (i == l->hot) {
+			draw_round_rect(d, (struct draw_rect){ row.x + 3, row.y + 1, row.w - 6,
+							       row.h - 2 }, 4, UI_RAISED);
+		}
+		struct draw_rect text = { row.x + PAD, row.y, row.w - 2 * PAD, row.h };
+		struct draw_rect inner = draw_clip(d, text);
+		const char *item = l->items[i], *tab = l->tab ? strchr(item, '\t') : NULL;
+		int y = baseline(f, row.y, row.h);
+		draw_text_n(d, f, text.x, y, item, tab ? (size_t)(tab - item) : strlen(item), fg);
+		if (tab)
+			draw_text(d, f, text.x + l->tab, y, tab + 1, fg);
+		draw_unclip(d, inner);
+	}
+	draw_unclip(d, old);
+	ui_scroll_draw(d, &l->bar);
+}
+
+int ui_list_select(struct ui_list *l, int i)
+{
+	if (l->n <= 0)
+		return 0;
+	i = i < 0 ? 0 : i >= l->n ? l->n - 1 : i;
+	int r = 0;
+	if (i * UI_ROW < l->bar.pos)
+		r |= ui_scroll_to(&l->bar, i * UI_ROW);
+	else if ((i + 1) * UI_ROW > l->bar.pos + l->bar.shown)
+		r |= ui_scroll_to(&l->bar, (i + 1) * UI_ROW - l->bar.shown);
+	if (i != l->selected) {
+		l->selected = i;
+		r |= UI_REDRAW | UI_CHANGE;
+	}
+	return r;
+}
+
+/* The row at y (in the window), or -1. */
+static int row_at(const struct ui_list *l, int x, int y)
+{
+	if (!inside(l->r, x, y) || (scrolls(&l->bar) && x >= l->bar.r.x - 3))
+		return -1;
+	int i = (y - l->r.y - 1 + l->bar.pos) / UI_ROW;
+	return i < l->n ? i : -1;
+}
+
+int ui_list_pointer(struct ui_list *l, const struct gui_pointer *p)
+{
+	int r = 0, hot = l->hot;
+	if (l->bar.dragging || (scrolls(&l->bar) && inside(l->bar.r, p->x, p->y)) ||
+	    l->bar.hot) {
+		r = ui_scroll_pointer(&l->bar, p) & ~UI_CHANGE;  /* (the list's value is the same) */
+		l->hot = -1;
+	} else if (p->type == GUI_SCROLL) {
+		r = ui_scroll_to(&l->bar, l->bar.pos - p->scroll * LIST_WHEEL) & ~UI_CHANGE;
+		l->hot = row_at(l, p->x, p->y);         /* (another row is under it now) */
+	} else {
+		l->hot = p->type == GUI_LEAVE ? -1 : row_at(l, p->x, p->y);
+		if (p->type == GUI_BUTTON && p->down && p->button == BTN_LEFT && l->hot >= 0)
+			r |= ui_list_select(l, l->hot);
+	}
+	if (hot != l->hot)
+		r |= UI_REDRAW;
+	return r;
+}
+
+int ui_list_key(struct ui_list *l, const struct gui_key *k)
+{
+	if (!k->value)
+		return 0;
+	int page = l->bar.shown / UI_ROW > 1 ? l->bar.shown / UI_ROW - 1 : 1;
+	int sel = l->selected;
+	switch (k->code) {
+	case KEY_UP: return ui_list_select(l, sel < 0 ? 0 : sel - 1);
+	case KEY_DOWN: return ui_list_select(l, sel + 1);
+	case KEY_PAGEUP: return ui_list_select(l, sel - page);
+	case KEY_PAGEDOWN: return ui_list_select(l, sel + page);
+	case KEY_HOME: return ui_list_select(l, 0);
+	case KEY_END: return ui_list_select(l, l->n - 1);
+	case KEY_ENTER:
+	case KEY_KPENTER: return sel >= 0 && k->value == 1 ? UI_ACTIVATE : 0;
+	}
+	return 0;
+}
+
+/* --------------------------------------------------------------- focus */
+
+void ui_focus_add(struct ui_focus *f, bool *focused)
+{
+	if (f->n < UI_FOCUS_MAX)
+		f->flags[f->n++] = focused;
+}
+
+void ui_focus_set(struct ui_focus *f, bool *focused)
+{
+	for (int i = 0; i < f->n; i++)
+		*f->flags[i] = f->flags[i] == focused;
+}
+
+int ui_focus_key(struct ui_focus *f, const struct gui_key *k)
+{
+	if (!k->value || k->code != KEY_TAB || !f->n)
+		return 0;
+	int cur = -1;
+	for (int i = 0; i < f->n; i++)
+		if (*f->flags[i])
+			cur = i;
+	int next = k->mods & KBD_SHIFT ? (cur <= 0 ? f->n - 1 : cur - 1) : (cur + 1) % f->n;
+	ui_focus_set(f, f->flags[next]);
+	return UI_REDRAW;
 }
 
 /* --------------------------------------------------------------- menus */

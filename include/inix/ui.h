@@ -5,9 +5,15 @@
  * window; the program draws it from its draw handler and hands it the
  * pointer and the keys from its own.  Each of the input functions says
  * what came of it: UI_REDRAW if the widget looks different now (draw
- * it again), UI_ACTIVATE if it was used (a button clicked, Enter in an
- * entry, an item of a menu chosen).  There is no layout: a program puts
- * its widgets where it wants them.
+ * it again), UI_CHANGE if its value changed (a box checked, a list's
+ * choice moved, a scrollbar moved), UI_ACTIVATE if it was used (a
+ * button pressed, Enter in an entry or a list, an item of a menu
+ * chosen).  There is no layout: a program puts its widgets where it
+ * wants them.
+ *
+ * The keyboard goes to one widget, the one whose `focused` is set; a
+ * ui_focus ring of them moves it on Tab and Shift-Tab, and the program
+ * hands the keys to the widget that has it.
  *
  * The colors and fonts are the system's theme, so that programs look
  * alike.
@@ -36,23 +42,102 @@
 const struct font *ui_font(float px);
 const struct font *ui_bold(float px);
 
-enum { UI_REDRAW = 1, UI_ACTIVATE = 2 };
+enum { UI_REDRAW = 1, UI_ACTIVATE = 2, UI_CHANGE = 4 };
 
 /* Text centred in r (vertically, and across if centre). */
 void ui_label(struct draw *d, const struct font *f, struct draw_rect r, const char *text,
 	      bool centre, uint32_t color);
 
-/* A button: its label, in a rounded box, the accent's if default. */
+/* A button: its label, in a rounded box, the accent's if default.  Space or Enter presses it. */
 struct ui_button {
 	struct draw_rect r;
 	const char *label;
 	bool primary;                   /* the default: in the accent's color */
 	bool hot;                       /* the pointer is over it */
 	bool down;                      /* pressed on, not yet let go */
+	bool focused;
 };
 
 void ui_button_draw(struct draw *d, const struct ui_button *b);
 int ui_button_pointer(struct ui_button *b, const struct gui_pointer *p);
+int ui_button_key(struct ui_button *b, const struct gui_key *k);
+
+/* A box to check, its label beside it; a click or Space changes it. */
+struct ui_check {
+	struct draw_rect r;             /* the box and the label */
+	const char *label;
+	bool checked;
+	bool hot, down, focused;
+};
+
+void ui_check_draw(struct draw *d, const struct ui_check *c);
+int ui_check_pointer(struct ui_check *c, const struct gui_pointer *p);
+int ui_check_key(struct ui_check *c, const struct gui_key *k);
+
+/*
+ * A scrollbar, upright: of `total` (pixels, rows, anything), `shown`
+ * can be seen, from `pos`.  Its thumb is dragged; a click above or
+ * below it goes a page.  (Nothing is drawn if all is shown.)
+ */
+#define UI_SCROLL_W     10
+
+struct ui_scroll {
+	struct draw_rect r;
+	int total, shown, pos;
+	bool hot;                       /* the pointer is over the thumb */
+	bool dragging;                  /* the thumb is held ... */
+	int grab;                       /* ... this far down it */
+};
+
+void ui_scroll_draw(struct draw *d, const struct ui_scroll *s);
+int ui_scroll_pointer(struct ui_scroll *s, const struct gui_pointer *p);
+/* Set pos, kept between 0 and total - shown; UI_CHANGE if it moved. */
+int ui_scroll_to(struct ui_scroll *s, int pos);
+
+/*
+ * A list to choose from: a row for each item, the chosen one marked,
+ * a scrollbar if they do not all fit.  A click chooses; Up, Down, Page
+ * Up, Page Down, Home and End move the choice; the wheel scrolls; Enter
+ * activates.  The program sets items and n (and may set selected), and
+ * calls ui_list_reset when they change.  If tab is set, what follows a
+ * tab in an item starts that far in (a second column).
+ */
+#define UI_ROW          28
+
+struct ui_list {
+	struct draw_rect r;
+	const char *const *items;
+	int n;
+	int selected;                   /* -1: none */
+	int hot;                        /* under the pointer; -1: none */
+	bool focused;
+	int tab;                        /* the second column, from the text's left; 0: none */
+	struct ui_scroll bar;           /* (in pixels) */
+};
+
+void ui_list_reset(struct ui_list *l);
+void ui_list_draw(struct draw *d, const struct ui_list *l);
+int ui_list_pointer(struct ui_list *l, const struct gui_pointer *p);
+int ui_list_key(struct ui_list *l, const struct gui_key *k);
+/* Choose item i, scrolled to if need be. */
+int ui_list_select(struct ui_list *l, int i);
+
+/*
+ * The widgets the keyboard goes round, in Tab's order: their `focused`
+ * flags.  ui_focus_key moves on Tab (back on Shift-Tab), and says
+ * UI_REDRAW; it says 0 for any other key, which is the widget's.
+ */
+#define UI_FOCUS_MAX    16
+
+struct ui_focus {
+	bool *flags[UI_FOCUS_MAX];
+	int n;
+};
+
+void ui_focus_add(struct ui_focus *f, bool *focused);
+/* Give it to the widget with this flag (a click on it, say). */
+void ui_focus_set(struct ui_focus *f, bool *focused);
+int ui_focus_key(struct ui_focus *f, const struct gui_key *k);
 
 /*
  * A line of text to edit: typed characters go in at the cursor;
