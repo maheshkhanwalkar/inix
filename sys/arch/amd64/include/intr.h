@@ -34,7 +34,7 @@ void lapic_eoi(void);
 void lapic_send_ipi(uint32_t apic_id, uint8_t vector);
 void lapic_send_init(uint32_t apic_id);
 void lapic_send_startup(uint32_t apic_id, uint8_t page);
-void lapic_timer_start(uint32_t ticks_per_hz);
+void lapic_timer_oneshot(uint32_t count);
 void lapic_timer_oneshot_max(void);
 uint32_t lapic_timer_current(void);
 

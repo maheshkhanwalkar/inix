@@ -274,6 +274,8 @@ void sched_timeout(struct thread *td, uint64_t deadline)
 		TAILQ_INSERT_TAIL(&sleepq, td, td_sleepq);
 	}
 	td->td_sleeping = true;
+	if (TAILQ_FIRST(&sleepq) == td)         /* the first to wake: this CPU sees to it */
+		clock_wakeup_at(deadline);
 }
 
 int sched_sleep(uint64_t ns)
@@ -289,16 +291,22 @@ int sched_sleep(uint64_t ns)
 	return td->td_wait_result;
 }
 
+/*
+ * From any CPU's clock interrupt, which comes at each tick and at the
+ * first sleeper's time (clock_wakeup_at), whichever is first.
+ */
+uint64_t sched_wakeups(uint64_t now)
+{
+	struct thread *td;
+	while ((td = TAILQ_FIRST(&sleepq)) && td->td_wakeup <= now)
+		sched_wakeup(td);
+	return td ? td->td_wakeup : UINT64_MAX;
+}
+
 void sched_clock(void)
 {
 	struct cpu *c = this_cpu();
 
-	if (c->id == 0) {
-		uint64_t now = nanouptime();
-		struct thread *td;
-		while ((td = TAILQ_FIRST(&sleepq)) && td->td_wakeup <= now)
-			sched_wakeup(td);
-	}
 	if (c->ci_curthread != c->idle && --c->slice <= 0)
 		c->want_resched = true;
 }

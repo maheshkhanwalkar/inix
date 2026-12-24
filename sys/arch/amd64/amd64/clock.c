@@ -1,6 +1,9 @@
 /*
  * Timekeeping: the TSC provides nanouptime(), each CPU's local APIC
- * timer provides the periodic clock interrupt (hardclock).
+ * timer the clock interrupt.  The timer is set once at a time, for the
+ * CPU's next tick (hardclock, hz a second) or for the first sleeper's
+ * wakeup if that comes sooner, so that sleeps end when they should and
+ * not at the next tick: a display's frames, a clock's seconds.
  *
  * Both are calibrated once against the legacy PIT (channel 2, the PC
  * speaker channel, which can be polled without interrupts).
@@ -14,6 +17,7 @@
 #include <sys/boot.h>
 #include <sys/cpu.h>
 #include <sys/kernel.h>
+#include <sys/sched.h>
 #include <sys/systm.h>
 #include <machine/cpufunc.h>
 #include <machine/intr.h>
@@ -26,6 +30,9 @@ static uint64_t tsc_hz;
 static uint64_t tsc_boot;
 static uint64_t ns_mult;            /* ns = tsc * ns_mult >> 32 */
 static uint32_t lapic_ticks_per_hz;
+static uint64_t tick_ns;            /* between ticks */
+static uint64_t next_tick[MAX_CPUS];    /* each CPU's, nanouptime */
+static uint64_t armed[MAX_CPUS];        /* when its timer goes off */
 
 static int64_t boot_ns;             /* the time of day at nanouptime 0, ns since 1970 */
 static bool rtc_watch;              /* waiting for the CMOS clock's next second */
@@ -68,12 +75,39 @@ static void rtc_poll(void)
 	}
 }
 
+/* Set this CPU's timer to go off at deadline (or now, if that has gone). */
+static void arm(uint64_t deadline)
+{
+	uint64_t now = nanouptime(), delta = deadline > now ? deadline - now : 0;
+	if (delta > tick_ns)
+		delta = tick_ns;
+	/* (rounded up: early, it would only be set again) */
+	uint64_t count = (delta * lapic_ticks_per_hz + tick_ns - 1) / tick_ns;
+	armed[this_cpu()->id] = deadline;
+	lapic_timer_oneshot(count ? (uint32_t)count : 1);
+}
+
 static void clock_intr(void *arg)
 {
 	(void)arg;
-	if (rtc_watch && this_cpu()->id == 0)
-		rtc_poll();
-	hardclock();
+	unsigned id = this_cpu()->id;
+	uint64_t now = nanouptime();
+	if (now >= next_tick[id]) {
+		if (rtc_watch && id == 0)
+			rtc_poll();
+		hardclock();
+		next_tick[id] += tick_ns;
+		if (next_tick[id] <= now)       /* (ticks missed: on from now) */
+			next_tick[id] = now + tick_ns;
+	}
+	uint64_t wake = sched_wakeups(now);
+	arm(wake < next_tick[id] ? wake : next_tick[id]);
+}
+
+void clock_wakeup_at(uint64_t deadline)
+{
+	if (deadline < armed[this_cpu()->id])
+		arm(deadline);
 }
 
 int64_t boottime_ns(void)
@@ -111,6 +145,7 @@ void clock_init(void)
 
 	tsc_hz = (t1 - t0) * 1000 / CALIBRATE_MS;
 	lapic_ticks_per_hz = (uint64_t)elapsed * 1000 / CALIBRATE_MS / hz;
+	tick_ns = 1000000000ull / hz;
 	ns_mult = (1000000000ull << 32) / tsc_hz;
 	tsc_boot = t0;
 	printf("clock: TSC %lu.%03lu MHz%s, APIC timer %u ticks per %u Hz tick\n",
@@ -126,10 +161,12 @@ void clock_init(void)
 	intr_set_handler(VEC_TIMER, clock_intr, NULL);
 }
 
-/* Start the periodic clock interrupt on the calling CPU. */
+/* Start the clock interrupt on the calling CPU. */
 void clock_init_cpu(void)
 {
-	lapic_timer_start(lapic_ticks_per_hz);
+	unsigned id = this_cpu()->id;
+	next_tick[id] = nanouptime() + tick_ns;
+	arm(next_tick[id]);
 }
 
 uint64_t nanouptime(void)

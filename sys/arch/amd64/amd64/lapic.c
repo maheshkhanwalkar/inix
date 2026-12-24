@@ -31,7 +31,6 @@
 #define APIC_BASE_ENABLE (1ul << 11)
 #define SVR_ENABLE       0x100
 #define LVT_MASKED       (1u << 16)
-#define TIMER_PERIODIC   (1u << 17)
 #define ICR_PENDING      (1u << 12)
 #define ICR_LEVEL_ASSERT (1u << 14)
 #define ICR_INIT         0x500
@@ -130,9 +129,10 @@ uint32_t lapic_timer_current(void)
 	return lapic_read(0x390);
 }
 
-void lapic_timer_start(uint32_t ticks_per_hz)
+/* An interrupt (VEC_TIMER) after count ticks of the timer (divided by 16), once. */
+void lapic_timer_oneshot(uint32_t count)
 {
 	lapic_write(LAPIC_TIMER_DIV, 0x3);
-	lapic_write(LAPIC_LVT_TIMER, VEC_TIMER | TIMER_PERIODIC);
-	lapic_write(LAPIC_TIMER_INIT, ticks_per_hz);
+	lapic_write(LAPIC_LVT_TIMER, VEC_TIMER);
+	lapic_write(LAPIC_TIMER_INIT, count);
 }

@@ -8,8 +8,15 @@ extern const int hz;                 /* clock interrupts per second */
 
 extern volatile uint64_t ticks;      /* clock interrupts since boot (CPU 0) */
 
-/* Called from each CPU's periodic clock interrupt. */
+/* Called from each CPU's clock interrupt, hz times a second. */
 void hardclock(void);
+
+/*
+ * Have this CPU's clock interrupt come by deadline (nanouptime) too,
+ * not only at its next tick: so that a timed wakeup is on time, not up
+ * to a tick late.  (Machine dependent.)
+ */
+void clock_wakeup_at(uint64_t deadline);
 
 /* Monotonic time since boot in nanoseconds (machine dependent). */
 uint64_t nanouptime(void);
