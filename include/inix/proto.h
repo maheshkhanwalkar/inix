@@ -255,7 +255,7 @@ struct io_dirent {
 				   frame, padded to an even length; w0: 0 if none */
 #define NET_PROMISC     1
 
-#define SWITCH_PORT     0x0a00  /* w0: the interface's index (0: the first) -> w3: a new
+#define SWITCH_PORT     0x0c00  /* w0: the interface's index (0: the first) -> w3: a new
 				   port, w2: its MAC; gone when its handles are (root) */
 
 /*

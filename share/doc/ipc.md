@@ -205,6 +205,7 @@ whole.  The conventions:
 | `0x09xx` | `INET_*`, `SOCK_*` | the Internet server; `SOCK_*` also local sockets |
 | `0x0axx` | `PCI_*` | the pci server |
 | `0x0bxx` | `SEAT_*` | the seat |
+| `0x0cxx` | `SWITCH_*` | the switch (jails' networks) |
 | `0x0dxx` | `PTY_*` | the pty server |
 | `0x0exx` | `LOCAL_*` | local sockets |
 
