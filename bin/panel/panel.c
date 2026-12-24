@@ -2,7 +2,7 @@
  * panel: the bar along the top of the screen in a session.
  *
  * At the left, a menu of programs to start (and Log out); in the
- * middle, the date and time (UTC), which start the calendar when
+ * middle, the date and local time, which start the calendar when
  * clicked; at the right, who is signed in.  The greeter starts the
  * panel when someone signs in, and the session lasts as long as it
  * does: Log out ends it, and with it the session.
@@ -190,7 +190,7 @@ static void tick(void *arg)
 	(void)arg;
 	time_t t = time(NULL);
 	struct tm old = now;
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	if (old.tm_min != now.tm_min || old.tm_mday != now.tm_mday)
 		gui_redraw(bar);
 }
@@ -214,7 +214,7 @@ int main(void)
 	int h;
 	gui_screen_size(gui, &width, &h);
 	time_t t = time(NULL);
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	bar = gui_panel(gui, false, HEIGHT, &handlers, NULL);
 	if (!bar)
 		return 1;

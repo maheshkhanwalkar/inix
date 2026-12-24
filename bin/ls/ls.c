@@ -102,7 +102,7 @@ static void print_long(const struct entry *e)
 	struct tm tm;
 
 	mode_string(e->st.st_mode, mode);
-	gmtime_r(&e->st.st_mtime, &tm);
+	localtime_r(&e->st.st_mtime, &tm);
 	printf("%s %2u %-8s %-8s %9ld %s %2d %04d %02d:%02d ", mode, e->st.st_nlink,
 	       user_name(e->st.st_uid), group_name(e->st.st_gid), (long)e->st.st_size,
 	       months[tm.tm_mon], tm.tm_mday, tm.tm_year + 1900, tm.tm_hour, tm.tm_min);

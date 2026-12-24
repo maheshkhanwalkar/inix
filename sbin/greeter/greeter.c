@@ -365,7 +365,7 @@ static void tick(void *arg)
 	(void)arg;
 	time_t t = time(NULL);
 	int min = now.tm_min;
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	if (now.tm_min != min)
 		gui_redraw(win);
 }
@@ -412,7 +412,7 @@ int main(void)
 	}
 	gui_screen_size(gui, &width, &height);
 	time_t t = time(NULL);
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	layout();
 	win = gui_window(gui, "Sign in", width, height, &handlers, NULL);
 	if (!win)

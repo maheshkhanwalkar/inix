@@ -1,5 +1,5 @@
 /*
- * clock: a clock in a window (UTC, there being no time zones yet).
+ * clock: a clock in a window, in the local time (localtime(5)).
  *
  * Drawn anew every second, at whatever size the window is.
  */
@@ -41,7 +41,7 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 
 	time_t t = time(NULL);
 	struct tm tm;
-	gmtime_r(&t, &tm);
+	localtime_r(&t, &tm);
 	float s = tm.tm_sec, m = tm.tm_min + s / 60, h = tm.tm_hour % 12 + m / 60;
 	hand(d, cx, cy, h / 12, r * 0.5f, r / 14, HANDS);
 	hand(d, cx, cy, m / 60, r * 0.78f, r / 20, HANDS);

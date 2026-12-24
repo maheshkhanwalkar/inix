@@ -1,16 +1,24 @@
-/* date: the current date and time (UTC). */
+/* date: the current date and time, in the local time zone or in UTC (-u). */
+#include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
-int main(void)
+int main(int argc, char **argv)
 {
-	static const char *days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-	static const char *months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-					"Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	bool utc = argc > 1 && strcmp(argv[1], "-u") == 0;
+	if (argc > 2 || (argc == 2 && !utc)) {
+		fprintf(stderr, "usage: date [-u]\n");
+		return 2;
+	}
 	time_t t = time(NULL);
 	struct tm tm;
-	gmtime_r(&t, &tm);
-	printf("%s %s %2d %02d:%02d:%02d UTC %d\n", days[tm.tm_wday], months[tm.tm_mon],
-	       tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
+	if (utc)
+		gmtime_r(&t, &tm);
+	else
+		localtime_r(&t, &tm);
+	char buf[64];
+	strftime(buf, sizeof(buf), "%a %b %e %H:%M:%S %Z %Y", &tm);
+	puts(buf);
 	return 0;
 }

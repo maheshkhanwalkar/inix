@@ -9,6 +9,17 @@ $ id
 $ whoami
 ^root$
 
+== the time zone (/etc/localtime, TZ)
+$ date; date -u
+^... ... .. ..:..:.. UTC 20..$
+^... ... .. ..:..:.. UTC 20..$
+$ export TZ=IST-5:30; date; unset TZ
+^... ... .. ..:..:.. IST 20..$
+$ echo 'NZST-12NZDT,M9.5.0,M4.1.0/3' > /tmp/zone; export TZ=:/tmp/zone; date; unset TZ
+^... ... .. ..:..:.. NZ[SD]T 20..$
+$ date -x
+^usage: date \[-u\]$
+
 == the keyboard (i8042, the seat, the console's keymap)
 # (/etc/rc shows the display at boot: the console's terminal 1 first.)
 ! sendkey ctrl-alt-f1

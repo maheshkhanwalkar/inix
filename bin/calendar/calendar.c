@@ -1,11 +1,13 @@
 /*
  * calendar: the date and time, and a month's calendar, in a window.
  *
- * The time is UTC (there are no time zones yet).  The arrows beside the
+ * The time is the local time (localtime(5)), its zone said under it.
+ * The arrows beside the
  * month (or Left and Right, Page Up and Page Down) go back and on a
  * month; clicking the month's name (or Home) comes back to today's.
  */
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <inix/gui.h>
 #include <inix/input.h>
@@ -84,16 +86,29 @@ static void layout(void)
 	title = (struct draw_rect){ PAD + NAV_H, top, width - 2 * (PAD + NAV_H), NAV_H - 6 };
 }
 
+/* The zone: "UTC", or its name and offset, "IST  UTC+5:30". */
+static const char *zone_name(char *buf, size_t size)
+{
+	long off = now.tm_gmtoff, a = off < 0 ? -off : off;
+	if (off == 0 && strcmp(now.tm_zone, "UTC") == 0)
+		return "UTC";
+	int n = snprintf(buf, size, "%s  UTC%c%ld", now.tm_zone, off < 0 ? '-' : '+', a / 3600);
+	if (a % 3600)
+		snprintf(buf + n, size - n, ":%02ld", a / 60 % 60);
+	return buf;
+}
+
 static void draw_clock(struct draw *d)
 {
-	char t[16], date[64];
+	char t[16], date[64], zone[32];
 	draw_gradient(d, (struct draw_rect){ 0, 0, width, CLOCK_H }, draw_rgb(0x3b4252), UI_BG);
 	snprintf(t, sizeof(t), "%02d:%02d:%02d", now.tm_hour, now.tm_min, now.tm_sec);
 	snprintf(date, sizeof(date), "%s, %d %s %d", days[(now.tm_wday + 6) % 7], now.tm_mday,
 		 months[now.tm_mon], now.tm_year + 1900);
 	ui_label(d, ui_font(44), (struct draw_rect){ 0, 14, width, 52 }, t, true, UI_TEXT);
 	ui_label(d, ui_font(15), (struct draw_rect){ 0, 66, width, 22 }, date, true, UI_DIM);
-	ui_label(d, ui_bold(10), (struct draw_rect){ 0, 88, width, 14 }, "UTC", true, UI_ACCENT);
+	ui_label(d, ui_bold(10), (struct draw_rect){ 0, 88, width, 14 }, zone_name(zone, sizeof(zone)),
+		 true, UI_ACCENT);
 }
 
 static void draw(struct gui_window *w, struct draw *d, void *arg)
@@ -184,7 +199,7 @@ static void tick(void *arg)
 	(void)arg;
 	time_t t = time(NULL);
 	struct tm old = now;
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	if (old.tm_mday != now.tm_mday)
 		gui_redraw(win);
 	else
@@ -202,7 +217,7 @@ int main(void)
 		return 1;
 	}
 	time_t t = time(NULL);
-	gmtime_r(&t, &now);
+	localtime_r(&t, &now);
 	today();
 	layout();
 	win = gui_window(g, "Calendar", WIDTH, HEIGHT, &handlers, NULL);
