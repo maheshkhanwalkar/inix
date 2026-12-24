@@ -11,6 +11,8 @@
 #include <sys/cpu.h>
 #include <sys/kobj.h>
 #include <sys/signalvar.h>
+#include <sys/time.h>
+#include <sys/timervar.h>
 #include <sys/ucred.h>
 #include <sys/queue.h>
 #include <sys/types.h>
@@ -115,9 +117,8 @@ struct proc {
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
 	struct threadq p_childq;        /* our threads in SYS_waitpid, for our children */
-	uint64_t p_alarm;               /* when ITIMER_REAL expires (nanouptime), 0: off */
-	uint64_t p_alarm_interval;      /* ... and then every so often (ns), 0: once */
-	TAILQ_ENTRY(proc) p_alarmq;     /* (in the queue of timers, while on) */
+	struct ktimer p_itimer;         /* ITIMER_REAL */
+	struct ktimer *p_timers[TIMER_MAX]; /* timer_create's, by id (NULL: free) */
 	struct threadq p_stopq;         /* our threads, while we are stopped */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */

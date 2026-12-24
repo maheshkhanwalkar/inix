@@ -71,7 +71,12 @@
 #define SYS_vm_protect      60   /* (addr, size, prot) */
 #define SYS_getitimer       61   /* (which, struct itimerval *) */
 #define SYS_setitimer       62   /* (which, new, old) */
-#define SYS_MAXSYSCALL      63
+#define SYS_timer_create    63   /* (clock, const struct ksigevent * or NULL: SIGALRM) -> id */
+#define SYS_timer_settime   64   /* (id, flags, const struct itimerspec *, old) */
+#define SYS_timer_gettime   65   /* (id, struct itimerspec *) */
+#define SYS_timer_getoverrun 66  /* (id) -> overruns of the last signal taken */
+#define SYS_timer_delete    67   /* (id) */
+#define SYS_MAXSYSCALL      68
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

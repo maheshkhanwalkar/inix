@@ -203,6 +203,11 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	}
 	case SYS_getitimer:     return lx_getitimer(a, P(b));
 	case SYS_setitimer:     return lx_setitimer(a, P(b), P(c));
+	case SYS_timer_create:  return lx_timer_create(a, P(b), P(c));
+	case SYS_timer_settime: return lx_timer_settime(a, b, P(c), P(d));
+	case SYS_timer_gettime: return lx_timer_gettime(a, P(b));
+	case SYS_timer_getoverrun: return lx_timer_getoverrun(a);
+	case SYS_timer_delete:  return lx_timer_delete(a);
 	case SYS_kill:          return lx_kill(a, b);
 	case SYS_tkill:         return lx_tkill(a, b);
 	case SYS_tgkill:        return lx_tgkill(a, b, c);

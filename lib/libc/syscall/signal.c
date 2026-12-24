@@ -52,6 +52,49 @@ long lx_setitimer(int which, const struct itimerval *value, struct itimerval *ol
 	return sys_setitimer(which, value, old);
 }
 
+/*
+ * A timer, the kernel's (struct ksigevent is musl's and the kernel's
+ * alike).  The kernel has the real-time and monotonic clocks; there is
+ * no CPU time kept for the CPU time clocks.
+ */
+long lx_timer_create(int clock, const void *ksigevent, int *id)
+{
+	switch (clock) {
+	case CLOCK_REALTIME_COARSE:
+		clock = CLOCK_REALTIME;
+		break;
+	case CLOCK_MONOTONIC_RAW:
+	case CLOCK_MONOTONIC_COARSE:
+		clock = CLOCK_MONOTONIC;
+		break;
+	}
+	long r = sys_timer_create(clock, ksigevent);
+	if (r < 0)
+		return r;
+	*id = r;
+	return 0;
+}
+
+long lx_timer_settime(int id, int flags, const struct itimerspec *value, struct itimerspec *old)
+{
+	return sys_timer_settime(id, flags, value, old);
+}
+
+long lx_timer_gettime(int id, struct itimerspec *value)
+{
+	return sys_timer_gettime(id, value);
+}
+
+long lx_timer_getoverrun(int id)
+{
+	return sys_timer_getoverrun(id);
+}
+
+long lx_timer_delete(int id)
+{
+	return sys_timer_delete(id);
+}
+
 long lx_kill(int pid, int sig)
 {
 	return sys_kill(pid, sig);

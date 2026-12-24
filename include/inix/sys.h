@@ -98,6 +98,22 @@ static inline long sys_getitimer(int which, void *value)
 static inline long sys_setitimer(int which, const void *value, void *old)
 { return __inix_syscall3(SYS_setitimer, which, (long)value, (long)old); }
 
+/* POSIX timers (clock, struct ksigevent * or NULL: SIGALRM) -> id; and the rest, by id. */
+static inline long sys_timer_create(int clock, const void *ev)
+{ return __inix_syscall2(SYS_timer_create, clock, (long)ev); }
+
+static inline long sys_timer_settime(int id, int flags, const void *value, void *old)
+{ return __inix_syscall4(SYS_timer_settime, id, flags, (long)value, (long)old); }
+
+static inline long sys_timer_gettime(int id, void *value)
+{ return __inix_syscall2(SYS_timer_gettime, id, (long)value); }
+
+static inline long sys_timer_getoverrun(int id)
+{ return __inix_syscall1(SYS_timer_getoverrun, id); }
+
+static inline long sys_timer_delete(int id)
+{ return __inix_syscall1(SYS_timer_delete, id); }
+
 /* Kill a process we hold a handle to (no permission check: the handle is it). */
 static inline long sys_proc_kill(int proc)
 { return __inix_syscall1(SYS_proc_kill, proc); }

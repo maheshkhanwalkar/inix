@@ -12,6 +12,11 @@ struct trap_frame;
 long sys_clock(struct trap_frame *f);
 long sys_getitimer(struct trap_frame *f);
 long sys_setitimer(struct trap_frame *f);
+long sys_timer_create(struct trap_frame *f);
+long sys_timer_settime(struct trap_frame *f);
+long sys_timer_gettime(struct trap_frame *f);
+long sys_timer_getoverrun(struct trap_frame *f);
+long sys_timer_delete(struct trap_frame *f);
 
 /* kern_devres.c */
 long sys_devres_create(struct trap_frame *f);

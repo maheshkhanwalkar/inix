@@ -14,10 +14,19 @@ struct ksiginfo {
 	int pid;                /* the sender (SI_USER, SI_TKILL) */
 	uint32_t uid;
 	uintptr_t addr;         /* the faulting address */
+	int timer;              /* SI_TIMER: the timer, */
+	int overrun;            /* its expiries since this was sent, */
+	uint64_t value;         /* and its sigev_value */
 };
 
 /* Send sig to p from the kernel (permission is the caller's business). */
 void psignal(struct proc *p, int sig);
+
+/* The same, to p's thread td if not NULL, with what its siginfo_t will say. */
+void ksignal(struct proc *p, struct thread *td, int sig, const struct ksiginfo *ki);
+
+/* What is kept about sig if it is pending for td (or for p, td NULL), or NULL. */
+struct ksiginfo *sigpending_info(struct proc *p, struct thread *td, int sig);
 
 /*
  * A fault in td raised sig: it becomes pending for td if td catches it,

@@ -62,6 +62,22 @@
 
 typedef uint64_t sigset_t;      /* bit n - 1: signal n */
 
+/*
+ * What a timer does when it expires (SYS_timer_create): send a signal
+ * to the process, or to one of its threads, or nothing.  (Linux's
+ * kernel form of struct sigevent.)
+ */
+struct ksigevent {
+	uint64_t sigev_value;   /* the signal's si_value */
+	int sigev_signo;
+	int sigev_notify;       /* SIGEV_* */
+	int sigev_tid;          /* SIGEV_THREAD_ID: the thread */
+};
+
+#define SIGEV_SIGNAL    0
+#define SIGEV_NONE      1
+#define SIGEV_THREAD_ID 4
+
 #define SIG_DFL   ((void (*)(int))0)
 #define SIG_IGN   ((void (*)(int))1)
 #define SIG_ERR   ((void (*)(int))-1)
@@ -77,12 +93,18 @@ typedef struct {
 			int si_pid;     /* the sender */
 			uint32_t si_uid;
 		};
+		struct {
+			int si_timerid;         /* SI_TIMER: the timer */
+			int si_overrun;         /* its expiries while this was pending */
+			uint64_t si_value;      /* its sigev_value */
+		};
 		void *si_addr;          /* the faulting address (SIGSEGV, SIGBUS) */
 	};
 } siginfo_t;
 
 #define SI_USER     0           /* kill */
 #define SI_KERNEL   0x80        /* the kernel (SIGCHLD, SIGPIPE, ...) */
+#define SI_TIMER    (-2)        /* a timer (SYS_timer_create) expired */
 #define SI_TKILL    (-6)        /* tkill */
 #define SEGV_MAPERR 1           /* SIGSEGV: nothing is mapped there */
 #define SEGV_ACCERR 2           /* SIGSEGV: no permission */

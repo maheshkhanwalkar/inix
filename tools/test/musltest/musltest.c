@@ -17,6 +17,7 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -611,6 +612,87 @@ static void on_alarm(int sig)
 	alarms++;
 }
 
+static volatile sig_atomic_t timer_sig, timer_value, timer_overrun;
+
+static void on_timer(int sig, siginfo_t *si, void *uc)
+{
+	timer_sig = si->si_code == SI_TIMER ? sig : -1;
+	timer_value = si->si_value.sival_int;
+	timer_overrun = si->si_overrun;
+}
+
+static atomic_int notified;
+static void on_notify(union sigval v)
+{
+	atomic_fetch_add(&notified, v.sival_int);
+}
+
+static void posix_timers(void)
+{
+	struct sigaction sa = { .sa_sigaction = on_timer, .sa_flags = SA_SIGINFO };
+	struct sigevent ev = { .sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR2,
+			       .sigev_value.sival_int = 42 };
+	struct itimerspec its = { .it_value.tv_nsec = 20000000 }, cur;
+	timer_t t;
+
+	sigaction(SIGUSR2, &sa, NULL);
+	check("timer_create", timer_create(CLOCK_MONOTONIC, &ev, &t) == 0);
+	check("timer_settime", timer_settime(t, 0, &its, NULL) == 0);
+	check("timer_gettime: armed", timer_gettime(t, &cur) == 0 &&
+	      cur.it_value.tv_sec == 0 && cur.it_value.tv_nsec > 0);
+	while (!timer_sig)
+		pause();
+	check("timer: the signal, with its value", timer_sig == SIGUSR2 && timer_value == 42);
+	check("timer_gettime: disarmed", timer_gettime(t, &cur) == 0 &&
+	      cur.it_value.tv_sec == 0 && cur.it_value.tv_nsec == 0);
+
+	/* Expiring while its signal is blocked: overruns. */
+	sigset_t set, old;
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	sigprocmask(SIG_BLOCK, &set, &old);
+	its = (struct itimerspec){ .it_value.tv_nsec = 10000000, .it_interval.tv_nsec = 10000000 };
+	timer_sig = 0;
+	timer_settime(t, 0, &its, NULL);
+	usleep(100000);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	check("timer: overruns", timer_sig == SIGUSR2 && timer_overrun >= 3 &&
+	      timer_getoverrun(t) == timer_overrun);
+	check("timer_delete", timer_delete(t) == 0);
+
+	/* An absolute time on the real-time clock. */
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	its = (struct itimerspec){ .it_value = { now.tv_sec, now.tv_nsec + 30000000 } };
+	if (its.it_value.tv_nsec >= 1000000000) {
+		its.it_value.tv_sec++;
+		its.it_value.tv_nsec -= 1000000000;
+	}
+	timer_sig = 0;
+	timer_create(CLOCK_REALTIME, &ev, &t);
+	timer_settime(t, TIMER_ABSTIME, &its, NULL);
+	while (!timer_sig)
+		pause();
+	struct timespec then;
+	clock_gettime(CLOCK_REALTIME, &then);
+	long ms = (then.tv_sec - now.tv_sec) * 1000 + (then.tv_nsec - now.tv_nsec) / 1000000;
+	check("timer: TIMER_ABSTIME on CLOCK_REALTIME", ms >= 25 && ms < 1000);
+	timer_delete(t);
+
+	/* SIGEV_THREAD: a function run in a thread of its own. */
+	ev = (struct sigevent){ .sigev_notify = SIGEV_THREAD, .sigev_notify_function = on_notify,
+				.sigev_value.sival_int = 1 };
+	its = (struct itimerspec){ .it_value.tv_nsec = 10000000, .it_interval.tv_nsec = 10000000 };
+	check("timer_create: SIGEV_THREAD", timer_create(CLOCK_MONOTONIC, &ev, &t) == 0);
+	timer_settime(t, 0, &its, NULL);
+	for (int i = 0; i < 100 && atomic_load(&notified) < 3; i++)
+		usleep(10000);
+	check("timer: SIGEV_THREAD runs its function", atomic_load(&notified) >= 3);
+	check("timer_delete: SIGEV_THREAD", timer_delete(t) == 0);
+	struct sigaction dfl = { .sa_handler = SIG_DFL };
+	sigaction(SIGUSR2, &dfl, NULL);
+}
+
 static void timers(void)
 {
 	struct sigaction sa = { .sa_handler = on_alarm };
@@ -632,6 +714,7 @@ static void timers(void)
 	int seen = alarms;
 	usleep(150000);
 	check("setitimer: off", alarms == seen);
+	posix_timers();
 }
 
 static void timing(void)

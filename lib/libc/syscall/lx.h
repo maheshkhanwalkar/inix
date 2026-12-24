@@ -23,6 +23,7 @@
 struct epoll_event;
 struct flock;
 struct itimerval;
+struct itimerspec;
 struct iovec;
 struct rlimit;
 struct rusage;
@@ -128,6 +129,11 @@ long lx_rt_sigtimedwait(const void *set, siginfo_t *info, const struct timespec 
 long lx_sigaltstack(const stack_t *ss, stack_t *old);
 long lx_getitimer(int which, struct itimerval *value);
 long lx_setitimer(int which, const struct itimerval *value, struct itimerval *old);
+long lx_timer_create(int clock, const void *ksigevent, int *id);
+long lx_timer_settime(int id, int flags, const struct itimerspec *value, struct itimerspec *old);
+long lx_timer_gettime(int id, struct itimerspec *value);
+long lx_timer_getoverrun(int id);
+long lx_timer_delete(int id);
 long lx_kill(int pid, int sig);
 long lx_tkill(int tid, int sig);
 long lx_epipe(void);           /* dispatch.c */

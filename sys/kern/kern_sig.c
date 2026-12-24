@@ -162,6 +162,18 @@ void psignal(struct proc *p, int sig)
 	sendsig(p, NULL, sig, &(struct ksiginfo){ .code = SI_KERNEL });
 }
 
+void ksignal(struct proc *p, struct thread *td, int sig, const struct ksiginfo *ki)
+{
+	sendsig(p, td, sig, ki);
+}
+
+struct ksiginfo *sigpending_info(struct proc *p, struct thread *td, int sig)
+{
+	if (td)
+		return td->td_sigpending & sigbit(sig) ? &td->td_siginfo[sig] : NULL;
+	return p->p_sigpending & sigbit(sig) ? &p->p_siginfo[sig] : NULL;
+}
+
 bool trapsignal(struct thread *td, int sig, int code, uintptr_t addr)
 {
 	struct proc *p = td->td_proc;
@@ -193,13 +205,19 @@ static int dequeue(struct thread *td, sigset_t set, struct ksiginfo *ki)
 	} else {
 		return 0;
 	}
+	if (ki->code == SI_TIMER)
+		timer_taken(p, ki);
 	return sig;
 }
 
 static siginfo_t siginfo_of(int sig, const struct ksiginfo *ki)
 {
 	siginfo_t si = { .si_signo = sig, .si_code = ki->code };
-	if (ki->addr) {
+	if (ki->code == SI_TIMER) {
+		si.si_timerid = ki->timer;
+		si.si_overrun = ki->overrun;
+		si.si_value = ki->value;
+	} else if (ki->addr) {
 		si.si_addr = (void *)ki->addr;
 	} else {
 		si.si_pid = ki->pid;
