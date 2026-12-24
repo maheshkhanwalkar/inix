@@ -35,6 +35,12 @@ struct buf {
 	uint64_t blkno;
 	void *data;
 	bool dirty;
+	/*
+	 * The file system's: set once it has checked the block (its
+	 * checksum, say), so that it need not again; cleared whenever the
+	 * data comes anew from the disk (or bget zeroes it).
+	 */
+	bool checked;
 	/* Private to the cache. */
 	int refs;
 	struct buf *hnext, *lprev, *lnext, *anext;

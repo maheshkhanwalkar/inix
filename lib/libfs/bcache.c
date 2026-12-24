@@ -180,8 +180,10 @@ static struct buf *getblk(uint64_t blkno, bool read, int *err)
 		if (b->blkno == blkno) {
 			if (b->refs++ == 0)
 				lru_remove(b);
-			if (!read)
+			if (!read) {
 				memset(b->data, 0, bsize);
+				b->checked = false;
+			}
 			return b;
 		}
 	}
@@ -213,6 +215,7 @@ static struct buf *getblk(uint64_t blkno, bool read, int *err)
 	}
 	if (!read)
 		memset(b->data, 0, bsize);
+	b->checked = false;
 	b->blkno = blkno;
 	b->refs = 1;
 	b->hnext = *bucket(blkno);

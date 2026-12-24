@@ -72,11 +72,12 @@ static int dir_block(struct fs_node *dir, uint64_t pos, struct buf **b)
 		return r;
 	if (!(*b = bread(pblk, &r)))
 		return r;
-	if (!dir_block_csum_ok(dir, (*b)->data)) {
+	if (!(*b)->checked && !dir_block_csum_ok(dir, (*b)->data)) {
 		brelse(*b);
 		*b = NULL;
 		return -EIO;
 	}
+	(*b)->checked = true;           /* (our own changes keep the checksum right) */
 	return 0;
 }
 
@@ -128,16 +129,38 @@ int dir_next(struct fs_node *dir, uint64_t *pos, struct entry *e)
 	return 0;
 }
 
+/* (A block at a time, its entries looked at in place: a big directory is searched quickly.) */
 int dir_find(struct fs_node *dir, const char *name, size_t len, struct entry *e)
 {
-	uint64_t pos = 0;
-	int r;
 	if (!S_ISDIR(dir->in.mode))
 		return -ENOTDIR;
-	while ((r = dir_next(dir, &pos, e)) > 0)
-		if (strlen(e->name) == len && memcmp(e->name, name, len) == 0)
-			return 0;
-	return r < 0 ? r : -ENOENT;
+	uint64_t size = isize(&dir->in);
+	for (uint64_t pos = 0; pos < size; pos += bs) {
+		struct buf *b;
+		int r = dir_block(dir, pos, &b);
+		if (r < 0)
+			return r;
+		for (unsigned off = 0; b && off < bs;) {
+			const struct ext2_dirent *d = (const void *)((char *)b->data + off);
+			if (!dirent_ok(d, off)) {
+				brelse(b);
+				return -EIO;
+			}
+			if (d->inode && d->name_len == len && memcmp(d->name, name, len) == 0) {
+				e->ino = d->inode;
+				e->type = has_incompat(INCOMPAT_FILETYPE) ? d->file_type : FT_UNKNOWN;
+				memcpy(e->name, d->name, len);
+				e->name[len] = '\0';
+				e->pos = pos + off;
+				brelse(b);
+				return 0;
+			}
+			off += d->rec_len;
+		}
+		if (b)
+			brelse(b);
+	}
+	return -ENOENT;
 }
 
 /* ------------------------------------------------------- dropping an index */
