@@ -350,8 +350,10 @@ The protocols between processes are in `include/inix/proto.h`:
   (the display's panel role, like layer-shell's: maximized windows
   leave it room) with a menu of programs, the date and time, and Log
   out, which ends the session's process group. The programs are
-  `term`, `calendar` (the date and time and a month), `calc`, `clock`,
-  `sketch` and `timezone` (which writes `/etc/localtime`). They draw
+  `term`, `files` (folders and files, with their sizes and dates; a
+  file opens in `more`), `calendar` (the date and time and a month),
+  `calc`, `clock`, `sketch` and `timezone` (which writes
+  `/etc/localtime`). They draw
   with `libui`'s widgets: buttons, entries (selecting with Shift or the
   mouse; Ctrl-C, Ctrl-X, Ctrl-V), check boxes, lists with scrollbars
   and menus, Tab moving the keyboard among them.

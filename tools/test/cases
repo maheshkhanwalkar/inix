@@ -86,12 +86,28 @@ $ /tests/guitest
 
 == the clipboard: copied by one program, pasted in a terminal (term, Shift-Insert)
 ! sendkey ctrl-alt-f5
-$ /tests/guitest -c 'one two three' & sleep 1; term sh -c 'cat > /tmp/pasted' & sleep 2
+$ /tests/guitest -c 'one two three' &
+$ export G=$!; sleep 1; term sh -c 'cat > /tmp/pasted' & sleep 2
 ! sendkey shift-insert
 ! sendkey ret
 ! sendkey ctrl-d
-$ sleep 1; cat /tmp/pasted; rm /tmp/pasted
+$ sleep 1; cat /tmp/pasted; rm /tmp/pasted; kill $G
 ^one two three$
+! sendkey ctrl-alt-f1
+
+== files: a file found by typing, and its path copied (Ctrl-C), pasted in a terminal
+! sendkey ctrl-alt-f5
+$ files /data/src &
+$ export F=$!; sleep 2
+! sendkey shift-m
+! sendkey a
+! sendkey ctrl-c
+$ term sh -c 'cat > /tmp/path' & sleep 2
+! sendkey shift-insert
+! sendkey ret
+! sendkey ctrl-d
+$ sleep 1; cat /tmp/path; rm /tmp/path; kill $F; sleep 1
+^/data/src/Makefile$
 ! sendkey ctrl-alt-f1
 
 == the greeter: signing in starts a session (the panel); Log out ends it
@@ -119,7 +135,7 @@ root .* panel$
 ! mouse_button 1
 ! mouse_button 0
 $ sleep 1
-! mouse_move 0 216
+! mouse_move 0 244
 ! mouse_button 1
 ! mouse_button 0
 ! sendkey ctrl-alt-f1

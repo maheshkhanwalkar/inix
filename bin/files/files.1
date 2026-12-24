@@ -1,0 +1,19 @@
+.brief look through the files
+.usage files [directory]
+.args directory
+files shows, in a window of the display, the files of a directory
+(by default the home directory): folders first, then files, each with
+its size and when it was last changed.  Enter or a double click opens
+the one chosen: a folder is shown in its place; a file is shown with
+more(1) in a terminal.  The list follows the directory, so files that
+come and go show within a second.
+
+Up, Down, Page Up, Page Down, Home and End choose, and typing a name's
+first letters goes to it (the same letter again, to the next with it).
+Backspace or Alt-Up goes up to the folder above, the folder come from
+chosen; Alt-Left, the back button or the mouse's side button goes back.
+Ctrl-L (or F6) is for typing a path, Enter to go there, Esc to leave
+it.  Ctrl-C copies the chosen file's path to the clipboard.  Ctrl-H
+shows the files whose names begin with a dot, or hides them again; F5
+reads the directory again; Ctrl-W closes the window.
+.see term(1) more(1) ls(1) panel(1)

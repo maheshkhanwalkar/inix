@@ -24,6 +24,7 @@
 /* The menu: what each item starts (NULL: a line; "" : Log out). */
 static const struct { const char *label, *path; } items[] = {
 	{ "Terminal", "/bin/term" },
+	{ "Files", "/bin/files" },
 	{ "Calendar", "/bin/calendar" },
 	{ "Calculator", "/bin/calc" },
 	{ "Clock", "/bin/clock" },
