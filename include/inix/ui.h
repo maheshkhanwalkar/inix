@@ -98,9 +98,12 @@ int ui_scroll_to(struct ui_scroll *s, int pos);
  * A list to choose from: a row for each item, the chosen one marked,
  * a scrollbar if they do not all fit.  A click chooses; Up, Down, Page
  * Up, Page Down, Home and End move the choice; the wheel scrolls; Enter
- * activates.  The program sets items and n (and may set selected), and
- * calls ui_list_reset when they change.  If tab is set, what follows a
- * tab in an item starts that far in (a second column).
+ * or a double click activates.  The program sets items and n (and may
+ * set selected), and calls ui_list_reset when they change.  If tab is
+ * set, what follows a tab in an item starts that far in (a second
+ * column).  A program may draw the rows itself instead (draw_item,
+ * within r, the text's part of the row, in fg); items are then unused.
+ * Only the rows that show are drawn, so a list can be long.
  */
 #define UI_ROW          28
 
@@ -112,7 +115,12 @@ struct ui_list {
 	int hot;                        /* under the pointer; -1: none */
 	bool focused;
 	int tab;                        /* the second column, from the text's left; 0: none */
+	void (*draw_item)(struct draw *d, const struct ui_list *l, int i, struct draw_rect r,
+			  uint32_t fg);
+	void *arg;                      /* draw_item's */
 	struct ui_scroll bar;           /* (in pixels) */
+	int clicked;                    /* the row pressed last, when (for a double click) */
+	uint64_t clicked_at;
 };
 
 void ui_list_reset(struct ui_list *l);
@@ -121,6 +129,8 @@ int ui_list_pointer(struct ui_list *l, const struct gui_pointer *p);
 int ui_list_key(struct ui_list *l, const struct gui_key *k);
 /* Choose item i, scrolled to if need be. */
 int ui_list_select(struct ui_list *l, int i);
+/* Where row i's text goes (as draw_item is given it): for headings over columns. */
+struct draw_rect ui_list_row(const struct ui_list *l, int i);
 
 /*
  * The widgets the keyboard goes round, in Tab's order: their `focused`

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <inix/input.h>
 #include <inix/kbd.h>
+#include <inix/sys.h>
 #include <inix/ui.h>
 
 #define RADIUS          6       /* of buttons' and entries' corners */
@@ -492,6 +493,7 @@ int ui_scroll_pointer(struct ui_scroll *s, const struct gui_pointer *p)
 /* --------------------------------------------------------------- lists */
 
 #define LIST_WHEEL      (3 * UI_ROW)    /* a turn of the wheel */
+#define DOUBLE_CLICK    400000000ull    /* ns between a double click's presses, at most */
 
 void ui_list_reset(struct ui_list *l)
 {
@@ -512,10 +514,10 @@ void ui_list_draw(struct draw *d, const struct ui_list *l)
 	struct draw_rect in = { l->r.x + 1, l->r.y + 1, l->r.w - 2, l->r.h - 2 };
 	draw_round_rect(d, in, RADIUS - 1, UI_SURFACE);
 	struct draw_rect old = draw_clip(d, in);
-	int w = in.w - (scrolls(&l->bar) ? UI_SCROLL_W + 6 : 0);
 	int first = l->bar.pos / UI_ROW;
 	for (int i = first; i < l->n && i * UI_ROW - l->bar.pos < in.h; i++) {
-		struct draw_rect row = { in.x, in.y + i * UI_ROW - l->bar.pos, w, UI_ROW };
+		struct draw_rect text = ui_list_row(l, i);
+		struct draw_rect row = { in.x, text.y, text.w + 2 * PAD, UI_ROW };
 		uint32_t fg = UI_TEXT;
 		if (i == l->selected) {
 			draw_round_rect(d, (struct draw_rect){ row.x + 3, row.y + 1, row.w - 6,
@@ -526,8 +528,12 @@ void ui_list_draw(struct draw *d, const struct ui_list *l)
 			draw_round_rect(d, (struct draw_rect){ row.x + 3, row.y + 1, row.w - 6,
 							       row.h - 2 }, 4, UI_RAISED);
 		}
-		struct draw_rect text = { row.x + PAD, row.y, row.w - 2 * PAD, row.h };
 		struct draw_rect inner = draw_clip(d, text);
+		if (l->draw_item) {
+			l->draw_item(d, l, i, text, fg);
+			draw_unclip(d, inner);
+			continue;
+		}
 		const char *item = l->items[i], *tab = l->tab ? strchr(item, '\t') : NULL;
 		int y = baseline(f, row.y, row.h);
 		draw_text_n(d, f, text.x, y, item, tab ? (size_t)(tab - item) : strlen(item), fg);
@@ -537,6 +543,13 @@ void ui_list_draw(struct draw *d, const struct ui_list *l)
 	}
 	draw_unclip(d, old);
 	ui_scroll_draw(d, &l->bar);
+}
+
+struct draw_rect ui_list_row(const struct ui_list *l, int i)
+{
+	int w = l->r.w - 2 - (scrolls(&l->bar) ? UI_SCROLL_W + 6 : 0);
+	return (struct draw_rect){ l->r.x + 1 + PAD, l->r.y + 1 + i * UI_ROW - l->bar.pos,
+				   w - 2 * PAD, UI_ROW };
 }
 
 int ui_list_select(struct ui_list *l, int i)
@@ -577,8 +590,16 @@ int ui_list_pointer(struct ui_list *l, const struct gui_pointer *p)
 		l->hot = row_at(l, p->x, p->y);         /* (another row is under it now) */
 	} else {
 		l->hot = p->type == GUI_LEAVE ? -1 : row_at(l, p->x, p->y);
-		if (p->type == GUI_BUTTON && p->down && p->button == BTN_LEFT && l->hot >= 0)
+		if (p->type == GUI_BUTTON && p->down && p->button == BTN_LEFT && l->hot >= 0) {
+			uint64_t now = sys_clock();
 			r |= ui_list_select(l, l->hot);
+			if (l->hot == l->clicked && now - l->clicked_at < DOUBLE_CLICK) {
+				r |= UI_ACTIVATE;
+				now = 0;                /* (a third press starts again) */
+			}
+			l->clicked = l->hot;
+			l->clicked_at = now;
+		}
 	}
 	if (hot != l->hot)
 		r |= UI_REDRAW;
