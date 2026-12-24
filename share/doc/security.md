@@ -1,0 +1,158 @@
+# Security: who may do what
+
+This document describes the protection model as a whole: what stops one
+process from reaching another's things, who is trusted with what, and
+where the known gaps are.
+
+## The pieces
+
+**Handles are the only way to reach anything.**  A process can send to
+an endpoint, map a memory object, use a device or wait for a process
+only through a handle in its own table.  It gets handles in one of
+three ways:
+
+- from its parent at spawn;
+- in a message;
+- by creating the object.
+
+Nothing is reachable by a global name the kernel resolves.  The names
+in `/srv` are a server's table, reached through a handle.
+
+**Badges can't be forged.**  A badge is set when a handle is made and
+never changes.  Only the owner of an endpoint holds an unbadged handle,
+and only an unbadged handle can mint new badges.  So when a server
+receives a message with badge 42, it came through a handle the server
+itself made with badge 42 and gave out (or someone it gave it to
+passed it on).
+
+**Credentials are the kernel's word.**  Each process has a user id,
+group and supplementary groups.  A server learns its caller's from the
+kernel (`ipc_cred`), and nobody can claim to be someone else.  The
+kernel itself checks credentials only to change them, to signal
+processes, and to restart the machine.  Everything else is the
+servers' to decide.
+
+**The servers decide**, and the checks live in the one place that
+knows the objects:
+
+| Server | Checks |
+|---|---|
+| libfs (every file system) | file modes, owners, the sticky bit, for every request, against the credentials the VFS passes |
+| VFS | only root changes the system namespace's mount table; anyone may change a namespace of their own |
+| name service | only root registers names |
+| console | only root opens terminals or writes on the service handle; input comes only from the seat |
+| seat | only init makes driver and session handles; only root sets the keymap |
+| ahci | only root reads or writes block devices |
+| inet | only root reconfigures interfaces and routes |
+| init | only root sends `INIT_REBOOT` |
+| authd | passwords, as below |
+
+**Trust between servers is a badge, too.**
+
+- A file system believes the credentials in front of a path because
+  the request came on `BADGE_SERVICE`, the handle only the VFS holds.
+- init believes the credentials in front of a `/srv` request only on
+  `BADGE_MOUNT`, the VFS's handle.
+
+## No set-user-id programs
+
+Inix has no set-user-id bit.  Running a program can never raise
+privilege, so a program never runs with rights its caller lacks unless
+a server chose to give them.  The two things set-user-id is mostly for
+go through authd:
+
+- **Becoming a user** (login, su).  The process asks authd, which
+  checks the password and changes the *caller's* credentials
+  (`ipc_setcred`, root only).  It also gives the caller a fresh
+  namespace, so nothing the old owner arranged follows the new one.
+- **sudo.**  A rule may allow only some commands, and a process given
+  root's credentials couldn't be held to that.  So authd checks the rule
+  and the password and starts the command itself, in its own (the
+  system's) namespace, with the caller's terminal and directory.  It
+  hands back only the process to wait for.
+
+authd is the only reader of `/etc/shadow`.  A wrong guess bars that
+(caller, user) pair for a second.  Hashes are PBKDF2-SHA256 with 20000
+iterations and a random salt.
+
+## Namespaces
+
+A namespace (see [namespaces.md](namespaces.md)) is a handle, so the
+same rules apply.
+
+- Changing a namespace other than the system's needs no privilege: it
+  is its holder's own view.  This is safe only because no program gains
+  privilege by being run (there is no set-user-id).
+- Becoming someone always starts a fresh namespace, and sudo's commands
+  run in authd's.  So a privileged program never runs in a namespace
+  that someone less privileged built.
+- Since anyone may mount a server of their own in their namespace, the
+  VFS limits how much of itself such a mount can tie up: at most 8
+  requests waiting on a user's mount, 8 lookups waiting for a name, and
+  64 namespaces per user.
+
+A namespace made with `ns_new` holds only the paths given, and so only
+the services given, which makes a cheap sandbox.  A process can reach
+only the servers it holds handles to: its namespace, and any handles
+it was given at start.
+
+## Drivers
+
+- **Device registers.**  A driver reaches hardware only through device
+  resources: ranges of physical memory (never RAM), I/O ports, or
+  interrupt lines.  init gives each driver its own registers, and pci
+  gives each PCI driver its function's BARs.  User code runs at IOPL 0
+  with a per-process I/O permission bitmap, so a driver can't touch
+  other ports or turn interrupts off.
+- **Driver rights** (`SPAWN_DRIVER`) add the right to DMA memory and to
+  the boot information, and can only be passed on by a process that
+  has them.
+- **The gap is DMA.**  There is no IOMMU support, so a device can write
+  anywhere in memory, and the DMA drivers (ahci, e1000) are trusted
+  with the whole machine.
+
+## Servers protect themselves
+
+A server must not be held up, or have its objects reached, by a client
+that misbehaves:
+
+- **Stale handles.**  Badges carry a generation, so a handle to a
+  closed file, pipe or socket never reaches the next one in its slot.
+- **Clients that never answer.**  Servers never wait on a client: the
+  seat queues events and notifies, and e1000 does the same for frames.
+- **Clients that die** don't close their files.  Servers watch for
+  their deaths (`ipc_watch`, badge counts, or periodic checks) and free
+  what was theirs.
+- **Interrupted calls.**  A call interrupted by a signal is never done
+  twice, and a deferred request whose caller has gone takes nothing
+  and puts nothing in.
+- **Hung file systems.**  The VFS's thread pool means one file system
+  that hangs doesn't stop requests to the others.
+
+## Known gaps
+
+- DMA, as above.
+- Without RDRAND, `getrandom` isn't fit for cryptography (the kernel
+  says so once).  The password salts come from it.
+- Local sockets' names aren't files, so a directory's permissions don't
+  guard them.
+- Resource limits are coarse.  There are fixed tables (threads,
+  handles, namespaces, sockets), but there are no per-user limits on
+  memory or processes.
+- The big kernel lock means a process can slow others by making long
+  system calls, such as spawning large programs over and over.
+
+## Testing it
+
+`/tests/sectest` runs as `user` in `make test`.  It checks, among
+other things, that:
+
+- a thread can't start at a kernel address;
+- the console's and seat's service handles do nothing for a user;
+- init won't halt for a user;
+- a closed file or pipe is never the next one opened;
+- a pipe's write end goes only to whoever holds its read end, and only
+  once;
+- authd keeps answering others while a wrong password waits.
+
+`nstest` checks the namespace rules.

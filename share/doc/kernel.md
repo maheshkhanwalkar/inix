@@ -1,0 +1,333 @@
+# The kernel
+
+The kernel is about 9,000 lines of C and assembly:
+
+- `sys/kern`: the machine-independent half;
+- `sys/vm`: memory;
+- `sys/dev`: the boot consoles and ACPI;
+- `sys/arch/amd64`: the machine-dependent half.
+
+It does five things: memory, threads, interrupts, message passing, and
+the handles that name kernel objects.  Message passing has a document
+of its own, [ipc.md](ipc.md).
+
+## Design choices
+
+- **A big kernel lock.**  The kernel takes one lock on entry and holds
+  it until it returns to user mode or switches thread
+  (`sys/kern/kern_lock.c`).  It is a ticket lock owned by a CPU, not a
+  thread: a switch inside the kernel hands it to the next thread.  The
+  kernel isn't preemptible.  With so little in the kernel the lock is
+  held briefly, and every kernel path can be read as single-threaded.
+  The cost is that a long operation, such as loading a large program,
+  delays other CPUs that want the lock.
+- **No demand paging.**  Memory is allocated when it is mapped
+  (`sys/vm/vm_map.h`), so every valid user address is backed.  The
+  kernel never takes a page fault on user memory, and reaches it only
+  through `copyin`, `copyout` and `vm_copy`, which walk the page tables.
+- **No fork.**  Processes are made from an ELF image by `spawn`.  The
+  parent chooses the child's handles, credentials, process group and
+  priority.
+- **Static, bounded tables.**  Threads have a fixed table (4096 by
+  default), handle tables grow to 4096 entries, and small kernel
+  objects come from per-size free lists that are never returned to the
+  page allocator.
+
+## Boot
+
+The loader passes a `struct bootinfo` (`sys/sys/bootinfo.h`) with:
+
+- the memory map;
+- the framebuffer;
+- the ACPI RSDP;
+- the initrd's place;
+- the kernel's physical base;
+- the time of day.
+
+`kmain` (`sys/kern/init_main.c`) then:
+
+1. copies the boot information into the kernel;
+2. sets up the boot CPU (`arch_early_init`: descriptor tables, traps,
+   the serial console);
+3. starts the page allocator, builds the kernel's own page tables and
+   reclaims the loader's memory;
+4. starts the framebuffer console for kernel messages;
+5. brings up the CPU's devices (`cpu_startup`: the local APIC, the I/O
+   APIC from ACPI's MADT, the clock);
+6. sets up threads, futexes and the scheduler;
+7. wakes the other CPUs (INIT-SIPI-SIPI, through the real-mode
+   trampoline in `mptramp.S`);
+8. loads init from the initrd, with driver rights and device resources
+   for the whole machine;
+9. becomes the boot CPU's idle thread.
+
+The kernel's own messages go to a ring buffer, which `dmesg` reads
+(`SYS_klog_read`), and to the serial line and framebuffer.  Once the
+console server takes the screen it calls `console_release`, and the
+framebuffer console then shows nothing but a panic.
+
+## Memory
+
+The virtual address space on amd64 (`sys/arch/amd64/include/vmparam.h`):
+
+| Address | What |
+|---|---|
+| `0x0000000000001000` | user space starts (programs are linked at 4 MiB) |
+| `0x0000100000000000` | where `vm_alloc` and mappings go |
+| `0xffff800000000000` | all of physical memory, mapped (the direct map) |
+| `0xffffc00000000000` | the kernel's virtual area, for device registers |
+| `0xffffffff80000000` | the kernel image |
+
+- **Physical pages** come from a buddy allocator (`sys/vm/vm_phys.c`),
+  with one byte of bookkeeping per page.  Free lists are threaded
+  through the free pages themselves, by way of the direct map.
+- **Kernel objects** come from `kmem` (`sys/kern/subr_kmem.c`):
+  power-of-two size classes with free lists, refilled a page at a time.
+  Larger requests go to the buddy allocator.
+- **Page tables** (`sys/arch/amd64/amd64/pmap.c`) are reached through
+  the direct map.  The kernel half of every PML4 points at the same
+  256 PDPT pages, made once at boot, so kernel mappings appear in
+  every address space.
+- **Address spaces** (`sys/vm/vm_map.c`) are a pmap and a sorted list
+  of regions.  There are four kinds of region:
+  - anonymous memory;
+  - device memory (not owned);
+  - DMA memory (physically contiguous, for drivers);
+  - a memory object's pages (shared).
+
+  `vm_protect` changes a region's protection within the most it was
+  given, and changing part of a region splits it.
+- **Memory objects** (`sys/sys/memobj.h`) are pages that several
+  processes map, by passing the handle.  A handle whose badge has
+  `MEMOBJ_RDONLY` maps only read-only, however far it is passed on.
+  libc builds `memfd_create`, `mmap(MAP_SHARED)` and process-shared
+  futexes on them.
+
+## Processes and threads
+
+A process (`sys/sys/proc.h`) is:
+
+- an address space;
+- a handle table;
+- credentials;
+- signal state;
+- timers;
+- a process group;
+- threads.
+
+Each thread has its own kernel stack, with its user registers saved at
+the top on entry.
+
+Processes go through a fixed life cycle (`sys/kern/kern_proc.c`):
+
+```
+proc_create -> threads run -> proc_exit -> last thread gone
+            -> proc_zombie -> last handle to it closed -> proc_free
+```
+
+- `proc_exit` may be called by any thread of the process, or by a
+  killer.  It marks every thread for death and closes the process's
+  handles.  The address space goes only with the last thread, since
+  other CPUs may still be running on it.  A thread marked for death
+  makes no more system calls.
+- A process is waited for through a handle to it (`wait`, `waitpid`).
+  A zombie lasts until the last handle is closed.
+- `proc_watch` sends a notification to an endpoint when a process
+  dies, so a server can watch its children while it serves.
+- `ipc_watch` does the same for the process behind a call being
+  answered, so a server learns when a client has died without saying
+  goodbye.
+
+Threads (`sys/kern/kern_thread.c`) are named by a thread id: the index
+into the thread table, plus a generation in the upper bits, so a stale
+id never matches the thread that later reuses the slot.  Ids stay below
+2^30, as Linux's futex-based locks expect.  New threads come from
+`thread_create`, or from `clone` for libc's pthreads, which also takes
+the TLS pointer and the word to clear and wake at exit
+(`set_tid_address`).
+
+## Scheduling
+
+Each CPU has a run queue of 32 FIFO lists, one per priority, and a
+bitmap of the non-empty ones, so picking a thread is a find-first-set
+(`sys/kern/kern_sched.c`).  Lower numbers run first:
+
+| Priority | Who |
+|---|---|
+| 8 | drivers |
+| 12 | servers |
+| 16 | everything else |
+
+Only a process with driver rights may spawn above 16.
+
+A thread runs for a time slice (5 ticks) before others of its priority
+get a turn.  A more urgent thread preempts as soon as it becomes
+runnable.  Threads stay on the CPU they last ran on, and an idle CPU
+steals work from the others.  IPC often bypasses the scheduler: a call
+to a waiting server switches straight to it (see [ipc.md](ipc.md)).
+
+## The clock
+
+The TSC gives the time since boot (`nanouptime`), and each CPU's local
+APIC timer gives the clock interrupt (`sys/arch/amd64/amd64/clock.c`).
+Both are calibrated against the PIT at boot.  The timer is set for the
+next tick (100 Hz), or for the first sleeper's wakeup if that comes
+sooner, so sleeps end when they should.
+
+The time of day starts as the loader's, from the firmware, in whole
+seconds.  For the first seconds the kernel watches the CMOS clock for
+the start of a second, and corrects the time of day from it.
+
+`sys/kern/kern_clock.c` also runs the timed events:
+
+- sleeping threads;
+- IPC receive deadlines;
+- each process's interval timer (`setitimer`);
+- each process's POSIX timers (`timer_create`), which send a signal
+  to the process or one of its threads.
+
+## Handles
+
+Kernel objects are named by handles: small integers indexing a
+per-process table (`sys/sys/kobj.h`, `sys/kern/kern_handle.c`).  There
+are four kinds of object:
+
+- processes;
+- endpoints;
+- device resources;
+- memory objects.
+
+Objects are reference-counted, one reference per handle.  Every handle
+carries a *badge*, a 64-bit value set when the handle is made and never
+changed after.
+
+- `handle_dup(h, badge, flags)` copies a handle.  Only an unbadged
+  handle, the endpoint owner's, may set a new badge; a copy of a badged
+  handle keeps its badge.  So a server can give out handles to its
+  endpoint knowing their holders can't forge one another's.  With
+  `HANDLE_WATCH` the kernel counts the badge's handles and tells the
+  owner when none are left.
+- `handle_close(h)` drops one.  At exit every handle is closed.
+- A handle moves in a message (`IPC_TAG_HANDLE`), keeping its badge.
+  The kernel copies it, and the sender closes its own if it wants.
+- A spawned child gets the handles its parent lists, in slots 1 to n.
+  libc names them (`startup_handle("ns")`).
+
+[ipc.md](ipc.md) covers endpoints and badges in use.
+
+## System calls
+
+There are 69 (`sys/sys/syscall.h`).  Each handler lives with what it
+works on; `sys/sys/sysproto.h` says where.  Handlers get the trap
+frame, fetch their arguments with `frame_arg`, and copy user memory
+with `copyin`/`copyout`.  The return value is a result or a negative
+errno.
+
+| Group | Calls |
+|---|---|
+| processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `getpid`, `getpgid` |
+| threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
+| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj` |
+| handles | `handle_close`, `handle_dup`, `badge_released` |
+| IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
+| devices | `devres_create`, `devres_info`, `vm_map_phys`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |
+| credentials | `getcred`, `setcred` |
+| signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack` |
+| time | `clock`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
+| other | `futex`, `getrandom`, `sysinfo`, `klog_read`, `reboot`, `debug_write` |
+
+User code calls them through `<inix/sys.h>`, thin wrappers that return
+the kernel's result as it is.  Programs don't call them directly: libc
+does (see [libc.md](libc.md)).
+
+## Devices
+
+Drivers are user processes.  They reach hardware only through *device
+resources* (`sys/sys/devres.h`, `sys/kern/kern_devres.c`), kernel
+objects for a range of one kind:
+
+| Kind | Used by | For |
+|---|---|---|
+| `DEVRES_MEM` | `vm_map_phys` | memory-mapped registers, a framebuffer |
+| `DEVRES_PORT` | `ioport_enable` | I/O ports |
+| `DEVRES_IRQ` | `irq_bind`, `irq_bind_msi` | interrupt lines, or MSI vectors |
+
+- **Where they come from.**  The kernel gives init one resource of each
+  kind covering everything.  Whoever holds a resource can make a
+  smaller one with `devres_create` and pass it on.  init gives each
+  driver its own registers, and pci gives the PCI drivers theirs.
+- **No RAM.**  `vm_map_phys` never maps RAM; the initrd, read-only, is
+  the one exception.  So no driver reaches the kernel's or another
+  process's memory through the CPU.
+- **I/O ports.**  These go by each CPU's TSS I/O permission bitmap,
+  loaded with the running process's ports
+  (`sys/arch/amd64/amd64/iomap.c`).  User code runs at IOPL 0, so it
+  can't turn interrupts off.
+- **Interrupts.**  An interrupt becomes a notification on the endpoint
+  the driver bound it to: a message, received like any other.
+- **Driver rights.**  The `SPAWN_DRIVER` flag gives a process the right
+  to DMA memory (`vm_alloc_dma`) and the boot information.  Only a
+  process that has these rights can pass them on.
+- **DMA.**  Devices can still write anywhere by DMA, since there is no
+  IOMMU support.  The DMA drivers (ahci, e1000) are trusted with the
+  whole machine.
+
+## Credentials
+
+Each process has a user id, a group and up to 16 supplementary groups
+(`sys/sys/ucred.h`).  A child gets its parent's, or others its parent
+chooses if the parent is root.  The kernel checks credentials in only
+four places:
+
+- only root may change its own (`setcred`);
+- only root may change those of a process calling it (`ipc_setcred`,
+  which is how authd makes login a user);
+- only root may restart the machine (`reboot`);
+- only root, or someone of the same user, may signal a process.
+
+Everything else is up to servers, which ask who is calling with
+`ipc_cred`.  See [security.md](security.md).
+
+## Signals
+
+Signals follow Linux's numbers, flags and structures, so musl's code
+fits as it is (`sys/sys/signal.h`, `sys/kern/kern_sig.c`).
+
+- **Sending.**  A signal goes to a process (`kill`, also to a group)
+  or to one thread (`tkill`).  Its action is taken at once if it
+  terminates or stops the process.  Otherwise it is marked pending, and
+  a thread that doesn't block it takes it on its way back to user mode.
+- **Interrupting.**  A thread waiting in the kernel is woken with
+  `EINTR`.  The IPC calls and `wait` are made again if the handler has
+  `SA_RESTART`, or if no handler ran.
+- **Handlers.**  A handler runs in a frame the kernel builds on the
+  user stack, or on the alternate signal stack (`cpu_sendsig`).  The
+  handler returns through libc's restorer to `sigreturn`.
+- **Stopping.**  `SIGSTOP`, `SIGTSTP`, `SIGTTIN` and `SIGTTOU` stop the
+  process: its threads wait in `userret` until `SIGCONT`.  Stopping
+  interrupts nothing.
+- **Interrupted IPC.**  A signal never makes a server do something
+  twice.  An interrupted call that a server is already working on
+  waits for the server to answer it or set it aside first (see
+  [ipc.md](ipc.md)).
+
+## Futexes
+
+`futex` (`sys/kern/kern_futex.c`) is Linux's `FUTEX_WAIT` and
+`FUTEX_WAKE`, with bitsets.  A sleeper waits on a hashed queue, keyed by
+the word's address:
+
+- for a private futex, the address in its own address space;
+- for a shared one, the physical address, the same in every process
+  that maps the word.
+
+The check of the word and the queueing are done under the kernel lock,
+as are wakeups, so no wakeup is lost.  An uncontended lock makes no
+system call.
+
+## Random numbers
+
+`getrandom` uses the CPU's generator (RDRAND) when it has one.
+Otherwise it uses a state stirred with the cycle counter and the clock,
+which is good enough for hash seeds but not for cryptography; the
+kernel says so once.

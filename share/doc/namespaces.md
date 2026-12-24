@@ -1,6 +1,10 @@
 # Per-process namespaces and /srv
 
-A design note.  Status: being implemented.
+A design note.  Status: implemented (December 2026).  The code is in
+`servers/vfs/vfs.c` (the tables), `sbin/init/ns.c` (`/srv`),
+`servers/authd/authd.c` (becoming someone), `lib/libc/syscall/path.c`
+(`ns_fork`, `ns_new`, `ns_dup`, `ns_set`) and `bin/ns`; the kernel's
+part, watched badges, is in `sys/kern/kern_ipc.c`.  `nstest` tests it.
 
 ## The problem
 
@@ -127,12 +131,14 @@ New in libc (`<inix/server.h>`):
 
     int ns_fork(void);                      /* VFS_NS_FORK on ours */
     int ns_new(const char *const paths[]);  /* VFS_NS_NEW */
+    int ns_dup(void);                       /* a copy of ours */
     int ns_set(int handle);                 /* make it ours */
 
 ### Becoming someone
 
 `AUTH_BECOME` (login, su) now also gives the caller a fresh namespace,
-layered on ns 0, and libc's `auth_become` makes it the process's own.
+and libc's `auth_become` makes it the process's own: a new one layered
+on ns 0 for a user, ns 0 itself for root.
 So:
 
 - each login session has a namespace of its own: a user's mounts are
@@ -148,18 +154,19 @@ either: that needs a trusted path, which is a separate problem.
 
 The VFS must know when no handle with a namespace's badge is left, to
 free the table and drop its mounts' references.  Nothing tells a server
-that today.  (The same gap is why "a process that dies without closing
-leaves its references behind" for open files, in the README.)
+that today.  (The same gap is why a process that dies without closing
+its files leaves their references behind.)
 
 A small kernel addition:
 
-- `sys_handle_dup(ep, badge | HANDLE_WATCH)`: the owner mints a badge
+- `sys_handle_dup(ep, badge, HANDLE_WATCH)`: the owner mints a badge
   that the kernel **counts**.  Every handle with that badge, wherever it
   goes (copies, spawn, IPC transfers), adds one, and every close,
   including at exit, takes one away;
 - when the count reaches zero, the badge is queued on the endpoint and
   its owner is sent a notification bit (`IPC_NOTIFY_RELEASED`);
-- `sys_badge_released(ep)` -> the next released badge, or `-EAGAIN`.
+- `sys_badge_released(ep, &badge)` -> 0 and the next released badge,
+  or `-EAGAIN`.
 
 Only watched badges are counted: a list on the endpoint, which is empty
 (and costs nothing) for every endpoint but the VFS's.  Later, servers
@@ -178,8 +185,8 @@ of processes that died.
 ## What stays out, for now
 
 - **Union directories** (`bind -a`, `bind -b`).  Without them, a
-  sandbox's `/srv` that keeps single entries lists as empty, though
-  looking up its entries works.
+  sandbox that keeps single entries of `/srv` has no `/srv` directory
+  to list, though looking its entries up works.
 - **Ctrl-C while a request waits on a server that hangs.**  The kernel
   holds the caller's signals while a server works on its call.
 - **Remote namespaces** (exporting over the network).
@@ -191,7 +198,7 @@ of processes that died.
 - `ns [-n path]... command [arg...]`: run a command in a new namespace,
   layered on ours, or with `-n` holding only the paths given.
 
-## Plan
+## How it was built
 
 1. kernel: badge release notifications, with a test;
 2. vfs: namespaces (tables, layering, `VFS_NS_FORK` and `VFS_NS_NEW`,
@@ -202,5 +209,4 @@ of processes that died.
 4. authd: a fresh namespace when becoming someone;
 5. `ns(1)`, the manual pages and the README.
 
-Each step is a commit, tested on its own (`nstest`, plus additions to
-sectest and thrtest).
+Each step was a commit, tested on its own.

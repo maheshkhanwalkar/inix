@@ -1,5 +1,5 @@
-This is the data partition: an ext2 file system, mounted at /data by
-/etc/rc.  It is yours to write to.
+This is the data partition: an ext4 file system (unless configured
+otherwise), mounted at /data by /etc/rc.  It is yours to write to.
 
   src/      the source of the system you are running
   /boot     the EFI system partition (FAT32): the loader, the kernel and

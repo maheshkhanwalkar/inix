@@ -1,0 +1,224 @@
+# Files: the VFS, libfs and the file systems
+
+Three layers turn a path into bytes:
+
+1. **libc** makes the path absolute and canonical and sends it to the
+   process's namespace, its handle to the VFS.
+2. **The VFS** (`servers/vfs`) finds the file system that holds the
+   path in that namespace and forwards the request, with the caller's
+   credentials in front.
+3. **A file system server**, built on libfs (`lib/libfs`), checks
+   permissions and does the work.  Opening a file returns a handle to
+   the file system itself, so reads and writes skip the VFS.
+
+## Paths in libc
+
+The VFS takes only absolute, canonical paths: no `.`, no `..`, no
+repeated or trailing slashes.  libc (`lib/libc/syscall/path.c`) makes
+them so:
+
+- a relative path is resolved against the working directory, which
+  libc keeps as a string;
+- for the `*at` calls, against the path the directory descriptor was
+  opened as.
+
+`..` is resolved before the VFS sees the path, so `..` after a symbolic
+link to a directory goes back where the path came from, as in a shell,
+not to the target's parent.
+
+## The VFS
+
+The VFS keeps mount tables, one per namespace (see
+[namespaces.md](namespaces.md)).  An entry is one of:
+
+- **a file system**: a handle to its server, and a description for
+  listings (`ext2fs blk/sd0p2`);
+- **a bind**: a directory of another entry, shown again at another
+  path.  `mount -b /data/home /home` shows `/data/home` at `/home`.  A
+  bind forwards to the file system under it, with its directory put in
+  front of the path.
+
+A path request (`VFS_OPEN`, `VFS_STAT`, `VFS_MKDIR`, `VFS_RENAME`, ...)
+goes like this:
+
+1. The VFS asks the kernel who the caller is (`ipc_cred`).
+2. It finds the longest mount point that is a prefix of the path,
+   looking in the caller's namespace and those it is layered on.
+3. It forwards the request to that entry's file system, with a
+   `struct cred` in front of the path made relative to the file
+   system's root.
+4. It passes the reply back as it is: a handle (an open file) moves
+   on, and bulk data is copied.
+
+A request on a mount point itself that would change its directory
+(`rmdir`, `rename`, ...) fails with `EBUSY`.  `rename` and `link`
+across file systems fail with `EXDEV`.
+
+**Symbolic links** are followed in the VFS, since a link may lead to
+another file system.  A file system that meets a link on a path
+doesn't follow it.  It answers `FS_FOLLOW` with:
+
+- the link's target, as bulk data;
+- how many components of the path come after the link;
+- which of the request's paths it was on.
+
+The VFS splices the target into the path and asks again, up to 16
+links.  Links on the way to a node are always followed.  The last
+component is followed by open (unless `O_NOFOLLOW`, or `O_CREAT` with
+`O_EXCL`), stat, chmod and chown.
+
+**Threads.**  A request waits for its file system's answer, and a file
+system that hangs mustn't hold up the others.  So requests are served
+by a pool of up to 32 threads, which grows when the last idle thread
+takes a request.  The tables are under one lock, never held across a
+call to a file system.  Entries and namespaces are reference-counted,
+so one unmounted while requests to it are under way lives until they
+finish.  A mount made by a user (not root) may have at most 8 requests
+waiting on it, so that a server of theirs that never answers can't
+take every thread.
+
+**Mounting** (`VFS_MOUNT`) takes a path, a description and a handle to
+a file system server.  `mount -t ext2fs blk/sd0p2 /data`:
+
+1. starts `/sbin/ext2fs blk/sd0p2` with `spawnv_server`;
+2. waits for it to announce itself;
+3. sends its handle to the VFS.
+
+The server opens the block device itself, by looking up its name.
+It runs until it is unmounted.
+
+**Unmounting** (`VFS_UNMOUNT`) asks the file system first.  It refuses
+while files are open, unless forced (shutdown forces it).  Otherwise it
+writes everything back and exits.  The VFS refuses to unmount a file
+system with another mounted inside it, or shown by a bind, unless
+forced.  The root never goes.
+
+**Who may change the tables:** in the system namespace, root only.  In
+any other namespace, whoever holds it.
+
+## libfs
+
+Every file system except the VFS is built on libfs (`<inix/fs.h>`,
+`lib/libfs/fs.c`).  A file system implements `struct fs_ops` on a node
+type of its own:
+
+- `lookup`, `put`, `stat`, `read`, `readdir`: required;
+- `write`, `truncate`, `create`, `mkdir`, `unlink`, `rmdir`, `rename`,
+  `symlink`, `link`, `chmod`, `chown`, `utimes`, `statfs`, `unmount`:
+  optional.  Leaving one out makes it fail with `EROFS`, `EPERM` or
+  `ENOSYS`;
+- `sync`: write back what changed.
+
+It then calls `fs_serve(&ops)`.  libfs does the rest.
+
+- **The two protocols.**  Requests on `BADGE_SERVICE`, the handle the
+  VFS holds, are path requests, with the caller's credentials in front.
+  Every other badge is an open file, which takes `FILE_*` requests.
+- **Open files.**  An open file is a slot in libfs's table.  Its badge
+  is the slot index plus the slot's generation, so a handle to a closed
+  file never reaches the next file in its slot.  The open file keeps
+  the node and the access mode it was opened with.  `FILE_DUP` (libc
+  passing a descriptor to a child) adds a reference, and `FILE_CLOSE`
+  drops one.
+- **Permissions** are checked here, once, for every file system alike:
+  the owner, group and other bits, and the sticky bit of directories,
+  against the credentials the VFS passed.  After that an open file
+  allows what it was opened for, as in Unix.  New nodes belong to the
+  caller, and to the group of their directory, as on BSD.
+- **Links.**  libfs finds symbolic links on each path and answers
+  `FS_FOLLOW` for them, so operations only see paths without links on
+  the way.
+- **Durability.**  After every request that changes something, libfs
+  calls the file system's `sync`, so an answered request is on the
+  disk.
+- **`O_CREAT` cleanup.**  An open with `O_CREAT` that fails after
+  creating the file removes it again.
+- **Locks** (`FILE_LOCK`, `lib/libfs/lock.c`): POSIX record locks,
+  owned by a process, and whole-file locks owned by an open file
+  (`flock`, and Linux's open file description locks).  The two kinds
+  don't see each other, as on Linux.  A lock that has to wait is
+  answered later (`SERVER_DEFER`).  A dead process's locks are freed
+  when the kernel says it is gone (`ipc_watch`).
+
+**The block cache** (`<inix/bcache.h>`, `lib/libfs/bcache.c`) is a hash
+table of buffers by block number, with an LRU list of those nobody
+holds.  The calls are `bread`, `bget`, `bdirty`, `brelse`, `bflush` and
+`bsync`.  It is a fixed set of buffers, except that a journalling file
+system may keep dirty blocks until its commit, and the cache grows for
+them.  File data mostly bypasses the cache: `bdirect_io` transfers runs
+of contiguous blocks straight between the disk and the request's
+buffer.
+
+File system servers are single-threaded, so the cache has no locking.
+
+## tarfs
+
+tarfs (`servers/tarfs`) serves the initrd as the root, read-only.
+
+- init gives it the initrd's memory as a device resource, which the
+  kernel maps read-only.
+- At start-up it indexes the archive into a tree of nodes.  File data
+  is read straight from the archive.
+- Directories that appear only as path prefixes are made up.
+- Symbolic links are kept; hard links aren't.
+
+## msdosfs
+
+msdosfs (`servers/msdosfs`) serves FAT12, FAT16 and FAT32, with long
+names, read-write.
+
+- **Nodes.**  FAT has no inodes, so a file is known by the position of
+  its directory entry, and nodes for files in use are kept in a table
+  by that position.  A directory is known by its first cluster.
+- **Owners and modes.**  Everything belongs to root.  Directories are
+  0755.  Files are 0644, or 0444 with the read-only attribute, which
+  a file created without write permission gets.  There is no `chmod`
+  or `chown`.
+- **I/O.**  Metadata (the FATs, directories) goes through the block
+  cache in sectors.  File data goes directly, in runs of contiguous
+  clusters.
+
+## ext2fs
+
+ext2fs (`servers/ext2fs`) serves ext2, ext3 and ext4.
+
+What it does with a file system depends on its features:
+
+| Mode | Features |
+|---|---|
+| read-write | ext2; ext3 and ext4 with what mke2fs gives them: journal, extents, 64bit, flex_bg, metadata_csum, huge_file, dir_nlink, extra_isize, uninit groups, htree directories |
+| read-only | other features it can read: quotas, bigalloc, project ids, an external journal, ... |
+| refused | features it can't read: inline data, encryption, meta_bg, ... |
+
+Its parts (`servers/ext2fs/ext2fs.h`):
+
+| File | What it does |
+|---|---|
+| `group.c` | the superblock and block groups: allocation, bitmaps, uninitialized groups made up as Linux makes them |
+| `inode.c` | inodes, read and written whole; block maps (direct and indirect) and file data |
+| `extent.c` | ext4's extent trees: lookup, growing, splitting, a full root moving down a level |
+| `dir.c` | directories; an htree directory is read as a plain one, and its index is dropped when it changes (as Linux and e2fsck accept) |
+| `csum.c` | CRC32C on all metadata (metadata_csum), CRC16 on group descriptors (uninit_bg) |
+| `journal.c` | the JBD2 journal |
+
+**The journal.**  With a journal, each request's changes are one
+transaction, committed before the request is answered:
+
+1. File data is written first, straight to the disk, as in ext4's
+   ordered mode.
+2. The dirty metadata blocks, kept in the cache until then, go to the
+   start of the log, then a commit block.
+3. The blocks are written in their places.
+4. The log is marked empty.
+
+The disk's cache is flushed between the steps.  The log holds at most
+one transaction, so no revoke records are needed.  A journal left by a
+crash is replayed at mount, as jbd2 replays it, checksums included.
+
+## Block devices
+
+ahci serves each disk and each partition as a block device, a badge
+on its endpoint, registered in `/srv/blk`.  The protocol is `BLK_INFO`
+(sector count and size), `BLK_READ`, `BLK_WRITE` and `BLK_SYNC` (flush
+the disk's cache).  Only root may use a block device.  `lsblk` lists
+them.
