@@ -48,8 +48,12 @@ $(LIBC_INC)/bits/syscall.h: $(MUSL)/arch/x86_64/bits/syscall.h.in
 	@mkdir -p $(dir $@)
 	@echo "  GEN     $@"
 	$(Q)cp $< $@ && sed -n -e s/__NR_/SYS_/p < $< >> $@
-# The kernel's interface, as <inix/sys/...>.
-$(LIBC_INC)/inix/sys:
+# The kernel's interface, as <inix/sys/...>: among musl's headers, and
+# on its own (ABI_INC), for Inix's sources and programs to find it in
+# first with -I.  Not as a system header, so that -MMD makes objects
+# depend on it: a struct of the kernel's changed must rebuild them all.
+ABI_INC := $(O)/abi
+$(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys:
 	@mkdir -p $(dir $@)
 	$(Q)ln -sfn $(CURDIR)/sys/sys $@
 $(MUSL_O)/internal/version.h: $(MUSL)/VERSION
@@ -100,7 +104,7 @@ MUSL_MEMOPS := -fno-tree-loop-distribute-patterns
 MUSL_INC_DIRS := $(MUSL)/src/include $(MUSL)/src/internal $(LIBC_INC) $(MUSL)/include
 LIBC_INIX_CFLAGS := $(filter-out -std=c99 $(addprefix -I,$(MUSL_INC_DIRS)),$(MUSL_CFLAGS)) \
 	$(addprefix -isystem ,$(MUSL_INC_DIRS)) -std=gnu11 -D_GNU_SOURCE \
-	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -Iinclude
+	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -Iinclude -I$(ABI_INC)
 
 # Copies of musl's files, changed a little, are built as musl's own,
 # beside the directory they come from.
@@ -118,7 +122,8 @@ $(filter %/__libc_start_main.c.o %/__init_tls.c.o %/__stack_chk_fail.c.o \
 	CFLAGS_LIBC += $(MUSL_NOSSP)
 
 $(MUSL_O)/obj/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
-		   $(MUSL_O)/internal/version.h | $(LIBC_INC)/inix/sys $(MACHINE_LINK)
+		   $(MUSL_O)/internal/version.h | $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys \
+		   $(MACHINE_LINK)
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS_LIBC) -c $< -o $@

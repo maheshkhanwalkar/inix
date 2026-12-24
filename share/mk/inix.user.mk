@@ -17,23 +17,23 @@ DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
 
 # The C library: musl, over Inix's system interface (lib/libc/musl.mk).
-# Programs see Inix's own headers for <inix/...> (not as system headers,
-# so that -MMD makes programs depend on them), musl's, then the
-# compiler's (stddef.h...); the kernel's interface is <inix/sys/...>.
+# Programs see Inix's own headers for <inix/...> and the kernel's
+# interface as <inix/sys/...> (not as system headers, so that -MMD makes
+# programs depend on them), musl's, then the compiler's (stddef.h...).
 include lib/libc/musl.mk
 
 USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
-	-nostdinc -Iinclude -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include)
+	-nostdinc -Iinclude -I$(ABI_INC) -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include)
 USER_LDS    := lib/csu/$(MACHINE)/ld.script
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
 USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))
 
-$(O)/user/%.c.o: %.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys
+$(O)/user/%.c.o: %.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(USER_CFLAGS) -c $< -o $@
 
-$(O)/user/%.S.o: %.S $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys
+$(O)/user/%.S.o: %.S $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys
 	@mkdir -p $(dir $@)
 	@echo "  AS      $<"
 	$(Q)$(CC) $(USER_CFLAGS) -c $< -o $@
