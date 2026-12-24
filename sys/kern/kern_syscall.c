@@ -40,6 +40,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_sigsuspend] = sys_sigsuspend,
 	[SYS_sigtimedwait] = sys_sigtimedwait,
 	[SYS_sigaltstack] = sys_sigaltstack,
+	[SYS_clone] = sys_clone,
 	[SYS_spawn] = sys_spawn,
 	[SYS_wait] = sys_wait,
 	[SYS_proc_kill] = sys_proc_kill,

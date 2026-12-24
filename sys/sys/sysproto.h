@@ -80,6 +80,7 @@ long sys_yield(struct trap_frame *f);
 long sys_sleep(struct trap_frame *f);
 long sys_set_tls(struct trap_frame *f);
 long sys_set_tid_address(struct trap_frame *f);
+long sys_clone(struct trap_frame *f);
 
 /* subr_prf.c */
 long sys_debug_write(struct trap_frame *f);

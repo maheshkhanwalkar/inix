@@ -8,6 +8,7 @@
  * thread that later reuses the same slot.  Tids stay below 2^30: user
  * locks keep the owner's tid in a word's low 30 bits, as in Linux.
  */
+#include <sys/clone.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
 #include <sys/machdep.h>
@@ -215,6 +216,38 @@ long sys_thread_create(struct trap_frame *f)
 	cpu_thread_set_user(td, frame_arg(f, 0), frame_arg(f, 1), frame_arg(f, 2), 0);
 	sched_add(td);
 	return td->td_tid;
+}
+
+/* clone(flags, stack, ptid, ctid, tls): see <sys/clone.h>. */
+long sys_clone(struct trap_frame *f)
+{
+	const unsigned long known = CLONE_THREADS | CLONE_SYSVSEM | CLONE_SETTLS |
+		CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_DETACHED | CLONE_CHILD_SETTID;
+	unsigned long flags = frame_arg(f, 0);
+	uintptr_t stack = frame_arg(f, 1), ptid = frame_arg(f, 2);
+	uintptr_t ctid = frame_arg(f, 3), tls = frame_arg(f, 4);
+
+	if ((flags & CLONE_THREADS) != CLONE_THREADS || (flags & ~known))
+		return -EINVAL;
+	if (!stack || stack > USER_TOP || ((flags & CLONE_SETTLS) && tls >= USER_TOP))
+		return -EINVAL;
+	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
+	if (!td)
+		return -EAGAIN;
+	td->td_sigmask = curthread->td_sigmask;
+	cpu_thread_clone(td, stack);
+	if (flags & CLONE_SETTLS)
+		cpu_set_tls(td, tls);
+	uint32_t tid = td->td_tid;
+	if (((flags & CLONE_PARENT_SETTID) && copyout(&tid, (void *)ptid, sizeof(tid))) ||
+	    ((flags & CLONE_CHILD_SETTID) && copyout(&tid, (void *)ctid, sizeof(tid)))) {
+		thread_free(td);
+		return -EFAULT;
+	}
+	if (flags & CLONE_CHILD_CLEARTID)
+		td->td_cleartid = ctid;
+	sched_add(td);
+	return tid;
 }
 
 long sys_thread_exit(struct trap_frame *f)

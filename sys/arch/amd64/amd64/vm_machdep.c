@@ -49,6 +49,19 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 	/* IOPL stays 0: I/O ports go by the TSS bitmap (iomap.c). */
 }
 
+void cpu_thread_clone(struct thread *td, uintptr_t stack)
+{
+	struct thread *self = curthread;
+	struct trap_frame *f = td->td_frame;
+
+	*f = *self->td_frame;
+	f->rax = 0;
+	f->rsp = stack;
+	f->vector = VEC_FULL_RETURN;    /* every register, as the caller had them */
+	__asm__ volatile("fxsave64 %0" : "=m"(td->td_md.md_fpu));
+	td->td_md.md_fsbase = self->td_md.md_fsbase;
+}
+
 void cpu_idle(void)
 {
 	/* sti takes effect after the next instruction, so nothing slips in. */

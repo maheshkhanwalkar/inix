@@ -66,7 +66,8 @@
 #define SYS_sigsuspend      55   /* (const sigset_t *, sizeof(sigset_t)): wait for a signal */
 #define SYS_sigtimedwait    56   /* (set, siginfo_t *, timeout, sizeof(sigset_t)) -> signal */
 #define SYS_sigaltstack     57   /* (const stack_t *, stack_t *old) */
-#define SYS_MAXSYSCALL      58
+#define SYS_clone           58   /* (flags, stack, ptid, ctid, tls): <sys/clone.h> */
+#define SYS_MAXSYSCALL      59
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

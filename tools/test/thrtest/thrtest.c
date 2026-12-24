@@ -1,6 +1,6 @@
 /*
- * thrtest: what threads synchronize with, for make test: futexes, and
- * the word a thread clears when it exits.  One line per check, "ok" or
+ * thrtest: what threads are made and synchronize with, for make test:
+ * clone, futexes, and the word a thread clears when it exits.  One line per check, "ok" or
  * "FAIL", then "thrtest: N failed".
  */
 #include <errno.h>
@@ -11,6 +11,10 @@
 #include <unistd.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
+#include <sys/clone.h>
+
+#define STR(x)  STR_(x)
+#define STR_(x) #x
 
 static int failures;
 
@@ -210,8 +214,70 @@ static void interrupted(void)
 	check("wait: a signal interrupts it (EINTR)", futex_wait(&word, 0, NULL) == -EINTR);
 }
 
+/*
+ * clone_run(fn, stack, flags, arg, ptid, tls, ctid): fn(arg) in a new
+ * thread on stack (musl's __clone, with our numbers).  The thread
+ * starts with our registers: fn stays in r9, arg goes on its stack.
+ */
+long clone_run(int (*fn)(void *), void *stack, unsigned long flags, void *arg,
+	       volatile uint32_t *ptid, void *tls, volatile uint32_t *ctid);
+__asm__(
+	".text\n"
+	"clone_run:\n"
+	"	mov %rdi, %r11\n"
+	"	mov %rdx, %rdi\n"               /* flags */
+	"	mov %r8, %rdx\n"                /* ptid */
+	"	mov %r9, %r8\n"                 /* tls */
+	"	mov 8(%rsp), %r10\n"            /* ctid */
+	"	mov %r11, %r9\n"                /* fn */
+	"	and $-16, %rsi\n"
+	"	sub $8, %rsi\n"
+	"	mov %rcx, (%rsi)\n"             /* arg */
+	"	mov $" STR(SYS_clone) ", %eax\n"
+	"	syscall\n"
+	"	test %eax, %eax\n"
+	"	jnz 1f\n"
+	"	xor %ebp, %ebp\n"
+	"	pop %rdi\n"
+	"	call *%r9\n"
+	"	mov $" STR(SYS_thread_exit) ", %eax\n"
+	"	syscall\n"
+	"	hlt\n"
+	"1:	ret\n");
+
+/* What the cloned thread sees: its thread pointer, and its tid already stored. */
+static struct { void *self; } tls_block = { &tls_block };
+static volatile uint32_t ptid, ctid = 1, seen_tid;
+static void *volatile seen_tp;
+static int cloned(void *arg)
+{
+	void *tp;
+	__asm__ volatile("mov %%fs:0, %0" : "=r"(tp));
+	seen_tp = tp;
+	seen_tid = ptid;
+	return arg == &ptid ? 0 : 1;
+}
+
+static void clones(void)
+{
+	static char stack[16384] __attribute__((aligned(16)));
+	unsigned long flags = CLONE_THREADS | CLONE_SYSVSEM | CLONE_SETTLS |
+			      CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_DETACHED;
+
+	check("clone: not a thread (EINVAL)",
+	      clone_run(cloned, stack + sizeof(stack), CLONE_VM, NULL, NULL, NULL, NULL) == -EINVAL);
+	long tid = clone_run(cloned, stack + sizeof(stack), flags, (void *)&ptid, &ptid,
+			     &tls_block, &ctid);
+	wait_zero(&ctid);
+	check("clone: a thread, its tid stored for us", tid > 0 && ptid == (uint32_t)tid);
+	check("clone: it saw its tid already there", seen_tid == (uint32_t)tid);
+	check("clone: its thread pointer", seen_tp == &tls_block);
+	check("clone: its exit cleared the word", ctid == 0);
+}
+
 int main(void)
 {
+	clones();
 	waits();
 	wakes();
 	mutex();
