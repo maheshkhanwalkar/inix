@@ -13,7 +13,9 @@
  * Reads with nothing to read wait, unless no writer is left (end of
  * file).  Writes wait until the whole message fits; with no reader left
  * they fail with EPIPE.  Waiting requests are answered as soon as the
- * other side makes progress or goes away.  A waiting caller may have
+ * other side makes progress or goes away; with IO_NOWAIT they do not
+ * wait but fail (EAGAIN), or a write of more than PIPE_BUF bytes puts in
+ * what fits.  A waiting caller may have
  * gone (interrupted by a signal, to make the call again, or killed):
  * then its read takes nothing and its write puts nothing in.  For epoll,
  * the read end is ready with data (or no writer), the write end with
@@ -188,10 +190,16 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	static struct io_stat st = { .mode = S_IFIFO | 0600, .blksize = PIPE_SIZE };
 	struct waiting *w;
 
+	bool nowait = req->w[2] & IO_NOWAIT;
+	size_t len = req->rlen, room = PIPE_SIZE - used(p);
+
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ:
 		if (write_end)
 			return -EBADF;
+		/* (Not waiting: only if it would be answered now, not behind others.) */
+		if (nowait && (p->rq || (used(p) == 0 && p->writers > 0)))
+			return -EAGAIN;
 		if (!(w = malloc(sizeof(*w))))
 			return -ENOMEM;
 		w->token = req->token;
@@ -202,11 +210,16 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	case FILE_WRITE:
 		if (!write_end)
 			return -EBADF;
-		if (!(w = malloc(sizeof(*w) + req->rlen)))
+		if (nowait && p->readers > 0 && (p->wq || room < len)) {
+			if (p->wq || room == 0 || len <= PIPE_BUF)
+				return -EAGAIN;
+			len = room;     /* what fits */
+		}
+		if (!(w = malloc(sizeof(*w) + len)))
 			return -ENOMEM;
 		w->token = req->token;
-		w->len = req->rlen;
-		memcpy(w->data, data, req->rlen);
+		w->len = len;
+		memcpy(w->data, data, len);
 		enqueue(&p->wq, w);
 		progress(p);
 		return SERVER_DEFER;

@@ -206,8 +206,15 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 		struct ldisc_reader r = { req->token,
 					  req->w[1] < LDISC_INPUT ? req->w[1] : LDISC_INPUT,
 					  sys_getpgid(pid) };
-		if (!foreground(t, &r) && !t->hungup)
+		if (!foreground(t, &r) && !t->hungup) {
 			sys_kill(-r.pgid, SIGTTIN);     /* a background job: stop it */
+			if (req->w[2] & IO_NOWAIT)
+				return -EAGAIN;
+		}
+		/* Not waiting: only if it can be answered now, before any other. */
+		if ((req->w[2] & IO_NOWAIT) && (t->nreaders > 0 ||
+		    (readable(t, LDISC_INPUT) == 0 && t->pending_eofs == 0 && !t->hungup)))
+			return -EAGAIN;
 		t->readers[t->nreaders++] = r;
 		return SERVER_DEFER;    /* answered by ldisc_serve() */
 	}

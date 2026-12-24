@@ -514,6 +514,9 @@ static void progress(void)
 static long wait_on(struct waiting **q, const struct ipc_msg *req, uint64_t flags, size_t len,
 		    const char *name, size_t namelen, const char *data)
 {
+	/* Not waiting, and others are: it would have to wait behind them. */
+	if ((flags & MSG_DONTWAIT) && *q)
+		return -EAGAIN;
 	struct waiting *w = malloc(sizeof(*w) + namelen + (data ? len : 0));
 	if (!w)
 		return -ENOMEM;
@@ -707,12 +710,14 @@ static long sock_request(int id, struct ipc_msg *req, const char *data, struct i
 			       data + namelen);
 	}
 	case FILE_WRITE:
-		return wait_on(&s->senders, req, 0, len, NULL, 0, data);
+		return wait_on(&s->senders, req, req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0, len,
+			       NULL, 0, data);
 	case SOCK_RECV:
 	case FILE_READ: {
 		bool sock = IPC_LABEL(req->tag) == SOCK_RECV;
 		size_t want = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
-		return wait_on(&s->readers, req, sock ? req->w[0] : 0, want, NULL, 0, NULL);
+		uint64_t flags = sock ? req->w[0] : req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0;
+		return wait_on(&s->readers, req, flags, want, NULL, 0, NULL);
 	}
 	case SOCK_SHUTDOWN:
 		if (s->peer == NONE && !s->hangup && s->type != SOCK_DGRAM)

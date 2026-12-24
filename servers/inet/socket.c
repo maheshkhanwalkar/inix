@@ -839,7 +839,7 @@ long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 	case FILE_READ:
 	case SOCK_RECV: {
 		bool file = label == FILE_READ;
-		flags = file ? 0 : (int)req->w[0];
+		flags = file ? (req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0) : (int)req->w[0];
 		len = req->w[1];
 		if (stream && tcp_state(so) == TCPS_LISTEN)
 			return -EINVAL;
@@ -859,7 +859,7 @@ long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 	}
 	case FILE_WRITE:
 	case SOCK_SEND: {
-		flags = label == SOCK_SEND ? (int)req->w[0] : 0;
+		flags = label == SOCK_SEND ? (int)req->w[0] : req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0;
 		len = req->rlen;
 		if (!stream)
 			return send_dgram(so, label == SOCK_SEND ? &req->w[1] : NULL, data, len);
@@ -867,6 +867,8 @@ long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 			long r = tcp_write(so, data, len, flags & MSG_DONTWAIT);
 			if (r != -EAGAIN || (flags & MSG_DONTWAIT))
 				return r;
+		} else if (flags & MSG_DONTWAIT) {
+			return -EAGAIN;         /* (behind the others) */
 		}
 		if (!wait_on(&so->writers, token, flags, label == FILE_WRITE, len, data,
 			     so->sndtimeo))

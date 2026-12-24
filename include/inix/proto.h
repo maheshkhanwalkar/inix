@@ -43,8 +43,9 @@
  * each descriptor it passes on), FILE_CLOSE removes one.  A process that
  * dies without closing leaves its references behind.
  */
-#define FILE_READ       0x0200  /* w0: offset, w1: length -> bulk */
-#define FILE_WRITE      0x0201  /* w0: offset (-1: append), bulk -> w0: bytes written */
+#define FILE_READ       0x0200  /* w0: offset, w1: length, w2: IO_NOWAIT -> bulk */
+#define FILE_WRITE      0x0201  /* w0: offset (-1: append), w2: IO_NOWAIT, bulk
+				   -> w0: bytes written */
 #define FILE_STAT       0x0202  /* -> bulk: struct io_stat */
 #define FILE_READDIR    0x0203  /* w0: cookie, w1: max bytes -> bulk: struct io_dirent...,
                                    w1: next cookie */
@@ -57,6 +58,14 @@
                                    w3: endpoint (with bits) -> w0: the events ready */
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
 				   w2: start, w3: length (0: to the end) */
+
+/*
+ * IO_NOWAIT (O_NONBLOCK): a read or write that would wait fails with
+ * EAGAIN instead, or a write puts in what fits now (but a pipe takes a
+ * write of at most PIPE_BUF bytes whole or not at all).  Files that
+ * never wait, such as disk files, ignore it.
+ */
+#define IO_NOWAIT       1
 
 /*
  * FILE_LOCK: get (-> w0: the holder's pid, w1-w3: its lock, or w1

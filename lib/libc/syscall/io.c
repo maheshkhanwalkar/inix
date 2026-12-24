@@ -71,6 +71,12 @@ long of_stat(struct ofile *of, struct stat *st)
 }
 
 /* Read at off; served files may return less than asked (IPC_MAX_BULK at most). */
+/* O_NONBLOCK, as the servers have it. */
+static uint64_t nowait(const struct ofile *of)
+{
+	return of->flags & O_NONBLOCK ? IO_NOWAIT : 0;
+}
+
 static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
 {
 	switch (of->type) {
@@ -87,12 +93,15 @@ static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
 		return -EBADF;
 	if (n > IPC_MAX_BULK)
 		n = IPC_MAX_BULK;
-	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n }, .rbuf = buf, .rmax = n };
+	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n, nowait(of) }, .rbuf = buf, .rmax = n };
 	long r = ipc_rpc(of->handle, &m);
 	return r < 0 ? r : (long)m.rlen;
 }
 
-/* Write at off (-1: at the end); all of it, unless an error stops it. */
+/*
+ * Write at off (-1: at the end); all of it, unless an error stops it or
+ * (O_NONBLOCK) the file takes no more now.
+ */
 static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 {
 	size_t done = 0;
@@ -113,7 +122,8 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 	while (done < n) {
 		size_t chunk = n - done < IPC_MAX_BULK ? n - done : IPC_MAX_BULK;
 		struct ipc_msg m = { .tag = FILE_WRITE,
-				     .w = { off < 0 ? (uint64_t)-1 : (uint64_t)(off + done) },
+				     .w = { off < 0 ? (uint64_t)-1 : (uint64_t)(off + done), 0,
+					    nowait(of) },
 				     .sbuf = (const char *)buf + done, .slen = chunk };
 		long r = ipc_rpc(of->handle, &m);
 		if (r == -EPIPE && !done)

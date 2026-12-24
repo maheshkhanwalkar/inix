@@ -2,7 +2,7 @@
  * musltest: the C library (musl over Inix's system interface,
  * lib/libc/syscall) at work: start-up, stdio, memory, files and
  * directories, threads and thread-local storage, signals, processes,
- * pipes and poll, time, local sockets.  Prints "ok" or "FAIL" for each check.
+ * pipes and poll, non-blocking files, time, local sockets.  Prints "ok" or "FAIL" for each check.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pty.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -314,6 +315,37 @@ static void cancellation(void)
 	close(p[1]);
 }
 
+/* ---------------------------------------------- non-blocking files */
+
+static void nonblocking(void)
+{
+	int fds[2], m, s;
+	static char big[100000];
+	char c;
+
+	check("pipe2 O_NONBLOCK: an empty pipe", pipe2(fds, O_NONBLOCK) == 0 &&
+	      read(fds[0], &c, 1) < 0 && errno == EAGAIN);
+	/* Writes put in what fits, then fail. */
+	ssize_t n = write(fds[1], big, sizeof(big));
+	check("O_NONBLOCK: a write puts in what fits", n > 0 && n < (ssize_t)sizeof(big));
+	check("O_NONBLOCK: then EAGAIN", write(fds[1], big, 1) < 0 && errno == EAGAIN);
+	ssize_t got = 0, r;
+	while ((r = read(fds[0], big, sizeof(big))) > 0)
+		got += r;
+	check("O_NONBLOCK: all of it read, then EAGAIN", got == n && r < 0 && errno == EAGAIN);
+	close(fds[1]);
+	check("O_NONBLOCK: end of file", read(fds[0], &c, 1) == 0);
+	close(fds[0]);
+
+	check("openpty", openpty(&m, &s, NULL, NULL, NULL) == 0);
+	fcntl(m, F_SETFL, O_NONBLOCK);
+	fcntl(s, F_SETFL, O_NONBLOCK);
+	check("O_NONBLOCK: a pty's master", read(m, &c, 1) < 0 && errno == EAGAIN);
+	check("O_NONBLOCK: a pty's slave", read(s, &c, 1) < 0 && errno == EAGAIN);
+	close(s);
+	close(m);
+}
+
 /* ---------------------------------------------- signals, processes */
 
 static volatile sig_atomic_t got;
@@ -352,6 +384,7 @@ static void processes(void)
 	check("poll: readable", poll(&pf, 1, 1000) == 1 && (pf.revents & POLLIN));
 	close(fds[0]);
 	close(fds[1]);
+	nonblocking();
 }
 
 /* ---------------------------------------------------------- locks */
@@ -513,7 +546,7 @@ static void local_sockets(const char *self)
 	int type, flags = fcntl(sv[1], F_GETFL);
 	len = sizeof(type);
 	fcntl(sv[1], F_SETFL, flags | O_NONBLOCK);
-	check("socketpair: nonblocking recv", recv(sv[1], buf, 1, 0) < 0 && errno == EAGAIN);
+	check("socketpair: nonblocking read", read(sv[1], buf, 1) < 0 && errno == EAGAIN);
 	struct pollfd pfd = { .fd = sv[1], .events = POLLIN };
 	write(sv[0], "z", 1);
 	check("socketpair: poll", poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN));

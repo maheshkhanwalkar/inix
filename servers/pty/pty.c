@@ -226,6 +226,9 @@ static long master_request(struct pty *p, int id, struct ipc_msg *req, const cha
 
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ:
+		if ((req->w[2] & IO_NOWAIT) &&
+		    (p->rq || (used(p) == 0 && !(p->slave_made && p->slaves == 0))))
+			return -EAGAIN;
 		if (!(w = malloc(sizeof(*w))))
 			return -ENOMEM;
 		w->token = req->token;
@@ -279,12 +282,19 @@ static long slave_request(struct pty *p, struct ipc_msg *req, const char *data,
 			  struct ipc_msg *m)
 {
 	struct waiting *w;
+	size_t room = OUT_SIZE - used(p);
 
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_WRITE:
-		if (OUT_SIZE - used(p) >= req->rlen && !p->wq) {
+		if (room >= req->rlen && !p->wq) {
 			put(p, data, req->rlen);
 			return req->rlen;
+		}
+		if (req->w[2] & IO_NOWAIT) {
+			if (p->wq || room == 0)
+				return -EAGAIN;
+			put(p, data, room);     /* what fits */
+			return room;
 		}
 		if (!(w = malloc(sizeof(*w) + req->rlen)))
 			return -ENOMEM;

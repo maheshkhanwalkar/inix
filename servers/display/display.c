@@ -552,6 +552,8 @@ static long client_request(struct client *c, struct ipc_msg *req, const void *bu
 			reply->sbuf = events;
 			return reply->slen;
 		}
+		if (req->w[2] & IO_NOWAIT)
+			return -EAGAIN;
 		if (c->reader)
 			return -EBUSY;
 		c->reader = req->token;
