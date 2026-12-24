@@ -190,6 +190,8 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 		lx_rt_sigprocmask(SIG_BLOCK, NULL, &mask, _NSIG / 8);
 		return lx_rt_sigsuspend(&mask, _NSIG / 8);
 	}
+	case SYS_getitimer:     return lx_getitimer(a, P(b));
+	case SYS_setitimer:     return lx_setitimer(a, P(b), P(c));
 	case SYS_kill:          return lx_kill(a, b);
 	case SYS_tkill:         return lx_tkill(a, b);
 	case SYS_tgkill:        return lx_tgkill(a, b, c);

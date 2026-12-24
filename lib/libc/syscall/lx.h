@@ -21,6 +21,7 @@
 #include <time.h>
 
 struct epoll_event;
+struct itimerval;
 struct iovec;
 struct rlimit;
 struct rusage;
@@ -122,6 +123,8 @@ long lx_rt_sigsuspend(const void *mask, size_t size);
 long lx_rt_sigtimedwait(const void *set, siginfo_t *info, const struct timespec *timeout,
 			size_t size);
 long lx_sigaltstack(const stack_t *ss, stack_t *old);
+long lx_getitimer(int which, struct itimerval *value);
+long lx_setitimer(int which, const struct itimerval *value, struct itimerval *old);
 long lx_kill(int pid, int sig);
 long lx_tkill(int tid, int sig);
 long lx_tgkill(int pid, int tid, int sig);

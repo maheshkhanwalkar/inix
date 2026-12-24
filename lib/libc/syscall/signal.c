@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
+#include <sys/time.h>
 #include <inix/sys.h>
 #include "lx.h"
 
@@ -38,6 +39,17 @@ long lx_rt_sigtimedwait(const void *set, siginfo_t *info, const struct timespec 
 long lx_sigaltstack(const stack_t *ss, stack_t *old)
 {
 	return sys_sigaltstack(ss, old);
+}
+
+/* The kernel's interval timer is Linux's ITIMER_REAL, with the same structure. */
+long lx_getitimer(int which, struct itimerval *value)
+{
+	return sys_getitimer(which, value);
+}
+
+long lx_setitimer(int which, const struct itimerval *value, struct itimerval *old)
+{
+	return sys_setitimer(which, value, old);
 }
 
 long lx_kill(int pid, int sig)

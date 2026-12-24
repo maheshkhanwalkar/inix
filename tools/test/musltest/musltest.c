@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -347,6 +348,36 @@ static void processes(void)
 
 /* ---------------------------------------------------------- time */
 
+static volatile sig_atomic_t alarms;
+
+static void on_alarm(int sig)
+{
+	alarms++;
+}
+
+static void timers(void)
+{
+	struct sigaction sa = { .sa_handler = on_alarm };
+	sigaction(SIGALRM, &sa, NULL);
+
+	alarm(1);
+	check("alarm: what is left", alarm(1) == 1);
+	pause();
+	check("alarm: SIGALRM, then pause returns", alarms == 1);
+
+	struct itimerval it = { { 0, 50000 }, { 0, 50000 } }, cur;
+	setitimer(ITIMER_REAL, &it, NULL);
+	while (alarms < 4)
+		pause();
+	check("setitimer: repeats", getitimer(ITIMER_REAL, &cur) == 0 &&
+	      cur.it_interval.tv_usec == 50000 && cur.it_value.tv_usec <= 50000);
+	it = (struct itimerval){ 0 };
+	setitimer(ITIMER_REAL, &it, NULL);
+	int seen = alarms;
+	usleep(150000);
+	check("setitimer: off", alarms == seen);
+}
+
 static void timing(void)
 {
 	struct timespec a, b;
@@ -370,6 +401,7 @@ int main(int argc, char **argv)
 	cancellation();
 	processes();
 	timing();
+	timers();
 	printf("musltest: %d failed\n", failures);
 	return failures != 0;
 }
