@@ -109,7 +109,7 @@ root .* panel$
 ! mouse_button 1
 ! mouse_button 0
 $ sleep 1
-! mouse_move 0 188
+! mouse_move 0 216
 ! mouse_button 1
 ! mouse_button 0
 ! sendkey ctrl-alt-f1

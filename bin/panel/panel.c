@@ -28,6 +28,7 @@ static const struct { const char *label, *path; } items[] = {
 	{ "Calculator", "/bin/calc" },
 	{ "Clock", "/bin/clock" },
 	{ "Sketch", "/bin/sketch" },
+	{ "Time Zone", "/bin/timezone" },
 	{ NULL, NULL },
 	{ "Log out", "" },
 };
