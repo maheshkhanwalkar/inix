@@ -2,6 +2,7 @@
 .usage mount
 .usage mount [-r] -t type device directory
 .usage mount -b olddir directory
+.usage mount -a|-p olddir directory
 .args disk dir
 mount lists what is mounted, or mounts the file system on a block
 device (such as blk/sd0p1, see lsblk(1)) at a directory.  The file
@@ -16,4 +17,13 @@ The kind of file system.
 Read-only.
 .opt -b
 Show directory olddir at directory too: a bind mount.
+.opt -a
+Make directory a union of what it shows and olddir, behind it: a name
+is looked for in each in turn, and the directory lists them all, each
+name once (as Plan 9's bind -a).
+.opt -p
+The same, with olddir in front: looked in first, and where new names
+are made.
+	mount -p $HOME/bin /bin       your own commands first
+A union has up to 8 directories.  umount of it takes it all away.
 .see umount(8) ns(1) df(1) lsblk(1)

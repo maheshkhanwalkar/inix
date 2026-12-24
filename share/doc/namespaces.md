@@ -206,11 +206,35 @@ of processes that died.
   `EAGAIN`.  Mounts made by root are not limited.
 - **Memory.**  At most 1024 namespaces, and 64 for each user.
 
+### Union directories
+
+`mount -a dir path` and `mount -p dir path` (`vfs_union` with
+`VFS_BIND_AFTER` or `VFS_BIND_BEFORE`) make `path` a union of what it
+shows and `dir`, behind or in front, as Plan 9's `bind -a` and `-b`.
+A union is an entry of up to 8 directories (each a bind):
+
+- **Below it**, a path goes to the first directory that has the path's
+  first component, asked in turn with the caller's credentials.  If none
+  has it, the first directory gets it, so new names are made there.
+- **The union point itself** is the first directory's, for stat and the
+  like.  Opened, it is a directory the VFS serves: it holds each
+  directory open and lists them in turn, leaving out names an earlier
+  one has (and the later ones' `.` and `..`).  The cookie is the
+  directory's index in its top 8 bits and that directory's own cookie
+  below, so a listing resumes with nothing kept between reads.  The
+  open directory's handles are watched, like namespaces', so it is
+  freed when the last is closed.
+- **Binding a union** elsewhere copies it, and so does `ns_new`.
+  Unmounting it takes the whole union away.
+
+Each lookup below a union costs a lookup in each directory before the
+one that has the name.
+
 ## What stays out, for now
 
-- **Union directories** (`bind -a`, `bind -b`).  Without them, a
-  sandbox that keeps single entries of `/srv` has no `/srv` directory
-  to list, though looking its entries up works.
+- **The directories above what `ns_new` keeps.**  A sandbox that keeps
+  single entries of `/srv` has no `/srv` directory to list, though
+  looking its entries up works.
 - **Ctrl-C while a request waits on a server that hangs.**  The kernel
   holds the caller's signals while a server works on its call.
 - **Remote namespaces** (exporting over the network).

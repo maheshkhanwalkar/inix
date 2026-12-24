@@ -93,6 +93,12 @@ writes everything back and exits.  The VFS refuses to unmount a file
 system with another mounted inside it, or shown by a bind, unless
 forced.  The root never goes.
 
+**Union directories** (`mount -a`, `mount -p`, `vfs_union`) show
+several directories at one path, searched in order, and listed
+together, each name once: `mount -p $HOME/bin /bin` puts your own
+commands in front of the system's.  See
+[namespaces.md](namespaces.md#union-directories).
+
 **Mounting a file** (`VFS_MOUNT_FILE`, `vfs_mount_file`) shows one open
 file at a path: a login session's terminal at `/dev/tty`.  Opening the
 path gives a copy of the file; stat gives its status; nothing else

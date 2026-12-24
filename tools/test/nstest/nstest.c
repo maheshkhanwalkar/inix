@@ -15,6 +15,10 @@
  *   nstest become USER PATH    after becoming USER (as root, with no
  *                              password), PATH is not there, and the
  *                              namespace is a new one, ours to change
+ *   nstest union               a union of two directories of many files
+ *                              lists each name once, read a little at a
+ *                              time, and its directory, opened and
+ *                              closed again and again, is freed
  *   nstest hold                as many namespaces as we may make: their number
  *   nstest hang                a server of ours that never answers, mounted in
  *                              a namespace of ours: how many requests wait on
@@ -72,6 +76,35 @@ static int become_child(const char *user, const char *path)
 	if (there(path))
 		return 2;               /* (the namespace it had followed it) */
 	return vfs_bind("/tmp/ns.a", "/tmp/ns.b") == 0 && there("/tmp/ns.a/marker") ? 0 : 3;
+}
+
+/* (Run in a namespace of its own.) */
+static int union_child(void)
+{
+	char path[64];
+	int names = 0;
+
+	/* 100 names in each, 50 in both: 150 in the union. */
+	mkdir("/tmp/ns.u1", 0755);
+	mkdir("/tmp/ns.u2", 0755);
+	for (int i = 0; i < 100; i++) {
+		snprintf(path, sizeof(path), "/tmp/ns.u1/file-with-a-longish-name-%03d", i);
+		close(open(path, O_WRONLY | O_CREAT, 0644));
+		snprintf(path, sizeof(path), "/tmp/ns.u2/file-with-a-longish-name-%03d", i + 50);
+		close(open(path, O_WRONLY | O_CREAT, 0644));
+	}
+	if (vfs_union("/tmp/ns.u1", "/tmp/ns.u2", VFS_BIND_AFTER) < 0)
+		return 1;
+	DIR *d = opendir("/tmp/ns.u1");
+	struct dirent *e;
+	while (d && (e = readdir(d)))
+		names += e->d_name[0] != '.';
+	if (d)
+		closedir(d);
+	int opened = 0;
+	for (int i = 0; i < 600 && (d = opendir("/tmp/ns.u1")); i++, opened++)
+		closedir(d);
+	return names == 150 && opened == 600 ? 0 : names == 150 ? 3 : 2;
 }
 
 static int hold_child(void)
@@ -252,6 +285,24 @@ static void become(void)
 	sys_handle_close(ns);
 }
 
+static void unions(void)
+{
+	int ns = ns_fork();
+	int r = run(ns, 0, "union", NULL, NULL);
+	check("a union lists each name once, read a little at a time", r == 0 || r == 3);
+	check("and its directory, opened and closed 600 times, is freed", r == 0);
+	sys_handle_close(ns);
+	for (int i = 0; i < 100; i++) {
+		char path[64];
+		snprintf(path, sizeof(path), "/tmp/ns.u1/file-with-a-longish-name-%03d", i);
+		unlink(path);
+		snprintf(path, sizeof(path), "/tmp/ns.u2/file-with-a-longish-name-%03d", i + 50);
+		unlink(path);
+	}
+	rmdir("/tmp/ns.u1");
+	rmdir("/tmp/ns.u2");
+}
+
 static void freed(void)
 {
 	int made = 0;
@@ -286,6 +337,8 @@ int main(int argc, char **argv)
 		       == -EPERM ? 0 : 1;
 	if (argc >= 4 && !strcmp(argv[1], "become"))
 		return become_child(argv[2], argv[3]);
+	if (argc >= 2 && !strcmp(argv[1], "union"))
+		return union_child();
 	if (argc >= 2 && !strcmp(argv[1], "hold"))
 		return hold_child();
 	if (argc >= 2 && !strcmp(argv[1], "hang"))
@@ -299,6 +352,7 @@ int main(int argc, char **argv)
 	srv();
 	devices();
 	become();
+	unions();
 	freed();
 	printf("nstest: %d failed\n", failures);
 	return failures != 0;

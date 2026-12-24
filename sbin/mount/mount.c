@@ -6,6 +6,9 @@
  *                                       such as blk/sd0p1) at 'dir'
  *   mount -b olddir dir                 show directory 'olddir' at 'dir'
  *                                       too (a bind mount)
+ *   mount -a olddir dir                 make 'dir' a union of what it
+ *   mount -p olddir dir                 shows and 'olddir', after it
+ *                                       (-a) or in front (-p)
  *
  * The file system server is /sbin/<type> (msdosfs, ext2fs); it runs
  * until the file system is unmounted.
@@ -17,6 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
 
@@ -31,7 +35,7 @@ static int list(void)
 static int usage(void)
 {
 	fprintf(stderr, "usage: mount [-r] -t type device dir\n"
-			"       mount -b olddir dir\n");
+			"       mount -b|-a|-p olddir dir\n");
 	return 2;
 }
 
@@ -43,10 +47,13 @@ int main(int argc, char **argv)
 
 	if (argc == 1)
 		return list();
-	if (strcmp(argv[1], "-b") == 0) {
+	if (!strcmp(argv[1], "-b") || !strcmp(argv[1], "-a") || !strcmp(argv[1], "-p")) {
 		if (argc != 4)
 			return usage();
-		if (vfs_bind(argv[3], argv[2]) < 0)
+		int r = argv[1][1] == 'b' ? vfs_bind(argv[3], argv[2]) :
+			vfs_union(argv[3], argv[2], argv[1][1] == 'a' ? VFS_BIND_AFTER
+								  : VFS_BIND_BEFORE);
+		if (r < 0)
 			err(1, "%s", argv[3]);
 		return 0;
 	}

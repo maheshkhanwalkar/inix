@@ -112,6 +112,10 @@ needed:
     ns sh
     mount -b /data/src /mnt       # only this shell and its children see it
 
+Directories can also be put together, as Plan 9 does: in your session,
+`mount -p $HOME/bin /bin` makes `/bin` show your commands and
+then the system's (see `man mount`).
+
 `ns -n /bin -n /tmp -n /srv/pipe sh` starts one that sees only those
 paths, and so can use pipes but not the network.  See `man ns` and
 [namespaces.md](namespaces.md).

@@ -115,6 +115,26 @@ $ echo kill > /proc/1/ctl
 Permission denied
 $ exit
 
+== union directories
+$ mkdir /tmp/ua /tmp/ub; echo a1 > /tmp/ua/x; touch /tmp/ua/z; echo b1 > /tmp/ub/x; echo b2 > /tmp/ub/y
+$ mount -a /tmp/ub /tmp/ua; ls /tmp/ua | wc -l; cat /tmp/ua/x /tmp/ua/y; mount | grep '^/tmp/ua '
+^ *3 *$
+^a1$
+^b2$
+^/tmp/ua +union /tmp/ua /tmp/ub$
+$ mount -p /tmp/ub /tmp/ua; cat /tmp/ua/x; echo new > /tmp/ua/n; cat /tmp/ub/n; ls /tmp/ua | wc -l
+^b1$
+^new$
+^ *4 *$
+$ umount /tmp/ua; ls /tmp/ua | wc -l
+^ *2 *$
+$ ns sh -c 'mount -a /tmp/ub /bin; cat /bin/y; ls /bin | grep -c "^cat$"; ls /bin | grep -c "^[xy]$"'
+^b2$
+^1$
+^2$
+$ ls /bin | grep -c '^y$'; rm /tmp/ua/x /tmp/ua/z /tmp/ub/x /tmp/ub/y /tmp/ub/n; rmdir /tmp/ua /tmp/ub
+^0$
+
 == the initrd (tarfs)
 $ ls /sbin/init /sbin/vfs
 ^/sbin/init$
