@@ -1,0 +1,147 @@
+/*
+ * Resource limits (see <sys/rlimit.h>): each process's rlimits, and
+ * what is counted for them: the threads of each user.
+ */
+#include <sys/errno.h>
+#include <sys/kmem.h>
+#include <sys/proc.h>
+#include <sys/rlimit.h>
+#include <sys/signalvar.h>
+#include <sys/sysproto.h>
+#include <sys/systm.h>
+#include <vm/vm_map.h>
+#include <machine/frame.h>
+
+/* ------------------------------------------------------------- rlimits */
+
+/* The kernel's, which init gets: no limits but the usual ones. */
+void rlimit_init(struct proc *p)
+{
+	for (int i = 0; i < KRLIM_NLIMITS; i++)
+		p->p_rlimit[i] = (struct krlimit){ RLIM_INFINITY, RLIM_INFINITY };
+	p->p_rlimit[RLIMIT_STACK].cur = CONFIG_USER_STACK_KB * 1024ul;
+	p->p_rlimit[RLIMIT_NOFILE] = (struct krlimit){ 1024, 1024 };     /* (libc's table) */
+	p->p_rlimit[RLIMIT_CORE].cur = 0;                                 /* (there are none) */
+}
+
+/* (resource, const struct krlimit *new, struct krlimit *old): ours, either or both. */
+long sys_rlimit(struct trap_frame *f)
+{
+	unsigned res = frame_arg(f, 0);
+	uintptr_t unew = frame_arg(f, 1), uold = frame_arg(f, 2);
+	struct krlimit new;
+
+	if (res >= KRLIM_NLIMITS)
+		return -EINVAL;
+	struct krlimit *lim = &curproc->p_rlimit[res];
+	if (unew && copyin((void *)unew, &new, sizeof(new)))
+		return -EFAULT;
+	if (unew && new.cur > new.max)
+		return -EINVAL;
+	if (unew && new.max > lim->max && curproc->p_cred.uid != 0)
+		return -EPERM;          /* (root of a domain too: the domain's limits hold it) */
+	if (uold && copyout(lim, (void *)uold, sizeof(*lim)))
+		return -EFAULT;
+	if (unew) {
+		*lim = new;
+		if (res == RLIMIT_AS)
+			curproc->p_vmspace->vs_maxsize = new.cur;
+		if (res == RLIMIT_CPU)
+			curproc->p_xcpu_at = 0;
+	}
+	return 0;
+}
+
+/*
+ * From the clock, on the CPU td runs on: have it look at its process's
+ * CPU time on its way back to user mode, if that has a limit.
+ */
+void rlimit_clock(struct thread *td)
+{
+	if (td->td_proc->p_rlimit[RLIMIT_CPU].cur != RLIM_INFINITY)
+		td->td_cpucheck = true;
+}
+
+/* On the way to user mode: SIGXCPU or SIGKILL, as RLIMIT_CPU says. */
+void rlimit_cpu(struct thread *td)
+{
+	struct proc *p = td->td_proc;
+	struct krlimit *lim = &p->p_rlimit[RLIMIT_CPU];
+	uint64_t s = proc_runtime(p) / 1000000000;
+
+	td->td_cpucheck = false;
+	if (s >= lim->max) {
+		psignal(p, SIGKILL);
+	} else if (s >= lim->cur && s >= p->p_xcpu_at) {
+		psignal(p, SIGXCPU);
+		p->p_xcpu_at = s + 1;           /* (again each second) */
+	}
+}
+
+/* ------------------------------------------------------------- users */
+
+/* A user's count of threads (an entry goes with its last). */
+struct uidinfo {
+	struct uidinfo *ui_next;
+	uint32_t ui_uid;
+	unsigned ui_threads;
+};
+
+static struct uidinfo *uidinfos;
+
+static struct uidinfo *uidinfo_get(uint32_t uid)
+{
+	struct uidinfo *ui;
+	for (ui = uidinfos; ui; ui = ui->ui_next)
+		if (ui->ui_uid == uid)
+			return ui;
+	return NULL;
+}
+
+/* Count n more (or fewer) threads for uid. */
+static void uid_count(uint32_t uid, int n)
+{
+	struct uidinfo *ui = uidinfo_get(uid), **pp;
+	if (!ui) {
+		if (n <= 0 || !(ui = kmem_zalloc(sizeof(*ui))))
+			return;         /* (out of memory: the count is low) */
+		ui->ui_uid = uid;
+		ui->ui_next = uidinfos;
+		uidinfos = ui;
+	}
+	ui->ui_threads = (int)ui->ui_threads + n > 0 ? ui->ui_threads + n : 0;
+	if (ui->ui_threads)
+		return;
+	for (pp = &uidinfos; *pp != ui; pp = &(*pp)->ui_next)
+		;
+	*pp = ui->ui_next;
+	kmem_free(ui, sizeof(*ui));
+}
+
+/* May p have another thread?  0, or -EAGAIN. */
+int res_thread_check(const struct proc *p)
+{
+	if (cred_is_root(&p->p_cred))
+		return 0;
+	struct uidinfo *ui = uidinfo_get(p->p_cred.uid);
+	if (ui && ui->ui_threads >= p->p_rlimit[RLIMIT_NPROC].cur)
+		return -EAGAIN;
+	return 0;
+}
+
+/* p has n more (or fewer) threads. */
+void res_thread_count(const struct proc *p, int n)
+{
+	if (p != &proc0)
+		uid_count(p->p_cred.uid, n);
+}
+
+/* p's credentials become cr: its threads are cr's user's now. */
+void res_set_cred(struct proc *p, const struct cred *cr)
+{
+	if (p != &proc0 && p->p_cred.uid != cr->uid) {
+		uid_count(p->p_cred.uid, -p->p_nthreads);
+		uid_count(cr->uid, p->p_nthreads);
+	}
+	p->p_cred = *cr;
+}

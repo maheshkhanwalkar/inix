@@ -13,6 +13,7 @@
 #include <sys/signalvar.h>
 #include <sys/time.h>
 #include <sys/timervar.h>
+#include <sys/rlimit.h>
 #include <sys/ucred.h>
 #include <sys/queue.h>
 #include <sys/types.h>
@@ -56,6 +57,7 @@ struct thread {
 	struct trap_frame *td_frame;    /* user registers, at the stack top */
 
 	uint64_t td_runtime;            /* ns of CPU time, to its last switch out */
+	bool td_cpucheck;               /* look at RLIMIT_CPU on the way to user mode */
 	uint64_t td_wakeup;             /* timed sleep: wakeup time in ns */
 	TAILQ_ENTRY(thread) td_sleepq;
 	bool td_sleeping;
@@ -150,6 +152,8 @@ struct proc {
 	struct domain *p_domain;        /* (counted; p_cred.domain is its id) */
 	uint64_t p_runtime;             /* ns of CPU time its threads have had */
 	uint64_t p_cruntime;            /* ... and its children's, once they are gone */
+	struct krlimit p_rlimit[KRLIM_NLIMITS];  /* (<sys/rlimit.h>) */
+	uint64_t p_xcpu_at;             /* CPU seconds at which to send SIGXCPU again */
 	int p_pgid;                     /* process group (for signals) */
 	int p_ns;                       /* the handle that is our namespace (0: none said) */
 	struct sigaction p_sigacts[NSIG];
@@ -167,6 +171,14 @@ extern struct proclist allproc;
 extern unsigned nprocs, nthreads;
 
 extern struct proc proc0;           /* the kernel itself */
+
+/* Resource limits and what is counted for them (kern_resource.c). */
+void rlimit_init(struct proc *p);
+void rlimit_clock(struct thread *td);
+void rlimit_cpu(struct thread *td);
+int res_thread_check(const struct proc *p);         /* 0, or -EAGAIN */
+void res_thread_count(const struct proc *p, int n);
+void res_set_cred(struct proc *p, const struct cred *cr);
 
 /* CPU time in ns: of td, and of p (counting td's time since its last switch, if p's). */
 uint64_t thread_runtime(const struct thread *td);

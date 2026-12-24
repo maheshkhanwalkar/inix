@@ -1,0 +1,45 @@
+/*
+ * Resource limits: each process's (rlimits, as POSIX has them), and
+ * what the kernel counts to hold them to.  The resources are Linux's
+ * numbers, as musl's <sys/resource.h> has them.
+ *
+ * A process gets its parent's limits, and may lower them, and raise
+ * its soft limits up to the hard ones; only root raises a hard limit.
+ * The kernel holds a process to:
+ *
+ *   RLIMIT_CPU     CPU time (s): SIGXCPU at the soft limit, and each
+ *                  second after, SIGKILL at the hard one
+ *   RLIMIT_AS      bytes of address space (the memory it maps: all of
+ *                  it is there, as there is no demand paging)
+ *   RLIMIT_STACK   the main thread's stack, as a program starts
+ *   RLIMIT_NPROC   threads of its user (each process has one at least),
+ *                  as on Linux: a new one past it fails with EAGAIN.
+ *                  Not the machine's root.
+ *
+ * and libc to RLIMIT_NOFILE.  The others are kept, not enforced.
+ */
+#ifndef _SYS_RLIMIT_H_
+#define _SYS_RLIMIT_H_
+
+#include <stdint.h>
+
+/* (The same as musl's, which may come before or after.) */
+#define RLIMIT_CPU     0
+#define RLIMIT_FSIZE   1
+#define RLIMIT_DATA    2
+#define RLIMIT_STACK   3
+#define RLIMIT_CORE    4
+#define RLIMIT_RSS     5
+#define RLIMIT_NPROC   6
+#define RLIMIT_NOFILE  7
+#define RLIMIT_MEMLOCK 8
+#define RLIMIT_AS      9
+#define RLIM_INFINITY (~0ULL)
+#define KRLIM_NLIMITS  16       /* (musl's RLIM_NLIMITS) */
+
+/* (Linux's struct rlimit, as SYS_rlimit takes it.) */
+struct krlimit {
+	uint64_t cur, max;
+};
+
+#endif

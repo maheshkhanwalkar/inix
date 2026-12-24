@@ -85,6 +85,8 @@ struct proc *proc_create(const char *name, unsigned flags)
 		return NULL;
 	}
 	p->p_pmap = p->p_vmspace->vs_pmap;
+	memcpy(p->p_rlimit, curproc->p_rlimit, sizeof(p->p_rlimit));
+	p->p_vmspace->vs_maxsize = p->p_rlimit[RLIMIT_AS].cur;
 	p->p_kobj.ko_type = KOBJ_PROC;
 	p->p_kobj.ko_refs = 1;          /* dropped when the process becomes a zombie */
 	p->p_flags = flags;

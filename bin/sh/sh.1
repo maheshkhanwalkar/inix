@@ -27,6 +27,8 @@ A login shell.
 	source file, . file     run a file's commands in this shell
 	history [-c]            list (or forget) the lines run
 	jobs, fg [%n], bg [%n]  job control
+	ulimit [-HS] [-a | -tfdscnuv] [n]
+	                        show or set a resource limit (see below)
 	help                    a summary
 	exit [status]           leave
 .sh JOB CONTROL
@@ -35,6 +37,14 @@ its own.  ^C interrupts the job in the foreground and ^Z stops it; fg
 brings a job back to the foreground and bg continues it in the
 background.  When the terminal hangs up (its user logs out, or a
 terminal emulator closes), the shell hangs up every job (SIGHUP), and then ends.
+.sh RESOURCE LIMITS
+ulimit shows the shell's resource limits, which its commands get, or
+sets one: -t CPU time (s), -f file size, -d data, -s stack, -c core
+files, -v memory (those in KiB), -n open files, -u threads of the user
+(-f if none is named).  It shows the soft limit unless -H, the hard
+one; it sets both unless -H or -S says one.  -a shows them all.  The
+kernel holds a process to -t, -v, -s and -u, and libc to -n; the rest are kept, not enforced.  A soft limit may go up to
+the hard one, which only root may raise.
 .sh LINE EDITING
 Lines are edited as in readline: arrows, ^A ^E, ^W ^U ^K ^Y, Up and Down
 for the history (of lines that start as the one typed), ^R to search it.

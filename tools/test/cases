@@ -506,3 +506,6 @@ ether 02:49:4e:00:00:01
 == CPU time and resource limits (limtest)
 $ /tests/limtest
 ^limtest: 0 failed$
+$ ulimit -n; ulimit -t 5; ulimit -t; ulimit -H -t
+^1024$
+^5$

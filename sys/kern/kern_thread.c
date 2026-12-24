@@ -96,6 +96,7 @@ struct thread *thread_alloc(struct proc *p, const char *name, int prio)
 	LIST_INSERT_HEAD(&p->p_threads, td, td_plist);
 	p->p_nthreads++;
 	nthreads++;
+	res_thread_count(p, 1);
 	return td;
 }
 
@@ -107,6 +108,7 @@ void thread_free(struct thread *td)
 	thread_table[TID_INDEX(td->td_tid)] = NULL;
 	LIST_REMOVE(td, td_plist);
 	nthreads--;
+	res_thread_count(p, -1);
 	vm_phys_free(virt_to_phys(td->td_kstack), KSTACK_ORDER);
 	kmem_free(td, sizeof(*td));
 	if (--p->p_nthreads == 0 && p != &proc0)
@@ -176,6 +178,8 @@ void userret(void)
 	struct thread *td = curthread;
 	struct proc *p = td->td_proc;
 
+	if (td->td_cpucheck)
+		rlimit_cpu(td);                 /* may send SIGXCPU or SIGKILL */
 	for (;;) {
 		if (!td->td_killed && ((p->p_sigpending | td->td_sigpending) & ~td->td_sigmask))
 			postsig();      /* may terminate or stop the process */
@@ -210,6 +214,9 @@ long sys_thread_create(struct trap_frame *f)
 {
 	if (frame_arg(f, 0) >= USER_TOP || frame_arg(f, 1) > USER_TOP)
 		return -EINVAL;         /* (userret would catch it, but say so) */
+	int err = res_thread_check(curproc);
+	if (err)
+		return err;
 	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
 	if (!td)
 		return -ENOMEM;
@@ -232,6 +239,9 @@ long sys_clone(struct trap_frame *f)
 		return -EINVAL;
 	if (!stack || stack > USER_TOP || ((flags & CLONE_SETTLS) && tls >= USER_TOP))
 		return -EINVAL;
+	int err = res_thread_check(curproc);
+	if (err)
+		return err;
 	struct thread *td = thread_alloc(curproc, "thread", curthread->td_prio);
 	if (!td)
 		return -EAGAIN;

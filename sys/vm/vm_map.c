@@ -21,7 +21,14 @@ struct vmspace *vmspace_create(void)
 		return NULL;
 	}
 	TAILQ_INIT(&vs->vs_regions);
+	vs->vs_maxsize = SIZE_MAX;
 	return vs;
+}
+
+/* Would size bytes more stay within the space's limit (RLIMIT_AS)? */
+static bool fits(const struct vmspace *vs, size_t size)
+{
+	return vs->vs_size + size <= vs->vs_maxsize;
 }
 
 static bool range_ok(vaddr_t addr, size_t size)
@@ -95,6 +102,8 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
 {
 	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!fits(vs, size))
+		return -ENOMEM;
 	struct vm_region *r = region_insert(vs, addr, size);
 	if (!r)
 		return -EINVAL;
@@ -139,6 +148,8 @@ int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 {
 	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!fits(vs, size))
+		return -ENOMEM;
 	unsigned order = vm_phys_order(size);
 	paddr_t phys = vm_phys_alloc_zeroed(order);
 	if (!phys)
@@ -166,6 +177,8 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
 	       size_t size, int prot, int maxprot)
 {
+	if (!fits(vs, size))
+		return -ENOMEM;
 	struct vm_region *r = region_insert(vs, addr, size);
 	if (!r)
 		return -EINVAL;

@@ -14,6 +14,7 @@
 #include <inix/sys/futex.h>
 #include <inix/sys/ipc.h>
 #include <inix/sys/memobj.h>
+#include <inix/sys/rlimit.h>
 #include <inix/sys/syscall.h>
 #include <inix/sys/spawn.h>
 #include <inix/sys/sysinfo.h>
@@ -204,6 +205,9 @@ static inline long sys_proc_info_in(uint32_t domain, long after, struct proc_inf
 /* ns of CPU time (CPUTIME_*: ours, this thread's, our children's that are gone). */
 static inline long sys_cputime(int which)
 { return __inix_syscall1(SYS_cputime, which); }
+/* Our resource limit (<sys/rlimit.h>): set it to *new, and/or get it into *old. */
+static inline long sys_rlimit(int resource, const struct krlimit *new, struct krlimit *old)
+{ return __inix_syscall3(SYS_rlimit, resource, (long)new, (long)old); }
 
 /* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
 static inline long sys_proc_setns(int h)

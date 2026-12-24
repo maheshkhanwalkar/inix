@@ -23,6 +23,8 @@
 
 #define FD_MAX 1024
 
+void fd_set_limit(uint64_t cur);        /* RLIMIT_NOFILE's soft limit is now cur */
+
 enum of_type {
 	OF_KLOG = 1,            /* write only: the kernel log */
 	OF_FILE = 2,            /* served over IPC (files, pipes, terminals, sockets) */

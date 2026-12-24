@@ -42,6 +42,7 @@ struct vmspace {
 	struct pmap *vs_pmap;
 	TAILQ_HEAD(, vm_region) vs_regions;
 	size_t vs_size;          /* bytes of memory owned by this space */
+	size_t vs_maxsize;       /* ... at most (RLIMIT_AS) */
 };
 
 struct vmspace *vmspace_create(void);

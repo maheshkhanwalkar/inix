@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <inix/spawn.h>
@@ -344,8 +345,100 @@ static void hangup_jobs(void);
 
 const char *const sh_builtins[] = {
 	"cd", "pwd", "exit", "export", "unset", "set", "source", "help", "history",
-	"jobs", "fg", "bg", NULL,
+	"jobs", "fg", "bg", "ulimit", NULL,
 };
+
+/* ulimit's resources: its flag, the resource, the unit (bytes, or 1), and what it is. */
+static const struct {
+	char flag;
+	int res;
+	unsigned long unit;
+	const char *what;
+} limits[] = {
+	{ 't', RLIMIT_CPU, 1, "CPU time (s)" },
+	{ 'f', RLIMIT_FSIZE, 1024, "file size (KiB)" },
+	{ 'd', RLIMIT_DATA, 1024, "data (KiB)" },
+	{ 's', RLIMIT_STACK, 1024, "stack (KiB)" },
+	{ 'c', RLIMIT_CORE, 1024, "core files (KiB)" },
+	{ 'n', RLIMIT_NOFILE, 1, "open files" },
+	{ 'u', RLIMIT_NPROC, 1, "threads of the user" },
+	{ 'v', RLIMIT_AS, 1024, "memory (KiB)" },
+};
+
+static void show_limit(int i, bool hard, bool named)
+{
+	struct rlimit rl;
+	getrlimit(limits[i].res, &rl);
+	rlim_t v = hard ? rl.rlim_max : rl.rlim_cur;
+	if (named)
+		printf("-%c %-22s ", limits[i].flag, limits[i].what);
+	if (v == RLIM_INFINITY)
+		puts("unlimited");
+	else
+		printf("%llu\n", (unsigned long long)(v / limits[i].unit));
+}
+
+/*
+ * ulimit [-H | -S] [-a | -tfdscnuv] [value | unlimited]: show (the soft
+ * limit, unless -H) or set (both, unless -H or -S) one of our resource
+ * limits, which our children get: -f if none is named.
+ */
+static int ulimit_builtin(int argc, char **argv)
+{
+	bool hard = false, soft = false, all = false;
+	int which = 1, i = 1;                   /* (-f) */
+
+	for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+		for (const char *o = argv[i] + 1; *o; o++) {
+			size_t j;
+			if (*o == 'H' || *o == 'S' || *o == 'a') {
+				hard |= *o == 'H';
+				soft |= *o == 'S';
+				all |= *o == 'a';
+				continue;
+			}
+			for (j = 0; j < sizeof(limits) / sizeof(limits[0]) && limits[j].flag != *o; j++)
+				;
+			if (j == sizeof(limits) / sizeof(limits[0])) {
+				warnx("ulimit: -%c: no such limit", *o);
+				return 2;
+			}
+			which = j;
+		}
+	}
+	if (all) {
+		for (size_t j = 0; j < sizeof(limits) / sizeof(limits[0]); j++)
+			show_limit(j, hard, true);
+		return 0;
+	}
+	if (i == argc) {
+		show_limit(which, hard, false);
+		return 0;
+	}
+	struct rlimit rl;
+	rlim_t v;
+	char *end;
+	if (strcmp(argv[i], "unlimited") == 0) {
+		v = RLIM_INFINITY;
+	} else {
+		unsigned long long n = strtoull(argv[i], &end, 10);
+		if (!*argv[i] || *end) {
+			warnx("ulimit: %s: not a number", argv[i]);
+			return 2;
+		}
+		v = n * limits[which].unit;
+	}
+	getrlimit(limits[which].res, &rl);
+	if (hard || !soft)
+		rl.rlim_max = v;
+	if (soft || !hard)
+		rl.rlim_cur = v;
+	if (setrlimit(limits[which].res, &rl) < 0) {
+		warn("ulimit");
+		return 1;
+	}
+	return 0;
+}
 
 static int builtin(int argc, char **argv, bool *handled)
 {
@@ -408,8 +501,10 @@ static int builtin(int argc, char **argv, bool *handled)
 	}
 	if (strcmp(argv[0], "history") == 0)
 		return edit_history(argc, argv);
+	if (strcmp(argv[0], "ulimit") == 0)
+		return ulimit_builtin(argc, argv);
 	if (strcmp(argv[0], "help") == 0) {
-		puts("Builtins: cd pwd exit export unset set source help history jobs fg bg\n"
+		puts("Builtins: cd pwd exit export unset set source help history jobs fg bg ulimit\n"
 		     "Syntax: cmd args < in > out >> append 2> err ; && || &\n"
 		     "Editing: Tab completes, Up/Down and ^R search the history, Right takes\n"
 		     "the grey suggestion, ^A ^E ^W ^U ^K ^Y as in other shells.\n"

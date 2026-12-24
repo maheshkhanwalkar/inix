@@ -76,12 +76,34 @@ static struct ofile *place(struct ofile *of, int fd, bool exec)
 	return old;
 }
 
+/*
+ * New descriptors are below RLIMIT_NOFILE's soft limit (the kernel
+ * keeps it; we ask once) and FD_MAX.  (dup2 may place one above it, as
+ * may our parent: those are as good as any.)
+ */
+static int limit = -1;
+
+static int fd_limit(void)
+{
+	struct krlimit l;
+	if (limit < 0)
+		limit = sys_rlimit(RLIMIT_NOFILE, NULL, &l) == 0 && l.cur < FD_MAX ? (int)l.cur
+										  : FD_MAX;
+	return limit;
+}
+
+void fd_set_limit(uint64_t cur)
+{
+	limit = cur < FD_MAX ? (int)cur : FD_MAX;
+}
+
 int fd_install(struct ofile *of, int min, bool exec)
 {
 	if (!of)
 		return -ENOMEM;
+	int max = fd_limit();
 	LOCK(table_lock);
-	for (int fd = min < 0 ? 0 : min; fd < FD_MAX; fd++) {
+	for (int fd = min < 0 ? 0 : min; fd < max; fd++) {
 		if (!table[fd]) {
 			place(of, fd, exec);
 			UNLOCK(table_lock);

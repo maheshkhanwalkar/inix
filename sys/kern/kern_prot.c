@@ -34,7 +34,7 @@ long sys_setcred(struct trap_frame *f)
 	int err = get_cred(frame_arg(f, 0), &cr);
 	if (err == 0) {
 		cr.domain = curproc->p_cred.domain;
-		curproc->p_cred = cr;
+		res_set_cred(curproc, &cr);
 	}
 	return err;
 }
@@ -56,7 +56,7 @@ long sys_ipc_setcred(struct trap_frame *f)
 		err = -ESRCH;
 	if (err == 0) {
 		cr.domain = p->p_cred.domain;   /* (the machine's root's alone; the domain stays) */
-		p->p_cred = cr;
+		res_set_cred(p, &cr);
 	}
 	return err;
 }

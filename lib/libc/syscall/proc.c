@@ -281,21 +281,31 @@ long lx_sched_getaffinity(int pid, size_t size, unsigned long *mask)
 	return n;
 }
 
-/* Limits: none, but for the descriptors (and a usual stack). */
+/*
+ * Our resource limits, which the kernel keeps (<sys/rlimit.h>).  Only
+ * our own: there is no setting another process's.  Descriptors are
+ * ours to hold to RLIMIT_NOFILE, as many as our table has at most.
+ */
 long lx_prlimit64(int pid, int resource, const struct rlimit *new, struct rlimit *old)
 {
+	struct krlimit k, prev;
 	if (pid && pid != sys_getpid())
-		return -ESRCH;
-	if (resource < 0 || resource >= RLIM_NLIMITS)
-		return -EINVAL;
+		return -EPERM;
+	if (new)
+		k = (struct krlimit){ new->rlim_cur, new->rlim_max };
+	long r = sys_rlimit(resource, new ? &k : NULL, &prev);
+	if (r < 0)
+		return r;
 	if (old) {
-		old->rlim_cur = old->rlim_max = RLIM_INFINITY;
-		if (resource == RLIMIT_NOFILE)
-			old->rlim_cur = old->rlim_max = FD_MAX;
-		else if (resource == RLIMIT_STACK)
-			old->rlim_cur = 8 << 20;
+		*old = (struct rlimit){ prev.cur, prev.max };
+		if (resource == RLIMIT_NOFILE) {
+			old->rlim_cur = prev.cur < FD_MAX ? prev.cur : FD_MAX;
+			old->rlim_max = prev.max < FD_MAX ? prev.max : FD_MAX;
+		}
 	}
-	return new && new->rlim_cur > new->rlim_max ? -EINVAL : 0;   /* (taken, not kept) */
+	if (new && resource == RLIMIT_NOFILE)
+		fd_set_limit(k.cur);
+	return 0;
 }
 
 /*

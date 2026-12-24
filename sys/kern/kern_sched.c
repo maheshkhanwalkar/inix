@@ -336,7 +336,10 @@ void sched_clock(void)
 {
 	struct cpu *c = this_cpu();
 
-	if (c->ci_curthread != c->idle && --c->slice <= 0)
+	if (c->ci_curthread == c->idle)
+		return;
+	rlimit_clock(c->ci_curthread);
+	if (--c->slice <= 0)
 		c->want_resched = true;
 }
 

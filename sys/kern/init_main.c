@@ -83,6 +83,7 @@ static void start_init(void)
 	if (!boot_info.initrd_size || !initrd_lookup(CONFIG_INIT_PATH, &image, &size))
 		panic("cannot find %s in the initrd", CONFIG_INIT_PATH);
 
+	rlimit_init(&proc0);            /* (init gets them) */
 	struct proc *p = proc_create("init", P_DRIVER);
 	if (!p)
 		panic("cannot create init");

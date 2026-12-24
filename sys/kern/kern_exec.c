@@ -21,7 +21,9 @@
 #include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
-#define USER_STACK_SIZE (CONFIG_USER_STACK_KB * 1024ul)
+/* The main thread's stack: RLIMIT_STACK, within these. */
+#define STACK_MIN       (16 * 1024ul)
+#define STACK_MAX       (256 * 1024 * 1024ul)
 #define MAX_PHDRS 16
 
 static int read_src(struct vmspace *src, uintptr_t image, size_t len,
@@ -84,9 +86,12 @@ int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
 int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 		     size_t len, uintptr_t *sp)
 {
-	vaddr_t base = USER_STACK_TOP - USER_STACK_SIZE;
-	int err = vm_map_anon(p->p_vmspace, &base, USER_STACK_SIZE,
-			      VM_PROT_READ | VM_PROT_WRITE);
+	uint64_t want = p->p_rlimit[RLIMIT_STACK].cur;
+	size_t size = want == RLIM_INFINITY ? CONFIG_USER_STACK_KB * 1024ul
+		    : ALIGN_UP(want < STACK_MIN ? STACK_MIN : want > STACK_MAX ? STACK_MAX : want,
+			       PAGE_SIZE);
+	vaddr_t base = USER_STACK_TOP - size;
+	int err = vm_map_anon(p->p_vmspace, &base, size, VM_PROT_READ | VM_PROT_WRITE);
 	if (err)
 		return err;
 	if (len > SPAWN_MAX_STARTUP)
@@ -175,7 +180,7 @@ long sys_spawn(struct trap_frame *f)
 		p->p_domain = d;
 	}
 	cred.domain = p->p_domain->d_id;        /* (whatever was asked) */
-	p->p_cred = cred;
+	res_set_cred(p, &cred);                 /* (no threads to move yet) */
 	struct vmspace *src = curproc->p_vmspace;
 	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
 	    (err = exec_setup_stack(p, src, (uintptr_t)a.startup, a.startup_len, &sp)))
@@ -184,6 +189,8 @@ long sys_spawn(struct trap_frame *f)
 		if ((err = handle_install(p, objs[i], badges[i])) < 0)
 			goto fail;
 
+	if ((err = res_thread_check(p)))
+		goto fail;
 	struct thread *td = thread_alloc(p, name, prio);
 	if (!td) {
 		err = -ENOMEM;
