@@ -288,8 +288,20 @@ static int bind_ephemeral(struct socket *so)
 	return 0;
 }
 
-long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int endpoint,
-	       struct ipc_msg *reply)
+/*
+ * Has whom 'charged' says as many sockets as they may?  (Root of our
+ * domain may have them all: the machine's, or a jail's in its own inet.)
+ */
+bool so_share_full(uint32_t charged, bool exempt)
+{
+	int held = 0;
+	for (int i = 0; i < MAX_SOCKETS; i++)
+		held += sockets[i] && sockets[i]->charged == charged;
+	return held >= SHARE(MAX_SOCKETS) && !exempt;
+}
+
+long so_create(int type, int proto, int family, const struct cred *cr, int32_t pid,
+	       int endpoint, struct ipc_msg *reply)
 {
 	if (family != AF_INET && family != AF_INET6)
 		return -EAFNOSUPPORT;
@@ -302,9 +314,13 @@ long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int e
 	else
 		return type == SOCK_STREAM || type == SOCK_DGRAM ? -EPROTONOSUPPORT : -EPROTOTYPE;
 
+	if (so_share_full(cr->charged, caller_root))
+		return -ENFILE;
 	struct socket *so = so_alloc(type, proto, family);
 	if (!so)
 		return -ENFILE;
+	so->charged = cr->charged;
+	so->exempt = caller_root;
 	so->v6only = proto == IPPROTO_ICMPV6;   /* (ICMPv6 is IPv6's alone) */
 	int h = sys_handle_dup(endpoint, so_badge(so));
 	if (h < 0) {
@@ -312,7 +328,7 @@ long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int e
 		return h;
 	}
 	so->refs = 1;
-	so->uid = uid;
+	so->uid = cr->uid;
 	so->holders[0] = pid;
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;

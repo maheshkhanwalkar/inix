@@ -85,6 +85,8 @@ struct sock {
 	int pending, next_pending;      /* its first; and the next after this one */
 	int32_t pid;                    /* who made it, or connected it */
 	uint32_t uid, gid;
+	uint32_t charged;               /* for it (<inix/server.h>, shares) */
+	bool exempt;                    /* ... the machine's root, held to none */
 	struct watchers watch;
 };
 
@@ -132,18 +134,34 @@ static void take_cred(struct sock *s, uint64_t token)
 	s->gid = cr.gid;
 }
 
-static int alloc(int type)
+/* A new socket, charged to whom 'charged' says (unless exempt), or -ENFILE. */
+static int alloc(int type, uint32_t charged, bool exempt)
 {
+	int held = 0;
+	for (int i = 0; i < MAX_SOCKS; i++)
+		held += socks[i].used && socks[i].charged == charged;
+	if (held >= SHARE(MAX_SOCKS) && !exempt)
+		return -ENFILE;
 	for (int i = 0; i < MAX_SOCKS; i++) {
 		struct sock *s = &socks[i];
 		if (s->used)
 			continue;
 		*s = (struct sock){ .used = true, .gen = s->gen + 1, .type = type, .refs = 1,
-				    .peer = NONE, .pending = NONE, .next_pending = NONE };
+				    .peer = NONE, .pending = NONE, .next_pending = NONE,
+				    .charged = charged, .exempt = exempt };
 		s->qtail = &s->q;
 		return i;
 	}
 	return -ENFILE;
+}
+
+/* The same, for the caller. */
+static int alloc_for(int type, uint64_t token)
+{
+	struct cred cr;
+	if (sys_ipc_cred(token, &cr) < 0)
+		return -ESRCH;
+	return alloc(type, cr.charged, cred_is_root(&cr));
 }
 
 /* The bound socket of that name, or NONE. */
@@ -319,10 +337,13 @@ static void consume(struct sock *s, size_t took)
 
 /* ------------------------------------------------------- connections */
 
-/* Connect socket c to listener l: the new socket of l's side goes in its queue. */
+/*
+ * Connect socket c to listener l: the new socket of l's side goes in its
+ * queue, charged to c's maker, who asked for it.
+ */
 static long connect_now(int c, int l)
 {
-	int a = alloc(socks[c].type);
+	int a = alloc(socks[c].type, socks[c].charged, socks[c].exempt);
 	if (a < 0)
 		return a;
 	struct sock *ls = &socks[l], *as = &socks[a];
@@ -535,7 +556,7 @@ static long new_socket(const struct ipc_msg *req, struct ipc_msg *reply)
 	int type = req->w[0];
 	if (type != SOCK_STREAM && type != SOCK_DGRAM && type != SOCK_SEQPACKET)
 		return -EPROTONOSUPPORT;
-	int id = alloc(type);
+	int id = alloc_for(type, req->token);
 	if (id < 0)
 		return id;
 	int h = sys_handle_dup(endpoint, badge(id));
@@ -555,7 +576,7 @@ static long pair(int id, const struct ipc_msg *req, struct ipc_msg *reply)
 	struct sock *s = &socks[id];
 	if (s->peer != NONE || s->hangup || s->listening || s->bound)
 		return -EINVAL;
-	int t = alloc(s->type);
+	int t = alloc_for(s->type, req->token);
 	if (t < 0)
 		return t;
 	int h = sys_handle_dup(endpoint, badge(t));

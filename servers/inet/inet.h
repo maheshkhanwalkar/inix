@@ -305,6 +305,8 @@ struct socket {
 #define MAX_HOLDERS 4
 	int32_t holders[MAX_HOLDERS];   /* processes that used it (see main.c) */
 	uint32_t uid;
+	uint32_t charged;               /* for it (<inix/server.h>, shares) */
+	bool exempt;                    /* ... root, held to none */
 
 	int family;                     /* AF_INET or AF_INET6 */
 	bool v6only;                    /* AF_INET6 without IPv4 (IPV6_V6ONLY) */
@@ -352,8 +354,9 @@ void so_prune(void);                    /* drop requests of callers that died */
 /* Requests on a socket (badge) and to the service; see main.c. */
 long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		struct ipc_msg *reply, uint64_t token, bool *deferred);
-long so_create(int type, int proto, int family, uint32_t uid, int32_t pid, int endpoint,
-	       struct ipc_msg *reply);
+long so_create(int type, int proto, int family, const struct cred *cr, int32_t pid,
+	       int endpoint, struct ipc_msg *reply);
+bool so_share_full(uint32_t charged, bool exempt);
 long so_list(uint64_t index, struct ipc_msg *reply, struct inet_sockinfo *si);
 void so_note_holder(struct socket *so, int32_t pid);
 void so_collect(void);                  /* close sockets whose holders all died */

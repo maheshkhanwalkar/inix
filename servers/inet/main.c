@@ -86,7 +86,7 @@ static long set_interface(const struct inet_if *want)
 
 /* A request to the service itself. */
 static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_msg *reply,
-		    int32_t pid)
+		    int32_t pid, const struct cred *cr)
 {
 	static struct inet_if info;
 	static struct inet_conf conf;
@@ -94,7 +94,7 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 
 	switch (IPC_LABEL(req->tag)) {
 	case INET_SOCKET:
-		return so_create(req->w[0], req->w[1], req->w[2], caller_uid, pid, endpoint, reply);
+		return so_create(req->w[0], req->w[1], req->w[2], cr, pid, endpoint, reply);
 	case INET_IFLIST:
 		if (req->w[0] >= (uint64_t)nnetifs)
 			return -ENOENT;
@@ -184,7 +184,7 @@ static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *re
 	caller_uid = cr.uid;
 	caller_root = cr.uid == 0 && cr.domain == our_domain;
 	if (req->badge == BADGE_SERVICE) {
-		r = service(req, buf, reply, pid);
+		r = service(req, buf, reply, pid, &cr);
 	} else if ((so = badge_socket(req->badge))) {
 		so_note_holder(so, pid);
 		r = so_request(so, req, buf, reply, req->token, &deferred);

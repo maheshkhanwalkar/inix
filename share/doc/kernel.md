@@ -361,6 +361,12 @@ made in for as long as they last, wherever they're mapped.  The
 kernel's own memory for a process isn't counted, but processes and
 threads are, which bounds it.
 
+The credentials also say whom a process is charged to
+(`cred.charged`, set by `cred_place`): its user, in domain 0; in a
+domain, whoever made the outermost domain around it (or that domain
+itself, as `CHARGED_DOMAIN | id`, if the machine's root made it).
+Servers count their per-user shares by it (see security.md).
+
 CPU time is counted at each switch (`account` in `kern_sched.c`):
 the leaving thread's time goes to it and to its process, and a
 process's, with its children's, goes to its parent when it becomes a

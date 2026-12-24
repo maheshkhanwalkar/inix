@@ -129,6 +129,15 @@ int vfs_getmount_of(int pid, int i, char *path, size_t pathlen, char *what, size
 int vfs_unmount(const char *path);
 
 /*
+ * Shares: a server with a table of n things (pipes, sockets, terminals)
+ * lets each user have SHARE(n) of them at most (ENFILE past it), so that
+ * no one can take them all; the machine's root may have every one.
+ * They are counted by whom their makers are charged to (cred.charged,
+ * <sys/ucred.h>): a jail's processes all together, with its maker's.
+ */
+#define SHARE(n) ((n) / 4)
+
+/*
  * Namespaces (share/doc/namespaces.md).  Ours is inherited, and changes
  * to it (vfs_mount, vfs_bind, vfs_unmount: root's alone in the system's,
  * ours in any other) are seen by everyone in it.  ns_fork makes a new

@@ -42,7 +42,7 @@ bool domain_sees(const struct domain *d, const struct domain *of)
 	return false;
 }
 
-struct domain *domain_new(struct domain *d)
+struct domain *domain_new(struct domain *d, const struct cred *maker)
 {
 	struct domain *n = kmem_zalloc(sizeof(*n));
 	if (!n)
@@ -51,7 +51,17 @@ struct domain *domain_new(struct domain *d)
 	n->d_refs = 1;
 	n->d_parent = d;
 	d->d_refs++;
+	if (d != &domain0)
+		n->d_charged = d->d_charged;            /* (a jail's jails are the jail's) */
+	else
+		n->d_charged = cred_is_root(maker) ? CHARGED_DOMAIN | n->d_id : maker->uid;
 	return n;
+}
+
+void cred_place(struct cred *cr, const struct domain *d)
+{
+	cr->domain = d->d_id;
+	cr->charged = d == &domain0 ? cr->uid : d->d_charged;
 }
 
 void domain_put(struct domain *d)

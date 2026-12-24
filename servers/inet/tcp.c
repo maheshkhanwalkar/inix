@@ -712,9 +712,14 @@ static void listen_input(struct socket *l, const struct ip_rcv *r, const struct 
 	}
 	if (!(th->flags & TH_SYN) || l->pending >= l->backlog || r->multicast)
 		return;
+	/* (Charged to the listener's maker, who will have it.) */
+	if (so_share_full(l->charged, l->exempt))
+		return;
 	struct socket *c = so_alloc(SOCK_STREAM, IPPROTO_TCP, l->family);
 	if (!c)
 		return;
+	c->charged = l->charged;
+	c->exempt = l->exempt;
 	c->v6only = l->v6only;
 	c->laddr = r->dst;
 	c->lport = l->lport;

@@ -121,14 +121,17 @@ struct domain {
 	struct domain *d_parent;
 	struct domain_limits d_limit;   /* (0: none of its own) */
 	struct domain_limits d_used;    /* what it and the domains in it have */
+	uint32_t d_charged;             /* who is charged for it (<sys/ucred.h>) */
 };
 
 extern struct domain domain0;
 
 /* Is 'of' domain d or nested in it? */
 bool domain_sees(const struct domain *d, const struct domain *of);
-/* A new domain nested in d, counted once; NULL if out of memory. */
-struct domain *domain_new(struct domain *d);
+/* A new domain nested in d, made by maker, counted once; NULL if out of memory. */
+struct domain *domain_new(struct domain *d, const struct cred *maker);
+/* Set cr's domain, and whom it is charged to, for a process in d. */
+void cred_place(struct cred *cr, const struct domain *d);
 void domain_put(struct domain *d);
 
 struct proc {

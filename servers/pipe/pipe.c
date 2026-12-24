@@ -51,6 +51,7 @@ struct waiting {
 struct pipe {
 	bool used;
 	uint32_t gen;                   /* of the slot: one more for each pipe */
+	uint32_t charged;               /* its maker's (<inix/server.h>, shares) */
 	int readers, writers;           /* open references to each end */
 	char *buf;                      /* ring buffer */
 	size_t head, tail;              /* write at head, read at tail */
@@ -151,8 +152,16 @@ static void progress(struct pipe *p)
 	}
 }
 
-static long create(struct ipc_msg *m)
+static long create(uint64_t token, struct ipc_msg *m)
 {
+	struct cred cr;
+	int held = 0;
+	if (sys_ipc_cred(token, &cr) < 0)
+		return -ESRCH;
+	for (int i = 0; i < MAX_PIPES; i++)
+		held += pipes[i].used && pipes[i].charged == cr.charged;
+	if (held >= SHARE(MAX_PIPES) && !cred_is_root(&cr))
+		return -ENFILE;
 	for (int i = 0; i < MAX_PIPES; i++) {
 		struct pipe *p = &pipes[i];
 		if (p->used)
@@ -166,6 +175,7 @@ static long create(struct ipc_msg *m)
 			return h;
 		}
 		p->used = true;
+		p->charged = cr.charged;
 		p->readers = 1;
 		m->tag = IPC_TAG_HANDLE;
 		m->w[1] = i;
@@ -288,7 +298,7 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		return 0;
 	}
 	if (req->badge == BADGE_SERVICE)
-		return IPC_LABEL(req->tag) == PIPE_CREATE ? create(reply) : -ENOSYS;
+		return IPC_LABEL(req->tag) == PIPE_CREATE ? create(req->token, reply) : -ENOSYS;
 	bool write_end;
 	struct pipe *p = pipe_of(req->badge, &write_end);
 	if (!p)

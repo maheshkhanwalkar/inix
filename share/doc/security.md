@@ -162,6 +162,13 @@ that misbehaves:
 - **Clients that die** don't close their files.  Servers watch for
   their deaths (`ipc_watch`, badge counts, or periodic checks) and free
   what was theirs.
+- **Clients that take everything.**  pipe, local, inet and pty share
+  their tables out: a user may have a quarter of the pipes, sockets or
+  terminals (ENFILE past it), and only the machine's root all of them.
+  They count by `cred.charged`, which the kernel sets: the user, or for
+  a process in a jail, whoever made the jail (a jail the machine's root
+  made counts as itself).  So making jails, and being root and other
+  users in them, gets no one a second share.
 - **Interrupted calls.**  A call interrupted by a signal is never done
   twice, and a deferred request whose caller has gone takes nothing
   and puts nothing in.
@@ -176,10 +183,13 @@ that misbehaves:
 - Local sockets' names aren't files, so a directory's permissions don't
   guard them.
 - Resource limits are partial.  A process has POSIX's rlimits (CPU
-  time, memory, stack, its user's threads, descriptors) and a jail its
-  own limits, but nothing limits a user's memory across processes, and
-  the servers' tables (sockets, pipes, terminals) are shared by all
-  users first come, first served.
+  time, memory, stack, its user's threads, descriptors), a jail its own
+  limits, and a user a share of the servers' tables, but nothing limits
+  a user's memory across processes outside a jail, and the file
+  systems' and the VFS's own tables (open files, namespaces aside) are
+  first come, first served.  Users in a jail with its own inet share
+  one quarter of its sockets between them, as they are all charged to
+  the jail's maker.
 - The big kernel lock means a process can slow others by making long
   system calls, such as spawning large programs over and over.
 

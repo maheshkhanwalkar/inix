@@ -50,6 +50,7 @@ struct pty {
 	int masters, slaves;            /* open references to each end */
 	bool slave_made;                /* (before, no slaves is no end of file) */
 	int owner;                      /* the master's opener (watched), 0: closed it */
+	uint32_t charged;               /* its opener's (<inix/server.h>, shares) */
 	struct ldisc ld;                /* the slave */
 	char *out;                      /* what the slave wrote: a ring buffer */
 	size_t head, tail;              /* write at head, read at tail */
@@ -176,6 +177,11 @@ static long open_pty(struct ipc_msg *req, struct ipc_msg *m)
 	int pid = sys_ipc_cred(req->token, &cr);
 	if (pid < 0)
 		return pid;
+	int held = 0;
+	for (int i = 0; i < MAX_PTYS; i++)
+		held += ptys[i].used && ptys[i].charged == cr.charged;
+	if (held >= SHARE(MAX_PTYS) && !cred_is_root(&cr))
+		return -ENFILE;
 	for (int i = 0; i < MAX_PTYS; i++) {
 		struct pty *p = &ptys[i];
 		if (p->used)
@@ -195,6 +201,7 @@ static long open_pty(struct ipc_msg *req, struct ipc_msg *m)
 		p->used = true;
 		p->masters = 1;
 		p->owner = pid;
+		p->charged = cr.charged;
 		ldisc_init(&p->ld, echo, p, i, 80, 24);
 		m->tag = IPC_TAG_HANDLE;
 		m->w[1] = i;

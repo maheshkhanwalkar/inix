@@ -6,6 +6,8 @@
  *   sectest            run the checks
  *   sectest sysret     (a child) make a system call in the last bytes of
  *                      user space, which must kill it and nothing else
+ *   sectest pipe       (a child, in a jail of ours) exit 0 if no pipe is
+ *                      to be had (ENFILE): we have our share
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/reboot.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <inix/auth.h>
 #include <inix/input.h>
@@ -177,6 +180,41 @@ static void pipe_checks(void)
 	      call(rh, FILE_STAT) == -EBADF && call(wh, FILE_STAT) == -EBADF);
 }
 
+/* A pipe's read end, or a negative errno. */
+static long new_pipe(void)
+{
+	int ps = ns_lookup("pipe", false);
+	struct ipc_msg m = { .tag = PIPE_CREATE };
+	long r = ps < 0 ? ps : ipc_rpc(ps, &m);
+	sys_handle_close(ps);
+	return r < 0 ? r : (long)m.w[3];
+}
+
+/* The servers' tables are shared out: no user may take them all. */
+static void share_checks(char *self)
+{
+	static int hs[512];
+	int n = 0;
+	long h;
+	while (n < 256 && (h = new_pipe()) >= 0)
+		hs[n++] = h;
+	check("pipes: a user has a share of them (ENFILE past it)", h == -ENFILE && n <= 64);
+	int proc = spawnv(self, (char *[]){ self, "pipe", NULL },
+			  &(struct spawn_opts){ .flags = SPAWN_ISOLATE });
+	check("a jail of ours is charged to us", proc >= 0 && (proc_wait(proc) & 0xffff) == 0);
+	while (n > 0)
+		sys_handle_close(hs[--n]);
+	h = new_pipe();
+	check("and pipes closed are ours again", h >= 0);
+	sys_handle_close(h);
+
+	while (n < 512 && (h = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0)
+		hs[n++] = h;
+	check("local sockets: the same", h < 0 && errno == ENFILE && n <= 1024 / 4);
+	while (n > 0)
+		close(hs[--n]);
+}
+
 /* ------------------------------------------------------------ passwords */
 
 static uint64_t ms_since(uint64_t start)
@@ -228,6 +266,8 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
 		sysret_child();
+	if (argc > 1 && strcmp(argv[1], "pipe") == 0)
+		return new_pipe() == -ENFILE ? 0 : 1;
 	if (getuid() == 0) {
 		printf("sectest: run me as a user other than root\n");
 		return 2;
@@ -237,6 +277,7 @@ int main(int argc, char **argv)
 	switch_checks();
 	file_checks();
 	pipe_checks();
+	share_checks(argv[0]);
 	auth_checks();
 	printf("sectest: %d failed\n", failures);
 	return failures != 0;

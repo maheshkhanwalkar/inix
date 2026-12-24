@@ -171,7 +171,7 @@ long sys_spawn(struct trap_frame *f)
 	if (a.flags & SPAWN_SETPGID)
 		p->p_pgid = a.pgid ? a.pgid : p->p_pid;
 	if (a.flags & SPAWN_ISOLATE) {
-		struct domain *d = domain_new(curproc->p_domain);
+		struct domain *d = domain_new(curproc->p_domain, &curproc->p_cred);
 		if (!d) {
 			err = -ENOMEM;
 			goto fail;
@@ -186,7 +186,7 @@ long sys_spawn(struct trap_frame *f)
 	}
 	if ((err = domain_proc_check(p->p_domain)))
 		goto fail;
-	cred.domain = p->p_domain->d_id;        /* (whatever was asked) */
+	cred_place(&cred, p->p_domain);         /* (whatever was asked) */
 	res_set_cred(p, &cred);                 /* (no threads to move yet) */
 	struct vmspace *src = curproc->p_vmspace;
 	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||

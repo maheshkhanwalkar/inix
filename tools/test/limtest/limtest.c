@@ -214,6 +214,10 @@ static int jailed(void)
 	check("[jail] it knows its limits", sys_domain_info(&di) == 0 && di.id != 0 &&
 	      di.limit.mem == JAIL_MEM && di.limit.procs == JAIL_PROCS &&
 	      di.limit.threads == JAIL_THREADS && di.used.procs == 1 && di.used.threads == 1);
+	struct cred cr;
+	sys_getcred(&cr);
+	check("[jail] made by the machine's root, it is charged as itself",
+	      cr.charged == (CHARGED_DOMAIN | di.id));
 
 	/* Processes: ourselves and two more. */
 	int a = sleeper(0, NULL), b = sleeper(0, NULL), c = sleeper(0, NULL);
@@ -271,6 +275,9 @@ static void domain_limits(void)
 	long status = proc >= 0 ? proc_wait(proc) : -1;
 	check("the checks in the jail", status == 0);
 	struct domain_info di;
+	struct cred cr;
+	sys_getcred(&cr);
+	check("outside any, a user is charged as the user", cr.charged == cr.uid);
 	check("ours (the system's) has none", sys_domain_info(&di) == 0 && di.id == 0 &&
 	      !di.limit.mem && !di.limit.procs && !di.limit.threads);
 }
