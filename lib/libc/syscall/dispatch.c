@@ -37,6 +37,17 @@ long __seterr(long r)
 
 long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f);
 
+/*
+ * A write to a pipe or socket whose reader is gone: SIGPIPE to the
+ * thread that wrote, as Linux sends it.  Returns -EPIPE, for the write
+ * to fail with if the signal is caught or ignored.
+ */
+long lx_epipe(void)
+{
+	lx_tkill(__pthread_self()->tid, SIGPIPE);
+	return -EPIPE;
+}
+
 /* Inside a system call that is a cancellation point (see musl/thread/pthread_cancel.c). */
 hidden _Thread_local int __inix_in_cp;
 

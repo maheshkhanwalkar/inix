@@ -116,6 +116,8 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 				     .w = { off < 0 ? (uint64_t)-1 : (uint64_t)(off + done) },
 				     .sbuf = (const char *)buf + done, .slen = chunk };
 		long r = ipc_rpc(of->handle, &m);
+		if (r == -EPIPE && !done)
+			return lx_epipe();
 		if (r <= 0)
 			return done ? (long)done : r ? r : -EIO;
 		done += r;

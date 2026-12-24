@@ -130,6 +130,7 @@ long lx_getitimer(int which, struct itimerval *value);
 long lx_setitimer(int which, const struct itimerval *value, struct itimerval *old);
 long lx_kill(int pid, int sig);
 long lx_tkill(int tid, int sig);
+long lx_epipe(void);           /* dispatch.c */
 long lx_tgkill(int pid, int tid, int sig);
 long lx_futex(volatile uint32_t *addr, int op, uint32_t val, long timeout_or_n,
 	      volatile uint32_t *addr2, uint32_t val3);
