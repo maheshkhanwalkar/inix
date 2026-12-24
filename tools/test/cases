@@ -67,6 +67,8 @@ $ echo hello | wc -c
 ^ *6 *$
 $ cat /etc/passwd | grep root | wc -l
 ^ *1 *$
+$ cat /dev/zero | true; echo done
+^done$
 
 == /dev (devfs)
 $ ls /dev | wc -l
@@ -361,6 +363,8 @@ $ echo still up; ls /tmp/sectest
 No such file
 
 == manual pages (man)
+$ man true
+^TRUE\(1\)
 $ man ls | head -n 20
 ^LS\(1\) +General Commands Manual +LS\(1\)$
 ^    ls - list directory contents$

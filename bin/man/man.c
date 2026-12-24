@@ -11,6 +11,7 @@
  */
 #include <ctype.h>
 #include <err.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -225,14 +226,19 @@ static void show(const char *path, const struct man_page *pg)
 	fclose(f);
 }
 
-/* Show what comes next through more, if the output is a terminal. */
+/*
+ * Show what comes next through more, if the output is a terminal.  The
+ * pipe's ends and our saved input are close-on-exec, so that more gets
+ * only its descriptors 0-2: holding the write end itself, it would never
+ * see the end of the page, and wait for it (the terminal raw) forever.
+ */
 static int pager(void)
 {
 	int p[2];
-	if (!isatty(1) || pipe(p) < 0)
+	if (!isatty(1) || pipe2(p, O_CLOEXEC) < 0)
 		return -1;
 	char *argv[] = { "more", NULL };
-	int in = dup(0);
+	int in = fcntl(0, F_DUPFD_CLOEXEC, 0);
 	dup2(p[0], 0);
 	close(p[0]);
 	int h = spawnvp("more", argv, NULL);

@@ -460,18 +460,24 @@ static int start_command(struct command *c, int in, int out, int *pgid, int *sta
 	bool handled;
 
 	*status = 0;
-	/* Children inherit our descriptors 0-2, so set those up and restore later. */
+	/*
+	 * Children inherit our descriptors 0-2, so set those up and restore
+	 * later.  Everything else of ours is close-on-exec (the pipes too,
+	 * see run_pipeline), so that a child gets only those three: one
+	 * holding a pipe's other end would keep it from ever ending.
+	 */
 	if (in >= 0) {
-		saved[0] = dup(0);
+		saved[0] = fcntl(0, F_DUPFD_CLOEXEC, 0);
 		dup2(in, 0);
 	}
 	if (out >= 0) {
-		saved[1] = dup(1);
+		saved[1] = fcntl(1, F_DUPFD_CLOEXEC, 0);
 		dup2(out, 1);
 	}
 	for (int i = 0; i < c->nredir; i++) {
-		int fd = c->redir[i].path ? open(c->redir[i].path, c->redir[i].flags, 0644)
-					  : dup(c->redir[i].from);
+		int fd = c->redir[i].path
+			 ? open(c->redir[i].path, c->redir[i].flags | O_CLOEXEC, 0644)
+			 : fcntl(c->redir[i].from, F_DUPFD_CLOEXEC, 0);
 		if (fd < 0) {
 			warn("%s", c->redir[i].path ? c->redir[i].path : "redirection");
 			*status = 1;
@@ -479,7 +485,7 @@ static int start_command(struct command *c, int in, int out, int *pgid, int *sta
 		}
 		int t = c->redir[i].fd;
 		if (saved[t] < 0)
-			saved[t] = dup(t);
+			saved[t] = fcntl(t, F_DUPFD_CLOEXEC, 0);
 		dup2(fd, t);
 		close(fd);
 	}
@@ -741,7 +747,7 @@ static int run_pipeline(struct command *cmds, int n, bool bg)
 
 	for (int i = 0; i < n; i++) {
 		int p[2] = { -1, -1 };
-		if (i + 1 < n && pipe(p) < 0) {
+		if (i + 1 < n && pipe2(p, O_CLOEXEC) < 0) {
 			warn("pipe");
 			status = 1;
 			n = i;
@@ -926,7 +932,7 @@ static void on_hangup(int sig)
 
 static int run_file(const char *path)
 {
-	FILE *f = fopen(path, "r");
+	FILE *f = fopen(path, "re");            /* (not the commands') */
 	if (!f) {
 		warn("%s", path);
 		return 127;
