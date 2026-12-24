@@ -130,6 +130,7 @@ The layout follows the BSDs:
     share/mk/           build system fragments
     share/data/         initial contents of the data partition
     share/man/          manual pages that belong to no program
+    share/doc/          design notes
     share/keymaps/      keymaps, in /share/keymaps
     tools/              host tools: kconfig, image building, font
                         conversion, the integration tests (test/)
