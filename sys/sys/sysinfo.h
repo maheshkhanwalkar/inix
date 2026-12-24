@@ -24,13 +24,17 @@ struct proc_info {
 	int32_t pid;
 	int32_t ppid;
 	uint32_t nthreads;
-	uint32_t flags;
+	uint32_t flags;         /* PI_* */
 	uint64_t mem;           /* bytes of memory owned */
 	char name[16];
 	uint32_t uid, gid;
 	int32_t pgid;
 	uint32_t reserved;
 };
+
+/* proc_info flags (the kernel's P_* of the same values). */
+#define PI_EXITING      0x2     /* its threads are dying */
+#define PI_ZOMBIE       0x4     /* gone, but for its exit status */
 
 /* What SYS_bootinfo tells driver processes. */
 struct sys_bootinfo {

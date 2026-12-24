@@ -25,6 +25,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <sys/ucred.h>
+#include "lock.h"
 
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
 
@@ -541,6 +542,13 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 
 /* ------------------------------------------------------- file requests */
 
+/* The pid of the process making a call. */
+static int32_t caller_pid(const struct ipc_msg *req)
+{
+	struct cred cr;
+	return sys_ipc_cred(req->token, &cr);
+}
+
 static long file_request(struct open_file *f, const struct ipc_msg *req, char *buf,
 			 struct ipc_msg *reply)
 {
@@ -595,15 +603,39 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return ops->truncate ? ops->truncate(f->node, req->w[0]) : -EROFS;
 	case FILE_SYNC:
 		return bsync();
+	case FILE_LOCK: {
+		/* A process's locks need the access they are for; an open file's do not. */
+		int32_t pid = caller_pid(req);
+		bool whole = req->w[0] & IO_LOCK_FILE;
+		int acc = f->flags & O_ACCMODE;
+		if (pid < 0)
+			return -ESRCH;
+		if (!whole && (req->w[0] & IO_LOCK_OP) != IO_LOCK_GET &&
+		    ((req->w[1] == IO_LOCK_RD && acc == O_WRONLY) ||
+		     (req->w[1] == IO_LOCK_WR && acc == O_RDONLY)))
+			return -EBADF;
+		if ((r = ops->stat(f->node, &st)))
+			return r;
+		return lock_request(st.st_ino, whole ? LOCK_FILE_OWNER | req->badge : (uint64_t)pid,
+				    pid, endpoint, req, reply);
+	}
 	case FILE_DUP:
 		f->refs++;
 		return 0;
-	case FILE_CLOSE:
+	case FILE_CLOSE: {
+		/* A process closing the file lets go of its locks on it. */
+		int32_t pid = caller_pid(req);
+		bool stat_ok = ops->stat(f->node, &st) == 0;
+		if (stat_ok && pid > 0)
+			lock_drop(st.st_ino, pid);
 		if (--f->refs == 0) {
+			if (stat_ok)
+				lock_drop(st.st_ino, LOCK_FILE_OWNER | req->badge);
 			put(f->node);
 			f->node = NULL;
 		}
 		return 0;
+	}
 	case FILE_IOCTL:
 		return -ENOTTY;
 	default:
@@ -648,6 +680,10 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	struct open_file *f;
 	long r;
 
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		lock_reap();            /* a process holding (or waiting for) a lock died */
+		return 0;
+	}
 	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)
 		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
 	if (req->tag & IPC_TAG_HANDLE)

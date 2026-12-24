@@ -19,7 +19,7 @@ int main(void)
 			snprintf(user, sizeof(user), "%u", pi.uid);
 		printf("%5d %5d %5d %-8s %4u %8lu  %s%s\n", pi.pid, pi.ppid, pi.pgid, user,
 		       pi.nthreads, (unsigned long)(pi.mem >> 10), pi.name,
-		       pi.flags & 0x4 ? " <zombie>" : "");
+		       pi.flags & PI_ZOMBIE ? " <zombie>" : "");
 	}
 	return 0;
 }

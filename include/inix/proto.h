@@ -55,6 +55,25 @@
 #define FILE_DUP        0x0208  /* another process got a copy: one more FILE_CLOSE to come */
 #define FILE_POLL       0x0209  /* w0: EPOLL* events (| POLL_EDGE), w1: bits, w2: watcher,
                                    w3: endpoint (with bits) -> w0: the events ready */
+#define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
+				   w2: start, w3: length (0: to the end) */
+
+/*
+ * FILE_LOCK: get (-> w0: the holder's pid, w1-w3: its lock, or w1
+ * IO_LOCK_UN if nothing is in the way), set (EAGAIN if something is), or
+ * set and wait until it can be.  The locks are the calling process's
+ * (POSIX record locks), or with IO_LOCK_FILE the open file's (whole-file
+ * locks, as flock); the two kinds do not conflict.  A process's locks go
+ * when it closes the file or dies, an open file's when it is closed.
+ */
+#define IO_LOCK_GET     0
+#define IO_LOCK_SET     1
+#define IO_LOCK_WAIT    2
+#define IO_LOCK_OP      3
+#define IO_LOCK_FILE    4
+#define IO_LOCK_RD      0       /* (F_RDLCK, F_WRLCK, F_UNLCK as Linux has them) */
+#define IO_LOCK_WR      1
+#define IO_LOCK_UN      2
 
 /*
  * FILE_POLL: which of the events (<sys/epoll.h>: EPOLLIN, EPOLLOUT, and
