@@ -26,10 +26,10 @@
 #include <inix/sys.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/ucred.h>
+#include <inix/sys/ucred.h>
 
 #define MAX_MOUNTS  32
-#define SYMLOOP_MAX 16          /* links followed for one request */
+#define MAX_LINKS 16            /* links followed for one request */
 
 /*
  * A mount table entry is a file system or a bind: a directory of
@@ -149,7 +149,8 @@ static long do_bind(char *buf, size_t len, const struct cred *cr)
 	/* It must be a directory the caller can reach, named without symbolic links. */
 	if ((err = forward(under, VFS_STAT, sub, strlen(sub), &req, cr, &reply)) < 0)
 		return err == FS_FOLLOW ? -ELOOP : err;
-	if (reply.slen != sizeof(struct stat) || !S_ISDIR(((const struct stat *)reply.sbuf)->st_mode))
+	if (reply.slen != sizeof(struct io_stat) ||
+	    !S_ISDIR(((const struct io_stat *)reply.sbuf)->mode))
 		return -ENOTDIR;
 
 	struct mount *mp = new_mount(path, &err);
@@ -196,15 +197,15 @@ static long do_unmount(const char *path, bool force)
 /*
  * Pass a request on to a file system, with the client's credentials in
  * front of the path.  The reply goes back as it is: a handle moves on,
- * and bulk data (a struct stat) is copied.
+ * and bulk data (a struct io_stat, say) is copied.
  */
 static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
 		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
 {
 	static char out[sizeof(struct cred) + 2 * PATH_MAX];
 	static union {
-		struct stat st;
-		struct statvfs sv;
+		struct io_stat st;
+		struct io_statvfs sv;
 		char target[PATH_MAX];  /* of a link */
 	} in;
 
@@ -328,7 +329,7 @@ static long path_request(uint32_t label, char *buf, size_t len, const struct ipc
 		long r = forward(mp[0], label, out, n, req, cr, reply);
 		if (r != FS_FOLLOW)
 			return r;
-		if (hops == SYMLOOP_MAX)
+		if (hops == MAX_LINKS)
 			return -ELOOP;
 		int i = reply->w[2] < (uint64_t)npaths ? reply->w[2] : 0;
 		if ((r = follow(path[i], components(rest[i]), reply->sbuf, reply->slen,

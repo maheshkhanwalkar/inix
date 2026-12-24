@@ -214,9 +214,8 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 	case FILE_POLL:
 		return server_poll(&t->watchers, req, ready(t));
 	case FILE_STAT: {
-		static struct stat st;
-		st = (struct stat){ .st_mode = S_IFCHR | 0620, .st_blksize = 1024,
-				    .st_rdev = t->dev };
+		static struct io_stat st;
+		st = (struct io_stat){ .mode = S_IFCHR | 0620, .blksize = 1024, .rdev = t->dev };
 		reply->sbuf = &st;
 		reply->slen = sizeof(st);
 		return 0;

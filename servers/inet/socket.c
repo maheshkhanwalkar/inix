@@ -873,7 +873,7 @@ long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		return 0;
 	}
 	case FILE_STAT: {
-		static struct stat st = { .st_mode = S_IFSOCK | 0666, .st_blksize = 1460 };
+		static struct io_stat st = { .mode = S_IFSOCK | 0666, .blksize = 1460 };
 		reply->sbuf = &st;
 		reply->slen = sizeof(st);
 		return 0;

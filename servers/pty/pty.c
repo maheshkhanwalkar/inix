@@ -220,7 +220,7 @@ static void owners_died(uint64_t bits)
 static long master_request(struct pty *p, int id, struct ipc_msg *req, const char *data,
 			   struct ipc_msg *m)
 {
-	static struct stat st = { .st_mode = S_IFCHR | 0600, .st_blksize = OUT_SIZE };
+	static struct io_stat st = { .mode = S_IFCHR | 0600, .blksize = OUT_SIZE };
 	struct waiting *w;
 	int h;
 

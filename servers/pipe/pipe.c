@@ -185,7 +185,7 @@ static long writer(int id, struct ipc_msg *m)
 static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 			const char *data, struct ipc_msg *m)
 {
-	static struct stat st = { .st_mode = S_IFIFO | 0600, .st_blksize = PIPE_SIZE };
+	static struct io_stat st = { .mode = S_IFIFO | 0600, .blksize = PIPE_SIZE };
 	struct waiting *w;
 
 	switch (IPC_LABEL(req->tag)) {

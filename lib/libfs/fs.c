@@ -20,11 +20,12 @@
 #include <time.h>
 #include <inix/bcache.h>
 #include <inix/fs.h>
+#include <inix/iostat.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
-#include <sys/ucred.h>
+#include <inix/sys/ucred.h>
 #include "lock.h"
 
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
@@ -392,7 +393,8 @@ static long do_rename(const char *from, const char *to, const struct cred *cr)
 static long do_attr(const struct ipc_msg *req, const char *path, const struct cred *cr,
 		    struct ipc_msg *reply)
 {
-	static struct stat st;
+	static struct io_stat io;
+	struct stat st;
 	struct fs_node *n;
 	uid_t uid = req->w[0];
 	gid_t gid = req->w[1];
@@ -403,8 +405,9 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct cr
 	switch (IPC_LABEL(req->tag)) {
 	case VFS_STAT:
 	case VFS_LSTAT:
-		reply->sbuf = &st;
-		reply->slen = sizeof(st);
+		io = io_stat_of(&st);
+		reply->sbuf = &io;
+		reply->slen = sizeof(io);
 		break;
 	case VFS_READLINK: {
 		const char *target;
@@ -518,14 +521,15 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 	case VFS_LINK:
 		return do_link(path, path2, &cr);
 	case VFS_STATFS: {
-		static struct statvfs sv;
-		sv = (struct statvfs){ .f_namemax = 255 };
+		static struct io_statvfs io;
+		struct statvfs sv = { .f_namemax = 255 };
 		int err = ops->statfs ? ops->statfs(&sv) : 0;
 		if (!ops->write)
 			sv.f_flag |= ST_RDONLY;
 		sv.f_flag |= ST_NOSUID;         /* (there is no set-user-id) */
-		reply->sbuf = &sv;
-		reply->slen = sizeof(sv);
+		io = io_statvfs_of(&sv);
+		reply->sbuf = &io;
+		reply->slen = sizeof(io);
 		return err;
 	}
 	case VFS_STAT:
@@ -552,7 +556,7 @@ static int32_t caller_pid(const struct ipc_msg *req)
 static long file_request(struct open_file *f, const struct ipc_msg *req, char *buf,
 			 struct ipc_msg *reply)
 {
-	static struct stat st;
+	struct stat st;
 	long r;
 
 	switch (IPC_LABEL(req->tag)) {
@@ -578,12 +582,15 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		}
 		return ops->write(f->node, off, buf, req->rlen);
 	}
-	case FILE_STAT:
+	case FILE_STAT: {
+		static struct io_stat io;
 		if ((r = ops->stat(f->node, &st)))
 			return r;
-		reply->sbuf = &st;
-		reply->slen = sizeof(st);
+		io = io_stat_of(&st);
+		reply->sbuf = &io;
+		reply->slen = sizeof(io);
 		return 0;
+	}
 	case FILE_READDIR: {
 		uint64_t cookie = req->w[0];
 		size_t max = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
