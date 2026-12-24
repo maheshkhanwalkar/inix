@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <inix/sys.h>
+#include <inix/ipc.h>
 #include <inix/spawn.h>
 #include <inix/thread.h>
 #include <inix/sys/clone.h>
@@ -325,8 +326,48 @@ static void exit_race(void)
 	check("exit: threads calling meanwhile add nothing (200 times)", exited == 200);
 }
 
+/*
+ * Watched badges: the endpoint's owner hears when the last handle with
+ * one goes, closed or left behind by a process that exits.
+ */
+static bool released(int ep, uint64_t badge)
+{
+	uint64_t b;
+	struct ipc_msg m = { 0 };
+	bool told = ipc_recv_until(ep, 1, &m) == 0 && IPC_LABEL(m.tag) == IPC_LABEL_NOTIFY &&
+		    (m.w[0] & IPC_NOTIFY_RELEASED);
+	return told && sys_badge_released(ep, &b) == 0 && b == badge &&
+	       sys_badge_released(ep, &b) == -EAGAIN;
+}
+
+static void watched_badges(void)
+{
+	uint64_t b;
+	int ep = sys_endpoint_create();
+	int h = sys_handle_dup_watched(ep, 77), copy = sys_handle_dup(h, 0);
+	check("badges: a watched one is minted", h > 0 && copy > 0);
+	sys_handle_close(h);
+	check("badges: one handle left, nothing told", sys_badge_released(ep, &b) == -EAGAIN);
+	sys_handle_close(copy);
+	check("badges: the last closed, the owner is told", released(ep, 77));
+	check("badges: badge 0 (the owner's) is not watched", sys_handle_dup_watched(ep, 0) == -EINVAL);
+
+	h = sys_handle_dup_watched(ep, 78);
+	struct spawn_handle give = { "watched", h };
+	int proc = spawnv("/tests/thrtest", (char *[]){ "thrtest", "hold", NULL },
+			  &(struct spawn_opts){ .handles = &give, .nhandles = 1 });
+	sys_handle_close(h);
+	check("badges: a child holds one", proc > 0 && sys_badge_released(ep, &b) == -EAGAIN);
+	sys_wait(proc, 0);
+	sys_handle_close(proc);
+	check("badges: the child exits without closing it, the owner is told", released(ep, 78));
+	sys_handle_close(ep);
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && argv[1][0] == 'h')
+		return startup_handle("watched") > 0 ? 0 : 1;      /* (hold it, and exit) */
 	if (argc > 1)
 		return race_child();
 	clones();
@@ -336,6 +377,7 @@ int main(int argc, char **argv)
 	clear_tid();
 	interrupted();
 	exit_race();
+	watched_badges();
 	printf("thrtest: %d failed\n", failures);
 	return failures != 0;
 }

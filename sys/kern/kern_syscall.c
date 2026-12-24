@@ -50,6 +50,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_timer_gettime] = sys_timer_gettime,
 	[SYS_timer_getoverrun] = sys_timer_getoverrun,
 	[SYS_timer_delete] = sys_timer_delete,
+	[SYS_badge_released] = sys_badge_released,
 	[SYS_spawn] = sys_spawn,
 	[SYS_wait] = sys_wait,
 	[SYS_proc_kill] = sys_proc_kill,

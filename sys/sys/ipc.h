@@ -21,6 +21,13 @@
  * Notifications (and device interrupts, which are delivered as
  * notifications) are received as a message with the label
  * IPC_LABEL_NOTIFY and the accumulated bits in w[0].
+ *
+ * Watched badges: the owner of an endpoint may mint a badge that the
+ * kernel counts (handle_dup with HANDLE_WATCH).  Every handle with it,
+ * wherever it goes (copies, spawn, transfers), adds one, and every
+ * close, at exit too, takes one away.  When none is left the owner is
+ * notified (IPC_NOTIFY_RELEASED) and badge_released tells which: so a
+ * server learns that what a badge stands for is no longer anyone's.
  */
 #ifndef _SYS_IPC_H_
 #define _SYS_IPC_H_
@@ -33,6 +40,9 @@
 #define IPC_TAG_TRUNCATED   (1ull << 33)    /* bulk data did not fit (receiver) */
 
 #define IPC_LABEL_NOTIFY    0xffffffffu
+#define IPC_NOTIFY_RELEASED (1ull << 63)    /* a watched badge has no handles left */
+
+#define HANDLE_WATCH        1               /* handle_dup: count the badge minted */
 
 #define IPC_MAX_BULK        (64 * 1024)
 

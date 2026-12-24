@@ -24,7 +24,7 @@
 #define SYS_wait            13   /* (process handle) -> exit status */
 #define SYS_proc_kill       14   /* (process handle): as SIGKILL; the handle is permission */
 #define SYS_handle_close    15   /* (handle) */
-#define SYS_handle_dup      16   /* (handle, badge) -> handle */
+#define SYS_handle_dup      16   /* (handle, badge, flags: HANDLE_WATCH) -> handle */
 #define SYS_endpoint_create 17   /* () -> handle */
 #define SYS_ipc_call        18   /* see <sys/ipc.h> */
 #define SYS_ipc_recv        19
@@ -76,7 +76,8 @@
 #define SYS_timer_gettime   65   /* (id, struct itimerspec *) */
 #define SYS_timer_getoverrun 66  /* (id) -> overruns of the last signal taken */
 #define SYS_timer_delete    67   /* (id) */
-#define SYS_MAXSYSCALL      68
+#define SYS_badge_released  68   /* (endpoint, uint64_t *badge): a watched badge released */
+#define SYS_MAXSYSCALL      69
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

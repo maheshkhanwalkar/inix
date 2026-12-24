@@ -78,6 +78,7 @@ int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
 	kobj_ref(o);
 	p->p_handles[h].h_obj = o;
 	p->p_handles[h].h_badge = badge;
+	ipc_handle_opened(o, badge);
 	return h;
 }
 
@@ -95,11 +96,12 @@ struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *ba
 
 int handle_close(struct proc *p, int h)
 {
-	struct kobj *o = handle_get(p, h, KOBJ_NONE, NULL);
+	uint64_t badge;
+	struct kobj *o = handle_get(p, h, KOBJ_NONE, &badge);
 	if (!o)
 		return -EBADF;
 	p->p_handles[h].h_obj = NULL;
-	ipc_handle_closed(p, o);
+	ipc_handle_closed(p, o, badge);
 	kobj_unref(o);
 	return 0;
 }

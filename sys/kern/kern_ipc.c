@@ -46,6 +46,14 @@ struct endpoint {
 	struct threadq ep_receivers;    /* owner threads waiting for a message */
 	uint64_t ep_notify;             /* pending notification bits */
 	LIST_ENTRY(endpoint) ep_link;   /* owner's p_endpoints */
+	struct watch *ep_watches;       /* watched badges (see <sys/ipc.h>) */
+};
+
+/* A watched badge: how many handles have it (0: released, not yet told). */
+struct watch {
+	struct watch *w_next;
+	uint64_t w_badge;
+	long w_count;
 };
 
 /* Device interrupts bound to endpoints. */
@@ -127,7 +135,12 @@ static void unbind_irqs(struct endpoint *ep)
 /* The owner is gone: nobody will ever receive from ep again. */
 static void endpoint_kill(struct endpoint *ep)
 {
+	struct watch *w;
 	unbind_irqs(ep);
+	while ((w = ep->ep_watches)) {
+		ep->ep_watches = w->w_next;
+		kmem_free(w, sizeof(*w));
+	}
 	LIST_REMOVE(ep, ep_link);
 	ep->ep_owner = NULL;
 	sched_wake_all(&ep->ep_senders, -EPIPE);
@@ -142,16 +155,38 @@ void endpoint_free(struct kobj *o)
 	kmem_free(ep, sizeof(*ep));
 }
 
+static struct watch *watch_find(struct endpoint *ep, uint64_t badge)
+{
+	struct watch *w = ep->ep_watches;
+	while (w && w->w_badge != badge)
+		w = w->w_next;
+	return w;
+}
+
+/* A handle with this badge was made: count it, if the badge is watched. */
+void ipc_handle_opened(struct kobj *o, uint64_t badge)
+{
+	struct watch *w;
+	if (o->ko_type == KOBJ_ENDPOINT && badge &&
+	    (w = watch_find((struct endpoint *)o, badge)))
+		w->w_count++;
+}
+
 /*
- * The owner of an endpoint closed a handle to it.  Without a handle it
- * can never receive again, so once its last one is gone the endpoint
- * dies, even though clients may still hold handles.
+ * A handle was closed.  The last with a watched badge tells the owner.
+ * And when the owner closes its last handle it can never receive again,
+ * so the endpoint dies, even though clients may still hold handles.
  */
-void ipc_handle_closed(struct proc *p, struct kobj *o)
+void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge)
 {
 	struct endpoint *ep = (struct endpoint *)o;
+	struct watch *w;
 
-	if (o->ko_type != KOBJ_ENDPOINT || ep->ep_owner != p)
+	if (o->ko_type != KOBJ_ENDPOINT)
+		return;
+	if (badge && (w = watch_find(ep, badge)) && --w->w_count == 0)
+		notify(ep, IPC_NOTIFY_RELEASED);
+	if (ep->ep_owner != p)
 		return;
 	for (int h = 1; h < p->p_nhandles; h++)
 		if (p->p_handles[h].h_obj == o)
@@ -191,11 +226,49 @@ long sys_endpoint_create(struct trap_frame *f)
  */
 long sys_handle_dup(struct trap_frame *f)
 {
-	uint64_t badge;
+	uint64_t badge, mint = frame_arg(f, 1), flags = frame_arg(f, 2);
 	struct kobj *o = handle_get(curproc, frame_arg(f, 0), KOBJ_NONE, &badge);
 	if (!o)
 		return -EBADF;
-	return handle_install(curproc, o, badge ? badge : frame_arg(f, 1));
+	if (flags & ~(uint64_t)HANDLE_WATCH)
+		return -EINVAL;
+	if (!badge && (flags & HANDLE_WATCH)) {
+		/* The owner mints a badge to count: from the next handle on. */
+		struct endpoint *ep = (struct endpoint *)o;
+		if (o->ko_type != KOBJ_ENDPOINT || ep->ep_owner != curproc || !mint)
+			return -EINVAL;
+		if (!watch_find(ep, mint)) {
+			struct watch *w = kmem_zalloc(sizeof(*w));
+			if (!w)
+				return -ENOMEM;
+			*w = (struct watch){ .w_next = ep->ep_watches, .w_badge = mint };
+			ep->ep_watches = w;
+		}
+	}
+	return handle_install(curproc, o, badge ? badge : mint);
+}
+
+/* (endpoint, uint64_t *badge): the next watched badge that has no handles left. */
+long sys_badge_released(struct trap_frame *f)
+{
+	struct endpoint *ep = get_endpoint(frame_arg(f, 0), NULL);
+	struct watch **wp;
+
+	if (!ep)
+		return -EBADF;
+	if (ep->ep_owner != curproc)
+		return -EPERM;
+	for (wp = &ep->ep_watches; *wp; wp = &(*wp)->w_next) {
+		struct watch *w = *wp;
+		if (w->w_count)
+			continue;
+		if (copyout(&w->w_badge, (void *)frame_arg(f, 1), sizeof(w->w_badge)))
+			return -EFAULT;
+		*wp = w->w_next;
+		kmem_free(w, sizeof(*w));
+		return 0;
+	}
+	return -EAGAIN;
 }
 
 /* --------------------------------------------------------------- transfer */

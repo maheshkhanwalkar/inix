@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <inix/sys/devres.h>
 #include <inix/sys/futex.h>
+#include <inix/sys/ipc.h>
 #include <inix/sys/memobj.h>
 #include <inix/sys/syscall.h>
 #include <inix/sys/spawn.h>
@@ -153,7 +154,15 @@ static inline long sys_handle_close(int h)
 
 /* Copy a handle; an unbadged one gets 'badge', a badged one keeps its own. */
 static inline long sys_handle_dup(int h, uint64_t badge)
-{ return __inix_syscall2(SYS_handle_dup, h, badge); }
+{ return __inix_syscall3(SYS_handle_dup, h, badge, 0); }
+
+/* The same, minting a watched badge (<sys/ipc.h>): we hear when its last handle goes. */
+static inline long sys_handle_dup_watched(int h, uint64_t badge)
+{ return __inix_syscall3(SYS_handle_dup, h, badge, HANDLE_WATCH); }
+
+/* The next watched badge of an endpoint of ours with no handles left, or -EAGAIN. */
+static inline long sys_badge_released(int ep, uint64_t *badge)
+{ return __inix_syscall2(SYS_badge_released, ep, (long)badge); }
 
 static inline long sys_endpoint_create(void)
 { return __inix_syscall0(SYS_endpoint_create); }
