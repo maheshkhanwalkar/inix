@@ -471,7 +471,9 @@ $ grep -c '^echo remembered$' /root/.sh_history
 == process domains: root confined, only its own processes seen (domtest)
 $ sudo /tests/domtest
 ^domtest: 0 failed$
-$ ns -j ps | wc -l
+$ ns -j -n /bin -n /proc ps | wc -l
 ^ *2 *$
-$ ns -j kill 1
+$ ns -j -n /bin kill 1
 no such process
+$ ns -j true
+usage: ns

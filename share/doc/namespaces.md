@@ -277,9 +277,10 @@ made-up directory cannot be bound elsewhere or kept by `ns_new`
   ns 0, for everyone.
 - `ns [-j] [-n path]... command [arg...]`: run a command in a new
   namespace, layered on ours, or with `-n` holding only the paths
-  given.  `-j` also puts it in a process domain of its own (see
-  kernel.md), which makes a jail: a namespace confines what a process
-  can name, not what it can do to other processes by pid, nor root.
+  given.  `-j` (with `-n` only) also puts it in a process domain of its
+  own (see kernel.md), which makes a jail: a namespace confines what a
+  process can name, not what it can do to other processes by pid, nor
+  root.
 
 ## How it was built
 

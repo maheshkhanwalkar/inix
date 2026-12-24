@@ -117,7 +117,7 @@ can do to other processes, and what its root may do.  Together
 
 - it sees and signals only its own processes;
 - its root is root to the files it can name (libfs knows no domains),
-  but not to the machine: it can't restart it, change a caller's
+  which is why `ns -j` insists on `-n`, but not to the machine: it can't restart it, change a caller's
   credentials, register names, mount in the system's namespace, set
   the network or keymap up, reach disks or terminals' service handles,
   or change others' passwords;

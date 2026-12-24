@@ -1,5 +1,5 @@
 .brief run a command in a namespace of its own
-.usage ns [-j] command [arg...]
+.usage ns command [arg...]
 .usage ns [-j] -n path [-n path]... command [arg...]
 .args command
 Each process sees the files through its namespace, which its children
@@ -20,9 +20,11 @@ domain (and of domains nested in it), in ps, /proc and kill alike; and
 root there is not the machine's root, which may not restart the
 machine, change another process's credentials, mount in the system's
 namespace, configure the network or the disks, or use sudo.  We still
-see its processes, and may signal them as ever.
+see its processes, and may signal them as ever.  Root there is still
+root to the files it can name, as file systems know no domains, so -j
+needs -n: a jail is given its files, never all of ours.
 .opt -j
-In a process domain of its own.
+In a process domain of its own (with -n only).
 .opt -n
 Keep this path (a directory or a file).  The command is found in our
 namespace, but whatever it opens must be among them.

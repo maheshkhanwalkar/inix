@@ -320,7 +320,9 @@ does:
   processes by pid, ask the kernel as their caller's domain sees them
   (`proc_info_in`, for domain 0's processes only).
 
-`ns -j` runs a command in a domain of its own.
+`ns -j` runs a command in a domain of its own, and only with `-n`:
+root there is still root to the files it can name, so a jail is given
+its files rather than all of its maker's.
 
 ## Signals
 
