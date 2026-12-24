@@ -1,26 +1,27 @@
 /*
  * User space system call stubs for amd64 (inline, so a system call costs
  * no more than the instruction itself).  See <sys/syscall.h> for the
- * register convention; syscall clobbers rcx and r11.
+ * register convention; syscall clobbers rcx and r11.  (Not __syscallN, which
+ * the C library has for Linux's calls.)
  */
 #ifndef _MACHINE_SYSCALL_H_
 #define _MACHINE_SYSCALL_H_
 
-static inline long __syscall0(long n)
+static inline long __inix_syscall0(long n)
 {
 	long ret;
 	__asm__ volatile("syscall" : "=a"(ret) : "a"(n) : "rcx", "r11", "memory");
 	return ret;
 }
 
-static inline long __syscall1(long n, long a)
+static inline long __inix_syscall1(long n, long a)
 {
 	long ret;
 	__asm__ volatile("syscall" : "=a"(ret) : "a"(n), "D"(a) : "rcx", "r11", "memory");
 	return ret;
 }
 
-static inline long __syscall2(long n, long a, long b)
+static inline long __inix_syscall2(long n, long a, long b)
 {
 	long ret;
 	__asm__ volatile("syscall" : "=a"(ret) : "a"(n), "D"(a), "S"(b)
@@ -28,7 +29,7 @@ static inline long __syscall2(long n, long a, long b)
 	return ret;
 }
 
-static inline long __syscall3(long n, long a, long b, long c)
+static inline long __inix_syscall3(long n, long a, long b, long c)
 {
 	long ret;
 	__asm__ volatile("syscall" : "=a"(ret) : "a"(n), "D"(a), "S"(b), "d"(c)
@@ -36,7 +37,7 @@ static inline long __syscall3(long n, long a, long b, long c)
 	return ret;
 }
 
-static inline long __syscall4(long n, long a, long b, long c, long d)
+static inline long __inix_syscall4(long n, long a, long b, long c, long d)
 {
 	long ret;
 	register long r10 __asm__("r10") = d;
@@ -45,7 +46,7 @@ static inline long __syscall4(long n, long a, long b, long c, long d)
 	return ret;
 }
 
-static inline long __syscall6(long n, long a, long b, long c, long d, long e, long g)
+static inline long __inix_syscall6(long n, long a, long b, long c, long d, long e, long g)
 {
 	long ret;
 	register long r10 __asm__("r10") = d;

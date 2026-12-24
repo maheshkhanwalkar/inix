@@ -6,13 +6,13 @@
  *   r12/r13 = bulk data to send, r14/r15 = buffer for bulk data.
  * Registers out: rax = status, rdi = reply token, rbx = badge, rsi = tag,
  *   rdx/r10/r8/r9 = w[0..3], r13 = bulk bytes received.
+ *
+ * <inix/ipc.h> includes this after <inix/sys/ipc.h> and <inix/sys/syscall.h>.
  */
 #ifndef _MACHINE_IPC_H_
 #define _MACHINE_IPC_H_
 
 #include <stdint.h>
-#include <sys/ipc.h>
-#include <sys/syscall.h>
 
 /* Perform IPC system call 'num' with the message in m (see <inix/ipc.h>). */
 static inline long __ipc(long num, uint64_t target, uint64_t reply_to,

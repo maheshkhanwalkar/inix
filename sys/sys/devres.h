@@ -18,7 +18,7 @@
 #ifndef _SYS_DEVRES_H_
 #define _SYS_DEVRES_H_
 
-#include <sys/types.h>
+#include <stdint.h>
 
 #define DEVRES_MEM      1
 #define DEVRES_PORT     2
@@ -42,6 +42,7 @@ struct devres_info {
 
 #ifdef _KERNEL
 #include <sys/kobj.h>
+#include <sys/types.h>
 
 struct devres {
 	struct kobj dr_kobj;    /* must be first */

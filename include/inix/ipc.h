@@ -1,7 +1,7 @@
 /*
- * IPC for user programs (see <sys/ipc.h> for the model).
+ * IPC for user programs (see <inix/sys/ipc.h> for the model).
  *
- * Every operation takes a struct ipc_msg (defined in <sys/ipc.h>):
+ * Every operation takes a struct ipc_msg (defined in <inix/sys/ipc.h>):
  *
  *	struct ipc_msg m = { .tag = FS_READ, .w = { fd, len }, .rbuf = buf, .rmax = len };
  *	if (ipc_call(fs, &m) == 0) ... m.rlen bytes are in buf ...
@@ -11,7 +11,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/ipc.h>
+#include <inix/sys/ipc.h>
+#include <inix/sys/syscall.h>
 #include <machine/ipc.h>
 #include <machine/syscall.h>
 
@@ -61,7 +62,7 @@ static inline long ipc_reply_recv(uint64_t token, int ep, struct ipc_msg *m)
 
 static inline long ipc_notify(int ep, uint64_t bits)
 {
-	return __syscall2(SYS_ipc_notify, ep, bits);
+	return __inix_syscall2(SYS_ipc_notify, ep, bits);
 }
 
 #endif

@@ -23,13 +23,14 @@
 #ifndef _SYS_MEMOBJ_H_
 #define _SYS_MEMOBJ_H_
 
-#include <sys/types.h>
+#include <stdint.h>
 
 #define MEMOBJ_RDONLY   0x1             /* in a handle's badge */
 #define MEMOBJ_MAX      (256ul << 20)   /* the largest object, in bytes */
 
 #ifdef _KERNEL
 #include <sys/kobj.h>
+#include <sys/types.h>
 
 struct memobj {
 	struct kobj mo_kobj;    /* must be first */

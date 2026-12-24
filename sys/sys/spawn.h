@@ -4,7 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/ucred.h>
+#include "ucred.h"
 
 #define SPAWN_DRIVER      0x1   /* driver rights: DMA memory, boot information
 				   (requires them ourselves; device access

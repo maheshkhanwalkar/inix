@@ -3,7 +3,7 @@
 #define _INIX_SPAWN_H_
 
 #include <stddef.h>
-#include <sys/ucred.h>
+#include <inix/sys/ucred.h>
 
 /* A handle for the child, which finds it by name with startup_handle(). */
 struct spawn_handle {

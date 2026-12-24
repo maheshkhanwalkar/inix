@@ -16,8 +16,10 @@
 DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
 
-# <sys/...> for user code is the kernel's sys/sys, as in BSD.
-USER_SYS_LINK := $(O)/usr/include/sys
+# <sys/...> for user code is the kernel's sys/sys, as in BSD.  The
+# kernel's interface is <inix/sys/...> too, for code built with a C
+# library that has its own <sys/...>.
+USER_SYS_LINK := $(O)/usr/include/sys $(O)/usr/include/inix/sys
 $(USER_SYS_LINK):
 	@mkdir -p $(dir $@)
 	$(Q)ln -sfn $(CURDIR)/sys/sys $@
