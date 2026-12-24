@@ -92,13 +92,29 @@ static struct vm_region *region_insert(struct vmspace *vs, vaddr_t *addr, size_t
 	return n;
 }
 
+/* The region holding va, or NULL. */
+static struct vm_region *region_find(struct vmspace *vs, vaddr_t va)
+{
+	struct vm_region *r;
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start > va)
+			break;
+		if (va < r->r_end)
+			return r;
+	}
+	return NULL;
+}
+
 /* Unmap all pages of a region and release what it owns. */
 static void region_release(struct vmspace *vs, struct vm_region *r)
 {
-	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
+	for (vaddr_t va = r->r_start; va < r->r_end; ) {
 		paddr_t pa = pmap_remove(vs->vs_pmap, va);
 		if (pa && r->r_type == VMR_ANON)
 			vm_phys_free(pa, 0);
+		if (pa && r->r_type != VMR_PHYS)
+			vs->vs_resident -= PAGE_SIZE;
+		va = pa ? va + PAGE_SIZE : pmap_next(vs->vs_pmap, va, r->r_end);
 	}
 	pmap_update(vs->vs_pmap);
 	if (r->r_type == VMR_DMA)
@@ -129,16 +145,7 @@ int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
 	r->r_prot = prot;
 	r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
 	vs->vs_size += size;            /* (region_release takes it all back) */
-	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
-		paddr_t pa = vm_phys_alloc_zeroed(0);
-		if (!pa || pmap_enter(vs->vs_pmap, va, pa, prot, 0)) {
-			if (pa)
-				vm_phys_free(pa, 0);
-			region_release(vs, r);
-			return -ENOMEM;
-		}
-	}
-	return 0;
+	return 0;                       /* (its pages come when touched: vm_fault) */
 }
 
 int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
@@ -188,6 +195,7 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 			region_release(vs, r);
 			return -ENOMEM;
 		}
+		vs->vs_resident += PAGE_SIZE;
 	}
 	*pa = phys;
 	return 0;
@@ -213,6 +221,7 @@ int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first
 			region_release(vs, r);
 			return -ENOMEM;
 		}
+		vs->vs_resident += PAGE_SIZE;
 	}
 	return 0;
 }
@@ -314,8 +323,9 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot)
 		if (r->r_start < addr)
 			continue;
 		r->r_prot = prot;
-		for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE)
-			pmap_protect(vs->vs_pmap, va, prot);
+		for (vaddr_t va = r->r_start; va < r->r_end; )
+			va = pmap_protect(vs->vs_pmap, va, prot) ? va + PAGE_SIZE
+				: pmap_next(vs->vs_pmap, va, r->r_end);
 	}
 	pmap_update(vs->vs_pmap);
 	return 0;
@@ -330,23 +340,62 @@ void vmspace_destroy(struct vmspace *vs)
 	kmem_free(vs, sizeof(*vs));
 }
 
+/* ------------------------------------------------------- demand zero */
+
+/* force: whatever the region's protection (loading programs). */
+static int fault(struct vmspace *vs, vaddr_t va, int access, bool force)
+{
+	va = ALIGN_DOWN(va, PAGE_SIZE);
+	struct vm_region *r = va < USER_TOP ? region_find(vs, va) : NULL;
+	if (!r)
+		return -EFAULT;
+	if (r->r_type != VMR_ANON || (!force && (!r->r_prot || (access & ~r->r_prot))))
+		return -EACCES;         /* (the others are mapped whole: not for this access) */
+	if (pmap_extract(vs->vs_pmap, va, NULL, NULL))
+		return 0;               /* (another thread got there first) */
+	paddr_t pa = vm_phys_alloc_zeroed(0);
+	if (!pa)
+		return -ENOMEM;
+	if (pmap_enter(vs->vs_pmap, va, pa, r->r_prot, 0)) {
+		vm_phys_free(pa, 0);
+		return -ENOMEM;
+	}
+	/* (Not-present entries are never in a TLB: nothing to flush.) */
+	vs->vs_resident += PAGE_SIZE;
+	return 0;
+}
+
+int vm_fault(struct vmspace *vs, vaddr_t va, int access)
+{
+	return fault(vs, va, access, false);
+}
+
 /* ---------------------------------------------------------------- copy */
 
 /*
- * Translate a user address for access.  Returns a kernel (direct map)
- * pointer and how many bytes are contiguous from there, or NULL.
+ * Translate a user address for access, filling in a page not touched
+ * yet.  force: write even to read-only memory.  Gives a kernel (direct
+ * map) pointer and how many bytes are contiguous from there.
  */
-static void *translate(struct vmspace *vs, vaddr_t va, bool write, size_t *avail)
+static int translate(struct vmspace *vs, vaddr_t va, bool write, bool force,
+		     char **kva, size_t *avail)
 {
 	paddr_t pa;
-	int prot;
+	int prot, err;
 
-	if (va >= USER_TOP || !pmap_extract(vs->vs_pmap, va, &pa, &prot))
-		return NULL;
-	if (write && !(prot & VM_PROT_WRITE))
-		return NULL;
+	if (va >= USER_TOP)
+		return -EFAULT;
+	if (!pmap_extract(vs->vs_pmap, va, &pa, &prot)) {
+		if ((err = fault(vs, va, write ? VM_PROT_WRITE : VM_PROT_READ, force)))
+			return err == -ENOMEM ? err : -EFAULT;
+		if (!pmap_extract(vs->vs_pmap, va, &pa, &prot))
+			return -EFAULT;         /* (a region with no access, forced) */
+	}
+	if (write && !force && !(prot & VM_PROT_WRITE))
+		return -EFAULT;
 	*avail = PAGE_SIZE - (va & (PAGE_SIZE - 1));
-	return phys_to_virt(pa);
+	*kva = phys_to_virt(pa);
+	return 0;
 }
 
 static int copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
@@ -354,10 +403,12 @@ static int copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t s
 {
 	while (len) {
 		size_t davail = len, savail = len;
-		char *d = dst ? translate(dst, dva, check_write, &davail) : (char *)dva;
-		const char *s = src ? translate(src, sva, false, &savail) : (const char *)sva;
-		if (!d || !s)
-			return -EFAULT;
+		char *d = (char *)dva, *s = (char *)sva;
+		int err;
+		if (dst && (err = translate(dst, dva, true, !check_write, &d, &davail)))
+			return err;
+		if (src && (err = translate(src, sva, false, false, &s, &savail)))
+			return err;
 		size_t n = MIN(len, MIN(davail, savail));
 		memcpy(d, s, n);
 		dva += n;
@@ -392,9 +443,10 @@ int copyinstr(const void *uaddr, char *kaddr, size_t len)
 	vaddr_t va = (vaddr_t)uaddr;
 	for (size_t i = 0; i < len; ) {
 		size_t avail;
-		const char *s = translate(curproc->p_vmspace, va + i, false, &avail);
-		if (!s)
-			return -EFAULT;
+		char *s;
+		int err = translate(curproc->p_vmspace, va + i, false, false, &s, &avail);
+		if (err)
+			return err;
 		for (; avail && i < len; avail--, i++, s++) {
 			kaddr[i] = *s;
 			if (!*s)

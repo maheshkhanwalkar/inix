@@ -55,7 +55,9 @@ static bool key_of(struct vmspace *vs, uintptr_t addr, bool shared, struct futex
 		*k = (struct futex_key){ vs, addr };
 		return true;
 	}
-	if (!pmap_extract(vs->vs_pmap, addr, &pa, NULL))
+	/* (A page not touched yet gets one: the word is 0 there, as anywhere.) */
+	if (!pmap_extract(vs->vs_pmap, addr, &pa, NULL) &&
+	    (vm_fault(vs, addr, VM_PROT_READ) || !pmap_extract(vs->vs_pmap, addr, &pa, NULL)))
 		return false;
 	*k = (struct futex_key){ NULL, pa };
 	return true;

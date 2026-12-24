@@ -43,8 +43,18 @@ int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags);
  */
 paddr_t pmap_remove(struct pmap *pm, vaddr_t va);
 
-/* Change the protection of a mapped page (this CPU's TLB only, as above). */
-void pmap_protect(struct pmap *pm, vaddr_t va, int prot);
+/*
+ * Change the protection of a mapped page (this CPU's TLB only, as above).
+ * Returns whether one was mapped.
+ */
+bool pmap_protect(struct pmap *pm, vaddr_t va, int prot);
+
+/*
+ * The next address after va, at most end, that may have a page mapped:
+ * va + PAGE_SIZE, or further if va's page tables are not there.  For
+ * walking sparse regions (demand-zero memory) without visiting each page.
+ */
+vaddr_t pmap_next(struct pmap *pm, vaddr_t va, vaddr_t end);
 
 /* Flush stale translations of pm from all other CPUs (TLB shootdown). */
 void pmap_update(struct pmap *pm);

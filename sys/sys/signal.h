@@ -108,6 +108,7 @@ typedef struct {
 #define SI_TKILL    (-6)        /* tkill */
 #define SEGV_MAPERR 1           /* SIGSEGV: nothing is mapped there */
 #define SEGV_ACCERR 2           /* SIGSEGV: no permission */
+#define BUS_ADRERR  2           /* SIGBUS: no memory to be had for the page */
 #define ILL_ILLOPN  2           /* SIGILL: an illegal operand */
 #define FPE_INTDIV  1           /* SIGFPE: integer division by zero */
 #define TRAP_BRKPT  1           /* SIGTRAP: a breakpoint */

@@ -6,6 +6,7 @@
  */
 #include <sys/machdep.h>
 #include <sys/cpu.h>
+#include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/signalvar.h>
 #include <sys/sched.h>
@@ -14,6 +15,8 @@
 #include <machine/segments.h>
 #include <machine/frame.h>
 #include <machine/intr.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
 
 struct idt_entry {
 	uint16_t offset_lo;
@@ -102,12 +105,31 @@ static void kernel_exception(struct trap_frame *f)
 	panic("%s in kernel mode", exception_name(f->vector));
 }
 
+/* Page fault error code bits. */
+#define PF_P     0x01           /* the page was present (else: not there) */
+#define PF_W     0x02           /* a write */
+#define PF_I     0x10           /* an instruction fetch */
+
+/*
+ * A page not there: demand-zero memory touched for the first time gets
+ * its page (vm_fault).  Returns 0 if the thread may go on, else the
+ * reason it may not (-EFAULT, -EACCES, -ENOMEM).
+ */
+static int page_fault(const struct trap_frame *f, uint64_t addr)
+{
+	if (f->error & PF_P)
+		return -EACCES;         /* (there, but not for this) */
+	int access = f->error & PF_W ? VM_PROT_WRITE :
+		     f->error & PF_I ? VM_PROT_EXECUTE : VM_PROT_READ;
+	return vm_fault(curproc->p_vmspace, addr, access);
+}
+
 /* A user thread faulted: report it and terminate the thread. */
 static void user_exception(struct trap_frame *f)
 {
 	struct thread *td = curthread;
 	uint64_t addr = read_cr2();
-	int sig, code;
+	int sig, code, err;
 	uintptr_t at = f->rip;           /* what the handler is told (si_addr) */
 
 	switch (f->vector) {
@@ -115,8 +137,10 @@ static void user_exception(struct trap_frame *f)
 	case VEC_INVALID_OP: sig = SIGILL;  code = ILL_ILLOPN; break;
 	case VEC_BREAKPOINT: sig = SIGTRAP; code = TRAP_BRKPT; break;
 	case VEC_PAGE_FAULT:
-		sig = SIGSEGV;
-		code = f->error & 1 ? SEGV_ACCERR : SEGV_MAPERR;  /* (present: no permission) */
+		if ((err = page_fault(f, addr)) == 0)
+			return;
+		sig = err == -ENOMEM ? SIGBUS : SIGSEGV;
+		code = err == -ENOMEM ? BUS_ADRERR : err == -EACCES ? SEGV_ACCERR : SEGV_MAPERR;
 		at = addr;
 		break;
 	default:             sig = SIGSEGV; code = SI_KERNEL;  at = 0; break;

@@ -108,14 +108,35 @@ paddr_t pmap_remove(struct pmap *pm, vaddr_t va)
 	return pa;
 }
 
-void pmap_protect(struct pmap *pm, vaddr_t va, int prot)
+bool pmap_protect(struct pmap *pm, vaddr_t va, int prot)
 {
 	uint64_t *pte = pte_lookup(pm, va, false);
 	if (!pte || !(*pte & (PG_V | PG_HELD)))
-		return;
+		return false;
 	int flags = (*pte & PG_N) ? PMAP_NOCACHE : (*pte & PG_WT) ? PMAP_WRITE_COMBINE : 0;
 	*pte = make_pte(pm, *pte & PG_FRAME, prot, flags);
 	invlpg(va);
+	return true;
+}
+
+vaddr_t pmap_next(struct pmap *pm, vaddr_t va, vaddr_t end)
+{
+	uint64_t *t = table(pm->pm_root);
+	vaddr_t next = va + PAGE_SIZE;
+
+	for (int level = 3; level > 0; level--) {
+		uint64_t e = t[pte_index(va, level)];
+		if (!(e & PG_V)) {
+			/* No table below: skip all it would have mapped. */
+			vaddr_t span = (vaddr_t)PAGE_SIZE << (9 * level);
+			next = ALIGN_DOWN(va, span) + span;
+			break;
+		}
+		if (e & PG_PS)
+			break;
+		t = table(e);
+	}
+	return next > va && next < end ? next : end;
 }
 
 bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot)

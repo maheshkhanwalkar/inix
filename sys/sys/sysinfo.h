@@ -25,13 +25,14 @@ struct proc_info {
 	int32_t ppid;
 	uint32_t nthreads;
 	uint32_t flags;         /* PI_* */
-	uint64_t mem;           /* bytes of memory owned */
+	uint64_t mem;           /* bytes of memory owned (mapped, charged) */
 	char name[16];
 	uint32_t uid, gid;
 	int32_t pgid;
 	uint32_t domain;        /* its process domain (0: the system's) */
 	uint32_t pad;
 	uint64_t cpu_ns;        /* CPU time it has had */
+	uint64_t resident;      /* bytes of it in memory: pages touched (demand zero) */
 };
 
 /* SYS_cputime's which. */

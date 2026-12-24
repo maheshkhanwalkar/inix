@@ -3,8 +3,10 @@
 /proc is served by procfs, which init mounts there at boot.  It has a
 directory for each process, named by its id, and in each:
 	status    what the process is, a "key value" line each: name, pid,
-	          ppid, pgid, uid, gid, threads, memory (bytes), state
-	          (running, stopped, exiting or zombie), domain (its
+	          ppid, pgid, uid, gid, threads, memory (bytes mapped,
+	          as charged to its limits), resident (bytes of those in
+	          memory: anonymous memory gets its pages when touched),
+	          state (running, stopped, exiting or zombie), domain (its
 	          process domain) and cputime (the CPU time it has had,
 	          in ms); anyone may read it
 	ns        its namespace's mount table, as mount(8) lists it; only

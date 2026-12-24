@@ -178,10 +178,11 @@ static int make_text(const struct fs_node *n, struct text *t)
 		return -ESRCH;
 	if (n->kind == K_STATUS) {
 		bool ok = add(t, "name %s\npid %d\nppid %d\npgid %d\nuid %u\ngid %u\n"
-				 "threads %u\nmemory %llu\nstate %s\ndomain %u\ncputime %llu\n",
+				 "threads %u\nmemory %llu\nresident %llu\nstate %s\ndomain %u\n"
+				 "cputime %llu\n",
 			      pi.name, pi.pid, pi.ppid, pi.pgid, pi.uid, pi.gid, pi.nthreads,
-			      (unsigned long long)pi.mem, state(&pi), pi.domain,
-			      (unsigned long long)(pi.cpu_ns / 1000000));
+			      (unsigned long long)pi.mem, (unsigned long long)pi.resident,
+			      state(&pi), pi.domain, (unsigned long long)(pi.cpu_ns / 1000000));
 		return ok ? 0 : -ENOMEM;
 	}
 	for (int i = 0;; i++) {

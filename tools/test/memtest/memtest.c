@@ -5,8 +5,10 @@
  * object shared with a child, which reads what we wrote and writes back;
  * read-only handles, which no one can map writable and which a write
  * through kills; mappings that outlive their handle, and handles their
- * mappings; and no memory lost after many objects come and go.  Prints
- * "memtest: N failed".
+ * mappings; and no memory lost after many objects come and go.  And
+ * demand-zero memory: a large mapping costs nothing until touched, a
+ * page touched (by us, or by the kernel for us) is zeroed, protection
+ * holds for pages not touched yet.  Prints "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
@@ -16,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <inix/server.h>
 #include <inix/spawn.h>
@@ -71,6 +74,26 @@ static int child_write_ro(void)
 	if ((long)p < 0)
 		return 1;
 	p[0] = 'x';
+	return 2;
+}
+
+/* Write to a read-only page not touched yet: SIGSEGV, no permission (not "nothing there"). */
+static volatile char *ro_page;
+
+static void on_segv(int sig, siginfo_t *si, void *uc)
+{
+	(void)sig, (void)uc;
+	_exit(si->si_code == SEGV_ACCERR && si->si_addr == ro_page ? 0 : 3);
+}
+
+static int child_write_untouched(void)
+{
+	struct sigaction sa = { .sa_sigaction = on_segv, .sa_flags = SA_SIGINFO };
+	sigaction(SIGSEGV, &sa, NULL);
+	ro_page = mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (ro_page == MAP_FAILED)
+		return 1;
+	ro_page[0] = 'x';
 	return 2;
 }
 
@@ -258,8 +281,78 @@ static void lifetime(void)
 		printf("lost %llu KiB\n", (unsigned long long)(before - after) / 1024);
 }
 
+/* ---------------------------------------------------------- demand zero */
+
+static uint64_t now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000ull + ts.tv_nsec / 1000000;
+}
+
+static uint64_t resident(void)
+{
+	struct proc_info pi;
+	return sys_proc_info(getpid() - 1, &pi) == getpid() ? pi.resident : 0;
+}
+
+static void demand_zero(char *self)
+{
+	const size_t big = 1ul << 30;
+	uint64_t free0 = mem_free(), rss0 = resident(), t0 = now_ms();
+	char *p = mmap(NULL, big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	uint64_t took = now_ms() - t0;
+	if (p == MAP_FAILED) {
+		check("map 1 GiB", false);
+		return;
+	}
+	check("1 GiB is mapped at once", took < 100);
+	check("and costs no memory until touched",
+	      free0 - mem_free() < (1 << 20) && resident() - rss0 < (1 << 20));
+
+	bool zero = true;
+	for (int i = 0; i < 16; i++) {
+		zero &= p[i * (big / 16)] == 0;
+		p[i * (big / 16) + 1] = 'x';
+	}
+	check("a page touched is zeroed", zero);
+	check("and in memory, a page each", resident() - rss0 >= 16 * PAGE &&
+	      resident() - rss0 < (1 << 20));
+
+	/* The kernel writing for us: a read into pages not touched yet. */
+	int fds[2];
+	char *in = p + 100 * PAGE - 3;  /* (across two pages) */
+	pipe(fds);
+	write(fds[1], "across", 6);
+	check("the kernel fills pages not touched yet", read(fds[0], in, 6) == 6 &&
+	      memcmp(in, "across", 6) == 0);
+	close(fds[0]);
+	close(fds[1]);
+	volatile uint32_t *word = (uint32_t *)(p + 200 * PAGE);
+	check("a shared futex on a page not touched yet",
+	      sys_futex(word, FUTEX_WAKE, 1, 0, NULL, 0) == 0);
+
+	/* Protection changed on pages not touched yet holds when they are. */
+	check("mprotect on pages not touched yet",
+	      mprotect(p + 300 * PAGE, 2 * PAGE, PROT_NONE) == 0 &&
+	      mprotect(p + 300 * PAGE, 2 * PAGE, PROT_READ | PROT_WRITE) == 0);
+	p[300 * PAGE] = 'y';
+	int proc = spawnv(self, (char *[]){ self, "write-untouched", NULL }, NULL);
+	check("a write to a read-only page not touched yet: SIGSEGV, SEGV_ACCERR",
+	      proc >= 0 && (proc_wait(proc) & 0xffff) == 0);
+
+	t0 = now_ms();
+	munmap(p, big);
+	took = now_ms() - t0;
+	check("unmapped at once, too", took < 100);
+	check("and its pages are free again", mem_free() + (1 << 20) >= free0 &&
+	      resident() <= rss0 + PAGE);
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && strcmp(argv[1], "write-untouched") == 0)
+		return child_write_untouched();
 	if (argc == 2 && strcmp(argv[1], "share") == 0)
 		return child_share();
 	if (argc == 2 && strcmp(argv[1], "write-ro") == 0)
@@ -270,6 +363,7 @@ int main(int argc, char **argv)
 	sharing(argv[0]);
 	growing();
 	lifetime();
+	demand_zero(argv[0]);
 	printf("memtest: %d failed\n", failures);
 	return failures != 0;
 }

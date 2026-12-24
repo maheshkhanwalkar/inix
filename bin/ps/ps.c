@@ -13,7 +13,7 @@
 struct status {
 	char name[32], state[32];
 	long pid, ppid, pgid, uid, threads;
-	unsigned long long memory, cpu_ms;
+	unsigned long long memory, resident, cpu_ms;
 };
 
 /* Read /proc/<pid>/status; false if the process went meanwhile. */
@@ -44,6 +44,8 @@ static bool status(const char *pid, struct status *s)
 			s->threads = atol(val);
 		else if (!strcmp(key, "memory"))
 			s->memory = strtoull(val, NULL, 10);
+		else if (!strcmp(key, "resident"))
+			s->resident = strtoull(val, NULL, 10);
 		else if (!strcmp(key, "cputime"))
 			s->cpu_ms = strtoull(val, NULL, 10);
 	}
@@ -59,8 +61,8 @@ int main(void)
 
 	if (!d)
 		err(1, "/proc");
-	printf("%5s %5s %5s %-8s %4s %8s %8s  %s\n", "PID", "PPID", "PGID", "USER", "THR",
-	       "MEM(K)", "TIME", "NAME");
+	printf("%5s %5s %5s %-8s %4s %8s %8s %8s  %s\n", "PID", "PPID", "PGID", "USER", "THR",
+	       "VSZ(K)", "RSS(K)", "TIME", "NAME");
 	/* (procfs lists the processes by pid.) */
 	while ((e = readdir(d))) {
 		if (e->d_name[0] < '0' || e->d_name[0] > '9' || !status(e->d_name, &s))
@@ -76,8 +78,9 @@ int main(void)
 		char time[32];
 		snprintf(time, sizeof(time), "%llu:%02llu.%02llu", sec / 60, sec % 60,
 			 s.cpu_ms % 1000 / 10);
-		printf("%5ld %5ld %5ld %-8s %4ld %8llu %8s  %s%s%s%s\n", s.pid, s.ppid, s.pgid,
-		       user, s.threads, s.memory >> 10, time, s.name, usual ? "" : " <",
+		printf("%5ld %5ld %5ld %-8s %4ld %8llu %8llu %8s  %s%s%s%s\n", s.pid, s.ppid,
+		       s.pgid, user, s.threads, s.memory >> 10, s.resident >> 10, time, s.name,
+		       usual ? "" : " <",
 		       usual ? "" : s.state, usual ? "" : ">");
 	}
 	closedir(d);

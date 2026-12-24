@@ -21,10 +21,12 @@ of its own, [ipc.md](ipc.md).
   held briefly, and every kernel path can be read as single-threaded.
   The cost is that a long operation, such as loading a large program,
   delays other CPUs that want the lock.
-- **No demand paging.**  Memory is allocated when it is mapped
-  (`sys/vm/vm_map.h`), so every valid user address is backed.  The
-  kernel never takes a page fault on user memory, and reaches it only
-  through `copyin`, `copyout` and `vm_copy`, which walk the page tables.
+- **Demand-zero memory, but no paging.**  Anonymous memory gets a
+  zeroed page the first time it is touched (`sys/vm/vm_map.h`), so a
+  large mapping costs nothing until used.  Nothing is ever written out
+  to disk.  The kernel never takes a page fault on user memory: it
+  reaches it only through `copyin`, `copyout` and `vm_copy`, which
+  walk the page tables and fill in pages not touched yet.
 - **No fork.**  Processes are made from an ELF image by `spawn`.  The
   parent chooses the child's handles, credentials, process group and
   priority.
@@ -90,13 +92,23 @@ The virtual address space on amd64 (`sys/arch/amd64/include/vmparam.h`):
   every address space.
 - **Address spaces** (`sys/vm/vm_map.c`) are a pmap and a sorted list
   of regions.  There are four kinds of region:
-  - anonymous memory;
+  - anonymous memory, demand-zero;
   - device memory (not owned);
   - DMA memory (physically contiguous, for drivers);
   - a memory object's pages (shared).
 
   `vm_protect` changes a region's protection within the most it was
   given, and changing part of a region splits it.
+- **Demand zero.**  A page fault on a page not present, in anonymous
+  memory whose protection allows the access, maps a zeroed page and
+  the thread goes on (`vm_fault`); `vm_copy` does the same when the
+  kernel touches the page first.  Memory is still charged, against
+  `RLIMIT_AS` and the domain's limit, when it is mapped: limits hold
+  what a process may come to use, and `mmap` is where it hears no.
+  The machine's free memory isn't reserved, though: a page that can't
+  be had when first touched is a `SIGBUS` (or `ENOMEM` from a call).
+  A process's `memory` in `/proc/N/status` is what it has mapped;
+  `resident` is how much of that is in memory.
 - **Memory objects** (`sys/sys/memobj.h`) are pages that several
   processes map, by passing the handle.  A handle whose badge has
   `MEMOBJ_RDONLY` maps only read-only, however far it is passed on.

@@ -1,11 +1,19 @@
 /*
  * User address spaces.
  *
- * An address space is a pmap plus a sorted list of regions.  Memory is
- * allocated eagerly when a region is created (there is no demand paging),
- * so every valid user address is always backed by a page.  That keeps the
- * kernel simple: it never takes page faults on user memory and accesses
- * it only through vm_copy(), which walks the page tables.
+ * An address space is a pmap plus a sorted list of regions.  Anonymous
+ * memory is demand-zero: a page is allocated, zeroed, the first time it
+ * is touched, by the page fault handler when the process touches it
+ * (vm_fault), or by vm_copy() when the kernel does.  The kernel itself
+ * never takes page faults on user memory: it reaches it only through
+ * vm_copy(), which walks the page tables and fills in what is missing.
+ * DMA, device memory and memory objects are mapped whole, at once.
+ *
+ * Memory is charged (to RLIMIT_AS and the process domain's limit) when
+ * it is mapped, all of it, as before: limits are on what a process may
+ * come to use, and mmap is where it learns it may not.  The machine's
+ * memory is not reserved, though: a page that cannot be had when it is
+ * first touched is a SIGBUS for the process (or ENOMEM for the call).
  *
  * A region's protection may change (vm_protect), within the most it was
  * given (r_maxprot: a read-only object stays read-only); a region with
@@ -44,6 +52,7 @@ struct vmspace {
 	struct pmap *vs_pmap;
 	TAILQ_HEAD(, vm_region) vs_regions;
 	size_t vs_size;          /* bytes of memory owned by this space */
+	size_t vs_resident;      /* ... of it in memory now (anon pages touched, DMA, objects) */
 	size_t vs_maxsize;       /* ... at most (RLIMIT_AS) */
 	struct domain *vs_domain;  /* its process's, which its memory is charged to */
 };
@@ -79,8 +88,17 @@ int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);
 int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot);
 
 /*
+ * The page at va is not present: if it is anonymous memory not touched
+ * yet, and the region allows 'access' (VM_PROT_*), give it a zeroed page.
+ * Returns 0 (or the page was there already), -EFAULT (nothing is mapped
+ * there), -EACCES (not for that access), or -ENOMEM.
+ */
+int vm_fault(struct vmspace *vs, vaddr_t va, int access);
+
+/*
  * Copy between address spaces (NULL means kernel memory).  Fails with
- * -EFAULT unless every page is mapped (and writable at the destination).
+ * -EFAULT unless every page is mapped (and writable at the destination),
+ * or -ENOMEM if a page touched for the first time cannot be had.
  */
 int vm_copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len);
 /* The same, but may write to read-only memory (loading programs). */
