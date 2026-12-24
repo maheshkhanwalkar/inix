@@ -62,7 +62,7 @@ static int grow(struct proc *p, int need)
 	return 0;
 }
 
-int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
+static int install(struct proc *p, struct kobj *o, uint64_t badge, bool weak)
 {
 	int h;
 	if (p->p_flags & P_EXITING)
@@ -76,10 +76,20 @@ int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
 			return err;
 	}
 	kobj_ref(o);
-	p->p_handles[h].h_obj = o;
-	p->p_handles[h].h_badge = badge;
-	ipc_handle_opened(o, badge);
+	p->p_handles[h] = (struct handle){ .h_obj = o, .h_badge = badge, .h_weak = weak };
+	if (!weak)
+		ipc_handle_opened(o, badge);
 	return h;
+}
+
+int handle_install(struct proc *p, struct kobj *o, uint64_t badge)
+{
+	return install(p, o, badge, false);
+}
+
+int handle_install_weak(struct proc *p, struct kobj *o, uint64_t badge)
+{
+	return install(p, o, badge, true);
 }
 
 struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *badge)
@@ -100,8 +110,9 @@ int handle_close(struct proc *p, int h)
 	struct kobj *o = handle_get(p, h, KOBJ_NONE, &badge);
 	if (!o)
 		return -EBADF;
+	bool counted = !p->p_handles[h].h_weak;
 	p->p_handles[h].h_obj = NULL;
-	ipc_handle_closed(p, o, badge);
+	ipc_handle_closed(p, o, badge, counted);
 	kobj_unref(o);
 	return 0;
 }

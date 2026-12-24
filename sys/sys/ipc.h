@@ -28,6 +28,9 @@
  * close, at exit too, takes one away.  When none is left the owner is
  * notified (IPC_NOTIFY_RELEASED) and badge_released tells which: so a
  * server learns that what a badge stands for is no longer anyone's.
+ * A weak handle (HANDLE_WEAK) is not counted: who holds one reaches the
+ * thing while it lasts, but does not keep it (the VFS, for files shown
+ * at a path).
  */
 #ifndef _SYS_IPC_H_
 #define _SYS_IPC_H_
@@ -43,6 +46,7 @@
 #define IPC_NOTIFY_RELEASED (1ull << 63)    /* a watched badge has no handles left */
 
 #define HANDLE_WATCH        1               /* handle_dup: count the badge minted */
+#define HANDLE_WEAK         2               /* handle_dup: a copy not counted */
 
 #define IPC_MAX_BULK        (64 * 1024)
 

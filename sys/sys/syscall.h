@@ -24,7 +24,7 @@
 #define SYS_wait            13   /* (process handle) -> exit status */
 #define SYS_proc_kill       14   /* (process handle): as SIGKILL; the handle is permission */
 #define SYS_handle_close    15   /* (handle) */
-#define SYS_handle_dup      16   /* (handle, badge, flags: HANDLE_WATCH) -> handle */
+#define SYS_handle_dup      16   /* (handle, badge, flags: HANDLE_WATCH, _WEAK) -> handle */
 #define SYS_endpoint_create 17   /* () -> handle */
 #define SYS_ipc_call        18   /* see <sys/ipc.h> */
 #define SYS_ipc_recv        19

@@ -8,6 +8,11 @@
  * the handle was minted, which IPC delivers to the receiver so servers
  * can tell their clients apart.  Objects are reference counted; every
  * handle holds one reference.
+ *
+ * A weak handle (handle_dup with HANDLE_WEAK, <sys/ipc.h>) is one that
+ * a watched badge's count leaves out: it reaches what the badge stands
+ * for while that lasts, without keeping it.  Copies made from it are
+ * ordinary handles again.
  */
 #ifndef _SYS_KOBJ_H_
 #define _SYS_KOBJ_H_
@@ -30,6 +35,7 @@ struct kobj {
 struct handle {
 	struct kobj *h_obj;         /* NULL: free slot */
 	uint64_t h_badge;
+	bool h_weak;                /* not counted for a watched badge */
 };
 
 struct proc;
@@ -39,6 +45,7 @@ void kobj_unref(struct kobj *o);
 
 /* Install a new handle (taking a reference); returns its number or -errno. */
 int handle_install(struct proc *p, struct kobj *o, uint64_t badge);
+int handle_install_weak(struct proc *p, struct kobj *o, uint64_t badge);
 /* Look up a handle of the given type (KOBJ_NONE: any); NULL if invalid. */
 struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *badge);
 int handle_close(struct proc *p, int h);
@@ -48,7 +55,7 @@ void handle_close_all(struct proc *p);
 void endpoint_free(struct kobj *o);
 void ipc_notify_obj(struct kobj *ep, uint64_t bits);
 void ipc_handle_opened(struct kobj *o, uint64_t badge);
-void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge);
+void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge, bool counted);
 void ipc_proc_exit(struct proc *p);
 struct thread;
 bool ipc_hold_interrupt(struct thread *td);

@@ -177,14 +177,14 @@ void ipc_handle_opened(struct kobj *o, uint64_t badge)
  * And when the owner closes its last handle it can never receive again,
  * so the endpoint dies, even though clients may still hold handles.
  */
-void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge)
+void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge, bool counted)
 {
 	struct endpoint *ep = (struct endpoint *)o;
 	struct watch *w;
 
 	if (o->ko_type != KOBJ_ENDPOINT)
 		return;
-	if (badge && (w = watch_find(ep, badge)) && --w->w_count == 0)
+	if (counted && badge && (w = watch_find(ep, badge)) && --w->w_count == 0)
 		notify(ep, IPC_NOTIFY_RELEASED);
 	if (ep->ep_owner != p)
 		return;
@@ -222,7 +222,8 @@ long sys_endpoint_create(struct trap_frame *f)
 /*
  * Copy a handle.  Only an unbadged handle (what endpoint_create returns
  * to the owner) can mint a copy with a new badge; copies of a badged
- * handle keep its badge, whatever is asked for.
+ * handle keep its badge, whatever is asked for.  HANDLE_WEAK makes a
+ * weak copy of a badged handle (<sys/kobj.h>).
  */
 long sys_handle_dup(struct trap_frame *f)
 {
@@ -230,8 +231,11 @@ long sys_handle_dup(struct trap_frame *f)
 	struct kobj *o = handle_get(curproc, frame_arg(f, 0), KOBJ_NONE, &badge);
 	if (!o)
 		return -EBADF;
-	if (flags & ~(uint64_t)HANDLE_WATCH)
+	if ((flags & ~(uint64_t)(HANDLE_WATCH | HANDLE_WEAK)) ||
+	    (flags == (HANDLE_WATCH | HANDLE_WEAK)) || (!badge && (flags & HANDLE_WEAK)))
 		return -EINVAL;
+	if (flags & HANDLE_WEAK)
+		return handle_install_weak(curproc, o, badge);
 	if (!badge && (flags & HANDLE_WATCH)) {
 		/* The owner mints a badge to count: from the next handle on. */
 		struct endpoint *ep = (struct endpoint *)o;

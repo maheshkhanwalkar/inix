@@ -209,7 +209,8 @@ changed after.
   handle keeps its badge.  So a server can give out handles to its
   endpoint knowing their holders can't forge one another's.  With
   `HANDLE_WATCH` the kernel counts the badge's handles and tells the
-  owner when none are left.
+  owner when none are left.  With `HANDLE_WEAK` the copy isn't counted:
+  it reaches the object without keeping it.
 - `handle_close(h)` drops one.  At exit every handle is closed.
 - A handle moves in a message (`IPC_TAG_HANDLE`), keeping its badge.
   The kernel copies it, and the sender closes its own if it wants.

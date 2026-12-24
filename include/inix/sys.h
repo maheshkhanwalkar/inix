@@ -161,6 +161,10 @@ static inline long sys_handle_dup(int h, uint64_t badge)
 static inline long sys_handle_dup_watched(int h, uint64_t badge)
 { return __inix_syscall3(SYS_handle_dup, h, badge, HANDLE_WATCH); }
 
+/* A weak copy of a badged handle: not counted for its watched badge (<sys/kobj.h>). */
+static inline long sys_handle_dup_weak(int h)
+{ return __inix_syscall3(SYS_handle_dup, h, 0, HANDLE_WEAK); }
+
 /* The next watched badge of an endpoint of ours with no handles left, or -EAGAIN. */
 static inline long sys_badge_released(int ep, uint64_t *badge)
 { return __inix_syscall2(SYS_badge_released, ep, (long)badge); }
