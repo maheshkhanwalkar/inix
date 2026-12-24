@@ -1,4 +1,4 @@
-/* Calendar time (UTC only). */
+/* Calendar time in UTC (local time is localtime.c's). */
 #include <errno.h>
 #include <stdbool.h>
 #include <time.h>
@@ -65,6 +65,8 @@ struct tm *gmtime_r(const time_t *t, struct tm *tm)
 	static const int before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
 	tm->tm_yday = before[m - 1] + d - 1 + (leap && m > 2);
 	tm->tm_isdst = 0;
+	tm->tm_gmtoff = 0;
+	tm->tm_zone = "UTC";
 	return tm;
 }
 
@@ -74,10 +76,14 @@ struct tm *gmtime(const time_t *t)
 	return gmtime_r(t, &tm);
 }
 
-/* The inverse: Hinnant's days_from_civil. */
+/* The inverse: Hinnant's days_from_civil.  (Any month: 12 is next January.) */
 time_t timegm(const struct tm *tm)
 {
-	long y = tm->tm_year + 1900L, m = tm->tm_mon + 1, d = tm->tm_mday;
+	long y = tm->tm_year + 1900L + tm->tm_mon / 12, m = tm->tm_mon % 12 + 1, d = tm->tm_mday;
+	if (m < 1) {
+		m += 12;
+		y--;
+	}
 	y -= m <= 2;
 	long era = (y >= 0 ? y : y - 399) / 400;
 	long yoe = y - era * 400;

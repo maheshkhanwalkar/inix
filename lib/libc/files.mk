@@ -8,10 +8,12 @@ libc-y := \
 	lib/libc/gen/exit.c \
 	lib/libc/gen/fnmatch.c \
 	lib/libc/gen/getpass.c \
+	lib/libc/gen/localtime.c \
 	lib/libc/gen/pwd.c \
 	lib/libc/gen/sha256.c \
 	lib/libc/gen/spawn.c \
 	lib/libc/gen/start.c \
+	lib/libc/gen/strftime.c \
 	lib/libc/gen/time.c \
 	lib/libc/inix/auth.c \
 	lib/libc/math/math.c \

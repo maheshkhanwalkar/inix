@@ -1,0 +1,24 @@
+.brief the local time zone
+.usage /etc/localtime
+/etc/localtime says the time zone, as a POSIX rule on one line (or it
+is a compiled zoneinfo file, whose last line is the rule).  The TZ
+variable, if set, says it instead; TZ=:file reads the rule from file.
+	std offset [dst [offset] [,start[/time],end[/time]]]
+std and dst are the names of standard and summer time, of three
+letters or more, or anything in <> ("<+0530>").  An offset is
+[+-]hh[:mm[:ss]] west of Greenwich, so UTC-5 is 5 and UTC+5:30 is
+-5:30; summer time is an hour ahead of standard unless it says.  start
+and end are the days the clocks change:
+	Mm.w.d    day d (0 Sunday) of week w (1-5, 5 the last) of month m
+	Jn        day n of the year, 1-365, never counting 29 February
+	n         day n of the year, 0-365
+time is when, in the local time then in effect, 02:00 unless it says.
+Summer time with no days is the United States' (M3.2.0,M11.1.0).
+	UTC0                                 UTC, which is also no rule
+	IST-5:30                             India
+	PST8PDT,M3.2.0,M11.1.0               the Pacific coast of America
+	CET-1CEST,M3.5.0,M10.5.0/3           central Europe
+	AEST-10AEDT,M10.1.0,M4.1.0/3         Sydney
+A program reads the zone when it first needs it, so programs already
+running (the panel, a clock) see a new one when next started.
+.see date(1)
