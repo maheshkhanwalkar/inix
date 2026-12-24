@@ -5,7 +5,9 @@
  * without one, /etc/localtime.  That file holds a rule, a line of text,
  * or is a compiled zoneinfo (TZif) file, whose last line is the rule
  * for times after its table; only that line is read.  No rule, or one
- * that does not parse, is UTC.
+ * that does not parse, is UTC.  It is read again when a minute has
+ * passed since it last was, so that programs that run on (the panel, a
+ * clock) follow a change.
  *
  *	std offset [dst [offset] [,start[/time],end[/time]]]
  *
@@ -25,6 +27,7 @@
 #include <unistd.h>
 
 #define ZONE_FILE "/etc/localtime"
+#define RELOAD_NS 60000000000LL   /* the zone is read again after a minute */
 
 /* A day of the year a change of time comes on, and when in it. */
 struct when {
@@ -40,6 +43,7 @@ static struct zone {
 	struct when start, end;
 } zone;
 static bool loaded;
+static long long loaded_at;             /* CLOCK_MONOTONIC, ns */
 
 char *tzname[2] = { zone.name[0], zone.name[1] };
 long timezone;
@@ -173,6 +177,13 @@ static bool read_rule(const char *path, char *rule, size_t size)
 	return true;
 }
 
+static long long monotonic(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
 void tzset(void)
 {
 	char rule[64];
@@ -186,11 +197,12 @@ void tzset(void)
 	timezone = zone.off[0];
 	daylight = zone.dst;
 	loaded = true;
+	loaded_at = monotonic();
 }
 
 static void load(void)
 {
-	if (!loaded)
+	if (!loaded || monotonic() - loaded_at >= RELOAD_NS)
 		tzset();
 }
 

@@ -19,6 +19,6 @@ Summer time with no days is the United States' (M3.2.0,M11.1.0).
 	PST8PDT,M3.2.0,M11.1.0               the Pacific coast of America
 	CET-1CEST,M3.5.0,M10.5.0/3           central Europe
 	AEST-10AEDT,M10.1.0,M4.1.0/3         Sydney
-A program reads the zone when it first needs it, so programs already
-running (the panel, a clock) see a new one when next started.
-.see date(1)
+A program reads the zone when it first needs it and again each minute,
+so programs that run on (the panel, a clock) follow a change.
+.see date(1) timezone(1)

@@ -29,7 +29,7 @@ time_t timegm(const struct tm *tm);
 
 /*
  * The local time zone (localtime(5)): TZ, else /etc/localtime.  It is
- * read when first needed; tzset() reads it again.  tzname is the names
+ * read when first needed, and again a minute later or on tzset().  tzname is the names
  * of standard and summer time, timezone the standard offset in seconds
  * west of UTC, daylight whether there is summer time.
  */
