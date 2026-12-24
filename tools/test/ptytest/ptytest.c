@@ -56,7 +56,7 @@ static int run_on(int slave, char *const argv[])
 {
 	struct spawn_fd fds[3];
 	for (int i = 0; i < 3; i++)
-		fds[i] = (struct spawn_fd){ i, fd_handle(slave), O_RDWR, 0 };
+		fds[i] = (struct spawn_fd){ .fd = i, .handle = fd_handle(slave), .flags = O_RDWR };
 	int pid = 0;
 	int proc = spawnv(argv[0], argv, &(struct spawn_opts){ .flags = SPAWN_SETPGID,
 							      .pid = &pid, .fds = fds, .nfds = 3 });
@@ -73,7 +73,7 @@ static int orphan(void)
 		return 1;
 	struct spawn_fd fds[3];
 	for (int i = 0; i < 3; i++)
-		fds[i] = (struct spawn_fd){ i, fd_handle(slave), O_RDWR, 0 };
+		fds[i] = (struct spawn_fd){ .fd = i, .handle = fd_handle(slave), .flags = O_RDWR };
 	int proc = spawnv("/bin/sleep", (char *[]){ "sleep", "20", NULL },
 			  &(struct spawn_opts){ .flags = SPAWN_SETPGID, .pid = &pid, .fds = fds,
 						.nfds = 3 });
@@ -184,7 +184,7 @@ int main(int argc, char **argv)
 	int p[2];
 	job = 0;
 	pipe(p);
-	struct spawn_fd out = { 1, fd_handle(p[1]), O_WRONLY, 0 };
+	struct spawn_fd out = { .fd = 1, .handle = fd_handle(p[1]), .flags = O_WRONLY };
 	proc = spawnv("/tests/ptytest", (char *[]){ "ptytest", "-orphan", NULL },
 		      &(struct spawn_opts){ .fds = &out, .nfds = 1 });
 	close(p[1]);

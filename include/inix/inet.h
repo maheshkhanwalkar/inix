@@ -7,13 +7,14 @@
 #define _INIX_INET_H_
 
 #include <stdint.h>
+#include <net/if.h>
 #include <netinet/in.h>
 
-/* Interface flags. */
-#define IFF_UP          0x1     /* configured to be used */
-#define IFF_LOOPBACK    0x2
-#define IFF_RUNNING     0x4     /* the link is up */
-#define IFF_DHCP        0x8     /* the address comes from DHCP */
+/*
+ * Interface flags: <net/if.h>'s IFF_UP (configured to be used),
+ * IFF_LOOPBACK and IFF_RUNNING (the link is up), and Inix's own:
+ */
+#define IFF_DHCP        0x1000000       /* the address comes from DHCP */
 
 /* An IPv6 address of an interface. */
 struct inet_if6 {

@@ -95,11 +95,12 @@ MUSL_NOSSP  := -fno-stack-protector
 MUSL_MEMOPS := -fno-tree-loop-distribute-patterns
 
 # Inix's sources see musl's internals too, and the Inix headers.
-# (musl's headers as system headers: its warnings are not ours.)
+# (musl's headers as system headers: its warnings are not ours.  Inix's
+# are not, so -MMD makes the objects depend on them.)
 MUSL_INC_DIRS := $(MUSL)/src/include $(MUSL)/src/internal $(LIBC_INC) $(MUSL)/include
 LIBC_INIX_CFLAGS := $(filter-out -std=c99 $(addprefix -I,$(MUSL_INC_DIRS)),$(MUSL_CFLAGS)) \
 	$(addprefix -isystem ,$(MUSL_INC_DIRS)) -std=gnu11 -D_GNU_SOURCE \
-	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -idirafter include
+	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -Iinclude
 
 # Copies of musl's files, changed a little, are built as musl's own,
 # beside the directory they come from.

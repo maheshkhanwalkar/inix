@@ -17,13 +17,13 @@ DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
 
 # The C library: musl, over Inix's system interface (lib/libc/musl.mk).
-# Programs see its headers, then the compiler's (stddef.h...), then
-# Inix's own for <inix/...>; the kernel's interface is <inix/sys/...>.
+# Programs see Inix's own headers for <inix/...> (not as system headers,
+# so that -MMD makes programs depend on them), musl's, then the
+# compiler's (stddef.h...); the kernel's interface is <inix/sys/...>.
 include lib/libc/musl.mk
 
 USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
-	-nostdinc -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include) \
-	-idirafter include
+	-nostdinc -Iinclude -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include)
 USER_LDS    := lib/csu/$(MACHINE)/ld.script
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
 USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))

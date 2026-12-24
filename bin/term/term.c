@@ -387,7 +387,7 @@ static int run(char *const argv[])
 	}
 	struct spawn_fd fds[3];
 	for (int i = 0; i < 3; i++)
-		fds[i] = (struct spawn_fd){ i, fd_handle(slave), O_RDWR, 0 };
+		fds[i] = (struct spawn_fd){ .fd = i, .handle = fd_handle(slave), .flags = O_RDWR };
 	setenv("TERM", "xterm", 1);
 	int proc = spawnvp(argv[0], argv, &(struct spawn_opts){ .flags = SPAWN_SETPGID,
 							       .pid = &pid, .fds = fds,

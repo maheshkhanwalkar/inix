@@ -46,11 +46,14 @@ static void show6(const struct inet_if6 *a, const char *ifname)
 
 static void show(const struct inet_if *f)
 {
-	static const char *const names[] = { "UP", "LOOPBACK", "RUNNING", "DHCP" };
+	static const struct { unsigned flag; const char *name; } names[] = {
+		{ IFF_UP, "UP" }, { IFF_LOOPBACK, "LOOPBACK" }, { IFF_RUNNING, "RUNNING" },
+		{ IFF_DHCP, "DHCP" },
+	};
 	printf("%s: flags=<", f->name);
-	for (int i = 0, first = 1; i < 4; i++)
-		if (f->flags & (1u << i)) {
-			printf("%s%s", first ? "" : ",", names[i]);
+	for (size_t i = 0, first = 1; i < sizeof(names) / sizeof(names[0]); i++)
+		if (f->flags & names[i].flag) {
+			printf("%s%s", first ? "" : ",", names[i].name);
 			first = 0;
 		}
 	printf("> mtu %u\n", f->mtu);
