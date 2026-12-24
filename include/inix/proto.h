@@ -234,16 +234,25 @@ struct io_dirent {
 #define AUTH_SUDO_LIST  0x0704  /* -> bulk: the rules for the caller, one a line */
 
 /*
- * Network interfaces: Ethernet drivers register each as net/en0, ...
- * They have one client, the Internet server, which attaches with an
- * endpoint to be notified on when frames come in, then fetches them in
- * batches.  Frames are without the FCS.
+ * Network interfaces.  Ethernet drivers register each controller as
+ * nic/en0, ...; the switch (servers/switch) attaches to them and
+ * registers a port of its own for each as net/en0, ..., with the
+ * controller's address, for the Internet server, and makes more ports
+ * on request, each with an address of its own (SWITCH_PORT: a jail's).
+ * An interface has one client, which attaches with an endpoint to be
+ * notified on when frames come in, then fetches them in batches.
+ * Frames are without the FCS.
  */
 #define NET_INFO        0x0800  /* -> w0: link up, w1: MTU, w2: MAC (byte 0 lowest) */
-#define NET_ATTACH      0x0801  /* w3: endpoint, w0: bits to notify it with */
+#define NET_ATTACH      0x0801  /* w3: endpoint, w0: bits to notify it with,
+				   w1: NET_PROMISC: frames for any address too */
 #define NET_SEND        0x0802  /* bulk: one frame */
 #define NET_RECV        0x0803  /* -> w1: frames, bulk: each a uint16_t length and the
 				   frame, padded to an even length; w0: 0 if none */
+#define NET_PROMISC     1
+
+#define SWITCH_PORT     0x0a00  /* w0: the interface's index (0: the first) -> w3: a new
+				   port, w2: its MAC; gone when its handles are (root) */
 
 /*
  * The Internet server (inet).  INET_SOCKET makes a socket, which is an

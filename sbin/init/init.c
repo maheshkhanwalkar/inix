@@ -19,7 +19,9 @@
  *   pty       pseudo-terminals
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
- *   e1000     Ethernet controllers, registered as net/...
+ *   e1000     Ethernet controllers, registered as nic/...
+ *   switch    a virtual switch on each, its port for us registered as
+ *             net/... (others are jails', jail(8))
  *   inet      the Internet server (TCP/IP over those), registered as inet
  *   authd     checks passwords (for login, su and passwd)
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
@@ -294,6 +296,10 @@ static void boot(void *arg)
 		if (start_driver("sbin/e1000", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
 			sys_handle_close(nics);
 	}
+	int sw;
+	if (initrd_find("sbin/switch", &len) &&
+	    start("sbin/switch", (char *[]){ "switch", NULL }, &server, &sw) >= 0)
+		ns_add("switch", 6, sw);
 	int inet;
 	if (initrd_find("sbin/inet", &len) &&
 	    start("sbin/inet", (char *[]){ "inet", NULL }, &server, &inet) >= 0)

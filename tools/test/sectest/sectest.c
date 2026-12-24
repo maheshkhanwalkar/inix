@@ -105,6 +105,24 @@ static void console_checks(void)
 	check("init does not halt for us", reboot(RB_HALT_SYSTEM) < 0 && errno == EPERM);
 }
 
+/* The network: the switch's ports are root's to make and to attach to. */
+static void switch_checks(void)
+{
+	int sw = ns_lookup("switch", false), en = ns_lookup("net/en0", false);
+	struct ipc_msg m = { .tag = SWITCH_PORT };
+	check("the switch makes no port for us", sw > 0 && ipc_rpc(sw, &m) == -EPERM);
+	int ep = sys_endpoint_create();
+	m = (struct ipc_msg){ .tag = NET_ATTACH | IPC_TAG_HANDLE, .w = { 1, 0, 0, ep } };
+	check("nor lets us take the system's interface", en > 0 && ipc_rpc(en, &m) == -EPERM);
+	char frames[64] = { 0 };
+	m = (struct ipc_msg){ .tag = NET_RECV, .rbuf = frames, .rmax = sizeof(frames) };
+	check("whose frames are not for us to read", en > 0 && ipc_rpc(en, &m) == -EPERM);
+	m = (struct ipc_msg){ .tag = NET_SEND, .sbuf = frames, .slen = sizeof(frames) };
+	check("nor to send", en > 0 && ipc_rpc(en, &m) == -EPERM);
+	int nic = ns_lookup("nic/en0", false);
+	check("nor the controller's", nic > 0 && ipc_rpc(nic, &m) == -EPERM);
+}
+
 /* ------------------------------------------------------- stale handles */
 
 static long call(int h, uint64_t label)
@@ -216,6 +234,7 @@ int main(int argc, char **argv)
 	}
 	kernel_checks(argv[0]);
 	console_checks();
+	switch_checks();
 	file_checks();
 	pipe_checks();
 	auth_checks();

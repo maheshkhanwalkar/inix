@@ -60,3 +60,7 @@ PROGS-$(CONFIG_SRV_INET) += servers/inet
 servers/inet_SRCS := servers/inet/main.c servers/inet/if.c servers/inet/ip.c servers/inet/ip6.c \
 	servers/inet/socket.c servers/inet/tcp.c servers/inet/dhcp.c
 servers/inet_DEST := sbin/inet
+
+PROGS-$(CONFIG_SRV_INET) += servers/switch
+servers/switch_SRCS := servers/switch/switch.c
+servers/switch_DEST := sbin/switch

@@ -4,7 +4,8 @@
  * Works with the 82540EM/82545EM (QEMU's "e1000") and the 82574L
  * (QEMU's "e1000e", the default NIC of its q35 machine) through the
  * register set they share, with legacy descriptors.  Each controller
- * found is registered as net/en<n>; see NET_* in <inix/proto.h>.
+ * found is registered as nic/en<n>, for the switch; see NET_* in
+ * <inix/proto.h>.
  *
  * Received frames stay in the receive ring until the client fetches
  * them (NET_RECV), so there is no copy in between: an interrupt only
@@ -39,6 +40,7 @@
 #define  INT_RXT0    (1u << 7)          /* frame received */
 #define REG_RCTL     0x0100
 #define  RCTL_EN     (1u << 1)
+#define  RCTL_UPE    (1u << 3)          /* accept all unicast */
 #define  RCTL_MPE    (1u << 4)          /* accept all multicast */
 #define  RCTL_BAM    (1u << 15)         /* accept broadcast */
 #define  RCTL_SECRC  (1u << 26)         /* strip the FCS */
@@ -259,10 +261,15 @@ static void service(struct nic *n)
 		ipc_notify(n->client, n->client_bits);
 }
 
+/* Anyone may ask about a controller; the rest is root's (the switch's). */
 static long nic_request(struct nic *n, struct ipc_msg *req, uint8_t *buf,
 			struct ipc_msg *reply)
 {
-	switch (IPC_LABEL(req->tag)) {
+	struct cred cr;
+	uint32_t label = IPC_LABEL(req->tag);
+	if (label != NET_INFO && (sys_ipc_cred(req->token, &cr) < 0 || !cred_is_root(&cr)))
+		return -EPERM;
+	switch (label) {
 	case NET_INFO: {
 		uint64_t mac = 0;
 		for (int i = 5; i >= 0; i--)
@@ -272,15 +279,14 @@ static long nic_request(struct nic *n, struct ipc_msg *req, uint8_t *buf,
 		return (rd(n, REG_STATUS) & STATUS_LU) != 0;
 	}
 	case NET_ATTACH: {
-		struct cred cr;
-		if (sys_ipc_cred(req->token, &cr) < 0 || !cred_is_root(&cr))
-			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
 		if (n->client)
 			sys_handle_close(n->client);
 		n->client = server_take_handle(req);
 		n->client_bits = req->w[0];
+		wr(n, REG_RCTL, RCTL_EN | RCTL_MPE | RCTL_BAM | RCTL_SECRC |
+				(req->w[1] & NET_PROMISC ? RCTL_UPE : 0));
 		service(n);
 		return 0;
 	}
@@ -356,7 +362,7 @@ int main(void)
 	}
 	for (int i = 0; i < nnics; i++) {
 		char name[16];
-		snprintf(name, sizeof(name), "net/%s", nics[i].name);
+		snprintf(name, sizeof(name), "nic/%s", nics[i].name);
 		int h = sys_handle_dup(endpoint, i + 2);
 		if (h >= 0) {
 			ns_register(name, h);

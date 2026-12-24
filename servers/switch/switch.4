@@ -1,0 +1,17 @@
+.brief the virtual Ethernet switch
+.usage /srv/switch /srv/net/en0 /srv/nic/en0
+switch puts a virtual switch on each network controller, so that more
+than one Internet server can share it: the system's, and each jail's
+(jail(8)).  The drivers register the controllers as nic/en0, ...; the
+switch attaches to each, and registers a port for it as net/en0, ...,
+with the controller's own address, which the system's inet uses as it
+would the controller.  On request (root's, through /srv/switch) it
+makes another port on a controller, with an address of its own,
+02:49:4e:<controller>:00:<slot>, which goes when nobody holds it.
+
+Frames go to the port whose address they are for; broadcast and
+multicast ones to every port and out; the rest out of the controller.
+Frames between ports never leave the machine.  A port sends from its
+own address only.  The system's ports (and the controllers) are root's
+to use; a jail's, whoever holds it.
+.see jail(8) ifconfig(8)

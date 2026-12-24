@@ -33,9 +33,10 @@ endpoint, or dies.  Each gets exactly the handles it needs:
 | 10 | pty | | `pty` |
 | 11 | pci | `config`, `memory`, `io`, `msi` | |
 | 12 | ahci | `pci`; driver rights | `blk/sd0`, `blk/sd0p1`, ... |
-| 13 | e1000 | `pci`; driver rights | `net/en0`, ... |
-| 14 | inet | | `inet` |
-| 15 | authd | | `auth` |
+| 13 | e1000 | `pci`; driver rights | `nic/en0`, ... |
+| 14 | switch | | `switch`, `net/en0`, ... |
+| 15 | inet | | `inet` |
+| 16 | authd | | `auth` |
 
 Servers run at priority 12 and drivers at 8; programs run at 16.
 A server or driver that is configured out isn't in the initrd, and init
@@ -67,7 +68,7 @@ off (through ACPI).
 ## The name service
 
 The name service maps names to handles: `console`, `auth`, `pipe`,
-`blk/sd0p1`, `net/en0`.  Servers register the badged handles that
+`blk/sd0p1`, `nic/en0`.  Servers register the badged handles that
 clients should use; a lookup gets a copy.
 
 - **Only root may register** a name.  Clients trust what they look up
@@ -124,6 +125,7 @@ asks for one with `startup_handle("name")`.
 | pipe | `servers/pipe` | pipes | below |
 | local | `servers/local` | local sockets (`AF_UNIX`) | [networking.md](networking.md) |
 | inet | `servers/inet` | TCP/IP | [networking.md](networking.md) |
+| switch | `servers/switch` | a virtual Ethernet switch on each controller, for jails' networks | [networking.md](networking.md) |
 | pci | `servers/pci` | the PCI configuration space | below |
 | authd | `servers/authd` | `/etc/shadow`; logging in, passwords, sudo | below |
 
@@ -168,7 +170,7 @@ Drivers aren't restarted.
 | Driver | Source | What it does |
 |---|---|---|
 | ahci | `drivers/ahci` | SATA disks on AHCI controllers.  Each disk and each partition (GPT, or MBR primary partitions) is a block device: a badge, registered as `blk/sd0`, `blk/sd0p1`, ...  One request at a time, through one 64 KiB DMA buffer, which the IPC copies to and from directly.  Completion by MSI, or polled.  Only root may open a block device. |
-| e1000 | `drivers/e1000` | Intel 82574L (QEMU's `e1000e`, by MSI) and 8254x (QEMU's `e1000`, polled at each tick), registered as `net/en0`, ...  Received frames stay in the receive ring until inet fetches them (`NET_RECV`), many per call. |
+| e1000 | `drivers/e1000` | Intel 82574L (QEMU's `e1000e`, by MSI) and 8254x (QEMU's `e1000`, polled at each tick), registered as `nic/en0`, ... (for the switch, which registers `net/en0`).  Received frames stay in the receive ring until inet fetches them (`NET_RECV`), many per call. |
 | i8042 | `drivers/i8042` | The PS/2 keyboard and mouse.  Scan codes become USB HID key codes, and the mouse's packets (with the IntelliMouse wheel) become motion and button events.  Both go to the seat, a batch per interrupt. |
 
 ### authd and users

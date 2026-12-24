@@ -53,7 +53,7 @@ requests to"; everything below the kernel line runs in user mode.
    |   ------------->  msdosfs (/boot) -----> ahci
    |   ------------->  init's name service (/srv)
    |
-  pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> e1000 (net/...)
+  pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> switch --> e1000 (nic/...)
   console <-- seat <-- i8042 (keyboard, mouse)
   authd (passwords, sudo)                   pci (for the drivers)
  ------------------------------------------------------------------
