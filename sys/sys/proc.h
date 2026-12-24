@@ -91,6 +91,7 @@ struct thread {
 #define P_STOPPED  0x8              /* stopped (SIGSTOP...): threads wait in userret */
 #define P_STOPNOTE 0x10             /* a stop not yet reported by SYS_wait */
 #define P_CONTNOTE 0x20             /* a continue not yet reported by SYS_wait */
+#define P_WAITED   0x40             /* its exit was reported by SYS_waitpid */
 
 /* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
 struct proc_watch {
@@ -113,6 +114,7 @@ struct proc {
 	struct handle *p_handles;
 	int p_nhandles;
 	struct threadq p_waiters;       /* threads in SYS_wait on us */
+	struct threadq p_childq;        /* our threads in SYS_waitpid, for our children */
 	struct threadq p_stopq;         /* our threads, while we are stopped */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */

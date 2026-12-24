@@ -41,6 +41,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_sigtimedwait] = sys_sigtimedwait,
 	[SYS_sigaltstack] = sys_sigaltstack,
 	[SYS_clone] = sys_clone,
+	[SYS_waitpid] = sys_waitpid,
 	[SYS_spawn] = sys_spawn,
 	[SYS_wait] = sys_wait,
 	[SYS_proc_kill] = sys_proc_kill,
@@ -84,7 +85,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
  */
 static bool restartable(uint64_t num)
 {
-	return num == SYS_ipc_call || num == SYS_wait;
+	return num == SYS_ipc_call || num == SYS_wait || num == SYS_waitpid;
 }
 
 /* Called by the machine dependent entry code with the kernel lock held. */

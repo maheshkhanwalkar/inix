@@ -75,6 +75,8 @@ void proc_stop(struct proc *p, int sig)
 			cpu_send_resched(td->td_cpu);
 	sched_wake_all(&p->p_waiters, 0);
 	struct proc *parent = proc_find(p->p_ppid);
+	if (parent)
+		sched_wake_all(&parent->p_childq, 0);
 	if (parent && !(parent->p_sigacts[SIGCHLD].sa_flags & SA_NOCLDSTOP))
 		psignal(parent, SIGCHLD);
 }
@@ -86,6 +88,9 @@ static void proc_continue(struct proc *p)
 	p->p_flags = (p->p_flags & ~(P_STOPPED | P_STOPNOTE)) | P_CONTNOTE;
 	sched_wake_all(&p->p_stopq, 0);
 	sched_wake_all(&p->p_waiters, 0);
+	struct proc *parent = proc_find(p->p_ppid);
+	if (parent)
+		sched_wake_all(&parent->p_childq, 0);
 }
 
 /* Would td take sig now: it does not block it, or waits for it (sigtimedwait)? */

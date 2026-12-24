@@ -45,6 +45,7 @@ void thread_init(void)
 	proc0.p_kobj.ko_refs = 1;
 	LIST_INIT(&proc0.p_threads);
 	TAILQ_INIT(&proc0.p_waiters);
+	TAILQ_INIT(&proc0.p_childq);
 	TAILQ_INIT(&proc0.p_stopq);
 	TAILQ_INIT(&proc0.p_callers);
 	LIST_INIT(&proc0.p_endpoints);

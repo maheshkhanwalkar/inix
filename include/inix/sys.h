@@ -83,6 +83,10 @@ static inline long sys_spawn(const void *image, size_t len, const struct spawn_a
 static inline long sys_wait(int proc, int options)
 { return __inix_syscall2(SYS_wait, proc, options); }
 
+/* A child's exit (or stop): its pid and status (see sys_waitpid in kern_proc.c). */
+static inline long sys_waitpid(long pid, int options, int *status)
+{ return __inix_syscall3(SYS_waitpid, pid, options, (long)status); }
+
 /* Kill a process we hold a handle to (no permission check: the handle is it). */
 static inline long sys_proc_kill(int proc)
 { return __inix_syscall1(SYS_proc_kill, proc); }

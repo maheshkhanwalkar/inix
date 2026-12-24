@@ -57,6 +57,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
+	TAILQ_INIT(&p->p_childq);
 	TAILQ_INIT(&p->p_stopq);
 	TAILQ_INIT(&p->p_callers);
 	LIST_INIT(&p->p_endpoints);
@@ -136,8 +137,10 @@ void proc_zombie(struct proc *p)
 	p->p_flags |= P_ZOMBIE;
 	sched_wake_all(&p->p_waiters, 0);
 	struct proc *parent = proc_find(p->p_ppid);
-	if (parent)
+	if (parent) {
+		sched_wake_all(&parent->p_childq, 0);
 		psignal(parent, SIGCHLD);
+	}
 	struct proc_watch *w;
 	while ((w = p->p_watches)) {
 		p->p_watches = w->next;
@@ -198,6 +201,58 @@ long sys_wait(struct trap_frame *f)
 		if (thread_interrupted(curthread))
 			return -EINTR;
 		int err = sched_wait(&p->p_waiters);
+		if (err)
+			return err;
+	}
+}
+
+/*
+ * waitpid(pid, options, int *status): wait for a child of ours to exit,
+ * or to stop or continue if options ask (WUNTRACED, WCONTINUED): pid >
+ * 0 is that child, -1 any, 0 any of our process group, < -1 any of the
+ * group -pid.  Returns the child's pid and its status, 0 with WNOHANG
+ * if none has, or -ECHILD if there is none to wait for.  An exit is
+ * reported once; the child is gone once its handles are closed too.
+ */
+long sys_waitpid(struct trap_frame *f)
+{
+	int pid = frame_arg(f, 0), options = frame_arg(f, 1);
+	uintptr_t ustatus = frame_arg(f, 2);
+	struct proc *self = curproc, *p;
+
+	for (;;) {
+		bool any = false;
+		LIST_FOREACH(p, &allproc, p_list) {
+			if (p->p_ppid != self->p_pid || p == self || (p->p_flags & P_WAITED))
+				continue;
+			if (pid > 0 ? p->p_pid != pid : pid == 0 ? p->p_pgid != self->p_pgid :
+			    pid < -1 ? p->p_pgid != -pid : false)
+				continue;
+			any = true;
+			int status;
+			if (p->p_flags & P_ZOMBIE) {
+				p->p_flags |= P_WAITED;
+				status = p->p_status;
+			} else if ((options & WUNTRACED) && (p->p_flags & P_STOPNOTE)) {
+				p->p_flags &= ~P_STOPNOTE;
+				status = W_STOPCODE(p->p_stopsig);
+			} else if ((options & WCONTINUED) && (p->p_flags & P_CONTNOTE)) {
+				p->p_flags &= ~P_CONTNOTE;
+				status = 0xffff;
+			} else {
+				continue;
+			}
+			if (ustatus && copyout(&status, (void *)ustatus, sizeof(status)))
+				return -EFAULT;
+			return p->p_pid;
+		}
+		if (!any)
+			return -ECHILD;
+		if (options & WNOHANG)
+			return 0;
+		if (thread_interrupted(curthread))
+			return -EINTR;
+		int err = sched_wait(&self->p_childq);
 		if (err)
 			return err;
 	}

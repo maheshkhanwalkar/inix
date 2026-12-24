@@ -224,6 +224,29 @@ static void stop_and_continue(void)
 	      sigaction(SIGSTOP, &(struct sigaction){ .sa_handler = on_usr1 }, NULL) < 0);
 }
 
+/* waitpid: children by pid, any, or none left. */
+static void waits(void)
+{
+	char *quick[] = { "true", NULL }, *slow[] = { "sleep", "1", NULL };
+	int a, b, status = -1;
+	int ha = spawnv("/bin/true", quick, &(struct spawn_opts){ .pid = &a });
+	int hb = spawnv("/bin/sleep", slow, &(struct spawn_opts){ .pid = &b });
+
+	check("waitpid: WNOHANG, the sleeper still runs", sys_waitpid(b, WNOHANG, &status) == 0);
+	check("waitpid: any child: the quick one", sys_waitpid(-1, 0, &status) == a &&
+	      WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	kill(b, SIGSTOP);
+	check("waitpid: WUNTRACED, the sleeper stopped",
+	      sys_waitpid(-1, WUNTRACED, &status) == b && WIFSTOPPED(status));
+	kill(b, SIGTERM);
+	kill(b, SIGCONT);
+	check("waitpid: that one, killed", sys_waitpid(b, 0, &status) == b &&
+	      WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+	check("waitpid: none left (ECHILD)", sys_waitpid(-1, WNOHANG, &status) == -ECHILD);
+	sys_handle_close(ha);
+	sys_handle_close(hb);
+}
+
 /* ----------------------------------------- what a handler is told */
 
 static siginfo_t got;
@@ -395,6 +418,7 @@ int main(void)
 	stale_reply();
 	interrupted_server();
 	stop_and_continue();
+	waits();
 	handlers();
 	printf("sigtest: %d failed\n", failures);
 	return failures != 0;
