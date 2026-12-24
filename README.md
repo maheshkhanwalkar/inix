@@ -98,6 +98,10 @@ This is a hobby system, and it has gaps:
 - **Local sockets:** a local socket's name is not a file, and no
   descriptors or credentials pass over one.
 
+## License
+
+Inix is under the MIT license; see `LICENSE`.
+
 ## Third-party code
 
 - musl (`contrib/musl`): MIT license, see `contrib/musl/COPYRIGHT`.
