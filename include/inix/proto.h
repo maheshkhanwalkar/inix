@@ -241,6 +241,33 @@ struct io_dirent {
 #define SOCK_GETOPT     0x0919  /* w0: level, w1: option -> w1: value */
 
 /*
+ * Local sockets (the local server, AF_UNIX).  LOCAL_SOCKET makes a
+ * socket, an open file of the server as the Internet server's are, and
+ * the SOCK_* requests work on it, but an address is a name, which
+ * travels as bulk data: an absolute path, or an abstract name (a NUL
+ * byte first), of at most LOCAL_NAME_MAX bytes.  The server keeps the
+ * names, not a file system: a name goes when its socket is closed.
+ *
+ *   SOCK_BIND, SOCK_CONNECT  bulk: the name (connect, none: dissolve a
+ *                            datagram association); w0: MSG_DONTWAIT
+ *   SOCK_ACCEPT              w0: MSG_DONTWAIT -> w3: the connection's
+ *                            socket handle, bulk: the peer's name
+ *   SOCK_SEND                w0: MSG_*, w1: length of the destination's
+ *                            name (0: the connected one), bulk: the
+ *                            name, then the data -> w0: bytes sent
+ *   SOCK_RECV                w0: MSG_* | SOCK_RECV_NAME, w1: most bytes
+ *                            -> bulk: the data; with SOCK_RECV_NAME, the
+ *                            sender's name first, w1: its length
+ *   SOCK_NAME                w0: 0 ours, 1 the peer's -> bulk: the name
+ *   SOCK_GETOPT SO_PEERCRED  -> w1: pid, w2: uid, w3: gid of the peer
+ */
+#define LOCAL_SOCKET    0x0e00  /* w0: SOCK_STREAM, SOCK_DGRAM or SOCK_SEQPACKET
+				   -> w3: socket handle */
+#define LOCAL_PAIR      0x0e01  /* on a new socket -> w3: another, connected to it */
+#define LOCAL_NAME_MAX  108     /* (sun_path) */
+#define SOCK_RECV_NAME  (1ull << 40)
+
+/*
  * PCI (the pci server), for drivers.  PCI_FIND gives out each function
  * to one driver at a time, until it gives it back with PCI_RELEASE; the
  * badge of the handle it returns selects the function in the other

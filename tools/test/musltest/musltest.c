@@ -2,10 +2,11 @@
  * musltest: the C library (musl over Inix's system interface,
  * lib/libc/syscall) at work: start-up, stdio, memory, files and
  * directories, threads and thread-local storage, signals, processes,
- * pipes and poll, time.  Prints "ok" or "FAIL" for each check.
+ * pipes and poll, time, local sockets.  Prints "ok" or "FAIL" for each check.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <stddef.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -22,7 +23,9 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -452,6 +455,120 @@ static void network(void)
 		freeaddrinfo(ai);
 }
 
+/* ------------------------------------------------- local sockets */
+
+static void *local_client(void *arg)
+{
+	struct sockaddr_un *sun = arg;
+	int s = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (connect(s, (struct sockaddr *)sun, sizeof(*sun)) == 0)
+		write(s, "ping", 4);
+	char c;
+	read(s, &c, 1);                 /* (until the server closes) */
+	close(s);
+	return NULL;
+}
+
+/* The child for local_sockets: echo what comes on standard input. */
+static int echo_child(void)
+{
+	char buf[64];
+	ssize_t n = read(0, buf, sizeof(buf));
+	return write(0, buf, n > 0 ? n : 0) == n ? 0 : 1;
+}
+
+static void local_sockets(const char *self)
+{
+	int sv[2];
+	char buf[64];
+	struct ucred cr;
+	socklen_t len = sizeof(cr);
+
+	/* socketpair: both ways, with a child; end of file once it is gone. */
+	check("socketpair", socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) == 0);
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, sv[1], 0);
+	pid_t pid = -1;
+	char *argv[] = { (char *)self, "echo", NULL };
+	posix_spawn(&pid, self, &fa, NULL, argv, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	close(sv[1]);
+	check("socketpair: with a child",
+	      write(sv[0], "hello", 5) == 5 && read(sv[0], buf, sizeof(buf)) == 5 &&
+	      !memcmp(buf, "hello", 5));
+	check("socketpair: the child's status", child_status(pid) == 0);
+	check("socketpair: end of file once the peer is gone", read(sv[0], buf, sizeof(buf)) == 0);
+	check("socketpair: EPIPE", send(sv[0], "x", 1, MSG_NOSIGNAL) < 0 && errno == EPIPE);
+	got = 0;
+	signal(SIGPIPE, handler);
+	check("socketpair: SIGPIPE", write(sv[0], "x", 1) < 0 && errno == EPIPE && got == SIGPIPE);
+	signal(SIGPIPE, SIG_DFL);
+	close(sv[0]);
+
+	check("socketpair: SO_PEERCRED",
+	      socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0 &&
+	      getsockopt(sv[0], SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0 &&
+	      cr.pid == getpid() && cr.uid == getuid());
+	int type, flags = fcntl(sv[1], F_GETFL);
+	len = sizeof(type);
+	fcntl(sv[1], F_SETFL, flags | O_NONBLOCK);
+	check("socketpair: nonblocking recv", recv(sv[1], buf, 1, 0) < 0 && errno == EAGAIN);
+	struct pollfd pfd = { .fd = sv[1], .events = POLLIN };
+	write(sv[0], "z", 1);
+	check("socketpair: poll", poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN));
+	check("socketpair: SO_TYPE", getsockopt(sv[0], SOL_SOCKET, SO_TYPE, &type, &len) == 0 &&
+	      type == SOCK_STREAM);
+	close(sv[0]);
+	close(sv[1]);
+
+	/* Datagrams keep their boundaries. */
+	check("socketpair: datagrams", socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0 &&
+	      send(sv[0], "ab", 2, 0) == 2 && send(sv[0], "cde", 3, 0) == 3 &&
+	      recv(sv[1], buf, sizeof(buf), 0) == 2 && recv(sv[1], buf, sizeof(buf), 0) == 3 &&
+	      !memcmp(buf, "cde", 3));
+	close(sv[0]);
+	close(sv[1]);
+
+	/* A named stream socket: bind, listen, accept. */
+	struct sockaddr_un sun = { .sun_family = AF_UNIX, .sun_path = "/tmp/musltest.sock" };
+	int l = socket(AF_UNIX, SOCK_STREAM, 0);
+	check("bind, listen", bind(l, (struct sockaddr *)&sun, sizeof(sun)) == 0 && listen(l, 4) == 0);
+	check("bind: EADDRINUSE", bind(socket(AF_UNIX, SOCK_STREAM, 0), (struct sockaddr *)&sun,
+				       sizeof(sun)) < 0 && errno == EADDRINUSE);
+	pthread_t t;
+	pthread_create(&t, NULL, local_client, &sun);
+	int a = accept(l, NULL, NULL);
+	check("accept, connect", a >= 0 && read(a, buf, 4) == 4 && !memcmp(buf, "ping", 4));
+	struct sockaddr_un name;
+	len = sizeof(name);
+	check("getsockname", getsockname(a, (struct sockaddr *)&name, &len) == 0 &&
+	      name.sun_family == AF_UNIX && !strcmp(name.sun_path, sun.sun_path));
+	close(a);
+	pthread_join(t, NULL);
+	close(l);
+	struct sockaddr_un gone = sun;
+	int c = socket(AF_UNIX, SOCK_STREAM, 0);
+	check("connect: the name goes with its socket",
+	      connect(c, (struct sockaddr *)&gone, sizeof(gone)) < 0 && errno == ENOENT);
+	close(c);
+
+	/* Named datagram sockets: the sender's name comes with each. */
+	struct sockaddr_un da = { .sun_family = AF_UNIX, .sun_path = "\0musltest-a" };
+	struct sockaddr_un db = { .sun_family = AF_UNIX, .sun_path = "\0musltest-b" };
+	socklen_t dlen = offsetof(struct sockaddr_un, sun_path) + 11;
+	int x = socket(AF_UNIX, SOCK_DGRAM, 0), y = socket(AF_UNIX, SOCK_DGRAM, 0);
+	bind(x, (struct sockaddr *)&da, dlen);
+	bind(y, (struct sockaddr *)&db, dlen);
+	len = sizeof(name);
+	check("sendto, recvfrom",
+	      sendto(x, "dg", 2, 0, (struct sockaddr *)&db, dlen) == 2 &&
+	      recvfrom(y, buf, sizeof(buf), 0, (struct sockaddr *)&name, &len) == 2 &&
+	      len == dlen && !memcmp(name.sun_path, da.sun_path, 11));
+	close(x);
+	close(y);
+}
+
 /* ---------------------------------------------------------- time */
 
 static volatile sig_atomic_t alarms;
@@ -499,6 +616,8 @@ int main(int argc, char **argv)
 {
 	if (argc == 3 && !strcmp(argv[1], "lock"))
 		return lock_child(argv[2]);
+	if (argc == 2 && !strcmp(argv[1], "echo"))
+		return echo_child();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	startup(argc, argv);
 	library();
@@ -512,6 +631,7 @@ int main(int argc, char **argv)
 	timers();
 	locks(argv[0]);
 	network();
+	local_sockets(argv[0]);
 	printf("musltest: %d failed\n", failures);
 	return failures != 0;
 }

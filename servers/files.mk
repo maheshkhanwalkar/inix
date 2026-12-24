@@ -1,6 +1,7 @@
 # System servers, installed in /sbin.
 PROGS += servers/console servers/seat servers/vfs servers/tarfs servers/pci
 PROGS-$(CONFIG_SRV_PIPE) += servers/pipe
+PROGS-$(CONFIG_SRV_LOCAL) += servers/local
 PROGS-$(CONFIG_SRV_PTY) += servers/pty
 PROGS-$(CONFIG_FS_MSDOSFS) += servers/msdosfs
 PROGS-$(CONFIG_FS_EXT2FS) += servers/ext2fs
@@ -36,6 +37,9 @@ servers/tarfs_LIBS := libfs
 
 servers/pipe_SRCS := servers/pipe/pipe.c
 servers/pipe_DEST := sbin/pipe
+
+servers/local_SRCS := servers/local/local.c
+servers/local_DEST := sbin/local
 
 servers/msdosfs_SRCS := servers/msdosfs/msdosfs.c
 servers/msdosfs_DEST := sbin/msdosfs

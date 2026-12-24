@@ -11,6 +11,7 @@
  *   vfs       the file name space
  *   tarfs     the initrd as the root file system
  *   pipe      pipes
+ *   local     local sockets (AF_UNIX)
  *   pty       pseudo-terminals, for terminals in windows
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
@@ -328,6 +329,10 @@ static void boot(void *arg)
 	int pipes;
 	if (start("sbin/pipe", (char *[]){ "pipe", NULL }, &server, &pipes) >= 0)
 		ns_add("pipe", 4, pipes);
+	int locals;
+	if (initrd_find("sbin/local", &len) &&
+	    start("sbin/local", (char *[]){ "local", NULL }, &server, &locals) >= 0)
+		ns_add("local", 5, locals);
 	int ptys;
 	if (initrd_find("sbin/pty", &len) &&
 	    start("sbin/pty", (char *[]){ "pty", NULL }, &server, &ptys) >= 0)

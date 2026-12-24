@@ -41,6 +41,7 @@ struct ofile {
 	volatile int lock[1];   /* for offset */
 	volatile int refs;      /* descriptors and callers using it */
 	char *path;             /* what it was opened as (absolute), or NULL */
+	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
 	struct epoll *epoll;    /* OF_EPOLL */
 };
 

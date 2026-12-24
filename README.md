@@ -93,7 +93,7 @@ The configuration language is a subset of Linux's Kconfig, implemented by
 - the loader: the preferred screen resolution;
 - the userland (`drivers/Kconfig`, `servers/Kconfig`): the keyboard and
   mouse, SATA and Ethernet drivers, the FAT and ext2/3/4 file systems, pipes,
-  networking, the display;
+  local sockets, networking, the display;
 - the disk image: the sizes of the EFI system partition and of the data
   partition, and the data partition's file system (ext4 by default).
 
@@ -127,8 +127,8 @@ The layout follows the BSDs:
     contrib/            code from elsewhere: musl
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
-    servers/            console, seat, display, vfs, tarfs, pipe, pty,
-                        msdosfs, ext2fs, authd, inet, pci
+    servers/            console, seat, display, vfs, tarfs, pipe, local,
+                        pty, msdosfs, ext2fs, authd, inet, pci
     drivers/            i8042, ahci, e1000
     etc/                configuration files for the root file system
     share/mk/           build system fragments
@@ -383,6 +383,11 @@ The protocols between processes are in `include/inix/proto.h`:
   `/etc/hosts`, then DNS, A and AAAA). The commands are `ifconfig`,
   `route`, `ping`, `host`, `nc`, `fetch` (HTTP) and `netstat`, each for
   either version.
+- **Local sockets** (`AF_UNIX`) are the `local` server's: streams,
+  datagrams and sequenced packets, made by `socketpair` or bound to a
+  name and connected to, with the peer's credentials (`SO_PEERCRED`).
+  The server keeps the names itself, not in a file system: a name is
+  taken while its socket is open and goes when it closes.
 - **Waiting for several files** is `epoll`. Only a file's server knows
   whether it is ready, so libc asks it (`FILE_POLL`), and the server
   keeps a one-shot watch that sends a notification to the epoll
@@ -441,6 +446,9 @@ This is a hobby system and it has gaps:
 - libc makes paths canonical before the VFS sees them, so `..` after a
   symbolic link to a directory goes back where the path came from, as
   in a shell, not to the target's parent;
+- a local socket's name is no file: `ls` does not show it, its
+  directory's permissions do not guard it, and no descriptors or
+  credentials pass over one (`SCM_RIGHTS`, `SCM_CREDENTIALS`);
 - no IOMMU, so a driver that uses DMA can still reach all of memory
   through its device.
 

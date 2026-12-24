@@ -43,3 +43,10 @@ config SRV_PIPE
 	default y
 	help
 	  The shell needs it for pipelines.
+
+config SRV_LOCAL
+	bool "Local sockets (local server)"
+	default y
+	help
+	  AF_UNIX sockets between processes: socketpair, and sockets
+	  bound to names.

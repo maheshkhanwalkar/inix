@@ -806,6 +806,8 @@ static long so_getopt(struct socket *so, uint64_t level, uint64_t opt, uint64_t 
 		switch (opt) {
 		case SO_ERROR: *val = -so->error; so->error = 0; return 0;
 		case SO_TYPE: *val = so->type; return 0;
+		case SO_DOMAIN: *val = so->family; return 0;
+		case SO_PROTOCOL: *val = so->proto; return 0;
 		case SO_RCVTIMEO: *val = so->rcvtimeo * 1000; return 0;
 		case SO_SNDTIMEO: *val = so->sndtimeo * 1000; return 0;
 		case SO_BROADCAST: *val = so->broadcast; return 0;
