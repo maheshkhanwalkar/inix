@@ -417,6 +417,7 @@ int main(void)
 	win = gui_window(gui, "Sign in", width, height, &handlers, NULL);
 	if (!win)
 		return 1;
+	gui_set_opaque(win, true);
 	gui_set_fullscreen(win, true);
 	gui_every_second(gui, tick, NULL);
 	gui_run(gui);

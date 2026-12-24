@@ -65,6 +65,7 @@ int main(void)
 	struct gui_window *w = gui_window(g, "clock", 240, 240, &handlers, NULL);
 	if (!w)
 		return 1;
+	gui_set_opaque(w, true);
 	gui_set_min_size(w, 64, 64);
 	gui_every_second(g, tick, w);
 	return gui_run(g) < 0;

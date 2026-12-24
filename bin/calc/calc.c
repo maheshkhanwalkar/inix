@@ -270,6 +270,7 @@ int main(void)
 	win = gui_window(g, "Calculator", WIDTH, HEIGHT, &handlers, NULL);
 	if (!win)
 		return 1;
+	gui_set_opaque(win, true);
 	gui_set_min_size(win, 240, 320);
 	return gui_run(g) < 0;
 }

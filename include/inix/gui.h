@@ -97,6 +97,12 @@ void gui_set_maximized(struct gui_window *w, bool on);
 void gui_set_fullscreen(struct gui_window *w, bool on);
 unsigned gui_state(struct gui_window *w);       /* DPY_CF_* from the last CONFIGURE */
 void gui_decorate(struct gui_window *w, bool by_display);
+/*
+ * The window draws every pixel, opaque: its buffers have no alpha, which
+ * the display copies rather than blends, and does not draw what is
+ * below.  (A new buffer is made at the next frame; all is drawn again.)
+ */
+void gui_set_opaque(struct gui_window *w, bool opaque);
 void gui_move(struct gui_window *w);            /* in a button press: the user moves it */
 void gui_resize(struct gui_window *w, unsigned edges);
 struct gui *gui_of(struct gui_window *w);

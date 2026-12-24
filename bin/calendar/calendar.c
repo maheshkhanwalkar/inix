@@ -208,6 +208,7 @@ int main(void)
 	win = gui_window(g, "Calendar", WIDTH, HEIGHT, &handlers, NULL);
 	if (!win)
 		return 1;
+	gui_set_opaque(win, true);
 	gui_set_min_size(win, 300, 380);
 	gui_every_second(g, tick, NULL);
 	return gui_run(g) < 0;

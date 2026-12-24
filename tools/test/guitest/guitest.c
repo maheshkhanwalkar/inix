@@ -40,7 +40,7 @@ static long count(uint32_t color)
 }
 
 /* What the window draws, as the test goes. */
-static enum { FILL_RED, FILL_GREEN, SHAPES, TRUETYPE } mode;
+static enum { FILL_RED, FILL_GREEN, SHAPES, TRUETYPE, CLEAR } mode;
 static struct font *sans;
 static int draws, resizes, last_w, last_h, ticks;
 
@@ -51,6 +51,11 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 	gui_size(w, &width, &height);
 	draws++;
 	struct draw_rect all = { 0, 0, width, height };
+	if (mode == CLEAR) {            /* transparent, but a red square */
+		draw_clear(d, all);
+		draw_fill(d, (struct draw_rect){ 0, 0, 10, 10 }, draw_rgb(RED));
+		return;
+	}
 	if (mode == FILL_RED || mode == FILL_GREEN) {
 		draw_fill(d, all, draw_rgb(mode == FILL_RED ? RED : GREEN));
 		return;
@@ -149,6 +154,23 @@ int main(void)
 	gui_set_maximized(w, false);
 	UNTIL(g, resizes >= 2);
 	check("and back", last_w == 200 && last_h == 150);
+
+	/* Transparent pixels show what is below, unless the window is opaque. */
+	mode = CLEAR;
+	before = draws;
+	gui_redraw(w);
+	UNTIL(g, draws > before);
+	long dark = count(BLACK);
+	check("cleared: what is below shows", count(RED) == 100);
+	before = draws;
+	gui_set_opaque(w, true);
+	UNTIL(g, draws > before);
+	check("opaque: alpha is not looked at (cleared is black)",
+	      count(RED) == 100 && count(BLACK) >= dark + 200 * 150 - 100);
+	mode = FILL_RED;
+	before = draws;
+	gui_set_opaque(w, false);
+	UNTIL(g, draws > before);
 
 	mode = FILL_GREEN;
 	gui_popup(w, 20, 20, 60, 40, &handlers, NULL);

@@ -306,6 +306,7 @@ int main(int argc, char **argv)
 			    24 * cell_h + 2 * PAD, &handlers, NULL);
 	if (!window)
 		return 1;
+	gui_set_opaque(window, true);
 	gui_set_min_size(window, 20 * cell_w + 2 * PAD, 4 * cell_h + 2 * PAD);
 	gui_watch(gui, master, EPOLLIN, output, NULL);
 	gui_watch(gui, proc, EPOLLIN, exited, NULL);

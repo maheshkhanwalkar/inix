@@ -168,5 +168,6 @@ int main(void)
 	window = gui_window(g, "sketch", 480, 360, &handlers, NULL);
 	if (!window || !canvas.px)
 		return 1;
+	gui_set_opaque(window, true);
 	return gui_run(g) < 0;
 }

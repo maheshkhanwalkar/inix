@@ -34,6 +34,7 @@ struct gbuf {
 	size_t size;
 	int w, h;
 	bool busy;                      /* the display's (until RELEASE) */
+	bool opaque;                    /* XRGB */
 };
 
 struct gui_window {
@@ -52,6 +53,7 @@ struct gui_window {
 	struct draw_rect damage;        /* to be drawn (w 0: nothing) */
 	struct gbuf bufs[NBUF];
 	struct gbuf *last;              /* committed last */
+	bool opaque;                    /* buffers are XRGB: what is drawn hides all below */
 	LIST_ENTRY(gui_window) link;
 };
 
@@ -127,7 +129,7 @@ static void free_buf(struct gui *g, struct gbuf *b)
 	*b = (struct gbuf){ 0 };
 }
 
-static bool new_buf(struct gui *g, struct gbuf *b, int w, int h)
+static bool new_buf(struct gui *g, struct gbuf *b, int w, int h, bool opaque)
 {
 	size_t size = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
 	int obj = sys_memobj_create(size);
@@ -137,7 +139,8 @@ static bool new_buf(struct gui *g, struct gbuf *b, int w, int h)
 	uint32_t id = ++g->next_id;
 	struct ipc_msg m = { .tag = DPY_BUFFER | IPC_TAG_HANDLE,
 			     .w = { id, (uint64_t)w | (uint64_t)h << 32,
-				    (uint64_t)w * 4 | (uint64_t)DPY_ARGB8888 << 32, obj } };
+				    (uint64_t)w * 4 |
+				    (uint64_t)(opaque ? DPY_XRGB8888 : DPY_ARGB8888) << 32, obj } };
 	if (va < 0 || ipc_rpc(g->h, &m) < 0) {
 		if (va >= 0)
 			sys_vm_free((void *)va, size);
@@ -145,7 +148,7 @@ static bool new_buf(struct gui *g, struct gbuf *b, int w, int h)
 		return false;
 	}
 	sys_handle_close(obj);  /* (the mappings keep it) */
-	*b = (struct gbuf){ id, (uint32_t *)va, size, w, h, false };
+	*b = (struct gbuf){ id, (uint32_t *)va, size, w, h, false, opaque };
 	return true;
 }
 
@@ -155,7 +158,7 @@ static struct gbuf *get_buf(struct gui_window *w)
 	struct gbuf *free_one = NULL;
 	for (int i = 0; i < NBUF; i++) {
 		struct gbuf *b = &w->bufs[i];
-		if (b->id && !b->busy && b->w == w->w && b->h == w->h)
+		if (b->id && !b->busy && b->w == w->w && b->h == w->h && b->opaque == w->opaque)
 			return b;
 		if (!b->busy && !free_one)
 			free_one = b;
@@ -165,7 +168,7 @@ static struct gbuf *get_buf(struct gui_window *w)
 	if (free_one == w->last)
 		w->last = NULL;
 	free_buf(w->g, free_one);
-	return new_buf(w->g, free_one, w->w, w->h) ? free_one : NULL;
+	return new_buf(w->g, free_one, w->w, w->h, w->opaque) ? free_one : NULL;
 }
 
 /* ---------------------------------------------------------------- frames */
@@ -354,6 +357,14 @@ unsigned gui_state(struct gui_window *w)
 void gui_decorate(struct gui_window *w, bool by_display)
 {
 	CMD(w->g, DPY_DECORATION, w->id, by_display ? DPY_DECO_SERVER : DPY_DECO_CLIENT);
+}
+
+void gui_set_opaque(struct gui_window *w, bool opaque)
+{
+	if (w->opaque == opaque)
+		return;
+	w->opaque = opaque;
+	gui_redraw(w);
 }
 
 void gui_move(struct gui_window *w)
