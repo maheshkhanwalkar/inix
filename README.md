@@ -226,9 +226,12 @@ system call about 35 ns.
 ### The userland
 
 `init` is the first process and also the *name service*, which maps
-names such as `vfs`, `console` or `blk/sd0p1` to handles (only root may
-register them). A second thread of init starts the servers from the
-initrd, runs `/etc/rc` and keeps `login` running on the console. Asked
+names such as `console`, `auth` or `blk/sd0p1` to handles (only root may
+register them). The names are files: init's name service is mounted at
+`/srv`, so `ls /srv/blk` lists the disks, and a lookup goes through the
+caller's namespace (below). A second thread of init starts the servers
+from the initrd, runs `/etc/rc` and keeps `login` running on the
+console. Asked
 by `shutdown` and friends, init unmounts every file system, so each is
 written back and left clean, and then has the kernel restart or power
 off the machine (through ACPI).
@@ -238,7 +241,13 @@ The protocols between processes are in `include/inix/proto.h`:
 - **Files.** An open file is a badged handle to the server that holds it,
   and reads and writes go straight to that server. libc turns file
   descriptors into these handles, so `read(2)` is a single IPC call.
-- **The VFS** (`servers/vfs`) keeps the mount table. It resolves a path
+- **Namespaces**, as in Plan 9 (`share/doc/namespaces.md`). A process's
+  handle to the VFS is its namespace, a mount table of its own, which
+  its children share. `ns sh` starts a shell in a new one layered on
+  ours, where mounts and binds (no root needed) are its own; `ns -n
+  /bin -n /tmp -n /srv/pipe sh` one with only those paths, and so only
+  those services. Logging in or `su` starts a fresh one.
+- **The VFS** (`servers/vfs`) keeps the mount tables. It resolves a path
   to a file system and forwards the open, with the client's credentials
   in front of the path; the handle the file system returns goes back to
   the client. Bind mounts show a directory again elsewhere: `/etc/rc`

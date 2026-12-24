@@ -42,7 +42,7 @@ struct spawn_opts {
 /*
  * Start the ELF executable in image[0..len) as a new process with the
  * given arguments and environment (NULL: ours).  The child inherits our
- * descriptors 0-2, the name service and the working directory.  Returns
+ * descriptors 0-2, our namespace (or opts->ns) and the working directory.  Returns
  * a process handle, or a negative errno.  opts may be NULL.
  */
 int spawn_image(const void *image, size_t len, char *const argv[],

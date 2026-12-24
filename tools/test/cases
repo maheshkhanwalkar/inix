@@ -261,9 +261,20 @@ $ /tests/thrtest
 $ /tests/vfstest
 ^vfstest: 0 failed$
 
-== namespaces: layered, with only some paths, a user's own, /srv, freed (nstest)
+== namespaces: layered, with only some paths, a user's own, /srv, becoming someone, freed (nstest)
 $ /tests/nstest
 ^nstest: 0 failed$
+
+== ns: a command in a namespace of its own
+$ ns sh -c 'mount -b /tests /mnt; mount | grep -c "^/mnt "'; mount | grep -c '^/mnt '
+^ *1 *$
+^ *0 *$
+$ ns -n /bin -n /srv/pipe ls /srv/pipe
+^/srv/pipe$
+$ ns -n /bin ls /etc
+No such file or directory
+$ ls /srv | grep -c '^auth$'
+^ *1 *$
 
 == the C library: musl over Inix (musltest)
 $ /tests/musltest
