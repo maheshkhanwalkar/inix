@@ -477,3 +477,23 @@ $ ns -j -n /bin kill 1
 no such process
 $ ns -j true
 usage: ns
+
+== jails: networks of their own (switch, jail)
+$ sudo jail -i -n /bin /bin/ls /srv
+^inet$
+$ sudo jail -i -n /bin -n /sbin /sbin/ifconfig | grep -c flags
+^2$
+$ sudo jail -i -n /bin -n /sbin /bin/sh -c 'ifconfig vn0 10.0.2.60; ifconfig vn0'
+inet 10.0.2.60
+$ sudo jail -n /bin -n /sbin /sbin/ifconfig
+etwork is down
+$ sudo jail -a 10.0.2.61/24 -n /bin /bin/sleep 4 &
+$ sleep 2; ping -c 1 10.0.2.61
+bytes from 10.0.2.61
+$ touch /tmp/empty; nc -l 7790 < /tmp/empty > /tmp/fromjail &
+$ sleep 1; sudo jail -i -n /bin -n /srv/pipe /bin/sh -c 'echo from a jail | nc 10.0.2.15 7790'; sleep 1; cat /tmp/fromjail
+^from a jail$
+$ rm /tmp/empty /tmp/fromjail
+# A port's address goes by its slot: the next jail's is the last one's again.
+$ sleep 2; sudo jail -i -n /bin -n /sbin /sbin/ifconfig vn0
+ether 02:49:4e:00:00:01

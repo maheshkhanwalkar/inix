@@ -105,6 +105,9 @@ static int inside(void)
 	      errno == EPERM);
 	check("registering a service: refused",
 	      ns_register("domtest", sys_handle_dup(sys_endpoint_create(), BADGE_SERVICE)) == -EPERM);
+	struct ipc_msg sm = { .tag = SWITCH_PORT };
+	int sw = ns_lookup("switch", false);
+	check("a port on the switch: refused", sw > 0 && ipc_rpc(sw, &sm) == -EPERM);
 	check("sudo: refused", auth_sudo_list(buf, sizeof(buf)) < 0 && errno == EPERM);
 
 	/* Our own children, in a domain nested in ours too, we see. */

@@ -322,7 +322,8 @@ does:
 
 `ns -j` runs a command in a domain of its own, and only with `-n`:
 root there is still root to the files it can name, so a jail is given
-its files rather than all of its maker's.
+its files rather than all of its maker's.  jail(8) does the same, and
+can give the jail a network of its own (see networking.md).
 
 ## Signals
 

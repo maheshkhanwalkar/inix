@@ -18,6 +18,9 @@ PROGS-$(CONFIG_SRV_INET) += sbin/ifconfig sbin/route
 sbin/ifconfig_SRCS := sbin/ifconfig/ifconfig.c
 sbin/route_SRCS := sbin/route/route.c
 
+PROGS += sbin/jail
+sbin/jail_SRCS := sbin/jail/jail.c
+
 PROGS += sbin/keymap
 sbin/keymap_SRCS := sbin/keymap/keymap.c
 sbin/keymap_LIBS := libkbd

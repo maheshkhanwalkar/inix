@@ -51,7 +51,8 @@ knows the objects:
 | console | only root opens terminals or writes on the service handle; input comes only from the seat |
 | seat | only init makes driver and session handles; only root sets the keymap |
 | ahci | only root reads or writes block devices |
-| inet | only root reconfigures interfaces and routes |
+| inet | only root of its own process domain reconfigures interfaces and routes (the machine's root, for the system's) |
+| switch, e1000 | only root makes ports, or uses the system's ports and the controllers; a jail's port is its holder's, and sends from its own address only |
 | init | only root sends `INIT_REBOOT` |
 | procfs | each process's files are its user's: `status` anyone's to read, `ns` the user's, `ctl` the user's to write; a write to `ctl` checks the process still has that user, in case the pid was reused |
 | authd | passwords, as below; no sudo for a caller in a process domain |
@@ -125,8 +126,12 @@ can do to other processes, and what its root may do.  Together
   domain and namespace;
 - becoming another user (`su`) keeps its domain and namespace.
 
-What a jail doesn't have yet: its own network addresses (it has all of
-`/srv/inet` or none), and limits on its memory and processes.
+A jail made by jail(8) may also have a network of its own: its own
+address on the switch, and its own inet (see
+[networking.md](networking.md)).  It reaches only what that address
+can, and its root may configure only its own interface.
+
+What a jail doesn't have yet: limits on its memory and processes.
 
 ## Drivers
 

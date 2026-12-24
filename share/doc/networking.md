@@ -23,8 +23,9 @@ inet (`servers/inet`) is all of TCP/IP in one process:
 - UDP, TCP, and ICMP echo (for `ping`);
 - a DHCP client.
 
-It takes every interface the drivers registered in `/srv/net`, plus the
-loopback.
+It takes every interface in `/srv/net`, plus the loopback.  Those are
+the switch's ports (below), one for each controller, not the drivers'
+own.
 
 | File | What it does |
 |---|---|
@@ -126,6 +127,57 @@ the send ring until acknowledged.
 | `nc` | connect or listen, TCP or UDP |
 | `fetch` | an HTTP client |
 | `netstat` | the sockets |
+
+## The switch, and jails' networks
+
+A jail (`jail -i`, jail(8)) has a network of its own: an interface
+with its own address, and an inet of its own on it, mounted at the
+jail's `/srv/inet`.  So it can reach only the addresses it has, root
+in it may configure them, and nothing it does touches the system's
+network.  This is FreeBSD's VNET, which there needed the kernel's
+network stack made into many; here inet is a process, and a jail's is
+another copy of it.
+
+What it needs is a way for more than one inet to share a controller,
+which a driver gives one client.  That is the switch (`servers/switch`,
+switch(4)):
+
+- **Ports.**  The drivers register their controllers as `nic/en0`, ...
+  The switch attaches to each (listening for every address,
+  `NET_PROMISC`) and registers a port for it as `net/en0`, with the
+  controller's address, so the system's inet is as it was.
+  `SWITCH_PORT` (root's) makes another port with an address of its own,
+  `02:49:4e:<controller>:00:<slot>`, as a watched handle: the port goes
+  when its handles do.  A port speaks `NET_*` as a driver does, so inet
+  needs nothing new to use one.
+- **Switching.**  Each port's address was given by the switch, so it
+  learns nothing: a frame goes to the port with its destination
+  address, to every port and out if broadcast or multicast, and out of
+  the controller otherwise.  From the controller, frames for no port
+  are dropped.  Frames between ports (a jail and the system, two jails)
+  never leave the machine.
+- **Who may.**  The system's ports, like the controllers, are root's to
+  attach to, send and receive on, since anyone can look their names up.
+  A jail's port is whoever holds its handle.  A port sends from its own
+  address only: the switch writes it into each frame.
+- **Queues.**  Each port keeps up to 64 frames for its client; more are
+  dropped, as a full ring would.  The switch never waits on a port's
+  client, only on the controllers, which answer at once.
+- **Addresses.**  A port's address goes by its slot, so a jail made
+  after another has gone has its address again, and DHCP gives it the
+  same IP address rather than another lease.
+
+A jail's inet is given its port as the startup handle `net`, and calls
+it `vn0`.  Its admin is root of its own process domain (the system's
+inet's is root of domain 0, the machine's root), so the jail's root
+configures its own interface.  jail(8) starts it, mounts it at the
+jail's `/srv/inet` (`VFS_MOUNT_SERVICE`, a service shown as a name of
+`/srv` is), sets the address or waits for DHCP's, runs the command, and
+stops the inet when the command is done.
+
+What it costs: one more hop (an IPC and a copy) for each batch of
+frames, and a check of the caller's credentials on each request to a
+system port or controller.
 
 ## local
 
