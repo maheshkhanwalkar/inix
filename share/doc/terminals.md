@@ -126,8 +126,10 @@ discipline, shared by the console and the pty server.
 Terminals take `FILE_IOCTL`: the window size (`IOCTL_TTY_SIZE`, and
 `IOCTL_TTY_SETSIZE` on a pty's master), raw or cooked mode, and the
 foreground process group.  libc builds `tcgetattr`, `tcsetattr`,
-`tcsetpgrp` and `TIOCGWINSZ` on them.  Inix has no `/dev/tty`: a
-program uses its standard input and output.
+`tcsetpgrp` and `TIOCGWINSZ` on them.  `/dev/tty` is the session's
+terminal: login and su mount it there in the session's namespace (see
+[namespaces.md](namespaces.md)).  `getpass` still reads standard input,
+so that a password may be piped in.
 
 ## Pseudo-terminals
 

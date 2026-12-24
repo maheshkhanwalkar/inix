@@ -140,17 +140,17 @@ void user_cred(const struct passwd *pw, struct cred *cr)
 		cr->groups[cr->ngroups++] = groups[i];
 }
 
-/* Give the caller the credentials of user pw. */
 /*
  * The caller becomes pw's user, and gets a namespace to go with it
  * (share/doc/namespaces.md): not the one it has, which whoever it was
- * may have arranged to fool the new user, but the system's (root), or
- * one layered on it (anyone else, whose changes stay their own).
+ * may have arranged to fool the new user, but one layered on the
+ * system's, for the session's own /dev/tty and /tmp (auth_session).
+ * Its changes stay its own, root's too.
  */
 static long become(uint64_t token, const struct passwd *pw, struct ipc_msg *reply)
 {
 	struct cred cr;
-	int ns = pw->pw_uid == 0 ? ns_dup() : ns_fork();
+	int ns = ns_fork();
 	if (ns < 0)
 		return -errno;
 	user_cred(pw, &cr);

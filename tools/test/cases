@@ -74,6 +74,26 @@ $ ls /dev | wc -l
 $ echo hello > /dev/null && cat /dev/null | wc -c
 ^ *0 *$
 
+== a session's own /dev/tty and /tmp
+$ mount | grep '^/dev/tty '; mount | grep '^/tmp '
+^/dev/tty +terminal
+^/tmp +
+$ echo to the terminal > /dev/tty; stat /dev/tty | grep -c character
+^to the terminal
+^1$
+$ touch /tmp/mine; ls /root/tmp/mine
+^/root/tmp/mine$
+$ su user
+$ ls /tmp/mine; touch /tmp/theirs
+No such file
+$ exit
+$ ls /home/user/tmp; stat /home/user/tmp | grep Mode
+^theirs$
+Mode: 0700	Uid: 1000
+$ sudo -u user cat /dev/tty
+No such device
+$ rm /tmp/mine /home/user/tmp/theirs
+
 == the initrd (tarfs)
 $ ls /sbin/init /sbin/vfs
 ^/sbin/init$
@@ -268,7 +288,7 @@ $ /tests/vfstest
 ^vfstest: 0 failed$
 
 == namespaces: layered, with only some paths, a user's own, /srv, becoming someone, freed (nstest)
-$ /tests/nstest
+$ sudo /tests/nstest
 ^nstest: 0 failed$
 
 == ns: a command in a namespace of its own
@@ -365,7 +385,7 @@ $ df | grep -c '^ext2fs .* /data$'
 $ df -h /
 ^tarfs initrd .* 100% / \(read-only\)$
 $ df /tmp
-/data/tmp .* /tmp$
+^/root/tmp .* /tmp$
 
 == find
 $ mkdir /tmp/fd /tmp/fd/a /tmp/fd/a/b; echo >/tmp/fd/a/x.c; echo >/tmp/fd/a/b/y.c; echo >/tmp/fd/z.h; ln -s a /tmp/fd/l

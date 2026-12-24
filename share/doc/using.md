@@ -86,7 +86,9 @@ format.
 | `/bin`, `/sbin` | commands, from the initrd (read-only) |
 | `/share/man`, `/share/keymaps` | manual pages, keymaps |
 | `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd` (the data partition's, bound over the initrd's) |
-| `/home`, `/root`, `/tmp` | the data partition's |
+| `/home`, `/root` | the data partition's |
+| `/tmp` | your own: `$HOME/tmp`, bound there when you log in |
+| `/dev` | `null`, `zero`, `random`, ..., and `tty`, your terminal |
 | `/data` | the data partition itself (ext4), with the system's source in `/data/src` |
 | `/boot` | the EFI system partition (FAT32): the loader, the kernel, the initrd |
 | `/srv` | the services: `ls /srv`, `ls /srv/blk` |
@@ -98,6 +100,9 @@ partition:
 
     mount -t ext2fs blk/sd1p1 /mnt
     umount /mnt
+
+Each login has a namespace of its own, so that mount is seen only in
+this session.  For every session, use `sudo mount`.
 
 **Namespaces.**  Each process has its own view of the files.
 `ns sh` starts a shell whose mounts and binds are its own, with no root

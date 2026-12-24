@@ -26,14 +26,15 @@ endpoint, or dies.  Each gets exactly the handles it needs:
 | 4 | vfs | | (the system namespace) |
 | 5 | tarfs | `initrd` (the initrd's memory, read-only), mounted at `/` | |
 | | | init mounts its own name service at `/srv`, and from here on gives every process the system namespace | `init` |
-| 6 | pipe | | `pipe` |
-| 7 | local | | `local` |
-| 8 | pty | | `pty` |
-| 9 | pci | `config`, `memory`, `io`, `msi` | |
-| 10 | ahci | `pci`; driver rights | `blk/sd0`, `blk/sd0p1`, ... |
-| 11 | e1000 | `pci`; driver rights | `net/en0`, ... |
-| 12 | inet | | `inet` |
-| 13 | authd | | `auth` |
+| 6 | devfs | mounted at `/dev` | |
+| 7 | pipe | | `pipe` |
+| 8 | local | | `local` |
+| 9 | pty | | `pty` |
+| 10 | pci | `config`, `memory`, `io`, `msi` | |
+| 11 | ahci | `pci`; driver rights | `blk/sd0`, `blk/sd0p1`, ... |
+| 12 | e1000 | `pci`; driver rights | `net/en0`, ... |
+| 13 | inet | | `inet` |
+| 14 | authd | | `auth` |
 
 Servers run at priority 12 and drivers at 8; programs run at 16.
 A server or driver that is configured out isn't in the initrd, and init
@@ -182,8 +183,9 @@ they are for:
 
 - **`AUTH_BECOME`** (login, su).  Given the right password, authd
   changes the *caller's* credentials (`ipc_setcred`) and gives it a
-  fresh namespace: the system's for root, a new layered one for anyone
-  else.  Root may leave the password out, but one that is given is
+  fresh namespace, layered on the system's.  login and su then start a
+  session in it (`auth_session`): the terminal at `/dev/tty`, and
+  `$HOME/tmp` over `/tmp`.  Root may leave the password out, but one that is given is
   always checked, since login runs as root.
 - **`AUTH_PASSWD`** (passwd).  authd checks the old password, unless the
   caller is root, and rewrites `/etc/shadow`.  The new file is synced

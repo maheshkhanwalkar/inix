@@ -171,9 +171,7 @@ or for `AF_UNIX` to local, each found once in `/srv`.  A socket is an
 ## What is missing
 
 - `fork`, `vfork`, the `exec` family: use `posix_spawn` or `spawn`;
-- `/dev` and `/proc`: there is no `/dev/null` or `/dev/tty` (a
-  program uses its standard input and output), and `ps` asks the
-  kernel (`proc_info`);
+- `/proc`: `ps` asks the kernel (`proc_info`);
 - set-user-id programs (authd does what they're for);
 - passing descriptors or credentials over local sockets (`SCM_RIGHTS`,
   `SCM_CREDENTIALS`);

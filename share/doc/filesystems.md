@@ -93,8 +93,14 @@ writes everything back and exits.  The VFS refuses to unmount a file
 system with another mounted inside it, or shown by a bind, unless
 forced.  The root never goes.
 
+**Mounting a file** (`VFS_MOUNT_FILE`, `vfs_mount_file`) shows one open
+file at a path: a login session's terminal at `/dev/tty`.  Opening the
+path gives a copy of the file; stat gives its status; nothing else
+works through the path.
+
 **Who may change the tables:** in the system namespace, root only.  In
-any other namespace, whoever holds it.
+any other namespace, whoever holds it.  Login sessions have namespaces
+of their own, so root changes the system's with `sudo mount`.
 
 ## libfs
 
@@ -150,6 +156,13 @@ of contiguous blocks straight between the disk and the request's
 buffer.
 
 File system servers are single-threaded, so the cache has no locking.
+
+## devfs
+
+devfs (`servers/devfs`) is `/dev`: `null`, `zero`, `full`, `random`,
+`urandom`, and a stand-in `tty` that a session's terminal covers (see
+[namespaces.md](namespaces.md)).  It is a fixed table of character
+devices, mode 0666; init mounts it after `/srv`.  See `man 4 devfs`.
 
 ## tarfs
 

@@ -131,8 +131,9 @@ possibly another file system.  See [filesystems.md](filesystems.md).
 3. **init** (`sbin/init`) has two threads.  The main thread serves the
    name service.  The boot thread starts the servers, each from the
    initrd, and waits for each to announce itself before going on:
-   console, seat, i8042, vfs and tarfs (the root), then `/srv`, then
-   pipe, local, pty, pci, ahci, e1000, inet and authd.  From the VFS
+   console, seat, i8042, vfs and tarfs (the root), then `/srv` and
+   devfs (`/dev`), then pipe, local, pty, pci, ahci, e1000, inet and
+   authd.  From the VFS
    on, every process gets the system namespace.
 4. **/etc/rc** sets the keymap and mounts the boot disk's partitions:
    the EFI system partition at `/boot`, the data partition at `/data`.

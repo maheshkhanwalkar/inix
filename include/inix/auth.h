@@ -11,11 +11,21 @@
 /*
  * Make the calling process 'user': its user id, group and groups change
  * to theirs.  A password given is checked even for root (login runs as
- * root); root may pass NULL instead.  It gets a fresh namespace too:
- * the system's for root, else one layered on it, so that nothing the
- * one it was arranged follows it (share/doc/namespaces.md).
+ * root); root may pass NULL instead.  It gets a fresh namespace too,
+ * layered on the system's, so that nothing the one it had was arranged
+ * to do follows it (share/doc/namespaces.md).
  */
 int auth_become(const char *user, const char *password);
+
+/*
+ * After auth_become, start a session in the new namespace: the terminal
+ * on descriptor 0 (or else 1, or 2) is mounted at /dev/tty, and the
+ * user's own tmp directory ($HOME/tmp, made if need be, mode 0700) is
+ * bound over /tmp, as Plan 9 binds /usr/$user/tmp.  What cannot be done
+ * (no terminal, no home directory) is left as the system has it.
+ * Programs that sudo runs have the system's namespace, and so its /tmp.
+ */
+void auth_session(void);
 
 /*
  * sudo: have authd run the program at 'path' (absolute) with argv as

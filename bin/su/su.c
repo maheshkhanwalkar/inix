@@ -39,6 +39,7 @@ int main(int argc, char **argv)
 		explicit_bzero(password, strlen(password));
 	if (r < 0)
 		errx(1, "%s", errno == EACCES ? "Sorry" : strerror(errno));
+	auth_session();
 
 	struct passwd *pw = getpwnam(user);
 	const char *shell = pw && *pw->pw_shell ? pw->pw_shell : "/bin/sh";

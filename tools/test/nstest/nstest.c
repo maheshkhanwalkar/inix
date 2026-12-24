@@ -1,6 +1,7 @@
 /*
  * nstest: per-process namespaces (share/doc/namespaces.md), for make
- * test (as root).  One line per check, "ok" or "FAIL", then "nstest: N
+ * test (as root, in the system's namespace: under sudo, since a login
+ * session has one of its own).  One line per check, "ok" or "FAIL", then "nstest: N
  * failed".  The checks run children in namespaces made for them; a
  * child says what it found by its exit status (0: as expected):
  *
@@ -13,8 +14,7 @@
  *   nstest noregister NAME     registering NAME is refused (EPERM)
  *   nstest become USER PATH    after becoming USER (as root, with no
  *                              password), PATH is not there, and the
- *                              namespace is still ours to change (or the
- *                              system's: root's alone, for USER root)
+ *                              namespace is a new one, ours to change
  *   nstest hold                as many namespaces as we may make: their number
  *   nstest hang                a server of ours that never answers, mounted in
  *                              a namespace of ours: how many requests wait on
@@ -71,10 +71,7 @@ static int become_child(const char *user, const char *path)
 		return 1;
 	if (there(path))
 		return 2;               /* (the namespace it had followed it) */
-	int r = vfs_bind("/tmp/ns.a", "/tmp/ns.b");
-	if (getuid() == 0)
-		return r == 0 && vfs_unmount("/tmp/ns.a") == 0 ? 0 : 3;
-	return r == 0 && there("/tmp/ns.a/marker") ? 0 : 4;
+	return vfs_bind("/tmp/ns.a", "/tmp/ns.b") == 0 && there("/tmp/ns.a/marker") ? 0 : 3;
 }
 
 static int hold_child(void)
@@ -248,9 +245,10 @@ static void become(void)
 	check("(a bind in a namespace)", run(ns, 0, "bind", "/tmp/ns.c", "/tmp/ns.b") == 0);
 	check("a user become has a fresh namespace, theirs to change",
 	      run(ns, 0, "become", "user", "/tmp/ns.c/marker") == 0);
-	check("and root become has the system's",
+	check("and so does root become",
 	      run(ns, 0, "become", "root", "/tmp/ns.c/marker") == 0);
-	check("which the bind is still not in", !there("/tmp/ns.c/marker"));
+	check("neither bind is in the system's",
+	      !there("/tmp/ns.c/marker") && !there("/tmp/ns.a/marker"));
 	sys_handle_close(ns);
 }
 

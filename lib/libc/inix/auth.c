@@ -1,9 +1,12 @@
 /* Clients of the authentication server (see <inix/auth.h>). */
 #include <errno.h>
 #include <limits.h>
+#include <pwd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <inix/auth.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -69,6 +72,30 @@ int auth_become(const char *user, const char *password)
 	if (r >= 0 && ns > 0)
 		ns_set(ns);
 	return __seterr(r);
+}
+
+void auth_session(void)
+{
+	for (int fd = 0; fd < 3; fd++) {
+		if (isatty(fd)) {
+			vfs_mount_file("/dev/tty", fd, "terminal");
+			break;
+		}
+	}
+
+	/* Not a home of "/" (nobody's): that would be /tmp itself. */
+	struct passwd *pw = getpwuid(getuid());
+	char tmp[PATH_MAX];
+	struct stat st;
+	if (!pw || !pw->pw_dir[0] || strcmp(pw->pw_dir, "/") == 0 ||
+	    snprintf(tmp, sizeof(tmp), "%s/tmp", pw->pw_dir) >= (int)sizeof(tmp))
+		return;
+	if (mkdir(tmp, 0700) < 0 && errno != EEXIST)
+		return;
+	/* Only a directory of the user's own: never one another may change. */
+	if (lstat(tmp, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid() &&
+	    !(st.st_mode & 022))
+		vfs_bind("/tmp", tmp);
 }
 
 /* Append a string and its '\0' to buf; false if it does not fit. */

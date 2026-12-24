@@ -2,9 +2,11 @@
 .usage login [-t terminal]
 login asks for a name and a password until they match, then becomes
 that user and runs their shell as a login shell, in their home
-directory.  authd checks the password.  init keeps a login running on
-each of the console's terminals.
+directory.  authd checks the password.  The session has a namespace of
+its own (see ns(1)), with the terminal at /dev/tty and the user's own
+$HOME/tmp at /tmp.  init keeps a login running on each of the
+console's terminals.
 .opt -t terminal
 Use the console's terminal number terminal (1 for Alt-F1, ...) as
 standard input and output, instead of those login was given.
-.see su(1) passwd(1) init(8)
+.see su(1) passwd(1) devfs(4) init(8)

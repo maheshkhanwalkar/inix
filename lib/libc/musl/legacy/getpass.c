@@ -1,8 +1,9 @@
 /*
  * getpass: read a password from the terminal without showing it.
  *
- * Inix has no /dev/tty: the prompt goes to standard error and the
- * password is read from standard input, with the terminal raw (no
+ * Not from /dev/tty, as musl's does (it is there only in a session):
+ * the prompt goes to standard error and the password is read from
+ * standard input, so that it may be piped in, with the terminal raw (no
  * echo, which a terminal only drops in raw mode; backspace and ^U still
  * edit what was typed).  Not on a terminal, it is read as a plain line.
  * Returns static storage, or NULL at end of file or on ^C.

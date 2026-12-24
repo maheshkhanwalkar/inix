@@ -108,6 +108,7 @@ int main(int argc, char **argv)
 			break;
 		printf("Login incorrect\n\n");
 	}
+	auth_session();
 	struct passwd *pw = getpwuid(getuid());
 	if (!pw) {
 		printf("login: user %u has no entry in /etc/passwd\n", getuid());

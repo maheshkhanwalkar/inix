@@ -138,17 +138,41 @@ New in libc (`<inix/server.h>`):
 
 `AUTH_BECOME` (login, su) now also gives the caller a fresh namespace,
 and libc's `auth_become` makes it the process's own: a new one layered
-on ns 0 for a user, ns 0 itself for root.
+on ns 0, for root too.
 So:
 
-- each login session has a namespace of its own: a user's mounts are
-  theirs alone, while root's mounts in ns 0 are still seen;
+- each login session has a namespace of its own: its mounts are its
+  own, root's included, while ns 0's (made at boot, or with
+  `sudo mount`, since sudo's commands run in ns 0) are seen by all;
 - `su` run in a namespace that someone has changed (a different
   `/bin/sh` bound in, say) does not run the new user's shell through
   that change.
 
 This cannot protect a password typed into a fake `su`.  Plan 9 cannot
 either: that needs a trusted path, which is a separate problem.
+
+### A session's /dev/tty and /tmp
+
+After `auth_become`, login and su call `auth_session()`, which puts two
+things in the new namespace, as Plan 9's sessions do:
+
+- **`/dev/tty`**: the session's terminal (its descriptor 0, 1 or 2), so
+  each session's `/dev/tty` is its own.  `/dev` is devfs, mounted by
+  init, whose own `tty` is a stand-in that fails with `ENXIO`: what the
+  servers, and the commands sudo runs, find there.
+- **`/tmp`**: the user's own `$HOME/tmp` (made, mode 0700, if need be),
+  bound over the system's.  Users cannot see, race or plant files in
+  each other's temporary files.  A home of `/` (nobody's) keeps the
+  system's.
+
+The terminal is a **file mount**: `VFS_MOUNT` with `VFS_MOUNT_FILE` and
+an open file's handle (`vfs_mount_file`).  Opening the path gives a copy
+of the file (a `FILE_DUP` to its server, then the handle), and stat is
+its `FILE_STAT`; nothing else may be done through the path.  The VFS's
+own handle is not counted by the server, so it holds nothing open.  File
+servers put a generation in each file's badge, so once the session's
+terminal is closed the mount reaches nothing, even when its slot is
+reused.
 
 ### When a namespace goes: badge release notifications (kernel)
 
@@ -194,7 +218,8 @@ of processes that died.
 ## Tools
 
 - `mount` (no arguments) lists the caller's namespace.  `mount -b`
-  binds in it, without root outside ns 0.
+  binds in it, without root outside ns 0.  `sudo mount ...` changes
+  ns 0, for everyone.
 - `ns [-n path]... command [arg...]`: run a command in a new namespace,
   layered on ours, or with `-n` holding only the paths given.
 

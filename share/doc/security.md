@@ -86,6 +86,10 @@ same rules apply.
 - Becoming someone always starts a fresh namespace, and sudo's commands
   run in authd's.  So a privileged program never runs in a namespace
   that someone less privileged built.
+- Each login session's `/tmp` is the user's own `$HOME/tmp`, mode 0700,
+  so the usual `/tmp` races and snooping between users are gone.  The
+  directory is used only if it is the user's and nobody else may write
+  in it.
 - Since anyone may mount a server of their own in their namespace, the
   VFS limits how much of itself such a mount can tie up: at most 8
   requests waiting on a user's mount, 8 lookups waiting for a name, and
