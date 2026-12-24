@@ -342,6 +342,12 @@ $ ns -n /bin ls /etc
 No such file or directory
 $ ls /srv | grep -c '^auth$'
 ^ *1 *$
+$ ns -n /bin -n /tmp -n /srv/pipe ls / | wc -l; ns -n /bin -n /srv/pipe ls /srv
+^ *3 *$
+^pipe$
+$ ns -n /bin stat / | grep Mode; ns -n /bin -n /srv/pipe touch /srv/x
+Mode: 0555
+Read-only file system
 
 == the C library: musl over Inix (musltest)
 $ /tests/musltest

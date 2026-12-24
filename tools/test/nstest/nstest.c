@@ -15,6 +15,9 @@
  *   nstest become USER PATH    after becoming USER (as root, with no
  *                              password), PATH is not there, and the
  *                              namespace is a new one, ours to change
+ *   nstest list PATH N         directory PATH lists N names (not "." or "..")
+ *   nstest deep                binding at /x/y in a namespace with no root
+ *                              makes /x, listing y
  *   nstest union               a union of two directories of many files
  *                              lists each name once, read a little at a
  *                              time, and its directory, opened and
@@ -28,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -76,6 +80,27 @@ static int become_child(const char *user, const char *path)
 	if (there(path))
 		return 2;               /* (the namespace it had followed it) */
 	return vfs_bind("/tmp/ns.a", "/tmp/ns.b") == 0 && there("/tmp/ns.a/marker") ? 0 : 3;
+}
+
+static int list_child(const char *path, int want)
+{
+	DIR *d = opendir(path);
+	struct dirent *e;
+	int n = 0;
+	while (d && (e = readdir(d)))
+		n += e->d_name[0] != '.';
+	if (d)
+		closedir(d);
+	return d && n == want ? 0 : 1;
+}
+
+static int deep_child(void)
+{
+	struct stat st;
+	if (vfs_bind("/x/y", "/tmp/ns.b") < 0)
+		return 1;
+	return stat("/x", &st) == 0 && S_ISDIR(st.st_mode) && list_child("/x", 1) == 0 &&
+	       there("/x/y/marker") ? 0 : 2;
 }
 
 /* (Run in a namespace of its own.) */
@@ -199,6 +224,8 @@ static void only_some(void)
 	check("ns_new: a namespace with only some paths", ns > 0);
 	check("what it kept is there", run(ns, 0, "see", "/tmp/ns.b/marker", NULL) == 0);
 	check("and nothing else", run(ns, 0, "absent", "/etc/passwd", NULL) == 0);
+	check("its / is made up, listing what it kept", run(ns, 0, "list", "/", "2") == 0);
+	check("as are directories above a later mount", run(ns, 0, "deep", NULL, NULL) == 0);
 	sys_handle_close(ns);
 	check("ns_new: a path that is not there fails",
 	      ns_new((const char *[]){ "/nonesuch", NULL }) < 0 && errno == ENOENT);
@@ -337,6 +364,10 @@ int main(int argc, char **argv)
 		       == -EPERM ? 0 : 1;
 	if (argc >= 4 && !strcmp(argv[1], "become"))
 		return become_child(argv[2], argv[3]);
+	if (argc >= 4 && !strcmp(argv[1], "list"))
+		return list_child(argv[2], atoi(argv[3]));
+	if (argc >= 2 && !strcmp(argv[1], "deep"))
+		return deep_child();
 	if (argc >= 2 && !strcmp(argv[1], "union"))
 		return union_child();
 	if (argc >= 2 && !strcmp(argv[1], "hold"))

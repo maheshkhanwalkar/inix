@@ -28,6 +28,12 @@
  * names are made).  Opened itself, the union is a directory we serve,
  * listing each in turn, without the names an earlier one has.
  *
+ * A namespace made by VFS_NS_NEW has no root: only the paths kept.  So
+ * the directories above its mount points ("/", "/srv" above /srv/pipe)
+ * are made up from its table: a read-only directory listing the next
+ * component of each mount point below it.  Other namespaces always have
+ * "/", and never need one.
+ *
  * The name service's requests (NS_*) come here too, and go on to what
  * is mounted at /srv/<name> in the caller's namespace (init's name
  * service, usually), as path requests do.
@@ -44,6 +50,7 @@
  * while requests to it are under way lives until the last of them is
  * done.
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -100,6 +107,8 @@ struct mount {
 	char sub[PATH_MAX];         /* a bind: the directory shown, within under */
 	struct mount *member[MAX_UNION]; /* a union: binds, in the order searched */
 	int nmembers;               /* (0: not a union) */
+	struct ns *made_up;         /* a directory above mount points of this
+				       namespace (counted), in no table */
 	int refs;                   /* tables, binds showing it, requests to it */
 	bool user;                  /* mounted by a user, not root: waiting limited */
 	bool unmounted;             /* told so (VFS_UNMOUNT) */
@@ -143,6 +152,7 @@ static void leave(struct mount *mp)
 
 static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
 		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply);
+static void ns_put(struct ns *ns);
 
 /*
  * Done with an entry.  The last reference closes its file system's
@@ -166,6 +176,7 @@ static void put(struct mount *mp)
 	put(mp->under);
 	for (int i = 0; i < mp->nmembers; i++)
 		put(mp->member[i]);
+	ns_put(mp->made_up);
 	free(mp);
 }
 
@@ -350,6 +361,62 @@ static int join(char *buf, const char *sub, const char *name, size_t len)
 	return n < PATH_MAX ? n : -1;
 }
 
+/* Is path a directory above a mount point of ns or those it is layered on?  (The table locked.) */
+static bool above_mount(const struct ns *ns, const char *path)
+{
+	size_t len = strlen(path);
+	for (; ns; ns = ns->parent) {
+		for (int i = 0; i < MAX_MOUNTS; i++) {
+			const struct mount *e = ns->mounts[i];
+			if (e && e->len > len && (len == 1 || (strncmp(e->path, path, len) == 0 &&
+							       e->path[len] == '/')))
+				return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * For a path no mount point is above: a made-up directory, counted, if
+ * it is above mount points of ns (rel and *rest: ""), or else NULL.
+ */
+static struct mount *made_up(struct ns *ns, const char *path, char *rel, const char **rest)
+{
+	pthread_mutex_lock(&lock);
+	bool above = above_mount(ns, path);
+	if (above)
+		ns->refs++;
+	pthread_mutex_unlock(&lock);
+	struct mount *mp = above ? calloc(1, sizeof(*mp)) : NULL;
+	if (!mp) {
+		if (above)
+			ns_put(ns);
+		return NULL;
+	}
+	mp->refs = 1;
+	mp->made_up = ns;
+	mp->len = strlen(path);
+	strlcpy(mp->path, path, sizeof(mp->path));
+	*rel = '\0';
+	*rest = path + mp->len;
+	return mp;
+}
+
+/* Would a new name at path be in a made-up directory?  (Then EROFS, not ENOENT.) */
+static bool in_made_up(struct ns *ns, const char *path)
+{
+	char dir[PATH_MAX];
+	strlcpy(dir, path, sizeof(dir));
+	char *slash = strrchr(dir, '/');
+	if (!slash)
+		return false;
+	slash[slash == dir] = '\0';
+	pthread_mutex_lock(&lock);
+	bool r = above_mount(ns, dir);
+	pthread_mutex_unlock(&lock);
+	return r;
+}
+
 /*
  * resolve(), and below a union, into the member that has the path's
  * first component (asking each, as the caller), or else the first: the
@@ -360,7 +427,9 @@ static struct mount *walk(struct ns *ns, const char *path, char *rel, const char
 {
 	static _Thread_local char probe[PATH_MAX];
 	struct mount *u = resolve(ns, path, rel, rest);
-	if (!u || !u->nmembers || !**rest)
+	if (!u)
+		return made_up(ns, path, rel, rest);
+	if (!u->nmembers || !**rest)
 		return u;
 	size_t first = strcspn(*rest, "/");
 	int chosen = 0;
@@ -463,7 +532,7 @@ static long find_dir(struct ns *ns, const char *path, char *rel, const struct cr
 
 	if (!(*mp = walk(ns, path, rel, &rest, cr)))
 		return -ENOENT;
-	err = fs_call(*mp, VFS_STAT, rel, strlen(rel), &req, cr, &reply);
+	err = (*mp)->made_up ? -EINVAL : fs_call(*mp, VFS_STAT, rel, strlen(rel), &req, cr, &reply);
 	if (err == FS_FOLLOW)
 		err = -ELOOP;
 	else if (err >= 0 && (reply.slen != sizeof(struct io_stat) ||
@@ -770,6 +839,8 @@ static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *c
 		err = under ? fs_call(under, VFS_STAT, rel, strlen(rel), &req, cr, &st) : -ENOENT;
 		if (err == FS_FOLLOW)
 			err = -ELOOP;
+		if (err >= 0 && under->made_up)
+			err = -EINVAL;          /* (keep what is below it) */
 		if (err < 0) {
 			put(under);
 		} else if (!under->nmembers) {
@@ -884,6 +955,10 @@ struct udir {
 	struct mount *member[MAX_UNION];    /* counted */
 	int dir[MAX_UNION];                 /* each one's directory, open */
 	int n;
+	bool made_up;                       /* a made-up directory, not a union: */
+	char *names;                        /* its entries, '\0' after each */
+	size_t names_len;
+	struct io_stat st;
 	int refs;                           /* its handles (one for all), requests */
 	uint32_t gen;                       /* in the badge */
 	bool used;
@@ -927,11 +1002,41 @@ static void udir_put(struct udir *d)
 		sys_handle_close(d->dir[i]);
 		put(d->member[i]);
 	}
+	free(d->names);
 	pthread_mutex_lock(&lock);
 	d->n = 0;
+	d->names = NULL;
 	d->gen++;
 	d->used = false;
 	pthread_mutex_unlock(&lock);
+}
+
+/* A free open directory, with one reference, or NULL. */
+static struct udir *udir_alloc(void)
+{
+	struct udir *d = NULL;
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < MAX_UDIRS && !d; i++)
+		if (!udirs[i].used)
+			d = &udirs[i];
+	if (d)
+		*d = (struct udir){ .refs = 1, .gen = d->gen, .used = true };
+	pthread_mutex_unlock(&lock);
+	return d;
+}
+
+/* Give the caller a handle to d; let it go if that fails. */
+static long udir_hand_out(struct udir *d, struct ipc_msg *reply)
+{
+	int h = sys_handle_dup_watched(endpoint, UDIR_BADGE + (d - udirs) +
+						 ((uint64_t)d->gen << 32));
+	if (h < 0) {
+		udir_put(d);
+		return h;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;                /* (moved to the caller) */
+	return 0;
 }
 
 /*
@@ -942,19 +1047,12 @@ static void udir_put(struct udir *d)
 static long udir_open(struct mount *u, const struct ipc_msg *req, const struct cred *cr,
 		      struct ipc_msg *reply)
 {
-	struct udir *d = NULL;
+	struct udir *d;
 	long err = 0;
 
 	if ((req->w[0] & O_ACCMODE) != O_RDONLY)
 		return -EISDIR;
-	pthread_mutex_lock(&lock);
-	for (int i = 0; i < MAX_UDIRS && !d; i++)
-		if (!udirs[i].used)
-			d = &udirs[i];
-	if (d)
-		*d = (struct udir){ .refs = 1, .gen = d->gen, .used = true };
-	pthread_mutex_unlock(&lock);
-	if (!d)
+	if (!(d = udir_alloc()))
 		return -ENFILE;
 	for (int i = 0; i < u->nmembers && err == 0; i++) {
 		struct mount *m = u->member[i];
@@ -967,15 +1065,11 @@ static long udir_open(struct mount *u, const struct ipc_msg *req, const struct c
 			err = e < 0 ? e : -EIO;
 		}
 	}
-	int h = err ? (int)err : sys_handle_dup_watched(endpoint, UDIR_BADGE + (d - udirs) +
-							       ((uint64_t)d->gen << 32));
-	if (h < 0) {
+	if (err) {
 		udir_put(d);
-		return h;
+		return err;
 	}
-	reply->tag = IPC_TAG_HANDLE;
-	reply->w[3] = h;                /* (moved to the caller) */
-	return 0;
+	return udir_hand_out(d, reply);
 }
 
 /* Is the entry of member k hidden by one of an earlier member, of the same name? */
@@ -1053,7 +1147,145 @@ static long udir_readdir(struct udir *d, const struct ipc_msg *req, struct ipc_m
 	return len;
 }
 
-/* A request on an open union directory. */
+/* ------------------------------------------------------ made-up directories */
+
+static void made_up_stat(const struct mount *mp, struct io_stat *st)
+{
+	uint64_t h = 14695981039346656037ull;          /* (FNV-1a of the path) */
+	for (const char *p = mp->path; *p; p++)
+		h = (h ^ (unsigned char)*p) * 1099511628211ull;
+	*st = (struct io_stat){ .ino = h | 1ull << 63, .mode = S_IFDIR | 0555, .nlink = 2,
+				.blksize = 4096 };
+}
+
+/*
+ * Open a made-up directory: its entries, the next component of each
+ * mount point below it, as the table has them now.
+ */
+static long made_up_open(struct mount *mp, const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	size_t cap = 0, len = 0;
+	char *names = NULL;
+	struct udir *d;
+
+	if ((req->w[0] & O_ACCMODE) != O_RDONLY)
+		return -EISDIR;
+	pthread_mutex_lock(&lock);
+	for (struct ns *ns = mp->made_up; ns; ns = ns->parent) {
+		for (int i = 0; i < MAX_MOUNTS; i++) {
+			const struct mount *e = ns->mounts[i];
+			if (!e || e->len <= mp->len ||
+			    (mp->len > 1 && (strncmp(e->path, mp->path, mp->len) != 0 ||
+					     e->path[mp->len] != '/')))
+				continue;
+			const char *name = e->path + (mp->len > 1 ? mp->len + 1 : 1);
+			size_t n = strcspn(name, "/");
+			bool seen = false;
+			for (size_t at = 0; at < len && !seen; at += strlen(names + at) + 1)
+				seen = strlen(names + at) == n && !memcmp(names + at, name, n);
+			if (seen)
+				continue;
+			if (len + n + 1 > cap) {
+				char *more = realloc(names, cap = (len + n + 1) * 2);
+				if (!more)
+					break;
+				names = more;
+			}
+			memcpy(names + len, name, n);
+			names[len + n] = '\0';
+			len += n + 1;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	if (!(d = udir_alloc())) {
+		free(names);
+		return -ENFILE;
+	}
+	d->made_up = true;
+	d->names = names;
+	d->names_len = len;
+	made_up_stat(mp, &d->st);
+	return udir_hand_out(d, reply);
+}
+
+/* Add a directory entry to buf (len so far, max): false if it does not fit. */
+static bool add_dirent(char *buf, size_t *len, size_t max, uint64_t ino, const char *name,
+		       size_t namelen)
+{
+	size_t reclen = (sizeof(struct io_dirent) + namelen + 7) & ~(size_t)7;
+	if (*len + reclen > max)
+		return false;
+	struct io_dirent *e = (struct io_dirent *)(buf + *len);
+	memset(e, 0, reclen);
+	e->ino = ino;
+	e->reclen = reclen;
+	e->type = DT_UNKNOWN;           /* (a directory or a file: stat says) */
+	e->namelen = namelen;
+	memcpy(e->name, name, namelen);
+	*len += reclen;
+	return true;
+}
+
+/* FILE_READDIR of a made-up directory: ".", "..", then its names; the cookie counts them. */
+static long made_up_readdir(struct udir *d, const struct ipc_msg *req, struct ipc_msg *reply)
+{
+	static _Thread_local char out[IPC_MAX_BULK] __attribute__((aligned(8)));
+	size_t max = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK, len = 0;
+	uint64_t i = 0, cookie = req->w[0];
+	size_t at = 0;
+
+	for (; at <= d->names_len; i++) {
+		const char *name = i == 0 ? "." : i == 1 ? ".." : d->names + at;
+		if (i >= 2 && at == d->names_len)
+			break;
+		size_t n = strlen(name);
+		if (i >= cookie && !add_dirent(out, &len, max, d->st.ino ^ i, name, n))
+			break;
+		if (i >= 2)
+			at += n + 1;
+	}
+	reply->w[1] = i;
+	reply->sbuf = out;
+	reply->slen = len;
+	return len;
+}
+
+/* A path request for a made-up directory itself. */
+static long made_up_request(struct mount *mp, uint32_t label, const struct ipc_msg *req,
+			    struct ipc_msg *reply)
+{
+	static _Thread_local union {
+		struct io_stat st;
+		struct io_statvfs sv;
+	} out;
+
+	switch (label) {
+	case VFS_OPEN:
+		return made_up_open(mp, req, reply);
+	case VFS_STAT:
+	case VFS_LSTAT:
+		made_up_stat(mp, &out.st);
+		reply->sbuf = &out.st;
+		reply->slen = sizeof(out.st);
+		return 0;
+	case VFS_STATFS:
+		out.sv = (struct io_statvfs){ .bsize = 4096, .frsize = 4096, .flag = ST_RDONLY,
+					      .namemax = 255 };
+		reply->sbuf = &out.sv;
+		reply->slen = sizeof(out.sv);
+		return 0;
+	case VFS_READLINK:
+		return -EINVAL;
+	case VFS_CHMOD:
+	case VFS_CHOWN:
+	case VFS_UTIMES:
+		return -EROFS;
+	default:
+		return -ENOSYS;
+	}
+}
+
+/* A request on an open union or made-up directory. */
 static long udir_request(struct ipc_msg *req, struct ipc_msg *reply)
 {
 	static _Thread_local struct io_stat st;
@@ -1064,12 +1296,13 @@ static long udir_request(struct ipc_msg *req, struct ipc_msg *reply)
 		return -EBADF;
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READDIR:
-		r = udir_readdir(d, req, reply);
+		r = d->made_up ? made_up_readdir(d, req, reply) : udir_readdir(d, req, reply);
 		break;
-	case FILE_STAT: {               /* the first member's */
+	case FILE_STAT: {               /* made up, or a union's first member's */
 		struct ipc_msg m = { .tag = FILE_STAT, .rbuf = &st, .rmax = sizeof(st) };
-		r = udir_call(d, 0, &m);
-		if (r >= 0 && m.rlen != sizeof(st))
+		if (d->made_up)
+			st = d->st, r = 0;
+		else if ((r = udir_call(d, 0, &m)) >= 0 && m.rlen != sizeof(st))
 			r = -EIO;
 		if (r >= 0) {
 			reply->sbuf = &st;
@@ -1119,6 +1352,8 @@ static long fs_call(struct mount *mp, uint32_t label, const char *rel, size_t re
 {
 	if (mp->nmembers)
 		return union_request(mp, label, req, cr, reply);
+	if (mp->made_up)
+		return made_up_request(mp, label, req, reply);
 	if (mp->file)
 		return file_request(mp, label, rellen, req, reply);
 	return forward(mp, label, rel, rellen, req, cr, reply);
@@ -1202,6 +1437,7 @@ static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
 	int npaths = two && label != VFS_SYMLINK ? 2 : 1;
 	bool changes_dir = label == VFS_MKDIR || label == VFS_RMDIR || label == VFS_UNLINK ||
 			   label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK;
+	bool making = changes_dir || (label == VFS_OPEN && (req->w[0] & O_CREAT));
 	const char *second = buf + strlen(buf) + 1;
 	struct mount *mp[2];
 	const char *rest[2];
@@ -1216,7 +1452,7 @@ static long path_request(struct ns *ns, uint32_t label, char *buf, size_t len,
 		mp[0] = mp[1] = NULL;
 		for (int i = 0; i < npaths && r == 0; i++) {
 			if (!(mp[i] = walk(ns, path[i], rel[i], &rest[i], cr)))
-				r = -ENOENT;
+				r = making && in_made_up(ns, path[i]) ? -EROFS : -ENOENT;
 			else if (changes_dir && !*rest[i])
 				r = -EBUSY;         /* the mount point itself */
 		}

@@ -64,6 +64,8 @@ Two new requests, on a namespace handle:
   **holding only those paths**, each bound at the same place from this
   one.  It has no parent.  A path may name a file as well as a
   directory (`/srv/pipe`), so a sandbox may keep single services.
+  It has no root either: the directories above its mount points are
+  made up (below).
 
 `VFS_MOUNT`, `VFS_BIND` and `VFS_UNMOUNT` change the namespace they
 come on.  In ns 0 they are root's alone, as now.  In any other they are
@@ -230,11 +232,38 @@ A union is an entry of up to 8 directories (each a bind):
 Each lookup below a union costs a lookup in each directory before the
 one that has the name.
 
+### Made-up directories
+
+A namespace from `VFS_NS_NEW` has only the paths it kept, so without
+help `/`, and `/srv` above `/srv/pipe`, would not be there: `ls /`
+would fail, and a sandbox could not list the services it has.
+
+So a path that no mount point is above, but that is above some mount
+point of the namespace (or those it is layered on), is a directory the
+VFS makes up:
+
+- stat gives a directory, mode 0555, owned by root, its inode a hash of
+  its path;
+- opened, it lists `.`, `..` and the next component of each mount point
+  below it, as the table is when it is opened (a directory the VFS
+  serves, like a union's);
+- a new name in it fails with `EROFS`, as do chmod, chown and utimes.
+
+It is worked out from the table at each lookup, so a mount made later
+in the namespace makes its parents too (`mount -b /tmp/x /a/b` makes
+`/a`).  Other namespaces always have `/` mounted, so they never get
+here, and a lookup that finds a mount point costs nothing more.  A
+made-up directory cannot be bound elsewhere or kept by `ns_new`
+(`EINVAL`): keep what is below it.
+
+    $ ns -n /bin -n /tmp -n /srv/pipe sh
+    $ ls /
+    bin  srv  tmp
+    $ ls /srv
+    pipe
+
 ## What stays out, for now
 
-- **The directories above what `ns_new` keeps.**  A sandbox that keeps
-  single entries of `/srv` has no `/srv` directory to list, though
-  looking its entries up works.
 - **Ctrl-C while a request waits on a server that hangs.**  The kernel
   holds the caller's signals while a server works on its call.
 - **Remote namespaces** (exporting over the network).

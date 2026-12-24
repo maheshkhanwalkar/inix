@@ -93,6 +93,11 @@ writes everything back and exits.  The VFS refuses to unmount a file
 system with another mounted inside it, or shown by a bind, unless
 forced.  The root never goes.
 
+**Made-up directories.**  A namespace made with `ns_new` has no root,
+so the VFS makes up the directories above its mount points: read-only,
+listing only what is below them.  See
+[namespaces.md](namespaces.md#made-up-directories).
+
 **Union directories** (`mount -a`, `mount -p`, `vfs_union`) show
 several directories at one path, searched in order, and listed
 together, each name once: `mount -p $HOME/bin /bin` puts your own

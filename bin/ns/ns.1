@@ -7,9 +7,11 @@ share.  ns runs a command in a new one.  Without -n it is layered on
 ours: the command sees what we see, including what we mount later, but
 what it mounts, binds or unmounts (mount(8), umount(8); no need to be
 root) is its own and its children's.  With -n it holds only the paths
-given, each where it is in ours, and nothing else.  A path may be a
-file, such as a service in /srv: names are looked up in the namespace,
-so a command without /srv/inet cannot reach the network.
+given, each where it is in ours, and nothing else; the directories
+above them (/, and /srv above /srv/pipe) are made up, read-only, and
+list only what was kept.  A path may be a file, such as a service in
+/srv: names are looked up in the namespace, so a command without
+/srv/inet cannot reach the network.
 .opt -n
 Keep this path (a directory or a file).  The command is found in our
 namespace, but whatever it opens must be among them.
