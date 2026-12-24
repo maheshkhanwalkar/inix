@@ -228,7 +228,7 @@ errno.
 
 | Group | Calls |
 |---|---|
-| processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `getpid`, `getpgid` |
+| processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |
@@ -283,13 +283,44 @@ chooses if the parent is root.  The kernel checks credentials in only
 four places:
 
 - only root may change its own (`setcred`);
-- only root may change those of a process calling it (`ipc_setcred`,
-  which is how authd makes login a user);
-- only root may restart the machine (`reboot`);
-- only root, or someone of the same user, may signal a process.
+- only the machine's root may change those of a process calling it
+  (`ipc_setcred`, which is how authd makes login a user);
+- only the machine's root may restart the machine (`reboot`);
+- only root, or someone of the same user, may signal a process (one
+  it can see: below).
 
 Everything else is up to servers, which ask who is calling with
 `ipc_cred`.  See [security.md](security.md).
+
+## Process domains
+
+A namespace limits what a process can name, but not the kernel's own
+calls, which take pids.  A *process domain* (`struct domain`,
+`sys/sys/proc.h`, `sys/kern/kern_proc.c`) limits those, as a BSD jail
+does:
+
+- **Where.**  A process is in its parent's domain, or, spawned with
+  `SPAWN_ISOLATE`, in a new one nested in it.  Domain 0 is the system's
+  (init's and every server's).  A domain is counted by its processes
+  and the domains nested in it, and freed with the last.
+- **What it sees.**  A process sees the processes of its own domain
+  and of those nested in it, and no others.  The others aren't there:
+  `proc_info` skips them (a parent outside shows as pid 0), `kill`
+  and `tkill` give `ESRCH`, and so do `getpgid` and a process group in
+  `spawn`.  A process's handles are still its own to use, as ever.
+- **Root.**  The domain's id is in the credentials (`cred.domain`),
+  which the kernel sets and nobody else can.  The *machine's root* is
+  root in domain 0 (`cred_is_root`), and only it may restart the
+  machine and change a caller's credentials.  Root in a domain may still
+  become any user there (`setcred` keeps the domain), and signal any of
+  the domain's processes.
+- **Servers** ask `cred_is_root` wherever root may do more than others,
+  so root in a domain is an ordinary user to them (see
+  [security.md](security.md)).  procfs and the VFS, which answer for
+  processes by pid, ask the kernel as their caller's domain sees them
+  (`proc_info_in`, for domain 0's processes only).
+
+`ns -j` runs a command in a domain of its own.
 
 ## Signals
 

@@ -32,6 +32,14 @@ kernel itself checks credentials only to change them, to signal
 processes, and to restart the machine.  Everything else is the
 servers' to decide.
 
+**A process domain confines root.**  The credentials also say which
+process domain a process is in (see [kernel.md](kernel.md)), set by
+the kernel alone.  A process sees and signals only its own domain's
+processes and those of domains nested in it.  Only root in domain 0,
+the *machine's root* (`cred_is_root`), has root's powers beyond its
+own files: wherever this document says "only root", it means the
+machine's root.
+
 **The servers decide**, and the checks live in the one place that
 knows the objects:
 
@@ -46,7 +54,7 @@ knows the objects:
 | inet | only root reconfigures interfaces and routes |
 | init | only root sends `INIT_REBOOT` |
 | procfs | each process's files are its user's: `status` anyone's to read, `ns` the user's, `ctl` the user's to write; a write to `ctl` checks the process still has that user, in case the pid was reused |
-| authd | passwords, as below |
+| authd | passwords, as below; no sudo for a caller in a process domain |
 
 **Trust between servers is a badge, too.**
 
@@ -100,6 +108,25 @@ A namespace made with `ns_new` holds only the paths given, and so only
 the services given, which makes a cheap sandbox.  A process can reach
 only the servers it holds handles to: its namespace, and any handles
 it was given at start.
+
+## Jails: a namespace and a process domain
+
+A namespace limits what a process can name; a process domain, what it
+can do to other processes, and what its root may do.  Together
+(`ns -j -n ...`) they make a jail:
+
+- it sees and signals only its own processes;
+- its root is root to the files it can name (libfs knows no domains),
+  but not to the machine: it can't restart it, change a caller's
+  credentials, register names, mount in the system's namespace, set
+  the network or keymap up, reach disks or terminals' service handles,
+  or change others' passwords;
+- it may not use sudo, since authd starts the command in the system's
+  domain and namespace;
+- becoming another user (`su`) keeps its domain and namespace.
+
+What a jail doesn't have yet: its own network addresses (it has all of
+`/srv/inet` or none), and limits on its memory and processes.
 
 ## Drivers
 
@@ -160,4 +187,6 @@ other things, that:
   once;
 - authd keeps answering others while a wrong password waits.
 
-`nstest` checks the namespace rules.
+`nstest` checks the namespace rules, and `domtest` the process
+domains': that root in a domain sees only its own, signals nobody
+else, and is refused what the machine's root may do.

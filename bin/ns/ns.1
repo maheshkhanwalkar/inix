@@ -1,6 +1,6 @@
 .brief run a command in a namespace of its own
-.usage ns command [arg...]
-.usage ns -n path [-n path]... command [arg...]
+.usage ns [-j] command [arg...]
+.usage ns [-j] -n path [-n path]... command [arg...]
 .args command
 Each process sees the files through its namespace, which its children
 share.  ns runs a command in a new one.  Without -n it is layered on
@@ -12,10 +12,22 @@ above them (/, and /srv above /srv/pipe) are made up, read-only, and
 list only what was kept.  A path may be a file, such as a service in
 /srv: names are looked up in the namespace, so a command without
 /srv/inet cannot reach the network.
+
+The namespace is what the command can name; -j also confines what it
+can do, as a jail: the command runs in a process domain of its own,
+nested in ours.  It and its children see only the processes of that
+domain (and of domains nested in it), in ps, /proc and kill alike; and
+root there is not the machine's root, which may not restart the
+machine, change another process's credentials, mount in the system's
+namespace, configure the network or the disks, or use sudo.  We still
+see its processes, and may signal them as ever.
+.opt -j
+In a process domain of its own.
 .opt -n
 Keep this path (a directory or a file).  The command is found in our
 namespace, but whatever it opens must be among them.
 .sh EXAMPLES
 	ns sh                           a shell whose mounts are its own
 	ns -n /bin -n /tmp -n /srv/pipe -n /srv/console sh
+	ns -j -n /bin -n /proc -n /srv/console sh   a jail: its own processes only
 .see mount(8) init(8)

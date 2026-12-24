@@ -6,6 +6,10 @@
  *                                       and binds is its own
  *   ns -n path [-n path]... command     with only those paths, each
  *                                       where it is in ours
+ *   ns -j ...                           and in a process domain of its
+ *                                       own (<sys/proc.h>): it sees and
+ *                                       signals only its own processes,
+ *                                       and its root is not the machine's
  */
 #include <errno.h>
 #include <stdio.h>
@@ -15,12 +19,13 @@
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/sys/spawn.h>
 
 #define MAX_PATHS 64
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ns [-n path]... command [arg...]\n");
+	fprintf(stderr, "usage: ns [-j] [-n path]... command [arg...]\n");
 	return 2;
 }
 
@@ -28,11 +33,15 @@ int main(int argc, char **argv)
 {
 	const char *paths[MAX_PATHS + 1];
 	int npaths = 0, c;
+	unsigned flags = 0;
 
-	while ((c = getopt(argc, argv, "+n:")) != -1) {
-		if (c != 'n' || npaths == MAX_PATHS)
+	while ((c = getopt(argc, argv, "+jn:")) != -1) {
+		if (c == 'j')
+			flags |= SPAWN_ISOLATE;
+		else if (c == 'n' && npaths < MAX_PATHS)
+			paths[npaths++] = optarg;
+		else
 			return usage();
-		paths[npaths++] = optarg;
 	}
 	if (optind == argc)
 		return usage();
@@ -43,7 +52,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ns: cannot make a namespace: %s\n", strerror(errno));
 		return 1;
 	}
-	int proc = spawnvp(argv[optind], argv + optind, &(struct spawn_opts){ .ns = ns });
+	int proc = spawnvp(argv[optind], argv + optind,
+			   &(struct spawn_opts){ .ns = ns, .flags = flags });
 	sys_handle_close(ns);           /* (the command has its own) */
 	if (proc < 0) {
 		fprintf(stderr, "ns: %s: %s\n", argv[optind], strerror(-proc));

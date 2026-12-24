@@ -467,3 +467,11 @@ $ history | grep -c '^ *[0-9]*  echo remembered$'
 ^ *1 *$
 $ grep -c '^echo remembered$' /root/.sh_history
 ^ *1 *$
+
+== process domains: root confined, only its own processes seen (domtest)
+$ sudo /tests/domtest
+^domtest: 0 failed$
+$ ns -j ps | wc -l
+^ *2 *$
+$ ns -j kill 1
+no such process
