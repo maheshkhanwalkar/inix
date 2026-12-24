@@ -126,8 +126,6 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 					    nowait(of) },
 				     .sbuf = (const char *)buf + done, .slen = chunk };
 		long r = ipc_rpc(of->handle, &m);
-		if (r == -EPIPE && !done)
-			return lx_epipe();
 		if (r <= 0)
 			return done ? (long)done : r ? r : -EIO;
 		done += r;
@@ -176,7 +174,8 @@ static long rw(int fd, void *buf, size_t n, bool writing)
 		UNLOCK(of->lock);
 	}
 	of_put(of);
-	return r;
+	/* (Not pwrite's: Linux has none on a pipe, and libgui counts on that.) */
+	return writing && r == -EPIPE ? lx_epipe() : r;
 }
 
 long lx_read(int fd, void *buf, size_t n)
