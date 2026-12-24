@@ -19,6 +19,9 @@ Summer time with no days is the United States' (M3.2.0,M11.1.0).
 	PST8PDT,M3.2.0,M11.1.0               the Pacific coast of America
 	CET-1CEST,M3.5.0,M10.5.0/3           central Europe
 	AEST-10AEDT,M10.1.0,M4.1.0/3         Sydney
-A program reads the zone when it first needs it and again each minute,
-so programs that run on (the panel, a clock) follow a change.
+A program reads the zone when it first needs it, and looks every half
+a second whether /etc/localtime has changed (its inode, size or time),
+so programs that run on (the panel, a clock) follow a change at once.
+(Write a new file and rename it over the old: one edited in place, to
+the same size in the same second, looks the same.)
 .see date(1) timezone(1)

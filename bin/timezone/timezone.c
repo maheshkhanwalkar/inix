@@ -4,7 +4,7 @@
  * A list of places, each with its offset from UTC now; under it, the
  * time in the one chosen.  Set writes its rule to /etc/localtime
  * (localtime(5)), which only root may; the clocks on the screen take
- * it up within a minute.  The rules are tzdata's (public domain), as
+ * it up at once.  The rules are tzdata's (public domain), as
  * its zoneinfo files end them in 2026.
  */
 #include <errno.h>
@@ -198,24 +198,31 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 	ui_button_draw(d, &set);
 }
 
-/* Write the chosen zone's rule to /etc/localtime. */
+/*
+ * Write the chosen zone's rule to /etc/localtime: a new file, renamed
+ * over the old, so that programs running see it is another (localtime(5)).
+ */
 static void set_zone(void)
 {
 	if (list.selected < 0)
 		return;
 	const char *rule = zones[zone_of(list.selected)].rule;
-	int fd = open(ZONE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	int fd = open(ZONE_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	bool ok = fd >= 0 && write(fd, rule, strlen(rule)) == (ssize_t)strlen(rule) &&
 		  write(fd, "\n", 1) == 1;
 	if (fd >= 0)
 		close(fd);
+	ok = ok && rename(ZONE_FILE ".new", ZONE_FILE) == 0;
+	int err = errno;
+	if (!ok && fd >= 0)
+		unlink(ZONE_FILE ".new");
 	failed = !ok;
 	if (ok) {
 		current = list.selected;
-		message = "Set: the clocks change within a minute.";
+		message = "Set.";
 	} else {
-		message = errno == EACCES || errno == EPERM ? "Only root may set the time zone." :
-							     strerror(errno);
+		message = err == EACCES || err == EPERM ? "Only root may set the time zone." :
+							 strerror(err);
 	}
 	gui_redraw(win);
 }

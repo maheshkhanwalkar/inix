@@ -5,9 +5,10 @@
  * without one, /etc/localtime.  That file holds a rule, a line of text,
  * or is a compiled zoneinfo (TZif) file, whose last line is the rule
  * for times after its table; only that line is read.  No rule, or one
- * that does not parse, is UTC.  It is read again when a minute has
- * passed since it last was, so that programs that run on (the panel, a
- * clock) follow a change.
+ * that does not parse, is UTC.  So that programs that run on (the
+ * panel, a clock) follow a change, it is looked at again (TZ, and the
+ * file's inode, size and time) when half a second has passed, and read
+ * again if it has changed.
  *
  *	std offset [dst [offset] [,start[/time],end[/time]]]
  *
@@ -25,9 +26,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define ZONE_FILE "/etc/localtime"
-#define RELOAD_NS 60000000000LL   /* the zone is read again after a minute */
+#define CHECK_NS  500000000LL     /* how often to see whether the zone has changed */
 
 /* A day of the year a change of time comes on, and when in it. */
 struct when {
@@ -43,7 +45,9 @@ static struct zone {
 	struct when start, end;
 } zone;
 static bool loaded;
-static long long loaded_at;             /* CLOCK_MONOTONIC, ns */
+static long long checked_at;            /* CLOCK_MONOTONIC, ns */
+static char tz_read[64];                /* TZ when it was read ("" if unset) */
+static struct stat file_read;           /* the zone file then (st_ino 0: none) */
 
 char *tzname[2] = { zone.name[0], zone.name[1] };
 long timezone;
@@ -150,6 +154,8 @@ static bool read_rule(const char *path, char *rule, size_t size)
 	int fd = open(path, O_RDONLY);
 	if (fd < 0)
 		return false;
+	if (fstat(fd, &file_read) < 0)
+		file_read.st_ino = 0;
 	ssize_t n = 0, got;
 	while (n < (ssize_t)sizeof(buf) && (got = read(fd, buf + n, sizeof(buf) - n)) > 0)
 		n += got;
@@ -184,10 +190,33 @@ static long long monotonic(void)
 	return ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+/* The file the zone comes from: TZ's (":file"), /etc/localtime's, or none. */
+static const char *zone_path(const char *tz)
+{
+	if (tz && *tz == ':')
+		return tz + 1;
+	return !tz || !*tz ? ZONE_FILE : NULL;
+}
+
+/* Whether TZ or the zone file is not as it was when last read. */
+static bool changed(void)
+{
+	const char *tz = getenv("TZ"), *path = zone_path(tz);
+	if (strncmp(tz ? tz : "", tz_read, sizeof(tz_read) - 1) != 0)
+		return true;
+	struct stat st;
+	if (!path || stat(path, &st) < 0)
+		return path && file_read.st_ino != 0;
+	return st.st_ino != file_read.st_ino || st.st_dev != file_read.st_dev ||
+	       st.st_size != file_read.st_size || st.st_mtime != file_read.st_mtime;
+}
+
 void tzset(void)
 {
 	char rule[64];
 	const char *tz = getenv("TZ");
+	strncpy(tz_read, tz ? tz : "", sizeof(tz_read) - 1);
+	file_read.st_ino = 0;
 	if (tz && *tz == ':')
 		tz = read_rule(tz + 1, rule, sizeof(rule)) ? rule : NULL;
 	else if (!tz || !*tz)
@@ -197,13 +226,16 @@ void tzset(void)
 	timezone = zone.off[0];
 	daylight = zone.dst;
 	loaded = true;
-	loaded_at = monotonic();
+	checked_at = monotonic();
 }
 
 static void load(void)
 {
-	if (!loaded || monotonic() - loaded_at >= RELOAD_NS)
+	if (loaded && monotonic() - checked_at < CHECK_NS)
+		return;
+	if (!loaded || changed())
 		tzset();
+	checked_at = monotonic();
 }
 
 /* ---------------------------------------------------------- summer time */

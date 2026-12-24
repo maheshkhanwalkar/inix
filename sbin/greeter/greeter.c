@@ -389,9 +389,9 @@ static void tick(void *arg)
 {
 	(void)arg;
 	time_t t = time(NULL);
-	int min = now.tm_min;
+	struct tm old = now;
 	localtime_r(&t, &now);
-	if (now.tm_min != min)
+	if (now.tm_min != old.tm_min || now.tm_hour != old.tm_hour || now.tm_mday != old.tm_mday)
 		gui_redraw(win);
 }
 

@@ -185,14 +185,14 @@ static void resized(struct gui_window *w, int wd, int ht, void *arg)
 	width = wd;
 }
 
-/* Every second: a new minute is drawn. */
+/* Every second: a new minute is drawn, or a new time zone's time. */
 static void tick(void *arg)
 {
 	(void)arg;
 	time_t t = time(NULL);
 	struct tm old = now;
 	localtime_r(&t, &now);
-	if (old.tm_min != now.tm_min || old.tm_mday != now.tm_mday)
+	if (old.tm_min != now.tm_min || old.tm_hour != now.tm_hour || old.tm_mday != now.tm_mday)
 		gui_redraw(bar);
 }
 
