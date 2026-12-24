@@ -8,6 +8,8 @@
  *                      user space, which must kill it and nothing else
  *   sectest pipe       (a child, in a jail of ours) exit 0 if no pipe is
  *                      to be had (ENFILE): we have our share
+ *   sectest die        (a child) make pipes and sockets, and die
+ *                      holding them (SIGKILL)
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -134,24 +136,42 @@ static long call(int h, uint64_t label)
 	return ipc_rpc(h, &m);
 }
 
+/* Let a server hear of handles closed (the kernel tells it, in its own time). */
+static void settle(void)
+{
+	sys_sleep(100000000ull);
+}
+
 /*
- * A file we said we closed, but kept the handle to: the next file to
- * be opened (the same slot, as likely as not) must not be reachable.
+ * A holder of a file can't close it for others (servers count handles,
+ * not what clients say), and a weak handle kept to a file closed must
+ * not reach the next file opened (the same slot, as likely as not).
  */
 static void file_checks(void)
 {
-	struct spawn_fd sf;
 	int fd = open("/etc/motd", O_RDONLY);
-	if (fd < 0 || dup2(fd, 0) < 0 || spawn_fd(0, &sf) < 0 || !sf.handle) {
+	int h = fd < 0 ? -1 : fd_handle(fd);
+	if (h < 0) {
 		check("open a file", false);
 		return;
 	}
-	call(sf.handle, FILE_CLOSE);
-	int other = open("/etc/passwd", O_RDONLY);
+	int weak = sys_handle_dup_weak(h);
 	char buf[64];
 	struct ipc_msg m = { .tag = FILE_READ, .w = { 0, sizeof(buf) }, .rbuf = buf,
 			     .rmax = sizeof(buf) };
-	check("a file closed is not the next one opened", other >= 0 && ipc_rpc(sf.handle, &m) < 0);
+	for (int i = 0; i < 3; i++)
+		call(h, FILE_CLOSE);
+	settle();
+	check("saying it is closed closes nothing", ipc_rpc(weak, &m) > 0);
+	close(fd);
+	settle();
+	int other = open("/etc/passwd", O_RDONLY);
+	m = (struct ipc_msg){ .tag = FILE_READ, .w = { 0, sizeof(buf) }, .rbuf = buf,
+			      .rmax = sizeof(buf) };
+	check("a file closed is not the next one opened", other >= 0 && weak > 0 &&
+	      ipc_rpc(weak, &m) < 0);
+	close(other);
+	sys_handle_close(weak);
 }
 
 static void pipe_checks(void)
@@ -171,13 +191,20 @@ static void pipe_checks(void)
 	m = (struct ipc_msg){ .tag = PIPE_WRITER };
 	check("and only once", ipc_rpc(rh, &m) < 0);
 
-	/* Gone, though we keep the handles; then another pipe. */
-	call(rh, FILE_CLOSE);
-	call(wh, FILE_CLOSE);
+	/* Gone, though we keep weak handles; then another pipe. */
+	int wr = sys_handle_dup_weak(rh), ww = sys_handle_dup_weak(wh);
+	sys_handle_close(rh);
+	sys_handle_close(wh);
+	settle();
 	m = (struct ipc_msg){ .tag = PIPE_CREATE };
 	ipc_rpc(ps, &m);
 	check("a pipe gone is not the next one made",
-	      call(rh, FILE_STAT) == -EBADF && call(wh, FILE_STAT) == -EBADF);
+	      call(wr, FILE_STAT) == -EBADF && call(ww, FILE_STAT) == -EBADF);
+	if (m.tag & IPC_TAG_HANDLE)
+		sys_handle_close(m.w[3]);
+	sys_handle_close(wr);
+	sys_handle_close(ww);
+	sys_handle_close(ps);
 }
 
 /* A pipe's read end, or a negative errno. */
@@ -191,6 +218,35 @@ static long new_pipe(void)
 }
 
 /* The servers' tables are shared out: no user may take them all. */
+#define PIPES (-1)
+
+/* Make a pipe (PIPES) or a socket of the family. */
+static long make(int what)
+{
+	if (what == PIPES)
+		return new_pipe();
+	int fd = socket(what, what == AF_UNIX ? SOCK_STREAM : SOCK_DGRAM, 0);
+	return fd >= 0 ? fd : -errno;
+}
+
+/* How many pipes or sockets of a family we may have open now (up to 512). */
+static int how_many(int what)
+{
+	static long hs[512];
+	int n = 0;
+	long h;
+	while (n < 512 && (h = make(what)) >= 0)
+		hs[n++] = h;
+	for (int i = n; i-- > 0; ) {
+		if (what == PIPES)
+			sys_handle_close(hs[i]);
+		else
+			close(hs[i]);
+	}
+	settle();
+	return n;
+}
+
 static void share_checks(char *self)
 {
 	static int hs[512];
@@ -213,6 +269,16 @@ static void share_checks(char *self)
 	check("local sockets: the same", h < 0 && errno == ENFILE && n <= 1024 / 4);
 	while (n > 0)
 		close(hs[--n]);
+
+	/* What a process killed held is closed, though it said nothing. */
+	int pipes = how_many(PIPES), locals = how_many(AF_UNIX), inets = how_many(AF_INET);
+	proc = spawnv(self, (char *[]){ self, "die", NULL }, NULL);
+	if (proc >= 0)
+		proc_wait(proc);
+	settle();
+	check("a process killed leaves no pipes behind", proc >= 0 && how_many(PIPES) == pipes);
+	check("nor local sockets", how_many(AF_UNIX) == locals);
+	check("nor Internet ones", inets > 0 && how_many(AF_INET) == inets);
 }
 
 /* ------------------------------------------------------------ passwords */
@@ -266,6 +332,14 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "sysret") == 0)
 		sysret_child();
+	if (argc > 1 && strcmp(argv[1], "die") == 0) {
+		for (int i = 0; i < 20; i++) {
+			make(PIPES);
+			make(AF_UNIX);
+			make(AF_INET);
+		}
+		raise(SIGKILL);
+	}
 	if (argc > 1 && strcmp(argv[1], "pipe") == 0)
 		return new_pipe() == -ENFILE ? 0 : 1;
 	if (getuid() == 0) {

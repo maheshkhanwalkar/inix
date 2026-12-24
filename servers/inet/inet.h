@@ -300,10 +300,7 @@ struct socket {
 	int index;                      /* in the socket table */
 	uint32_t gen;                   /* changes when the slot is reused */
 	int type, proto;                /* SOCK_*, IPPROTO_* */
-	int refs;                       /* open file references (FILE_DUP, FILE_CLOSE) */
-	bool closed;                    /* no references left: TCP finishes on its own */
-#define MAX_HOLDERS 4
-	int32_t holders[MAX_HOLDERS];   /* processes that used it (see main.c) */
+	bool closed;                    /* no handles left: TCP finishes on its own */
 	uint32_t uid;
 	uint32_t charged;               /* for it (<inix/server.h>, shares) */
 	bool exempt;                    /* ... root, held to none */
@@ -354,12 +351,12 @@ void so_prune(void);                    /* drop requests of callers that died */
 /* Requests on a socket (badge) and to the service; see main.c. */
 long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		struct ipc_msg *reply, uint64_t token, bool *deferred);
-long so_create(int type, int proto, int family, const struct cred *cr, int32_t pid,
-	       int endpoint, struct ipc_msg *reply);
+long so_create(int type, int proto, int family, const struct cred *cr, int endpoint,
+	       struct ipc_msg *reply);
 bool so_share_full(uint32_t charged, bool exempt);
 long so_list(uint64_t index, struct ipc_msg *reply, struct inet_sockinfo *si);
-void so_note_holder(struct socket *so, int32_t pid);
-void so_collect(void);                  /* close sockets whose holders all died */
+struct socket *so_of_badge(uint64_t badge);
+void so_released(void);                 /* close sockets whose last handle went */
 
 void udp_input(const struct ip_rcv *r, uint8_t *data, size_t len);
 /* An echo reply (ICMP or ICMPv6) for the ping sockets. */

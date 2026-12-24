@@ -152,8 +152,13 @@ away, at exit too.  When none is left the owner gets
 it which, one at a time, until it returns `EAGAIN`.
 
 So a server can learn that what a badge stands for is no longer
-anyone's, even if its holders died without saying so.  The VFS frees
-namespaces this way.
+anyone's, even if its holders died without saying so.  Every server
+whose clients hold its objects works this way: open files in libfs,
+pipes, sockets, ptys, and the VFS's namespaces.
+
+A *weak* copy (`handle_dup` with `HANDLE_WEAK`) isn't counted: it
+reaches the object while it lasts, without keeping it.  The VFS holds
+the files it shows at a path (a session's `/dev/tty`) this way.
 
 ## Credentials
 
@@ -207,9 +212,11 @@ whole.  The conventions:
 open file is a badged handle to whoever serves it, whether a file
 system, a pipe, a terminal or a socket.  libc's `read`, `write`,
 `fstat`, `getdents`, `ioctl`, `fcntl` locks, `fsync` and `close` each
-send one message on it.  A server whose files can be copied to another
-process gets `FILE_DUP` when libc passes one to a child, and expects
-one more `FILE_CLOSE` for it.
+send one message on it.  A file is open while anyone holds a handle to
+it, which the server learns from its watched badges; `FILE_CLOSE` only
+says that a process closes a descriptor (so its POSIX locks go), and
+closes nothing.  So no client can close a file for the others, nor
+keep one open by dying.
 
 ## Writing a server
 
@@ -295,11 +302,12 @@ The rules of `server_run`:
   be held up by one that never answers.  The seat queues events and
   sends a notification; the session then fetches them.  e1000 does the
   same for received frames.
-- **Watch for dead clients.**  Processes that die close their handles,
-  but they don't send `FILE_CLOSE`.  Servers that hold state for a
-  client use `ipc_watch`, or note which processes use each object and
-  check now and then (inet), or count badges with `HANDLE_WATCH` (the
-  VFS).
+- **Let the kernel count handles.**  Processes that die close their
+  handles but say nothing.  Objects clients hold go when their watched
+  badges are released: `struct objs` (`<inix/server.h>`) keeps a table
+  of them, with generations in the badges, for pipe, pty and local.
+  State kept for a caller rather than an object (a lock, a request put
+  aside) uses `ipc_watch`.
 - **Readiness for epoll.**  Keep a `struct watchers` per thing that can
   be waited for.  Answer `FILE_POLL` with `server_poll`, call
   `server_wake` whenever readiness may have changed, and

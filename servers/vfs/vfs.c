@@ -89,13 +89,13 @@
  * Entries may be in several tables (a namespace made with VFS_NS_NEW
  * binds its parent's file systems).
  *
- * A file's handle here is not counted by its server (no FILE_DUP): it
- * holds nothing open, and a server that never answers cannot hold up
- * the mount or its end.  Opening the path makes a counted copy.  So the
- * file can be opened there while someone has it open (login, its
- * terminal, for the session), and not once it is closed: file servers
- * put a generation in each file's badge, so a slot reused for another
- * file is not reached through this handle.
+ * A file's handle here is weak (<sys/kobj.h>): it holds nothing open,
+ * and a server that never answers cannot hold up the mount or its end.
+ * Opening the path makes an ordinary copy.  So the file can be opened
+ * there while someone has it open (login, its terminal, for the
+ * session), and not once it is closed: file servers put a generation in
+ * each file's badge, so a slot reused for another file is not reached
+ * through this handle.
  */
 struct mount {
 	char path[PATH_MAX];        /* "/" or "/a/b": no trailing slash */
@@ -514,6 +514,13 @@ static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, un
 		sys_handle_close(fs);
 		return -EINVAL;
 	}
+	if (kind == VFS_MOUNT_FILE) {
+		int weak = sys_handle_dup_weak(fs);     /* (see struct mount) */
+		sys_handle_close(fs);
+		if (weak < 0)
+			return weak;
+		fs = weak;
+	}
 	pthread_mutex_lock(&lock);
 	struct mount *mp = new_mount(ns, buf, &err);
 	if (mp) {
@@ -906,16 +913,16 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 }
 
 /*
- * A path request for a file mounted at the path itself: open gives a
- * copy of it (counted by its server: FILE_DUP), stat is its FILE_STAT.
- * Nothing is below it, and it cannot be changed through the path.
+ * A path request for a file mounted at the path itself: open gives an
+ * ordinary copy of our weak handle, if the file is still open (it
+ * answers FILE_STAT), stat is its FILE_STAT.  Nothing is below it, and
+ * it cannot be changed through the path.
  */
 static long file_request(struct mount *mp, uint32_t label, size_t rellen,
 			 const struct ipc_msg *req, struct ipc_msg *reply)
 {
 	static _Thread_local struct io_stat st;
-	struct ipc_msg m = { .tag = label == VFS_OPEN ? FILE_DUP : FILE_STAT,
-			     .rbuf = &st, .rmax = sizeof(st) };
+	struct ipc_msg m = { .tag = FILE_STAT, .rbuf = &st, .rmax = sizeof(st) };
 
 	if (rellen)
 		return -ENOTDIR;                /* (below it) */
@@ -948,10 +955,8 @@ static long file_request(struct mount *mp, uint32_t label, size_t rellen,
 		return 0;
 	}
 	int h = sys_handle_dup(mp->fs, 0);
-	if (h < 0) {
-		ipc_call(mp->fs, &(struct ipc_msg){ .tag = FILE_CLOSE });
+	if (h < 0)
 		return h;
-	}
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;                /* (moved to the caller) */
 	return 0;
@@ -1366,7 +1371,6 @@ static long udir_request(struct ipc_msg *req, struct ipc_msg *reply)
 		}
 		break;
 	}
-	case FILE_DUP:
 	case FILE_CLOSE:                /* (it goes with its last handle) */
 	case FILE_SYNC:
 		r = 0;

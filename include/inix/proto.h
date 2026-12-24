@@ -45,10 +45,12 @@
 
 /*
  * Files: what every open file, directory or device understands.
- * The badge of the handle identifies the open file.  Servers count the
- * processes holding an open file: FILE_DUP adds one (spawn sends it for
- * each descriptor it passes on), FILE_CLOSE removes one.  A process that
- * dies without closing leaves its references behind.
+ * The badge of the handle identifies the open file.  A file is open
+ * while anyone holds a handle to it: servers watch the badges
+ * (<sys/ipc.h>), and the kernel tells them when the last handle goes,
+ * closed or with its holder killed.  FILE_CLOSE only says that the
+ * caller closes a descriptor of the file, which lets go of its POSIX
+ * locks on it; it closes nothing.
  */
 #define FILE_READ       0x0200  /* w0: offset, w1: length, w2: IO_NOWAIT -> bulk */
 #define FILE_WRITE      0x0201  /* w0: offset (-1: append), w2: IO_NOWAIT, bulk
@@ -56,11 +58,10 @@
 #define FILE_STAT       0x0202  /* -> bulk: struct io_stat */
 #define FILE_READDIR    0x0203  /* w0: cookie, w1: max bytes -> bulk: struct io_dirent...,
                                    w1: next cookie */
-#define FILE_CLOSE      0x0204
+#define FILE_CLOSE      0x0204  /* the caller closes a descriptor of it (see above) */
 #define FILE_TRUNCATE   0x0205  /* w0: length */
 #define FILE_SYNC       0x0206
 #define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results */
-#define FILE_DUP        0x0208  /* another process got a copy: one more FILE_CLOSE to come */
 #define FILE_POLL       0x0209  /* w0: EPOLL* events (| POLL_EDGE), w1: bits, w2: watcher,
                                    w3: endpoint (with bits) -> w0: the events ready */
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
@@ -260,7 +261,7 @@ struct io_dirent {
 /*
  * The Internet server (inet).  INET_SOCKET makes a socket, which is an
  * open file: FILE_READ and FILE_WRITE receive and send on it, and
- * FILE_STAT, FILE_DUP and FILE_CLOSE work as on any file.  An address
+ * FILE_STAT works as on any file.  An address
  * travels in three words, as a struct inet_addr (<inix/inet.h>).
  * Requests that wait (receiving, sending into a full buffer, accepting,
  * connecting) are answered when they can be.

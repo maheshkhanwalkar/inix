@@ -163,9 +163,11 @@ that misbehaves:
   closed file, pipe or socket never reaches the next one in its slot.
 - **Clients that never answer.**  Servers never wait on a client: the
   seat queues events and notifies, and e1000 does the same for frames.
-- **Clients that die** don't close their files.  Servers watch for
-  their deaths (`ipc_watch`, badge counts, or periodic checks) and free
-  what was theirs.
+- **Clients that die** don't close their files, but the kernel closes
+  their handles.  Servers count handles, not what clients say (watched
+  badges): an object goes with its last handle, however it went, and
+  no client can close one for the others.  State kept for a caller (a
+  lock, a request put aside) is watched with `ipc_watch`.
 - **Clients that take everything.**  pipe, local, inet and pty share
   their tables out: a user may have a quarter of the pipes, sockets or
   terminals (ENFILE past it), and only the machine's root all of them.

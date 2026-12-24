@@ -4,10 +4,12 @@
  * Badge BADGE_SERVICE (the handle the VFS holds) receives path requests;
  * every other badge is an open file: an index into the open file table,
  * and the generation of that slot, so that a handle to a file closed
- * can never reach the next file to use the slot.  (Clients say when
- * they close; one that says so too early would otherwise read whatever
- * someone opens next.)  Opening a file mints a new badged handle to our
- * endpoint and moves it to the caller.  Permissions are checked here,
+ * can never reach the next file to use the slot.  Opening a file mints
+ * a new badged handle to our endpoint and moves it to the caller.  The
+ * badge is watched (<sys/ipc.h>): the file is open while anyone holds a
+ * handle to it, and the kernel tells us when the last goes, closed or
+ * with its holder killed.  (FILE_CLOSE only says that a process closes
+ * a descriptor of it, which lets go of the process's locks on it.)  Permissions are checked here,
  * on path requests, with the credentials the VFS sends along; an open
  * file then allows what it was opened for, as in Unix.
  */
@@ -33,7 +35,6 @@
 struct open_file {
 	struct fs_node *node;       /* NULL: free slot */
 	int flags;
-	int refs;                   /* processes holding it (FILE_DUP/FILE_CLOSE) */
 	uint32_t gen;               /* of the slot: one more for each file */
 };
 
@@ -88,7 +89,7 @@ static long file_new(struct fs_node *n, int flags)
 		files = f;
 		nfiles = nn;
 	}
-	files[i] = (struct open_file){ n, flags, 1, files[i].gen + 1 };
+	files[i] = (struct open_file){ n, flags, files[i].gen + 1 };
 	return i;
 }
 
@@ -324,7 +325,7 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 		err = i;
 		goto fail;
 	}
-	int h = sys_handle_dup(endpoint, file_badge(i));
+	int h = sys_handle_dup_watched(endpoint, file_badge(i));
 	if (h < 0) {
 		files[i].node = NULL;
 		err = h;
@@ -648,27 +649,33 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return lock_request(st.st_ino, whole ? LOCK_FILE_OWNER | req->badge : (uint64_t)pid,
 				    pid, endpoint, req, reply);
 	}
-	case FILE_DUP:
-		f->refs++;
-		return 0;
 	case FILE_CLOSE: {
-		/* A process closing the file lets go of its locks on it. */
+		/* A process closing a descriptor of the file lets go of its locks on it. */
 		int32_t pid = caller_pid(req);
-		bool stat_ok = ops->stat(f->node, &st) == 0;
-		if (stat_ok && pid > 0)
+		if (pid > 0 && ops->stat(f->node, &st) == 0)
 			lock_drop(st.st_ino, pid);
-		if (--f->refs == 0) {
-			if (stat_ok)
-				lock_drop(st.st_ino, LOCK_FILE_OWNER | req->badge);
-			put(f->node);
-			f->node = NULL;
-		}
 		return 0;
 	}
 	case FILE_IOCTL:
 		return -ENOTTY;
 	default:
 		return -ENOSYS;
+	}
+}
+
+/* Open files nobody holds a handle to any more: closed, and their own locks go. */
+static void released(void)
+{
+	uint64_t badge;
+	struct stat st;
+	while (sys_badge_released(endpoint, &badge) == 0) {
+		struct open_file *f = file_get(badge);
+		if (!f)
+			continue;               /* (a failed open's) */
+		if (ops->stat(f->node, &st) == 0)
+			lock_drop(st.st_ino, LOCK_FILE_OWNER | badge);
+		put(f->node);
+		f->node = NULL;
 	}
 }
 
@@ -710,7 +717,10 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	long r;
 
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
-		lock_reap();            /* a process holding (or waiting for) a lock died */
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
+		if (req->w[0] & ~IPC_NOTIFY_RELEASED)
+			lock_reap();    /* a process holding (or waiting for) a lock died */
 		return 0;
 	}
 	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)

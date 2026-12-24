@@ -169,9 +169,9 @@ things in the new namespace, as Plan 9's sessions do:
 
 The terminal is a **file mount**: `VFS_MOUNT` with `VFS_MOUNT_FILE` and
 an open file's handle (`vfs_mount_file`).  Opening the path gives a copy
-of the file (a `FILE_DUP` to its server, then the handle), and stat is
-its `FILE_STAT`; nothing else may be done through the path.  The VFS's
-own handle is not counted by the server, so it holds nothing open.  File
+of the handle, if the file still answers, and stat is its `FILE_STAT`;
+nothing else may be done through the path.  The VFS's own handle is
+weak (`HANDLE_WEAK`), so it holds nothing open.  File
 servers put a generation in each file's badge, so once the session's
 terminal is closed the mount reaches nothing, even when its slot is
 reused.

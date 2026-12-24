@@ -12,9 +12,9 @@
  * Received data is taken only once the reply carrying it has reached
  * the caller, so a caller interrupted by a signal loses nothing.
  *
- * Processes that die do not close their files.  So we note who uses
- * each socket, and close a socket once every process we saw use it is
- * gone (so_collect, every second).
+ * A socket is open while anyone holds a handle to it: its badges are
+ * watched (<sys/ipc.h>), and the kernel tells us when the last handle
+ * goes, closed or with its holder killed (so_released).
  */
 #include <errno.h>
 #include <sys/epoll.h>
@@ -25,6 +25,7 @@
 #include <netinet/tcp.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/sys.h>
 #include "inet.h"
 
@@ -300,8 +301,8 @@ bool so_share_full(uint32_t charged, bool exempt)
 	return held >= SHARE(MAX_SOCKETS) && !exempt;
 }
 
-long so_create(int type, int proto, int family, const struct cred *cr, int32_t pid,
-	       int endpoint, struct ipc_msg *reply)
+long so_create(int type, int proto, int family, const struct cred *cr, int endpoint,
+	       struct ipc_msg *reply)
 {
 	if (family != AF_INET && family != AF_INET6)
 		return -EAFNOSUPPORT;
@@ -322,65 +323,38 @@ long so_create(int type, int proto, int family, const struct cred *cr, int32_t p
 	so->charged = cr->charged;
 	so->exempt = caller_root;
 	so->v6only = proto == IPPROTO_ICMPV6;   /* (ICMPv6 is IPv6's alone) */
-	int h = sys_handle_dup(endpoint, so_badge(so));
+	int h = sys_handle_dup_watched(endpoint, so_badge(so));
 	if (h < 0) {
 		so_free(so);
 		return h;
 	}
-	so->refs = 1;
 	so->uid = cr->uid;
-	so->holders[0] = pid;
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;
 	return 0;
 }
 
-/* ------------------------------------------------------------- holders */
+/* ----------------------------------------------------------- handles */
 
-void so_note_holder(struct socket *so, int32_t pid)
+/* The socket a badge names, if it is still that socket (open, or not yet accepted). */
+struct socket *so_of_badge(uint64_t badge)
 {
-	int free_slot = -1;
-	for (int i = 0; i < MAX_HOLDERS; i++) {
-		if (so->holders[i] == pid)
-			return;
-		if (!so->holders[i] && free_slot < 0)
-			free_slot = i;
-	}
-	if (free_slot < 0) {
-		/* Full: make room from the dead. */
-		for (int i = 0; i < MAX_HOLDERS; i++)
-			if (sys_kill(so->holders[i], 0) == -ESRCH)
-				free_slot = i;
-		if (free_slot < 0)
-			return;
-	}
-	so->holders[free_slot] = pid;
+	uint64_t index = (badge & 0xffff) - 2;
+	if ((badge & 0xffff) < 2 || index >= MAX_SOCKETS)
+		return NULL;
+	struct socket *so = sockets[index];
+	return so && so->gen == badge >> 16 ? so : NULL;
 }
 
-void so_collect(void)
+/* After IPC_NOTIFY_RELEASED: sockets nobody holds a handle to any more are closed. */
+void so_released(void)
 {
-	for (int i = 0; i < MAX_SOCKETS; i++) {
-		struct socket *so = sockets[i];
-		if (!so || so->closed)
-			continue;
-		bool alive = false;
-		for (int j = 0; j < MAX_HOLDERS; j++) {
-			if (so->holders[j] && sys_kill(so->holders[j], 0) == -ESRCH)
-				so->holders[j] = 0;
-			alive |= so->holders[j] != 0;
-		}
-		if (!alive) {
-			so->refs = 0;
-			so_close(so);
-		}
+	uint64_t badge;
+	while (sys_badge_released(endpoint, &badge) == 0) {
+		struct socket *so = so_of_badge(badge);
+		if (so && !so->closed)
+			so_close(so);   /* (closed: gone already, or never accepted) */
 	}
-}
-
-/* Is the caller still waiting (not dead, nor interrupted to call again)? */
-static bool alive(uint64_t token)
-{
-	struct cred cr;
-	return sys_ipc_cred(token, &cr) >= 0;
 }
 
 /* Callers that died while waiting: forget their requests. */
@@ -388,7 +362,7 @@ static void prune_queue(struct waiter **q)
 {
 	while (*q) {
 		struct waiter *w = *q;
-		if (!alive(w->token)) {
+		if (!server_waiting(w->token)) {
 			*q = w->next;
 			free(w);
 		} else {
@@ -644,7 +618,7 @@ void so_wakeup(struct socket *so)
 	 */
 	while (so->acceptors && so->accq) {
 		struct waiter *w = dequeue(&so->acceptors);
-		if (!alive(w->token)) {
+		if (!server_waiting(w->token)) {
 			free(w);
 			continue;
 		}
@@ -666,7 +640,7 @@ void so_wakeup(struct socket *so)
 	}
 	while (so->writers) {
 		struct waiter *w = so->writers;
-		if (!alive(w->token)) {
+		if (!server_waiting(w->token)) {
 			free(dequeue(&so->writers));
 			continue;
 		}
@@ -767,18 +741,14 @@ static void accept_one(struct socket *l, uint64_t token, struct ipc_msg *reply)
 	struct cred cr;
 	int32_t pid = sys_ipc_cred(token, &cr);
 
-	int h = sys_handle_dup(endpoint, so_badge(c));
+	int h = sys_handle_dup_watched(endpoint, so_badge(c));
 	if (h < 0) {
 		reply->w[0] = h;
 		return;
 	}
 	unlisten(c);
 	c->closed = false;
-	c->refs = 1;
 	c->uid = pid > 0 ? cr.uid : l->uid;
-	c->holders[0] = pid > 0 ? pid : 0;
-	if (!c->holders[0])
-		memcpy(c->holders, l->holders, sizeof(c->holders));
 	static struct inet_addr peer;   /* (the reply is sent before the next) */
 	put_addr(c, &c->faddr, c->fport, c->scope, &peer);
 	reply->tag = IPC_TAG_HANDLE;
@@ -896,13 +866,8 @@ long so_request(struct socket *so, struct ipc_msg *req, const uint8_t *data,
 		reply->slen = sizeof(st);
 		return 0;
 	}
-	case FILE_DUP:
-		so->refs++;
-		return 0;
 	case FILE_CLOSE:
-		if (--so->refs <= 0)
-			so_close(so);
-		return 0;
+		return 0;               /* (it is closed when its last handle is) */
 	case FILE_IOCTL:
 		return -ENOTTY;
 	case SOCK_BIND:

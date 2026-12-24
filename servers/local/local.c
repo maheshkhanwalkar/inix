@@ -3,10 +3,11 @@
  *
  * LOCAL_SOCKET makes a socket and LOCAL_PAIR a second one connected to
  * it (socketpair); the SOCK_* requests bind, listen, accept, connect,
- * send and receive (see <inix/proto.h>).  A socket is an open file: its
- * handle is badged 2 + its slot, with the slot's generation in the
- * upper half (as the pipe server's ends), and FILE_READ, FILE_WRITE,
- * FILE_POLL, FILE_DUP and FILE_CLOSE work on it.
+ * send and receive (see <inix/proto.h>).  A socket is an open file, a
+ * handle to its slot (struct objs, <inix/server.h>), and FILE_READ,
+ * FILE_WRITE, FILE_POLL and FILE_STAT work on it.  It is open while
+ * anyone holds a handle to it: the kernel tells us when the last goes,
+ * closed or with its holder killed.
  *
  * Three kinds: streams (bytes), datagrams (messages, each to a name or
  * to the connected one), and sequenced packets (messages on a
@@ -66,10 +67,8 @@ struct waiting {
 };
 
 struct sock {
-	bool used;
-	uint32_t gen;                   /* of the slot: one more for each socket */
 	int type;                       /* SOCK_STREAM, SOCK_DGRAM, SOCK_SEQPACKET */
-	int refs;                       /* open references; 0: in a listener's queue */
+	bool held;                      /* given out (not one waiting in a listener's queue) */
 	bool bound;                     /* the name is its own (an accepted one has its listener's) */
 	bool listening;
 	bool hangup;                    /* it was connected, and the peer is gone */
@@ -91,37 +90,11 @@ struct sock {
 };
 
 static struct sock socks[MAX_SOCKS];
-static int endpoint;
-
-static uint64_t badge(int id)
-{
-	return 2 + (uint64_t)id + ((uint64_t)socks[id].gen << 32);
-}
+static struct objs objs;
 
 static bool message_kind(const struct sock *s)
 {
 	return s->type != SOCK_STREAM;
-}
-
-static void enqueue(struct waiting **q, struct waiting *w)
-{
-	w->next = NULL;
-	while (*q)
-		q = &(*q)->next;
-	*q = w;
-}
-
-/* Is the caller still waiting for this answer? */
-static bool alive(uint64_t token)
-{
-	struct cred cr;
-	return sys_ipc_cred(token, &cr) >= 0;
-}
-
-static long answer(uint64_t token, long result, const void *data, size_t len)
-{
-	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
-	return ipc_reply(token, &m);
 }
 
 /* Who is calling: the credentials a socket keeps (SO_PEERCRED). */
@@ -139,20 +112,17 @@ static int alloc(int type, uint32_t charged, bool exempt)
 {
 	int held = 0;
 	for (int i = 0; i < MAX_SOCKS; i++)
-		held += socks[i].used && socks[i].charged == charged;
+		held += objs_used(&objs, i) && socks[i].charged == charged;
 	if (held >= SHARE(MAX_SOCKS) && !exempt)
 		return -ENFILE;
-	for (int i = 0; i < MAX_SOCKS; i++) {
-		struct sock *s = &socks[i];
-		if (s->used)
-			continue;
-		*s = (struct sock){ .used = true, .gen = s->gen + 1, .type = type, .refs = 1,
-				    .peer = NONE, .pending = NONE, .next_pending = NONE,
-				    .charged = charged, .exempt = exempt };
-		s->qtail = &s->q;
+	int i = objs_alloc(&objs);
+	if (i < 0)
 		return i;
-	}
-	return -ENFILE;
+	struct sock *s = &socks[i];
+	*s = (struct sock){ .type = type, .held = true, .peer = NONE, .pending = NONE,
+			    .next_pending = NONE, .charged = charged, .exempt = exempt };
+	s->qtail = &s->q;
+	return i;
 }
 
 /* The same, for the caller. */
@@ -178,7 +148,7 @@ static void fail_all(struct waiting **q, long err)
 	while (*q) {
 		struct waiting *w = *q;
 		*q = w->next;
-		answer(w->token, err, NULL, 0);
+		server_reply(w->token, err, NULL, 0);
 		free(w);
 	}
 }
@@ -207,7 +177,8 @@ static void destroy(int id)
 	fail_all(&s->acceptors, -EBADF);
 	fail_all(&s->connectors, -ECONNREFUSED);
 	server_unwatch(&s->watch);
-	*s = (struct sock){ .gen = s->gen };
+	*s = (struct sock){ 0 };
+	objs_free(&objs, id);
 }
 
 /* ------------------------------------------------------------ data */
@@ -347,7 +318,7 @@ static long connect_now(int c, int l)
 	if (a < 0)
 		return a;
 	struct sock *ls = &socks[l], *as = &socks[a];
-	as->refs = 0;
+	as->held = false;
 	memcpy(as->name, ls->name, ls->namelen);
 	as->namelen = ls->namelen;
 	as->pid = ls->pid;
@@ -440,13 +411,13 @@ static bool serve_sender(int id)
 		if (r >= 0 && n == 0 && !message_kind(d)) {
 			r = 0;                  /* (nothing to put in a stream) */
 		} else if (r >= 0) {
-			if (alive(w->token) && deliver(id, r, data, n))
+			if (server_waiting(w->token) && deliver(id, r, data, n))
 				r = n;
 			else
 				r = -ENOMEM;    /* (or nobody to tell) */
 		}
 	}
-	answer(w->token, r, NULL, 0);
+	server_reply(w->token, r, NULL, 0);
 	s->senders = w->next;
 	free(w);
 	return true;
@@ -460,22 +431,22 @@ static bool serve_acceptor(struct sock *s)
 	if (s->pending == NONE) {
 		if (!(w->flags & MSG_DONTWAIT))
 			return false;
-		answer(w->token, -EAGAIN, NULL, 0);
-	} else if (alive(w->token)) {
+		server_reply(w->token, -EAGAIN, NULL, 0);
+	} else if (server_waiting(w->token)) {
 		int a = s->pending;
-		int h = sys_handle_dup(endpoint, badge(a));
+		int h = objs_handle(&objs, a, 0);
 		struct sock *peer = &socks[socks[a].peer != NONE ? socks[a].peer : a];
 		struct ipc_msg m = { .tag = IPC_TAG_HANDLE, .w = { 0, 0, 0, h },
 				     .sbuf = peer->name,
 				     .slen = socks[a].peer != NONE ? peer->namelen : 0 };
 		if (h < 0) {
-			answer(w->token, h, NULL, 0);
+			server_reply(w->token, h, NULL, 0);
 		} else {
 			if (ipc_reply(w->token, &m) == 0) {
 				s->pending = socks[a].next_pending;
 				socks[a].next_pending = NONE;
 				s->npending--;
-				socks[a].refs = 1;
+				socks[a].held = true;
 			}                       /* (h moved, or went) */
 		}
 	}
@@ -494,11 +465,12 @@ static bool serve_connector(int id)
 	if (queue_full(s))
 		return false;
 	long r = 0;
-	if (!c->used || c->gen != w->client_gen || c->peer != NONE)
+	if (!objs_used(&objs, w->client) || objs.slots[w->client].gen != w->client_gen ||
+	    c->peer != NONE)
 		r = -EBADF;
-	else if (alive(w->token))
+	else if (server_waiting(w->token))
 		r = connect_now(w->client, id);
-	answer(w->token, r, NULL, 0);
+	server_reply(w->token, r, NULL, 0);
 	s->connectors = w->next;
 	free(w);
 	return true;
@@ -512,7 +484,7 @@ static void progress(void)
 		moved = false;
 		for (int i = 0; i < MAX_SOCKS; i++) {
 			struct sock *s = &socks[i];
-			if (!s->used)
+			if (!objs_used(&objs, i))
 				continue;
 			while (s->readers && serve_reader(s))
 				moved = true;
@@ -525,7 +497,7 @@ static void progress(void)
 		}
 	} while (moved);
 	for (int i = 0; i < MAX_SOCKS; i++)
-		if (socks[i].used)
+		if (objs_used(&objs, i))
 			server_wake(&socks[i].watch, ready(i));
 }
 
@@ -545,7 +517,7 @@ static long wait_on(struct waiting **q, const struct ipc_msg *req, uint64_t flag
 	memcpy(w->bytes, name, namelen);
 	if (data)
 		memcpy(w->bytes + namelen, data, len);
-	enqueue(q, w);
+	SERVER_ENQUEUE(q, w);
 	progress();
 	return SERVER_DEFER;
 }
@@ -558,7 +530,7 @@ static long new_socket(const struct ipc_msg *req, struct ipc_msg *reply)
 	int id = alloc_for(type, req->token);
 	if (id < 0)
 		return id;
-	int h = sys_handle_dup(endpoint, badge(id));
+	int h = objs_handle(&objs, id, 0);
 	if (h < 0) {
 		destroy(id);
 		return h;
@@ -578,7 +550,7 @@ static long pair(int id, const struct ipc_msg *req, struct ipc_msg *reply)
 	int t = alloc_for(s->type, req->token);
 	if (t < 0)
 		return t;
-	int h = sys_handle_dup(endpoint, badge(t));
+	int h = objs_handle(&objs, t, 0);
 	if (h < 0) {
 		destroy(t);
 		return h;
@@ -648,8 +620,9 @@ static long do_connect(int id, const struct ipc_msg *req, const char *name, size
 	struct waiting *w = malloc(sizeof(*w));
 	if (!w)
 		return -ENOMEM;
-	*w = (struct waiting){ .token = req->token, .client = id, .client_gen = s->gen };
-	enqueue(&socks[l].connectors, w);
+	*w = (struct waiting){ .token = req->token, .client = id,
+			       .client_gen = objs.slots[id].gen };
+	SERVER_ENQUEUE(&socks[l].connectors, w);
 	progress();
 	return SERVER_DEFER;
 }
@@ -774,15 +747,8 @@ static long sock_request(int id, struct ipc_msg *req, const char *data, struct i
 		reply->sbuf = &st;
 		reply->slen = sizeof(st);
 		return 0;
-	case FILE_DUP:
-		s->refs++;
-		return 0;
 	case FILE_CLOSE:
-		if (--s->refs <= 0) {
-			destroy(id);
-			progress();
-		}
-		return 0;
+		return 0;               /* (it is closed when its last handle is) */
 	case FILE_IOCTL:
 		return -ENOTTY;
 	default:
@@ -790,15 +756,31 @@ static long sock_request(int id, struct ipc_msg *req, const char *data, struct i
 	}
 }
 
-/* Badges: BADGE_SERVICE, or a socket (see badge()). */
+/*
+ * A socket nobody holds a handle to any more: it goes.  (Not one still
+ * in a listener's queue, whose handle was given to an acceptor gone.)
+ */
+static void released(int id, unsigned end)
+{
+	if (!socks[id].held)
+		return;
+	destroy(id);
+	progress();
+}
+
+/* Badges: BADGE_SERVICE, or a socket (struct objs). */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			objs_released(&objs, released);
+		return 0;
+	}
 	if (req->badge == BADGE_SERVICE)
 		return IPC_LABEL(req->tag) == LOCAL_SOCKET ? new_socket(req, reply) : -ENOSYS;
-	uint32_t low = req->badge;
-	uint64_t id = low - 2;
-	if (low < 2 || id >= MAX_SOCKS || !socks[id].used || socks[id].refs <= 0 ||
-	    req->badge != badge(id))
+	unsigned end;
+	int id = objs_find(&objs, req->badge, &end);
+	if (id < 0 || !socks[id].held)
 		return -EBADF;
 	return sock_request(id, req, buf, reply);
 }
@@ -807,8 +789,9 @@ int main(void)
 {
 	static char buf[IPC_MAX_BULK];
 
-	endpoint = sys_endpoint_create();
-	if (endpoint < 0 || server_announce(endpoint) < 0)
+	int endpoint = sys_endpoint_create();
+	if (endpoint < 0 || objs_init(&objs, endpoint, MAX_SOCKS, 1) < 0 ||
+	    server_announce(endpoint) < 0)
 		return 1;
 	server_run(endpoint, buf, sizeof(buf), request);
 }

@@ -57,9 +57,9 @@ own.
 - **Interrupted calls.**  Received data is taken only once the reply
   carrying it has reached the caller, so a caller interrupted by a
   signal loses nothing.
-- **Dead processes.**  Processes that die don't close their files.  So
-  inet notes which processes use each socket, and closes a socket once
-  all of them are gone (checked every second).
+- **Dead processes.**  Processes that die don't close their files, but
+  the kernel closes their handles.  A socket's badge is watched, so
+  inet closes it when its last handle goes, however it went.
 
 ### Configuration
 

@@ -146,9 +146,8 @@ is read from the master.
   terminals.
 - **Flow control.**  A slave writer waits while the master has 64 KiB
   unread, so a busy program goes at the reader's pace.
-- **Hanging up.**  When the master is closed, or the process that
-  opened it dies (the server watches it with `ipc_watch`), the pty
-  hangs up:
+- **Hanging up.**  When the master's last handle goes, closed or with
+  its holder killed (the server watches its badge), the pty hangs up:
   - the slave's foreground process group gets `SIGHUP`;
   - waiting reads end;
   - the slave's handles answer `EBADF` from then on.

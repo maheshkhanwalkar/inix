@@ -59,7 +59,6 @@ static void tick(void)
 	if (now_ms - last >= 1000) {
 		last = now_ms;
 		so_prune();
-		so_collect();
 	}
 }
 
@@ -94,7 +93,7 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 
 	switch (IPC_LABEL(req->tag)) {
 	case INET_SOCKET:
-		return so_create(req->w[0], req->w[1], req->w[2], cr, pid, endpoint, reply);
+		return so_create(req->w[0], req->w[1], req->w[2], cr, endpoint, reply);
 	case INET_IFLIST:
 		if (req->w[0] >= (uint64_t)nnetifs)
 			return -ENOENT;
@@ -160,14 +159,11 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 	}
 }
 
-/* The socket a badge names, if it is still that socket. */
+/* The socket a badge names, if it is still that socket, and open. */
 static struct socket *badge_socket(uint64_t badge)
 {
-	uint64_t index = (badge & 0xffff) - 2;
-	if ((badge & 0xffff) < 2 || index >= MAX_SOCKETS)
-		return NULL;
-	struct socket *so = sockets[index];
-	return so && so->gen == badge >> 16 && !so->closed ? so : NULL;
+	struct socket *so = so_of_badge(badge);
+	return so && !so->closed ? so : NULL;
 }
 
 /* A request from a client: on the service, or on a socket. */
@@ -186,7 +182,6 @@ static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *re
 	if (req->badge == BADGE_SERVICE) {
 		r = service(req, buf, reply, pid, &cr);
 	} else if ((so = badge_socket(req->badge))) {
-		so_note_holder(so, pid);
 		r = so_request(so, req, buf, reply, req->token, &deferred);
 	} else {
 		r = -EBADF;
@@ -203,6 +198,8 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
 		if (req->w[0] & NOTIFY_TICK)
 			tick();
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			so_released();
 		for (int i = 1; i < nnetifs; i++)
 			if (req->w[0] & (NOTIFY_IF << i))
 				if_poll(i);

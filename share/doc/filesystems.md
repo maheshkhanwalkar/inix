@@ -134,9 +134,10 @@ It then calls `fs_serve(&ops)`.  libfs does the rest.
 - **Open files.**  An open file is a slot in libfs's table.  Its badge
   is the slot index plus the slot's generation, so a handle to a closed
   file never reaches the next file in its slot.  The open file keeps
-  the node and the access mode it was opened with.  `FILE_DUP` (libc
-  passing a descriptor to a child) adds a reference, and `FILE_CLOSE`
-  drops one.
+  the node and the access mode it was opened with.  Its badge is
+  watched: it stays open while anyone holds a handle to it, and goes
+  (with its open file locks) when the kernel says the last is gone.
+  `FILE_CLOSE` only drops the caller's POSIX locks on the file.
 - **Permissions** are checked here, once, for every file system alike:
   the owner, group and other bits, and the sticky bit of directories,
   against the credentials the VFS passed.  After that an open file

@@ -9,18 +9,17 @@
  *
  * Anyone may open one (PTY_OPEN, on the service handle): a pty is
  * reached only through its handles, so there are no names to protect.
- * The slave comes from the master (PTY_SLAVE).  Ends are badged
- * handles: 2n + 2 is pty n's master, 2n + 3 its slave, and the upper
- * half of the badge is the generation of slot n, so that a handle to a
- * pty that is gone never reaches the next one there.
+ * The slave comes from the master (PTY_SLAVE).  The ends are handles to
+ * a pty's slot (struct objs, <inix/server.h>): end 0 is the master, end
+ * 1 the slave, each open while anyone holds a handle to it (the kernel
+ * tells us when the last goes, closed or with its holder killed).
  *
- * When the master is closed, or the process that opened it dies (which
- * closes nothing: the kernel tells us, sys_ipc_watch), the pty hangs
- * up: the slave's foreground gets SIGHUP, waiting reads end, and the
- * pty is gone (its slave handles answer EBADF from then on).  A slave
- * writer waits while the master has 64 KiB unread, so a busy program
- * goes at the terminal's pace.  The master reads an end of file once
- * every slave handle is closed.
+ * When the master goes, the pty hangs up: the slave's foreground gets
+ * SIGHUP, waiting reads end, and the pty is gone (its slave handles
+ * answer EBADF from then on).  A slave writer waits while the master has
+ * 64 KiB unread, so a busy program goes at the terminal's pace.  The
+ * master reads an end of file once every slave handle is closed.  (A
+ * slave shown at /dev/tty keeps nothing open: the VFS's handle is weak.)
  */
 #include <errno.h>
 #include <signal.h>
@@ -34,7 +33,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 
-#define MAX_PTYS        64      /* (one notification bit each) */
+#define MAX_PTYS        128
 #define OUT_SIZE        IPC_MAX_BULK    /* holds any one write */
 
 struct waiting {
@@ -44,12 +43,11 @@ struct waiting {
 	char data[];
 };
 
+enum { MASTER, SLAVE };
+
 struct pty {
-	bool used;
-	uint32_t gen;                   /* of the slot: one more for each pty */
-	int masters, slaves;            /* open references to each end */
-	bool slave_made;                /* (before, no slaves is no end of file) */
-	int owner;                      /* the master's opener (watched), 0: closed it */
+	bool slave;                     /* someone holds a handle to the slave */
+	bool slave_made;                /* (before, no slave is no end of file) */
 	uint32_t charged;               /* its opener's (<inix/server.h>, shares) */
 	struct ldisc ld;                /* the slave */
 	char *out;                      /* what the slave wrote: a ring buffer */
@@ -59,39 +57,19 @@ struct pty {
 };
 
 static struct pty ptys[MAX_PTYS];
-static int endpoint;
+static struct objs objs;
 
 static size_t used(const struct pty *p) { return p->head - p->tail; }
 
-static uint64_t end_badge(int id, bool slave)
+/* The master reads an end of file: every slave handle has gone. */
+static bool at_end(const struct pty *p)
 {
-	return 2 + 2 * id + slave + ((uint64_t)ptys[id].gen << 32);
-}
-
-static void enqueue(struct waiting **q, struct waiting *w)
-{
-	w->next = NULL;
-	while (*q)
-		q = &(*q)->next;
-	*q = w;
-}
-
-static long reply(uint64_t token, long result, const void *data, size_t len)
-{
-	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
-	return ipc_reply(token, &m);
-}
-
-/* Is the caller still waiting for this answer? */
-static bool alive(uint64_t token)
-{
-	struct cred cr;
-	return sys_ipc_cred(token, &cr) >= 0;
+	return p->slave_made && !p->slave;
 }
 
 static unsigned master_ready(const struct pty *p)
 {
-	bool eof = p->slave_made && p->slaves == 0;
+	bool eof = at_end(p);
 	return EPOLLOUT | (used(p) && !p->rq ? EPOLLIN : 0) | (eof ? EPOLLHUP : 0);
 }
 
@@ -111,18 +89,19 @@ static void free_pty(struct pty *p)
 {
 	for (struct waiting *w = p->rq, *next; w; w = next) {
 		next = w->next;
-		reply(w->token, 0, NULL, 0);
+		server_reply(w->token, 0, NULL, 0);
 		free(w);
 	}
 	for (struct waiting *w = p->wq, *next; w; w = next) {
 		next = w->next;
-		reply(w->token, -EIO, NULL, 0);
+		server_reply(w->token, -EIO, NULL, 0);
 		free(w);
 	}
 	server_unwatch(&p->mwatch);
 	server_unwatch(&p->ld.watchers);
 	free(p->out);
-	*p = (struct pty){ .gen = p->gen };
+	*p = (struct pty){ 0 };
+	objs_free(&objs, p - ptys);
 }
 
 /* Answer whatever waiting requests can be answered now. */
@@ -131,17 +110,17 @@ static void progress(struct pty *p)
 	static char buf[OUT_SIZE];
 	bool moved;
 
-	if (!p->used)
+	if (!objs_used(&objs, p - ptys))
 		return;
 	do {
 		moved = false;
 		/* Master readers: what the slave wrote, or the end once it is closed. */
-		while (p->rq && (used(p) > 0 || (p->slave_made && p->slaves == 0))) {
+		while (p->rq && (used(p) > 0 || at_end(p))) {
 			struct waiting *w = p->rq;
 			size_t n = used(p) < w->len ? used(p) : w->len;
 			for (size_t i = 0; i < n; i++)
 				buf[i] = p->out[(p->tail + i) % OUT_SIZE];
-			if (reply(w->token, n, buf, n) == 0) {
+			if (server_reply(w->token, n, buf, n) == 0) {
 				p->tail += n;
 				moved |= n > 0;
 			}
@@ -151,9 +130,9 @@ static void progress(struct pty *p)
 		/* Slave writers: whole writes, as room is made. */
 		while (p->wq && OUT_SIZE - used(p) >= p->wq->len) {
 			struct waiting *w = p->wq;
-			if (alive(w->token)) {
+			if (server_waiting(w->token)) {
 				put(p, w->data, w->len);
-				reply(w->token, w->len, NULL, 0);
+				server_reply(w->token, w->len, NULL, 0);
 				moved = true;
 			}
 			p->wq = w->next;
@@ -174,54 +153,42 @@ static void hang_up(struct pty *p)
 static long open_pty(struct ipc_msg *req, struct ipc_msg *m)
 {
 	struct cred cr;
-	int pid = sys_ipc_cred(req->token, &cr);
-	if (pid < 0)
-		return pid;
+	if (sys_ipc_cred(req->token, &cr) < 0)
+		return -ESRCH;
 	int held = 0;
 	for (int i = 0; i < MAX_PTYS; i++)
-		held += ptys[i].used && ptys[i].charged == cr.charged;
+		held += objs_used(&objs, i) && ptys[i].charged == cr.charged;
 	if (held >= SHARE(MAX_PTYS) && !cred_is_root(&cr))
 		return -ENFILE;
-	for (int i = 0; i < MAX_PTYS; i++) {
-		struct pty *p = &ptys[i];
-		if (p->used)
-			continue;
-		if (!(p->out = malloc(OUT_SIZE)))
-			return -ENOMEM;
-		p->gen++;
-		int h = sys_handle_dup(endpoint, end_badge(i, false));
-		long r = h < 0 ? h : sys_ipc_watch(req->token, endpoint, 1ull << i);
-		if (r < 0) {
-			if (h >= 0)
-				sys_handle_close(h);
-			free(p->out);
-			p->out = NULL;
-			return r;
-		}
-		p->used = true;
-		p->masters = 1;
-		p->owner = pid;
-		p->charged = cr.charged;
-		ldisc_init(&p->ld, echo, p, i, 80, 24);
-		m->tag = IPC_TAG_HANDLE;
-		m->w[1] = i;
-		m->w[3] = h;
-		return 0;
+	int i = objs_alloc(&objs);
+	if (i < 0)
+		return i;
+	struct pty *p = &ptys[i];
+	int h = (p->out = malloc(OUT_SIZE)) ? objs_handle(&objs, i, MASTER) : -ENOMEM;
+	if (h < 0) {
+		free(p->out);
+		p->out = NULL;
+		objs_free(&objs, i);
+		return h;
 	}
-	return -ENFILE;
+	p->charged = cr.charged;
+	ldisc_init(&p->ld, echo, p, i, 80, 24);
+	m->tag = IPC_TAG_HANDLE;
+	m->w[1] = i;
+	m->w[3] = h;
+	return 0;
 }
 
-/* Processes that opened masters have died: hang those up. */
-static void owners_died(uint64_t bits)
+/* An end nobody holds a handle to any more: the master hangs up. */
+static void released(int slot, unsigned end)
 {
-	for (int i = 0; i < MAX_PTYS; i++) {
-		struct pty *p = &ptys[i];
-		if (!(bits & 1ull << i) || !p->used || !p->owner || sys_kill(p->owner, 0) != -ESRCH)
-			continue;               /* (an old watch, or it lives) */
-		p->owner = 0;
-		if (--p->masters <= 0)
-			hang_up(p);
+	struct pty *p = &ptys[slot];
+	if (end == MASTER) {
+		hang_up(p);
+		return;
 	}
+	p->slave = false;
+	progress(p);
 }
 
 static long master_request(struct pty *p, int id, struct ipc_msg *req, const char *data,
@@ -234,13 +201,13 @@ static long master_request(struct pty *p, int id, struct ipc_msg *req, const cha
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ:
 		if ((req->w[2] & IO_NOWAIT) &&
-		    (p->rq || (used(p) == 0 && !(p->slave_made && p->slaves == 0))))
+		    (p->rq || (used(p) == 0 && !at_end(p))))
 			return -EAGAIN;
 		if (!(w = malloc(sizeof(*w))))
 			return -ENOMEM;
 		w->token = req->token;
 		w->len = req->w[1] < OUT_SIZE ? req->w[1] : OUT_SIZE;
-		enqueue(&p->rq, w);
+		SERVER_ENQUEUE(&p->rq, w);
 		return SERVER_DEFER;
 	case FILE_WRITE:
 		ldisc_input(&p->ld, data, req->rlen);
@@ -260,24 +227,13 @@ static long master_request(struct pty *p, int id, struct ipc_msg *req, const cha
 		}
 		return ldisc_request(&p->ld, req, m);   /* (the size, the foreground) */
 	case PTY_SLAVE:
-		if ((h = sys_handle_dup(endpoint, end_badge(id, true))) < 0)
+		if ((h = objs_handle(&objs, id, SLAVE)) < 0)
 			return h;
-		p->slaves++;
-		p->slave_made = true;
+		p->slave = p->slave_made = true;
 		m->tag = IPC_TAG_HANDLE;
 		m->w[3] = h;
 		return 0;
-	case FILE_DUP:
-		p->masters++;
-		return 0;
-	case FILE_CLOSE: {
-		struct cred cr;
-		if (sys_ipc_cred(req->token, &cr) == p->owner)
-			p->owner = 0;           /* (its death is no news now) */
-		if (--p->masters <= 0)
-			hang_up(p);
-		return 0;
-	}
+	case FILE_CLOSE:                /* (an end is closed when its last handle is) */
 	case FILE_SYNC:
 		return 0;
 	default:
@@ -308,15 +264,9 @@ static long slave_request(struct pty *p, struct ipc_msg *req, const char *data,
 		w->token = req->token;
 		w->len = req->rlen;
 		memcpy(w->data, data, req->rlen);
-		enqueue(&p->wq, w);
+		SERVER_ENQUEUE(&p->wq, w);
 		return SERVER_DEFER;    /* (as the master reads) */
-	case FILE_DUP:
-		p->slaves++;
-		return 0;
 	case FILE_CLOSE:
-		if (p->slaves > 0)
-			p->slaves--;
-		return 0;
 	case FILE_SYNC:
 		return 0;
 	default:
@@ -324,23 +274,23 @@ static long slave_request(struct pty *p, struct ipc_msg *req, const char *data,
 	}
 }
 
-/* Badges: BADGE_SERVICE, or an end of a pty (see end_badge). */
+/* Badges: BADGE_SERVICE, or an end of a pty (struct objs). */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
-		owners_died(req->w[0]);
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			objs_released(&objs, released);
 		return 0;
 	}
 	if (req->badge == BADGE_SERVICE)
 		return IPC_LABEL(req->tag) == PTY_OPEN ? open_pty(req, reply) : -ENOSYS;
-	uint32_t low = req->badge;
-	uint64_t id = (low - 2) / 2;
-	bool slave = low & 1;
-	if (low < 2 || id >= MAX_PTYS || !ptys[id].used || req->badge != end_badge(id, slave))
+	unsigned end;
+	int id = objs_find(&objs, req->badge, &end);
+	if (id < 0)
 		return -EBADF;
 	struct pty *p = &ptys[id];
-	long r = slave ? slave_request(p, req, buf, reply)
-		       : master_request(p, id, req, buf, reply);
+	long r = end == SLAVE ? slave_request(p, req, buf, reply)
+			      : master_request(p, id, req, buf, reply);
 	progress(p);
 	return r;
 }
@@ -349,8 +299,9 @@ int main(void)
 {
 	static char buf[IPC_MAX_BULK];
 
-	endpoint = sys_endpoint_create();
-	if (endpoint < 0 || server_announce(endpoint) < 0)
+	int endpoint = sys_endpoint_create();
+	if (endpoint < 0 || objs_init(&objs, endpoint, MAX_PTYS, 2) < 0 ||
+	    server_announce(endpoint) < 0)
 		return 1;
 	server_run(endpoint, buf, sizeof(buf), request);
 }

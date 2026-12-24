@@ -15,6 +15,7 @@ libc-syscall-y := \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/inet.c \
 	lib/libc/inix/ns.c \
+	lib/libc/inix/objs.c \
 	lib/libc/inix/password.c \
 	lib/libc/inix/server.c \
 	lib/libc/inix/sha256.c \

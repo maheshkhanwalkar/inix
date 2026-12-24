@@ -4,10 +4,10 @@
  * top of it.  There is no fork or exec.
  *
  * A child is given the descriptors not marked close-on-exec (or those
- * it is told to have), as many as fit in its handles: each served
- * file's handle goes with it, after a FILE_DUP to its server, which
- * then expects one more FILE_CLOSE; a memfd's memory object is shared
- * (once it has one: after ftruncate).
+ * it is told to have), as many as fit in its handles: a copy of each
+ * served file's handle goes with it, which keeps the file open for as
+ * long as the child has it; a memfd's memory object is shared (once it
+ * has one: after ftruncate).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -55,17 +55,6 @@ int spawn_fd(int fd, struct spawn_fd *out)
 	}
 	of_put(of);
 	return r;
-}
-
-/* Send FILE_DUP or FILE_CLOSE for each served descriptor passed on. */
-static void file_refs(const struct spawn_fd *fds, int nfds, uint32_t label)
-{
-	for (int i = 0; i < nfds; i++) {
-		if (fds[i].handle && !fds[i].memobj) {
-			struct ipc_msg m = { .tag = label };
-			ipc_call(fds[i].handle, &m);
-		}
-	}
 }
 
 /* Our descriptors a child inherits, as many as fit in n. */
@@ -181,12 +170,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.cred = opts->cred,
 		.limits = opts->limits,
 	};
-	/* The child will close its copies: tell the servers to expect that. */
-	file_refs(pass, npass, FILE_DUP);
 	long r = sys_spawn(image, len, &a);
-	if (r < 0)
-		file_refs(pass, npass, FILE_CLOSE);
-	else if (opts->pid)
+	if (r >= 0 && opts->pid)
 		*opts->pid = a.pid;
 	free(block);
 	return r;

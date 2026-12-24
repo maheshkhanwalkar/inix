@@ -97,6 +97,57 @@ long server_poll(struct watchers *ws, struct ipc_msg *req, unsigned ready);
 void server_wake(struct watchers *ws, unsigned ready);
 void server_unwatch(struct watchers *ws);
 
+/*
+ * Objects: a server's table of things its clients hold handles to
+ * (pipes, sockets, terminals), slot by slot.  A thing may have more
+ * than one end (a pipe's read and write ends: 'ends'), each its own
+ * handles.  A handle's badge is 2 + slot * ends + end, with the slot's
+ * generation in the upper half: the generation changes as the slot is
+ * reused, so a handle to a thing that is gone never reaches the next
+ * one there.
+ *
+ * The badges are watched (<sys/ipc.h>): an end is open while anyone
+ * holds a handle to it, wherever, and when the last is closed, or its
+ * holder dies, the server is told (IPC_NOTIFY_RELEASED), and
+ * objs_released hands it each end that went.  Clients have nothing to
+ * say about it, so none can close a thing for others, nor keep one open
+ * by dying.
+ */
+struct obj_slot {
+	uint32_t gen;
+	bool used;
+};
+struct objs {
+	int endpoint;                   /* the server's own */
+	unsigned nslots, ends;
+	struct obj_slot *slots;
+};
+
+int objs_init(struct objs *t, int endpoint, unsigned nslots, unsigned ends);
+/* A free slot, now in use (a new generation), or -ENFILE. */
+int objs_alloc(struct objs *t);
+void objs_free(struct objs *t, int slot);
+static inline bool objs_used(const struct objs *t, int slot) { return t->slots[slot].used; }
+/* A new handle to an end of the thing in slot (watched), or -errno. */
+int objs_handle(struct objs *t, int slot, unsigned end);
+/* The slot a badge reaches (its end in *end), or -1: not a thing that is there. */
+int objs_find(const struct objs *t, uint64_t badge, unsigned *end);
+/* After IPC_NOTIFY_RELEASED: fn(slot, end) for each end of a thing there that went. */
+void objs_released(struct objs *t, void (*fn)(int slot, unsigned end));
+
+/* Answer a request put aside (SERVER_DEFER): result in w[0], and data. */
+long server_reply(uint64_t token, long result, const void *data, size_t len);
+/* Is the caller of a request put aside still waiting for the answer? */
+bool server_waiting(uint64_t token);
+/* Put w at the end of the list *q, linked by 'next' (a queue of requests). */
+#define SERVER_ENQUEUE(q, w) do {                                      \
+	__typeof__(w) *_qp = (q);                                       \
+	(w)->next = NULL;                                               \
+	while (*_qp)                                                    \
+		_qp = &(*_qp)->next;                                    \
+	*_qp = (w);                                                     \
+} while (0)
+
 
 /* The same, for a server in an executable file. */
 int spawnv_server(const char *path, char *const argv[], const struct spawn_opts *opts, int *ep);

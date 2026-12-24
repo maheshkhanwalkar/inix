@@ -128,7 +128,6 @@ static long term_request(struct term *t, struct ipc_msg *req, const char *buf,
 		flush(t);
 		return req->rlen;
 	case FILE_CLOSE:
-	case FILE_DUP:
 	case FILE_SYNC:
 		return 0;
 	default:

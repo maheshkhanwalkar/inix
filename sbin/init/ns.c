@@ -335,7 +335,6 @@ static long dir_request(int d, struct ipc_msg *req, struct ipc_msg *reply)
 		reply->sbuf = &st;
 		reply->slen = sizeof(st);
 		return 0;
-	case FILE_DUP:
 	case FILE_CLOSE:
 		return 0;               /* (nothing kept for an open directory) */
 	case FILE_READ:

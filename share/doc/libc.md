@@ -98,8 +98,9 @@ directory.
 
 - **Descriptors.**  A child gets the descriptors not marked
   close-on-exec, or those the file actions give it, as many as fit in
-  its handles.  Each served file's handle goes with it, after a
-  `FILE_DUP` to its server.  A memfd's object is shared.  An epoll
+  its handles.  A copy of each served file's handle goes with it,
+  which keeps the file open while the child has it.  A memfd's object
+  is shared.  An epoll
   instance, a process descriptor, or an empty memfd stays the parent's
   alone.
 - **The namespace.**  The child gets the parent's namespace, or
