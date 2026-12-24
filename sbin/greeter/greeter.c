@@ -3,7 +3,8 @@
  *
  * init starts the greeter (as nobody) while the display's login is
  * wanted.  It fills the screen with the time and a card asking for a
- * name and a password; authd checks them and makes the greeter the
+ * name and a password (Tab goes from one to the next, and on to Show
+ * password and Sign in); authd checks them and makes the greeter the
  * user, and the greeter then starts their session: the panel, in their
  * home directory, with their environment, leading a process group of
  * its own.  When the panel exits (Log out) the rest of the session is
@@ -36,7 +37,7 @@
 #include <sys/spawn.h>
 
 #define CARD_W          360
-#define CARD_H          300
+#define CARD_H          320
 #define FIELD_H         38
 #define SESSION         "/bin/panel"
 
@@ -52,7 +53,9 @@ static struct gui_window *win;
 static int width, height;
 static struct ui_entry name = { .placeholder = "Name", .focused = true };
 static struct ui_entry password = { .placeholder = "Password", .secret = true };
+static struct ui_check show = { .label = "Show password" };
 static struct ui_button sign_in = { .label = "Sign in", .primary = true };
+static struct ui_focus ring;            /* name, password, show, sign_in */
 static int power = -1;                  /* init's handle for ending the system */
 
 /* The power button, its menu, and the question before ending the system. */
@@ -81,6 +84,7 @@ static void layout(void)
 	int x = c.x + 32, w = c.w - 64;
 	name.r = (struct draw_rect){ x, c.y + 96, w, FIELD_H };
 	password.r = (struct draw_rect){ x, c.y + 96 + FIELD_H + 12, w, FIELD_H };
+	show.r = (struct draw_rect){ x + 2, password.r.y + FIELD_H + 12, 150, 22 };
 	sign_in.r = (struct draw_rect){ x, c.y + CARD_H - 32 - FIELD_H, w, FIELD_H };
 	power_r = (struct draw_rect){ width - 16 - POWER_SIZE, height - 16 - POWER_SIZE,
 				      POWER_SIZE, POWER_SIZE };
@@ -165,6 +169,7 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 		 message ? message : "Sign in to Inix", true, message ? UI_ERROR : UI_DIM);
 	ui_entry_draw(d, &name);
 	ui_entry_draw(d, &password);
+	ui_check_draw(d, &show);
 	ui_button_draw(d, &sign_in);
 	if (power >= 0)
 		draw_power(d);
@@ -178,18 +183,26 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 		draw_confirm(d);
 }
 
-static void focus(struct ui_entry *e)
+/* Give the keyboard to the widget with this flag. */
+static void focus(bool *flag)
 {
-	name.focused = e == &name;
-	password.focused = e == &password;
+	ui_focus_set(&ring, flag);
 	gui_redraw(win);
+}
+
+/* Show password: the password as typed, or dots; and the box, its focus ring and all. */
+static void showing_changed(void)
+{
+	password.secret = !show.checked;
+	gui_damage(win, password.r);
+	gui_damage(win, (struct draw_rect){ show.r.x - 4, show.r.y - 4, show.r.w + 8, show.r.h + 8 });
 }
 
 /* Check the name and password; on success, the session starts when the loop ends. */
 static void try(void)
 {
 	if (!name.len) {
-		focus(&name);
+		focus(&name.focused);
 		return;
 	}
 	int r = auth_become(name.text, password.text);
@@ -201,7 +214,7 @@ static void try(void)
 	}
 	message = errno == EACCES || errno == EPERM || errno == ENOENT ?
 		  "Incorrect name or password" : "Cannot sign in now";
-	focus(&password);
+	focus(&password.focused);
 }
 
 /* Ask about restarting or powering off (RB_*), or no longer (-1). */
@@ -283,7 +296,6 @@ static void open_menu(void)
 static void key(struct gui_window *w, const struct gui_key *k, void *arg)
 {
 	(void)w, (void)arg;
-	struct ui_entry *e = name.focused ? &name : &password;
 	if (confirming >= 0) {
 		if (k->value && k->code == KEY_ESC)
 			ask(-1);
@@ -291,14 +303,25 @@ static void key(struct gui_window *w, const struct gui_key *k, void *arg)
 			end_system(confirming);
 		return;
 	}
-	if (k->value && k->code == KEY_TAB) {
-		focus(e == &name ? &password : &name);
+	if (ui_focus_key(&ring, k)) {
+		gui_redraw(win);
 		return;
 	}
+	if (show.focused) {
+		if (ui_check_key(&show, k) & UI_CHANGE)
+			showing_changed();
+		return;
+	}
+	if (sign_in.focused) {
+		if (ui_button_key(&sign_in, k) & UI_ACTIVATE)
+			try();
+		return;
+	}
+	struct ui_entry *e = name.focused ? &name : &password;
 	int r = ui_entry_key(e, k);
 	if (r & UI_ACTIVATE) {
 		if (e == &name)
-			focus(&password);
+			focus(&password.focused);
 		else
 			try();
 	} else if (r & UI_REDRAW) {
@@ -331,6 +354,8 @@ static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg
 		try();
 	else if (r & UI_REDRAW)
 		gui_damage(win, sign_in.r);
+	if (ui_check_pointer(&show, p) & (UI_REDRAW | UI_CHANGE))
+		showing_changed();
 	if (power >= 0) {
 		float dx = p->x - (power_r.x + POWER_SIZE / 2.0f);
 		float dy = p->y - (power_r.y + POWER_SIZE / 2.0f);
@@ -344,9 +369,9 @@ static void pointer(struct gui_window *w, const struct gui_pointer *p, void *arg
 	}
 	if (p->type == GUI_BUTTON && p->down) {
 		if (inside(name.r, p->x, p->y))
-			focus(&name);
+			focus(&name.focused);
 		else if (inside(password.r, p->x, p->y))
-			focus(&password);
+			focus(&password.focused);
 	}
 	gui_set_cursor(gui, inside(name.r, p->x, p->y) || inside(password.r, p->x, p->y) ?
 			    DPY_CURSOR_TEXT : DPY_CURSOR_ARROW);
@@ -414,6 +439,10 @@ int main(void)
 	time_t t = time(NULL);
 	localtime_r(&t, &now);
 	layout();
+	ui_focus_add(&ring, &name.focused);
+	ui_focus_add(&ring, &password.focused);
+	ui_focus_add(&ring, &show.focused);
+	ui_focus_add(&ring, &sign_in.focused);
 	win = gui_window(gui, "Sign in", width, height, &handlers, NULL);
 	if (!win)
 		return 1;
