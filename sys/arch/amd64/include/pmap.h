@@ -14,6 +14,8 @@
 #define PG_M    (1ul << 6)      /* modified */
 #define PG_PS   (1ul << 7)      /* large page */
 #define PG_G    (1ul << 8)      /* global */
+#define PG_HELD (1ul << 9)      /* (software) not present, but the page is mapped:
+                                   PROT_NONE */
 #define PG_NX   (1ul << 63)     /* no execute */
 #define PG_FRAME 0x000ffffffffff000ul
 

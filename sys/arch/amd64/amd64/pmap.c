@@ -67,17 +67,20 @@ static uint64_t *pte_lookup(struct pmap *pm, vaddr_t va, bool create)
 
 static uint64_t make_pte(struct pmap *pm, paddr_t pa, int prot, int flags)
 {
-	uint64_t pte = pa | PG_V;
+	uint64_t pte = pa;
 
+	if (flags & PMAP_WRITE_COMBINE)
+		pte |= PG_WT;               /* PAT entry 1 = WC (see machdep.c) */
+	else if (flags & PMAP_NOCACHE)
+		pte |= PG_WT | PG_N;        /* PAT entry 3 = UC */
+	if (!(prot & (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE)))
+		return pte | PG_HELD;       /* no access: kept, not present */
+	pte |= PG_V;
 	if (prot & VM_PROT_WRITE)
 		pte |= PG_RW;
 	if (!(prot & VM_PROT_EXECUTE))
 		pte |= PG_NX;
 	pte |= pm == &kernel_pmap ? PG_G : PG_U;
-	if (flags & PMAP_WRITE_COMBINE)
-		pte |= PG_WT;               /* PAT entry 1 = WC (see machdep.c) */
-	else if (flags & PMAP_NOCACHE)
-		pte |= PG_WT | PG_N;        /* PAT entry 3 = UC */
 	return pte;
 }
 
@@ -97,12 +100,22 @@ int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags)
 paddr_t pmap_remove(struct pmap *pm, vaddr_t va)
 {
 	uint64_t *pte = pte_lookup(pm, va, false);
-	if (!pte || !(*pte & PG_V))
+	if (!pte || !(*pte & (PG_V | PG_HELD)))
 		return 0;
 	paddr_t pa = *pte & PG_FRAME;
 	*pte = 0;
 	invlpg(va);
 	return pa;
+}
+
+void pmap_protect(struct pmap *pm, vaddr_t va, int prot)
+{
+	uint64_t *pte = pte_lookup(pm, va, false);
+	if (!pte || !(*pte & (PG_V | PG_HELD)))
+		return;
+	int flags = (*pte & PG_N) ? PMAP_NOCACHE : (*pte & PG_WT) ? PMAP_WRITE_COMBINE : 0;
+	*pte = make_pte(pm, *pte & PG_FRAME, prot, flags);
+	invlpg(va);
 }
 
 bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot)

@@ -100,6 +100,7 @@ int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
 		return -EINVAL;
 	r->r_type = VMR_ANON;
 	r->r_prot = prot;
+	r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
 	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
 		paddr_t pa = vm_phys_alloc_zeroed(0);
 		if (!pa || pmap_enter(vs->vs_pmap, va, pa, prot, 0)) {
@@ -124,7 +125,7 @@ int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 	if (!r)
 		return -EINVAL;
 	r->r_type = VMR_PHYS;
-	r->r_prot = prot;
+	r->r_prot = r->r_maxprot = prot;
 	r->r_phys = pa;
 	for (size_t off = 0; off < size; off += PAGE_SIZE) {
 		if (pmap_enter(vs->vs_pmap, r->r_start + off, pa + off, prot, cache)) {
@@ -148,7 +149,7 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 		return -EINVAL;
 	}
 	r->r_type = VMR_DMA;
-	r->r_prot = VM_PROT_READ | VM_PROT_WRITE;
+	r->r_prot = r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE;
 	r->r_phys = phys;
 	r->r_order = order;
 	vs->vs_size += size;
@@ -163,13 +164,14 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 }
 
 int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
-	       size_t size, int prot)
+	       size_t size, int prot, int maxprot)
 {
 	struct vm_region *r = region_insert(vs, addr, size);
 	if (!r)
 		return -EINVAL;
 	r->r_type = VMR_SHARED;
 	r->r_prot = prot;
+	r->r_maxprot = maxprot;
 	r->r_obj = m;
 	kobj_ref(&m->mo_kobj);
 	vs->vs_size += size;
@@ -183,17 +185,108 @@ int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first
 	return 0;
 }
 
-int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size)
+/*
+ * Split r at 'at' (inside it, page aligned): r keeps what is below, a
+ * new region the rest.  Returns 0 or -ENOMEM.
+ */
+static int region_split(struct vmspace *vs, struct vm_region *r, vaddr_t at)
+{
+	KASSERT(at > r->r_start && at < r->r_end && r->r_type != VMR_DMA);
+	struct vm_region *n = kmem_zalloc(sizeof(*n));
+	if (!n)
+		return -ENOMEM;
+	*n = *r;
+	n->r_start = at;
+	r->r_end = at;
+	if (r->r_type == VMR_PHYS)
+		n->r_phys += at - r->r_start;
+	if (r->r_type == VMR_SHARED)
+		kobj_ref(&r->r_obj->mo_kobj);
+	TAILQ_INSERT_AFTER(&vs->vs_regions, r, n, r_link);
+	return 0;
+}
+
+/*
+ * Make [addr, end) a run of whole regions, splitting those that cross
+ * its ends.  DMA memory cannot be split (-EINVAL).  A failure leaves at
+ * most a region split in two, which is harmless.
+ */
+static int isolate(struct vmspace *vs, vaddr_t addr, vaddr_t end)
 {
 	struct vm_region *r;
-	size = ALIGN_UP(size, PAGE_SIZE);
+	int err;
+
 	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
-		if (r->r_start == addr && r->r_end - r->r_start == size) {
-			region_release(vs, r);
-			return 0;
-		}
+		bool cuts = (r->r_start < addr && r->r_end > addr) ||
+			    (r->r_start < end && r->r_end > end);
+		if (cuts && r->r_type == VMR_DMA)
+			return -EINVAL;
 	}
-	return -EINVAL;
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start >= end)
+			break;
+		if (r->r_start < addr && r->r_end > addr && (err = region_split(vs, r, addr)))
+			return err;
+		/* (The upper part, if split, comes next and is checked for 'end'.) */
+		if (r->r_start < end && r->r_end > end && (err = region_split(vs, r, end)))
+			return err;
+	}
+	return 0;
+}
+
+int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!range_ok(addr, size))
+		return -EINVAL;
+	vaddr_t end = addr + size;
+	int err = isolate(vs, addr, end);
+	if (err)
+		return err;
+	struct vm_region *r = TAILQ_FIRST(&vs->vs_regions), *next;
+	for (; r && r->r_start < end; r = next) {
+		next = TAILQ_NEXT(r, r_link);
+		if (r->r_start >= addr)
+			region_release(vs, r);
+	}
+	return 0;
+}
+
+int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot)
+{
+	struct vm_region *r;
+
+	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!range_ok(addr, size))
+		return -EINVAL;
+	vaddr_t end = addr + size, next = addr;
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_end <= addr)
+			continue;
+		if (r->r_start >= end)
+			break;
+		if (r->r_start > next)
+			return -ENOMEM;         /* a hole */
+		if (prot & ~r->r_maxprot)
+			return -EACCES;
+		next = r->r_end;
+	}
+	if (next < end)
+		return -ENOMEM;
+	int err = isolate(vs, addr, end);
+	if (err)
+		return err;
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start >= end)
+			break;
+		if (r->r_start < addr)
+			continue;
+		r->r_prot = prot;
+		for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE)
+			pmap_protect(vs->vs_pmap, va, prot);
+	}
+	pmap_update(vs->vs_pmap);
+	return 0;
 }
 
 void vmspace_destroy(struct vmspace *vs)

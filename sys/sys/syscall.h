@@ -17,7 +17,7 @@
 #define SYS_clock            6   /* () -> ns since boot */
 #define SYS_getpid           7   /* () -> pid */
 #define SYS_vm_alloc         8   /* (addr or 0, size, prot) -> addr */
-#define SYS_vm_free          9   /* (addr, size) */
+#define SYS_vm_free          9   /* (addr, size): unmap what is mapped there */
 #define SYS_vm_map_phys     10   /* (resource, paddr, size, cache) -> addr */
 #define SYS_vm_alloc_dma    11   /* (size, paddr_t *out) -> addr   [driver] */
 #define SYS_spawn           12   /* (image, len, struct spawn_args *) -> handle */
@@ -68,7 +68,8 @@
 #define SYS_sigaltstack     57   /* (const stack_t *, stack_t *old) */
 #define SYS_clone           58   /* (flags, stack, ptid, ctid, tls): <sys/clone.h> */
 #define SYS_waitpid         59   /* (pid, options, int *status) -> pid */
-#define SYS_MAXSYSCALL      60
+#define SYS_vm_protect      60   /* (addr, size, prot) */
+#define SYS_MAXSYSCALL      61
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

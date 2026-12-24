@@ -89,6 +89,7 @@ long sys_klog_read(struct trap_frame *f);
 
 /* vm/vm_syscalls.c */
 long sys_vm_alloc(struct trap_frame *f);
+long sys_vm_protect(struct trap_frame *f);
 long sys_vm_free(struct trap_frame *f);
 long sys_vm_map_phys(struct trap_frame *f);
 long sys_vm_alloc_dma(struct trap_frame *f);

@@ -20,13 +20,22 @@ long sys_vm_alloc(struct trap_frame *f)
 {
 	vaddr_t addr = frame_arg(f, 0);
 	int prot = frame_arg(f, 2) & (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
-	int err = vm_map_anon(curproc->p_vmspace, &addr, frame_arg(f, 1), prot | VM_PROT_READ);
+	int err = vm_map_anon(curproc->p_vmspace, &addr, frame_arg(f, 1), prot);
 	return err ? err : (long)addr;
 }
 
 long sys_vm_free(struct trap_frame *f)
 {
 	return vm_unmap(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1));
+}
+
+/* (addr, size, prot): as mprotect. */
+long sys_vm_protect(struct trap_frame *f)
+{
+	int prot = frame_arg(f, 2);
+	if (prot & ~(VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE))
+		return -EINVAL;
+	return vm_protect(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1), prot);
 }
 
 /*

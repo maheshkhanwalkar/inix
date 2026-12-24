@@ -28,8 +28,11 @@ struct pmap *pmap_create(void);
 void pmap_destroy(struct pmap *pm);    /* all user pages must be removed */
 
 /*
- * Map one page.  Pages in a non-kernel pmap are user accessible.
- * Returns 0 or -ENOMEM if a page table could not be allocated.
+ * Map one page.  Pages in a non-kernel pmap are user accessible.  With
+ * no protection bits the page is mapped but not accessible: it is still
+ * removed (and its address returned) by pmap_remove, but neither
+ * pmap_extract nor the MMU finds it.  Returns 0 or -ENOMEM if a page
+ * table could not be allocated.
  */
 int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags);
 
@@ -39,6 +42,9 @@ int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags);
  * removals and before reusing the freed pages.
  */
 paddr_t pmap_remove(struct pmap *pm, vaddr_t va);
+
+/* Change the protection of a mapped page (this CPU's TLB only, as above). */
+void pmap_protect(struct pmap *pm, vaddr_t va, int prot);
 
 /* Flush stale translations of pm from all other CPUs (TLB shootdown). */
 void pmap_update(struct pmap *pm);

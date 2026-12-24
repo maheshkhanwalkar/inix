@@ -47,6 +47,10 @@ static inline long sys_getpid(void)
 static inline long sys_vm_alloc(void *addr, size_t size, int prot)
 { return __inix_syscall3(SYS_vm_alloc, (long)addr, size, prot); }
 
+/* Change the protection of mapped memory (PROT_NONE: unreachable, kept). */
+static inline long sys_vm_protect(void *addr, size_t size, int prot)
+{ return __inix_syscall3(SYS_vm_protect, (long)addr, size, prot); }
+
 static inline long sys_vm_free(void *addr, size_t size)
 { return __inix_syscall2(SYS_vm_free, (long)addr, size); }
 

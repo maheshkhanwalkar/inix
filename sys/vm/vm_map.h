@@ -6,6 +6,11 @@
  * so every valid user address is always backed by a page.  That keeps the
  * kernel simple: it never takes page faults on user memory and accesses
  * it only through vm_copy(), which walks the page tables.
+ *
+ * A region's protection may change (vm_protect), within the most it was
+ * given (r_maxprot: a read-only object stays read-only); a region with
+ * none keeps its pages, unreachable.  Changing or unmapping part of a
+ * region splits it.
  */
 #ifndef _VM_VM_MAP_H_
 #define _VM_VM_MAP_H_
@@ -26,6 +31,7 @@ struct vm_region {
 	TAILQ_ENTRY(vm_region) r_link;
 	vaddr_t r_start, r_end;
 	int r_prot;
+	int r_maxprot;           /* what vm_protect may give it */
 	enum vm_region_type r_type;
 	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
 	unsigned r_order;        /* VMR_DMA: buddy order */
@@ -49,12 +55,24 @@ int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot);
 int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 		int prot, int cache);
 int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa);
-/* Pages [first, first + size / PAGE_SIZE) of a memory object (checked by the caller). */
+/*
+ * Pages [first, first + size / PAGE_SIZE) of a memory object (checked by
+ * the caller), never to be more accessible than maxprot.
+ */
 int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
-	       size_t size, int prot);
+	       size_t size, int prot, int maxprot);
 
-/* Remove the region starting exactly at addr with the given size. */
+/*
+ * Unmap whatever is mapped in [addr, addr + size) (nothing is fine).  DMA
+ * memory goes only as a whole region.  Returns 0 or -errno.
+ */
 int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);
+
+/*
+ * Change the protection of [addr, addr + size), which must be mapped
+ * throughout (-ENOMEM), within each region's r_maxprot (-EACCES).
+ */
+int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot);
 
 /*
  * Copy between address spaces (NULL means kernel memory).  Fails with

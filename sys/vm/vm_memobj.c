@@ -126,6 +126,7 @@ long sys_vm_map_obj(struct trap_frame *f)
 	uint64_t total = m->mo_npages * PAGE_SIZE;
 	if (!size || !IS_ALIGNED(off, PAGE_SIZE) || off > total || size > total - off)
 		return -EINVAL;
-	int err = vm_map_obj(curproc->p_vmspace, &addr, m, off / PAGE_SIZE, size, prot);
+	int maxprot = VM_PROT_READ | (badge & MEMOBJ_RDONLY ? 0 : VM_PROT_WRITE);
+	int err = vm_map_obj(curproc->p_vmspace, &addr, m, off / PAGE_SIZE, size, prot, maxprot);
 	return err ? err : (long)addr;
 }
