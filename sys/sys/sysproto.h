@@ -67,6 +67,11 @@ long sys_kill(struct trap_frame *f);
 long sys_sigaction(struct trap_frame *f);
 long sys_sigprocmask(struct trap_frame *f);
 long sys_sigreturn(struct trap_frame *f);
+long sys_tkill(struct trap_frame *f);
+long sys_sigpending(struct trap_frame *f);
+long sys_sigsuspend(struct trap_frame *f);
+long sys_sigtimedwait(struct trap_frame *f);
+long sys_sigaltstack(struct trap_frame *f);
 
 /* kern_thread.c */
 long sys_thread_create(struct trap_frame *f);

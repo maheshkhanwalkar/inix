@@ -50,6 +50,11 @@ static inline bool trap_from_user(const struct trap_frame *f)
 #define VEC_FULL_RETURN 0x101
 
 /* System call arguments and result (see <sys/syscall.h>). */
+static inline uint64_t frame_user_sp(const struct trap_frame *f)
+{
+	return f->rsp;
+}
+
 static inline uint64_t frame_arg(const struct trap_frame *f, int n)
 {
 	switch (n) {

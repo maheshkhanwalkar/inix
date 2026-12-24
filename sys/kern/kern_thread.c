@@ -175,13 +175,18 @@ void userret(void)
 	struct proc *p = td->td_proc;
 
 	for (;;) {
-		if (!td->td_killed && (p->p_sigpending & ~td->td_sigmask))
+		if (!td->td_killed && ((p->p_sigpending | td->td_sigpending) & ~td->td_sigmask))
 			postsig();      /* may terminate or stop the process */
 		if (td->td_killed)
 			thread_exit();
 		if (!(p->p_flags & P_STOPPED))
 			break;
 		sched_wait(&p->p_stopq);        /* until SIGCONT, or death */
+	}
+	/* sigsuspend's mask goes once no handler took a signal. */
+	if (td->td_oldmask_set) {
+		td->td_sigmask = td->td_oldmask;
+		td->td_oldmask_set = false;
 	}
 	if (td->td_restart) {
 		frame_restart(td->td_frame, td->td_restart);

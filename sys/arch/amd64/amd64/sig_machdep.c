@@ -7,36 +7,79 @@
 #include <machine/frame.h>
 #include <machine/signal.h>
 #include <machine/vmparam.h>
+#include <lib/libkern/libkern.h>
 
 /* The flags user code may change: the arithmetic ones, TF, DF and AC. */
 #define USER_RFLAGS 0x40dd5ul
 #define RFLAGS_DF   0x400ul
 
+/* The MXCSR bits FXRSTOR accepts (from FXSAVE's MXCSR_MASK). */
+static uint32_t mxcsr_mask(void)
+{
+	static uint8_t img[FPSTATE_SIZE] __attribute__((aligned(16)));  /* (kernel lock) */
+	static uint32_t mask;
+
+	if (!mask) {
+		__asm__ volatile("fxsave64 %0" : "=m"(img));
+		mask = *(uint32_t *)(img + 28);
+		if (!mask)
+			mask = 0xffbf;
+	}
+	return mask;
+}
+
 /*
  * The handler gets a struct sigframe below the interrupted stack (past
- * the 128-byte red zone).  sf_ret sits where a call would have put the
+ * the 128-byte red zone), or at the top of the alternate stack if the
+ * handler asks for it (SA_ONSTACK) and is not on it already, with the
+ * FXSAVE image above it.  sf_ret sits where a call would have put the
  * return address, so the stack is aligned as the ABI wants at a
  * function's entry.  The user FPU state is still in the registers: the
  * kernel never uses them.
  */
-int cpu_sendsig(struct thread *td, int sig, const struct sigaction *sa, sigset_t mask)
+int cpu_sendsig(struct thread *td, int sig, const struct sigaction *sa, sigset_t mask,
+		const siginfo_t *info)
 {
+	static struct sigframe fr;              /* (kernel lock) */
+	static uint8_t fpu[FPSTATE_SIZE] __attribute__((aligned(16)));
 	struct trap_frame *f = td->td_frame;
-	struct sigframe fr = { 0 };
-	uint64_t sp = ((f->rsp - 128 - sizeof(fr)) & ~15ul) - 8;
+	bool onstack = on_altstack(td, f->rsp);
+	uint64_t top = f->rsp - 128;
 
+	if ((sa->sa_flags & SA_ONSTACK) && td->td_altstack && !onstack)
+		top = td->td_altstack + td->td_altstack_size;
+	uint64_t fpstate = (top - FPSTATE_SIZE) & ~15ul;
+	uint64_t sp = ((fpstate - sizeof(fr)) & ~15ul) - 8;
+
+	memset(&fr, 0, sizeof(fr));
 	fr.sf_ret = (uint64_t)sa->sa_restorer;
-	fr.sf_sc.sc_regs = *f;
-	fr.sf_sc.sc_mask = mask;
-	__asm__ volatile("fxsave64 %0" : "=m"(fr.sf_sc.sc_fpu));
-	if (sp < USER_BASE || sp + sizeof(fr) > USER_TOP || copyout(&fr, (void *)sp, sizeof(fr)))
+	fr.sf_info = *info;
+	fr.sf_uc.uc_stack = (stack_t){ (void *)td->td_altstack,
+				       !td->td_altstack ? SS_DISABLE : onstack ? SS_ONSTACK : 0,
+				       td->td_altstack_size };
+	fr.sf_uc.uc_sigmask = mask;
+	struct sigcontext *sc = &fr.sf_uc.uc_mcontext;
+	*sc = (struct sigcontext){
+		.r8 = f->r8, .r9 = f->r9, .r10 = f->r10, .r11 = f->r11,
+		.r12 = f->r12, .r13 = f->r13, .r14 = f->r14, .r15 = f->r15,
+		.rdi = f->rdi, .rsi = f->rsi, .rbp = f->rbp, .rbx = f->rbx,
+		.rdx = f->rdx, .rax = f->rax, .rcx = f->rcx, .rsp = f->rsp,
+		.rip = f->rip, .rflags = f->rflags, .cs = f->cs, .ss = f->ss,
+		.err = f->error, .trapno = f->vector < VEC_IRQ_BASE ? f->vector : 0,
+		.oldmask = mask, .cr2 = info->si_signo == SIGSEGV ? (uint64_t)info->si_addr : 0,
+		.fpstate = fpstate,
+	};
+	__asm__ volatile("fxsave64 %0" : "=m"(fpu));
+	if (sp < USER_BASE || top > USER_TOP || copyout(fpu, (void *)fpstate, sizeof(fpu)) ||
+	    copyout(&fr, (void *)sp, sizeof(fr)))
 		return -EFAULT;
 
 	f->rip = (uint64_t)sa->sa_handler;
 	f->rsp = sp;
 	f->rdi = sig;
-	f->rsi = 0;
-	f->rdx = sp + offsetof(struct sigframe, sf_sc);
+	f->rsi = sp + offsetof(struct sigframe, sf_info);
+	f->rdx = sp + offsetof(struct sigframe, sf_uc);
+	f->rax = 0;
 	f->rflags &= ~RFLAGS_DF;                /* the ABI wants it clear */
 	f->vector = VEC_FULL_RETURN;
 	return 0;
@@ -44,35 +87,41 @@ int cpu_sendsig(struct thread *td, int sig, const struct sigaction *sa, sigset_t
 
 /*
  * sigreturn: the handler has returned into the restorer, which popped
- * sf_ret, so the stack pointer is 8 bytes into the struct sigframe.  Only what user mode could have set
- * itself is taken back: not the segments, not the privileged flags, and
- * nothing that would make the return to user mode fault in the kernel
- * (a non-canonical rip, MXCSR reserved bits).
+ * sf_ret, so the stack pointer is 8 bytes into the struct sigframe.
+ * Only what user mode could have set itself is taken back: not the
+ * segments, not the privileged flags, and nothing that would make the
+ * return to user mode fault in the kernel (a non-canonical rip, MXCSR
+ * reserved bits).  With no FXSAVE image, the FPU starts afresh.
  */
 int cpu_sigreturn(struct trap_frame *f, sigset_t *mask)
 {
-	static struct sigcontext sc;            /* (under the kernel lock) */
-	static uint8_t cur[512] __attribute__((aligned(16)));
+	static struct ucontext uc;              /* (kernel lock) */
+	static uint8_t fpu[FPSTATE_SIZE] __attribute__((aligned(16)));
 
 	uint64_t frame = f->rsp - sizeof(uint64_t);
-	if (copyin((void *)(frame + offsetof(struct sigframe, sf_sc)), &sc, sizeof(sc)))
+	if (copyin((void *)(frame + offsetof(struct sigframe, sf_uc)), &uc, sizeof(uc)))
 		return -EFAULT;
-	struct trap_frame *r = &sc.sc_regs;
-	if (r->rip >= USER_TOP || r->rsp >= USER_TOP)
+	const struct sigcontext *sc = &uc.uc_mcontext;
+	if (sc->rip >= USER_TOP || sc->rsp >= USER_TOP)
 		return -EFAULT;
+	if (sc->fpstate) {
+		if (copyin((void *)sc->fpstate, fpu, sizeof(fpu)))
+			return -EFAULT;
+		*(uint32_t *)(fpu + 24) &= mxcsr_mask();
+		__asm__ volatile("fxrstor64 %0" : : "m"(fpu));
+	} else {
+		uint32_t mxcsr = 0x1f80;
+		__asm__ volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
+	}
 
-	__asm__ volatile("fxsave64 %0" : "=m"(cur));
-	uint32_t mxcsr_mask = *(uint32_t *)(cur + 28);
-	*(uint32_t *)(sc.sc_fpu + 24) &= mxcsr_mask ? mxcsr_mask : 0xffbf;
-	__asm__ volatile("fxrstor64 %0" : : "m"(sc.sc_fpu));
-
-	uint64_t rflags = (f->rflags & ~USER_RFLAGS) | (r->rflags & USER_RFLAGS);
-	r->cs = f->cs;
-	r->ss = f->ss;
-	r->rflags = rflags;
-	r->vector = VEC_FULL_RETURN;    /* every register back: iretq, not sysret */
-	r->error = 0;
-	*f = *r;
-	*mask = sc.sc_mask;
+	f->r8 = sc->r8; f->r9 = sc->r9; f->r10 = sc->r10; f->r11 = sc->r11;
+	f->r12 = sc->r12; f->r13 = sc->r13; f->r14 = sc->r14; f->r15 = sc->r15;
+	f->rdi = sc->rdi; f->rsi = sc->rsi; f->rbp = sc->rbp; f->rbx = sc->rbx;
+	f->rdx = sc->rdx; f->rax = sc->rax; f->rcx = sc->rcx; f->rsp = sc->rsp;
+	f->rip = sc->rip;
+	f->rflags = (f->rflags & ~USER_RFLAGS) | (sc->rflags & USER_RFLAGS);
+	f->vector = VEC_FULL_RETURN;    /* every register back: iretq, not sysret */
+	f->error = 0;
+	*mask = uc.uc_sigmask;
 	return 0;
 }

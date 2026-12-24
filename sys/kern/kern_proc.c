@@ -93,7 +93,8 @@ void thread_kill(struct thread *td)
  */
 bool thread_interrupted(const struct thread *td)
 {
-	return td->td_killed || (td->td_proc->p_sigpending & ~td->td_sigmask);
+	return td->td_killed || ((td->td_proc->p_sigpending | td->td_sigpending) &
+				  ~(td->td_sigmask & ~td->td_sigwait));
 }
 
 void thread_interrupt(struct thread *td)

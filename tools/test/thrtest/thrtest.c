@@ -193,7 +193,9 @@ static void on_usr1(int sig)
 static void signaller(void *arg)
 {
 	(void)arg;
-	sigset_t usr1 = 1ull << SIGUSR1;
+	sigset_t usr1;
+	sigemptyset(&usr1);
+	sigaddset(&usr1, SIGUSR1);
 	sigprocmask(SIG_BLOCK, &usr1, NULL);
 	ms_sleep(50);
 	kill(getpid(), SIGUSR1);

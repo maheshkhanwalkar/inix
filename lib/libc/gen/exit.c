@@ -35,7 +35,10 @@ void _exit(int status)
 void abort(void)
 {
 	struct sigaction dfl = { .sa_handler = SIG_DFL };
-	sigset_t abrt = (sigset_t)1 << SIGABRT;
+	sigset_t abrt;
+
+	sigemptyset(&abrt);
+	sigaddset(&abrt, SIGABRT);
 
 	raise(SIGABRT);                 /* a handler may run */
 	sigaction(SIGABRT, &dfl, NULL);

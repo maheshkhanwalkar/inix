@@ -1,6 +1,6 @@
 /*
- * sigtest: interrupted and restarted calls, and stopping and
- * continuing, for make test.  One line per check, "ok" or "FAIL", then
+ * sigtest: interrupted and restarted calls, stopping and continuing,
+ * and what handlers are told and may change, for make test.  One line per check, "ok" or "FAIL", then
  * "sigtest: N failed".
  */
 #include <errno.h>
@@ -13,6 +13,7 @@
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
+#include <machine/signal.h>
 
 static int failures;
 
@@ -47,7 +48,9 @@ static int wfd;
 static volatile int done;
 static void signal_then_write(void *arg)
 {
-	sigset_t usr1 = 1ull << SIGUSR1;
+	sigset_t usr1;
+	sigemptyset(&usr1);
+	sigaddset(&usr1, SIGUSR1);
 	sigprocmask(SIG_BLOCK, &usr1, NULL);
 	ms_sleep(100);
 	kill(getpid(), SIGUSR1);
@@ -89,7 +92,9 @@ static void interrupted_read(bool restart, const char *byte)
 static volatile int signal_ms;
 static void signal_later(void *arg)
 {
-	sigset_t usr1 = 1ull << SIGUSR1;
+	sigset_t usr1;
+	sigemptyset(&usr1);
+	sigaddset(&usr1, SIGUSR1);
 	sigprocmask(SIG_BLOCK, &usr1, NULL);
 	ms_sleep(signal_ms);
 	if (arg)
@@ -218,6 +223,170 @@ static void stop_and_continue(void)
 	      sigaction(SIGSTOP, &(struct sigaction){ .sa_handler = on_usr1 }, NULL) < 0);
 }
 
+/* ----------------------------------------- what a handler is told */
+
+static siginfo_t got;
+static struct ucontext *got_uc;
+static volatile int got_sig;
+static uintptr_t got_stack;   /* where the handler's frame was */
+
+static void on_info(int sig, siginfo_t *si, void *ctx)
+{
+	int here;
+	got = *si;
+	got_uc = ctx;
+	got_stack = (uintptr_t)&here;
+	got_sig = sig;
+}
+
+/* Block SIGUSR2 once we are back, by changing the mask to go back to. */
+static void block_usr2(int sig, siginfo_t *si, void *ctx)
+{
+	(void)sig;
+	(void)si;
+	struct ucontext *uc = ctx;
+	uc->uc_sigmask |= 1ull << (SIGUSR2 - 1);
+}
+
+/* A fault's handler: note it, and skip the 3-byte instruction. */
+static void skip_fault(int sig, siginfo_t *si, void *ctx)
+{
+	struct ucontext *uc = ctx;
+	got = *si;
+	got_sig = sig;
+	uc->uc_mcontext.rip += 3;
+}
+
+static volatile long thread_tid;
+static volatile int thread_got;
+static void tkill_target(void *arg)
+{
+	(void)arg;
+	thread_tid = -1;
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	thread_tid = sys_set_tid_address((uint32_t *)&thread_got);   /* (just for the tid) */
+	thread_got = 0;
+	while (!thread_got)
+		sys_yield();
+}
+
+static struct sigaction info_action(void (*fn)(int, siginfo_t *, void *), int flags)
+{
+	struct sigaction sa = { .sa_flags = SA_SIGINFO | flags };
+	sa.sa_sigaction = fn;
+	return sa;
+}
+
+static void handlers(void)
+{
+	struct sigaction sa = info_action(on_info, 0);
+	sigset_t set, old;
+
+	sigaction(SIGUSR1, &sa, NULL);
+	got_sig = 0;
+	kill(getpid(), SIGUSR1);
+	check("SA_SIGINFO: the signal, from kill (SI_USER), by us",
+	      got_sig == SIGUSR1 && got.si_signo == SIGUSR1 && got.si_code == SI_USER &&
+	      got.si_pid == getpid());
+	check("SA_SIGINFO: a context, with the mask to go back to",
+	      got_uc && got_uc->uc_mcontext.rip != 0 && got_uc->uc_sigmask == 0);
+
+	/* A real-time signal. */
+	sigaction(SIGRTMIN + 8, &sa, NULL);
+	got_sig = 0;
+	kill(getpid(), SIGRTMIN + 8);
+	check("a real-time signal (40) is caught", got_sig == SIGRTMIN + 8);
+
+	/* The handler changes the mask it goes back to. */
+	struct sigaction b = info_action(block_usr2, 0);
+	sigaction(SIGUSR1, &b, NULL);
+	kill(getpid(), SIGUSR1);
+	sigprocmask(SIG_SETMASK, NULL, &old);
+	check("sigreturn: the handler's change to the mask holds", sigismember(&old, SIGUSR2) == 1);
+	sigemptyset(&set);
+	sigprocmask(SIG_SETMASK, &set, NULL);
+
+	/* tkill: to one thread, which does not block it. */
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	got_sig = 0;
+	thread_tid = 0;
+	thread_create(tkill_target, NULL, 0);
+	while (thread_tid <= 0)
+		sys_yield();
+	check("tkill: to that thread", sys_tkill(thread_tid, SIGUSR1) == 0);
+	while (!got_sig)
+		sys_yield();
+	check("tkill: SI_TKILL", got.si_code == SI_TKILL && got.si_pid == getpid());
+	thread_got = 1;
+	sigpending(&set);
+	check("tkill: nothing left pending for us", sigismember(&set, SIGUSR1) == 0);
+	check("tkill: no such thread (ESRCH)", sys_tkill(0x3fff0000 | 4095, SIGUSR1) == -ESRCH);
+
+	/* sigpending, then sigsuspend takes it with the mask it was given. */
+	got_sig = 0;
+	kill(getpid(), SIGUSR1);
+	sigpending(&set);
+	check("sigpending: a blocked signal sent", sigismember(&set, SIGUSR1) == 1 && !got_sig);
+	sigset_t none;
+	sigemptyset(&none);
+	errno = 0;
+	int r = sigsuspend(&none);
+	sigprocmask(SIG_SETMASK, NULL, &old);
+	check("sigsuspend: the handler runs, then EINTR",
+	      r < 0 && errno == EINTR && got_sig == SIGUSR1);
+	check("sigsuspend: our mask is back", sigismember(&old, SIGUSR1) == 1);
+
+	/* sigtimedwait: takes a pending one, times out, takes a SIGCHLD that would be ignored. */
+	kill(getpid(), SIGUSR1);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	siginfo_t si;
+	got_sig = 0;
+	check("sigtimedwait: a pending signal, no handler run",
+	      sys_sigtimedwait(&set, &si, NULL, sizeof(set)) == SIGUSR1 && si.si_code == SI_USER &&
+	      !got_sig);
+	struct timespec ts = { 0, 50000000 };
+	uint64_t t = sys_clock();
+	check("sigtimedwait: none comes (EAGAIN), after the timeout",
+	      sys_sigtimedwait(&set, &si, &ts, sizeof(set)) == -EAGAIN && ms_since(t) >= 50);
+	sigaddset(&set, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	kill(getpid(), SIGCHLD);
+	check("sigtimedwait: a blocked SIGCHLD stays pending, to be taken",
+	      sys_sigtimedwait(&set, &si, &ts, sizeof(set)) == SIGCHLD);
+	sigemptyset(&set);
+	sigprocmask(SIG_SETMASK, &set, NULL);
+
+	/* sigaltstack: SA_ONSTACK runs the handler there. */
+	static char alt[16384];
+	stack_t ss = { .ss_sp = alt, .ss_size = sizeof(alt) }, os;
+	check("sigaltstack: set", sys_sigaltstack(&ss, NULL) == 0);
+	sa = info_action(on_info, SA_ONSTACK);
+	sigaction(SIGUSR2, &sa, NULL);
+	kill(getpid(), SIGUSR2);
+	check("sigaltstack: the handler ran on it",
+	      got_stack >= (uintptr_t)alt && got_stack < (uintptr_t)alt + sizeof(alt) &&
+	      (got_uc->uc_stack.ss_flags & SS_ONSTACK) == 0);
+	ss.ss_flags = SS_DISABLE;
+	sys_sigaltstack(&ss, &os);
+	check("sigaltstack: what it was", os.ss_sp == alt && os.ss_size == sizeof(alt));
+	kill(getpid(), SIGUSR2);
+	check("sigaltstack: disabled, the handler runs on our stack",
+	      !(got_stack >= (uintptr_t)alt && got_stack < (uintptr_t)alt + sizeof(alt)));
+
+	/* A fault: SIGSEGV with the address; the handler steps over it. */
+	sa = info_action(skip_fault, 0);
+	sigaction(SIGSEGV, &sa, NULL);
+	got_sig = 0;
+	__asm__ volatile("movb $0, (%%rax)" : : "a"(0x10)  : "memory");   /* 3 bytes */
+	check("a fault: SIGSEGV at the address (SEGV_MAPERR), and back",
+	      got_sig == SIGSEGV && got.si_code == SEGV_MAPERR && got.si_addr == (void *)0x10);
+}
+
 int main(void)
 {
 	interrupted_read(true, "r");
@@ -225,6 +394,7 @@ int main(void)
 	stale_reply();
 	interrupted_server();
 	stop_and_continue();
+	handlers();
 	printf("sigtest: %d failed\n", failures);
 	return failures != 0;
 }

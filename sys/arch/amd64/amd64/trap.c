@@ -106,12 +106,24 @@ static void kernel_exception(struct trap_frame *f)
 static void user_exception(struct trap_frame *f)
 {
 	struct thread *td = curthread;
-	int sig = f->vector == VEC_DIVIDE ? SIGFPE : f->vector == VEC_INVALID_OP ? SIGILL :
-		  f->vector == VEC_BREAKPOINT ? SIGTRAP : SIGSEGV;
 	uint64_t addr = read_cr2();
+	int sig, code;
+	uintptr_t at = f->rip;           /* what the handler is told (si_addr) */
+
+	switch (f->vector) {
+	case VEC_DIVIDE:     sig = SIGFPE;  code = FPE_INTDIV; break;
+	case VEC_INVALID_OP: sig = SIGILL;  code = ILL_ILLOPN; break;
+	case VEC_BREAKPOINT: sig = SIGTRAP; code = TRAP_BRKPT; break;
+	case VEC_PAGE_FAULT:
+		sig = SIGSEGV;
+		code = f->error & 1 ? SEGV_ACCERR : SEGV_MAPERR;  /* (present: no permission) */
+		at = addr;
+		break;
+	default:             sig = SIGSEGV; code = SI_KERNEL;  at = 0; break;
+	}
 
 	/* A caught signal runs the handler; otherwise the process dies. */
-	if (!trapsignal(td, sig))
+	if (!trapsignal(td, sig, code, at))
 		printf("%s[%d] thread %#x: %s at %#lx (error %#lx, address %#lx), killed\n",
 		       td->td_proc->p_name, td->td_proc->p_pid, td->td_tid,
 		       exception_name(f->vector), f->rip, f->error, addr);

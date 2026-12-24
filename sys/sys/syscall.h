@@ -47,8 +47,8 @@
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
 #define SYS_reboot          37   /* (RB_* how)                         [root] */
 #define SYS_kill            38   /* (pid, sig): see sys_kill() */
-#define SYS_sigaction       39   /* (sig, const struct sigaction *, struct sigaction *old) */
-#define SYS_sigprocmask     40   /* (how, const sigset_t *, sigset_t *old) */
+#define SYS_sigaction       39   /* (sig, const struct sigaction *, old, sizeof(sigset_t)) */
+#define SYS_sigprocmask     40   /* (how, const sigset_t *, sigset_t *old, sizeof(sigset_t)) */
 #define SYS_sigreturn       41   /* (): only from the restorer, after a handler */
 #define SYS_getpgid         42   /* (pid, 0: us) -> its process group */
 #define SYS_devres_create   43   /* (resource, base, size) -> handle to that part */
@@ -61,7 +61,12 @@
 #define SYS_memobj_resize   50   /* (handle, size): grow a memory object */
 #define SYS_futex           51   /* (addr, op, val, timeout or n, addr2, val3): <sys/futex.h> */
 #define SYS_set_tid_address 52   /* (addr): zeroed and woken as a futex when we exit -> tid */
-#define SYS_MAXSYSCALL      53
+#define SYS_tkill           53   /* (tid, sig): to one thread */
+#define SYS_sigpending      54   /* (sigset_t *, sizeof(sigset_t)) */
+#define SYS_sigsuspend      55   /* (const sigset_t *, sizeof(sigset_t)): wait for a signal */
+#define SYS_sigtimedwait    56   /* (set, siginfo_t *, timeout, sizeof(sigset_t)) -> signal */
+#define SYS_sigaltstack     57   /* (const stack_t *, stack_t *old) */
+#define SYS_MAXSYSCALL      58
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

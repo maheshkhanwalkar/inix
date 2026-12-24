@@ -15,7 +15,9 @@ const char *const sys_signame[NSIG] = {
 	[SIGKILL] = "KILL", [SIGUSR1] = "USR1", [SIGSEGV] = "SEGV", [SIGUSR2] = "USR2",
 	[SIGPIPE] = "PIPE", [SIGALRM] = "ALRM", [SIGTERM] = "TERM", [SIGCHLD] = "CHLD",
 	[SIGCONT] = "CONT", [SIGSTOP] = "STOP", [SIGTSTP] = "TSTP", [SIGTTIN] = "TTIN",
-	[SIGTTOU] = "TTOU", [SIGWINCH] = "WINCH",
+	[SIGTTOU] = "TTOU", [SIGWINCH] = "WINCH", [SIGSTKFLT] = "STKFLT", [SIGURG] = "URG",
+	[SIGXCPU] = "XCPU", [SIGXFSZ] = "XFSZ", [SIGVTALRM] = "VTALRM", [SIGPROF] = "PROF",
+	[SIGIO] = "IO", [SIGPWR] = "PWR", [SIGSYS] = "SYS",
 };
 
 static const char *const descriptions[NSIG] = {
@@ -27,7 +29,11 @@ static const char *const descriptions[NSIG] = {
 	[SIGALRM] = "Alarm clock", [SIGTERM] = "Terminated", [SIGCHLD] = "Child exited",
 	[SIGCONT] = "Continued", [SIGSTOP] = "Stopped (signal)", [SIGTSTP] = "Stopped",
 	[SIGTTIN] = "Stopped (tty input)", [SIGTTOU] = "Stopped (tty output)",
-	[SIGWINCH] = "Window size changes",
+	[SIGWINCH] = "Window size changes", [SIGSTKFLT] = "Stack fault",
+	[SIGURG] = "Urgent I/O condition", [SIGXCPU] = "CPU time limit exceeded",
+	[SIGXFSZ] = "File size limit exceeded", [SIGVTALRM] = "Virtual timer expired",
+	[SIGPROF] = "Profiling timer expired", [SIGIO] = "I/O possible",
+	[SIGPWR] = "Power failure", [SIGSYS] = "Bad system call",
 };
 
 char *strsignal(int sig)
@@ -55,9 +61,10 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
 	if (act) {
 		a = *act;
 		a.sa_restorer = __sigreturn;
+		a.sa_flags |= SA_RESTORER;
 		act = &a;
 	}
-	return __seterr(sys_sigaction(sig, act, old));
+	return __seterr(sys_sigaction(sig, act, old, sizeof(sigset_t)));
 }
 
 /* BSD semantics: the handler stays installed, and interrupted calls are made again. */
@@ -69,7 +76,7 @@ sighandler_t signal(int sig, sighandler_t handler)
 
 int sigprocmask(int how, const sigset_t *set, sigset_t *old)
 {
-	return __seterr(sys_sigprocmask(how, set, old));
+	return __seterr(sys_sigprocmask(how, set, old, sizeof(sigset_t)));
 }
 
 static int valid(int sig)
@@ -78,13 +85,13 @@ static int valid(int sig)
 }
 
 int sigemptyset(sigset_t *set) { *set = 0; return 0; }
-int sigfillset(sigset_t *set) { *set = ~(sigset_t)0 << 1; return 0; }
+int sigfillset(sigset_t *set) { *set = ~(sigset_t)0; return 0; }
 
 int sigaddset(sigset_t *set, int sig)
 {
 	if (valid(sig) < 0)
 		return -1;
-	*set |= (sigset_t)1 << sig;
+	*set |= (sigset_t)1 << (sig - 1);
 	return 0;
 }
 
@@ -92,13 +99,23 @@ int sigdelset(sigset_t *set, int sig)
 {
 	if (valid(sig) < 0)
 		return -1;
-	*set &= ~((sigset_t)1 << sig);
+	*set &= ~((sigset_t)1 << (sig - 1));
 	return 0;
 }
 
 int sigismember(const sigset_t *set, int sig)
 {
-	return valid(sig) < 0 ? -1 : (int)((*set >> sig) & 1);
+	return valid(sig) < 0 ? -1 : (int)((*set >> (sig - 1)) & 1);
+}
+
+int sigpending(sigset_t *set)
+{
+	return __seterr(sys_sigpending(set, sizeof(sigset_t)));
+}
+
+int sigsuspend(const sigset_t *mask)
+{
+	return __seterr(sys_sigsuspend(mask, sizeof(sigset_t)));
 }
 
 int pause(void)

@@ -14,6 +14,7 @@
 #include <sys/spawn.h>
 #include <sys/signal.h>
 #include <sys/sysinfo.h>
+#include <sys/time.h>
 #include <sys/ucred.h>
 #include <machine/syscall.h>
 
@@ -89,11 +90,28 @@ static inline long sys_proc_kill(int proc)
 static inline long sys_kill(int pid, int sig)
 { return __syscall2(SYS_kill, pid, sig); }
 
-static inline long sys_sigaction(int sig, const struct sigaction *act, struct sigaction *old)
-{ return __syscall3(SYS_sigaction, sig, (long)act, (long)old); }
+static inline long sys_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
+				 size_t setsize)
+{ return __syscall4(SYS_sigaction, sig, (long)act, (long)old, setsize); }
 
-static inline long sys_sigprocmask(int how, const sigset_t *set, sigset_t *old)
-{ return __syscall3(SYS_sigprocmask, how, (long)set, (long)old); }
+static inline long sys_sigprocmask(int how, const sigset_t *set, sigset_t *old, size_t setsize)
+{ return __syscall4(SYS_sigprocmask, how, (long)set, (long)old, setsize); }
+
+static inline long sys_tkill(long tid, int sig)
+{ return __syscall2(SYS_tkill, tid, sig); }
+
+static inline long sys_sigpending(sigset_t *set, size_t setsize)
+{ return __syscall2(SYS_sigpending, (long)set, setsize); }
+
+static inline long sys_sigsuspend(const sigset_t *mask, size_t setsize)
+{ return __syscall2(SYS_sigsuspend, (long)mask, setsize); }
+
+static inline long sys_sigtimedwait(const sigset_t *set, siginfo_t *info,
+				    const struct timespec *timeout, size_t setsize)
+{ return __syscall4(SYS_sigtimedwait, (long)set, (long)info, (long)timeout, setsize); }
+
+static inline long sys_sigaltstack(const stack_t *ss, stack_t *old)
+{ return __syscall2(SYS_sigaltstack, (long)ss, (long)old); }
 
 static inline long sys_getpgid(int pid)
 { return __syscall1(SYS_getpgid, pid); }

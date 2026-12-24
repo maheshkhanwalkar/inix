@@ -10,7 +10,7 @@
 
 #include <sys/cpu.h>
 #include <sys/kobj.h>
-#include <sys/signal.h>
+#include <sys/signalvar.h>
 #include <sys/ucred.h>
 #include <sys/queue.h>
 #include <sys/types.h>
@@ -59,6 +59,13 @@ struct thread {
 	bool td_killed;                 /* exit at the next return to user */
 	uint32_t td_restart;            /* the system call to make again (EINTR), or 0 */
 	sigset_t td_sigmask;            /* signals this thread blocks */
+	sigset_t td_sigpending;         /* sent to this thread (tkill, faults), not yet taken */
+	sigset_t td_sigwait;            /* sigtimedwait: blocked, but wake us */
+	sigset_t td_oldmask;            /* sigsuspend: the mask to go back to */
+	bool td_oldmask_set;
+	struct ksiginfo td_siginfo[NSIG]; /* about each signal in td_sigpending */
+	uintptr_t td_altstack;          /* sigaltstack: the alternate stack, or 0 */
+	size_t td_altstack_size;
 	uintptr_t td_futex;             /* the futex we sleep on (kern_futex.c), or 0 */
 	uintptr_t td_cleartid;          /* zeroed, and woken as a futex, when we exit */
 
@@ -113,6 +120,7 @@ struct proc {
 	int p_pgid;                     /* process group (for signals) */
 	struct sigaction p_sigacts[NSIG];
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
+	struct ksiginfo p_siginfo[NSIG]; /* about each signal in p_sigpending */
 	struct proc_watch *p_watches;   /* endpoints to notify when we exit */
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
 	LIST_ENTRY(proc) p_list;        /* all processes */
