@@ -12,5 +12,10 @@ libc-syscall-y := \
 	lib/libc/syscall/socket.c \
 	lib/libc/syscall/spawn.c \
 	lib/libc/syscall/start.c \
+	lib/libc/inix/auth.c \
+	lib/libc/inix/inet.c \
 	lib/libc/inix/ns.c \
-	lib/libc/inix/server.c
+	lib/libc/inix/password.c \
+	lib/libc/inix/reboot.c \
+	lib/libc/inix/server.c \
+	lib/libc/inix/watch.c

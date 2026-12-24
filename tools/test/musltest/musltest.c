@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -26,6 +27,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <inix/inet.h>
 
 extern char **environ;
 
@@ -424,6 +428,30 @@ static void locks(const char *self)
 	unlink(LOCKFILE);
 }
 
+/* ---------------------------------------------------------- network */
+
+static void network(void)
+{
+	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai;
+	char name[IF_NAMESIZE], text[INET6_ADDRSTRLEN];
+	struct inet_conf conf;
+
+	check("getaddrinfo localhost", getaddrinfo("localhost", "80", &hints, &ai) == 0 &&
+	      ((struct sockaddr_in *)ai->ai_addr)->sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+	      ((struct sockaddr_in *)ai->ai_addr)->sin_port == htons(80));
+	freeaddrinfo(ai);
+	unsigned i = if_nametoindex("en0");
+	check("if_nametoindex, if_indextoname",
+	      i != 0 && if_indextoname(i, name) && !strcmp(name, "en0"));
+	check("inet_getconf: a name server", inet_getconf(&conf) == 0 && conf.dns[0] != 0);
+	/* (Asks the name server, which may not reach the outside world: for the log.) */
+	int r = getaddrinfo("example.com", NULL, &hints, &ai);
+	printf("info getaddrinfo example.com: %s\n", r ? gai_strerror(r) :
+	       inet_ntop(AF_INET, &((struct sockaddr_in *)ai->ai_addr)->sin_addr, text, sizeof(text)));
+	if (r == 0)
+		freeaddrinfo(ai);
+}
+
 /* ---------------------------------------------------------- time */
 
 static volatile sig_atomic_t alarms;
@@ -483,6 +511,7 @@ int main(int argc, char **argv)
 	timing();
 	timers();
 	locks(argv[0]);
+	network();
 	printf("musltest: %d failed\n", failures);
 	return failures != 0;
 }

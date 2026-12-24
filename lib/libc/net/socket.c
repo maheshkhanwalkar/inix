@@ -276,45 +276,6 @@ int getsockopt(int fd, int level, int opt, void *val, socklen_t *len)
 	return 0;
 }
 
-/* ---------------------------------------- the server's own (<inix/inet.h>) */
-
-int inet_iflist(int i, struct inet_if *ifp)
-{
-	struct ipc_msg m = { .tag = INET_IFLIST, .w = { i }, .rbuf = ifp, .rmax = sizeof(*ifp) };
-	long r = inet_call(&m);
-	return __seterr(r < 0 ? r : m.rlen == sizeof(*ifp) ? 0 : -EIO);
-}
-
-int inet_ifset(const struct inet_if *ifp)
-{
-	struct ipc_msg m = { .tag = INET_IFSET, .sbuf = ifp, .slen = sizeof(*ifp) };
-	return __seterr(inet_call(&m));
-}
-
-int inet_getconf(struct inet_conf *conf)
-{
-	struct ipc_msg m = { .tag = INET_CONF, .rbuf = conf, .rmax = sizeof(*conf) };
-	long r = inet_call(&m);
-	return __seterr(r < 0 ? r : m.rlen == sizeof(*conf) ? 0 : -EIO);
-}
-
-int inet_setconf(const struct inet_conf *conf)
-{
-	struct ipc_msg m = { .tag = INET_SETCONF, .sbuf = conf, .slen = sizeof(*conf) };
-	return __seterr(inet_call(&m));
-}
-
-int inet_socklist(int *cursor, struct inet_sockinfo *si)
-{
-	struct ipc_msg m = { .tag = INET_SOCKLIST, .w = { *cursor }, .rbuf = si,
-			     .rmax = sizeof(*si) };
-	long r = inet_call(&m);
-	if (r < 0)
-		return __seterr(r);
-	*cursor = m.w[1];
-	return 0;
-}
-
 /* ---------------------------------------------- interfaces (<net/if.h>) */
 
 unsigned if_nametoindex(const char *name)
