@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <pty.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
@@ -23,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -489,6 +491,70 @@ static void network(void)
 		freeaddrinfo(ai);
 }
 
+/* -------------------------------------------- shared memory, futexes */
+
+/* Memory shared with a child (a memfd): two futex words, and a semaphore. */
+struct shared {
+	_Atomic uint32_t ready, value;
+	sem_t sem;
+};
+
+#define FUTEX_WAIT      0       /* (Linux's: <linux/futex.h>) */
+#define FUTEX_WAKE      1
+
+static long futex(_Atomic uint32_t *addr, int op, uint32_t val, const struct timespec *t)
+{
+	return syscall(SYS_futex, addr, op, val, t);    /* (no private flag: shared) */
+}
+
+/* The child: say it is ready, wait for the value, then for the semaphore. */
+static int futex_child(void)
+{
+	struct shared *s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, 0, 0);
+	struct timespec limit = { 5, 0 };
+	if (s == MAP_FAILED)
+		return 2;
+	s->ready = 1;
+	futex(&s->ready, FUTEX_WAKE, 1, NULL);
+	while (s->value == 0)
+		if (futex(&s->value, FUTEX_WAIT, 0, &limit) < 0 && errno == ETIMEDOUT)
+			return 3;
+	if (sem_wait(&s->sem) < 0)
+		return 4;
+	return s->value == 7 ? 0 : 1;
+}
+
+static void shared_memory(const char *self)
+{
+	int fd = memfd_create("musltest", 0);
+	struct shared *s;
+	struct timespec limit = { 5, 0 };
+
+	check("memfd for a child", fd >= 0 && ftruncate(fd, 4096) == 0 &&
+	      (s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) != MAP_FAILED);
+	sem_init(&s->sem, 1, 0);
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, fd, 0);
+	pid_t pid = -1;
+	char *argv[] = { (char *)self, "futex", NULL };
+	posix_spawn(&pid, self, &fa, NULL, argv, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	while (s->ready == 0)
+		if (futex(&s->ready, FUTEX_WAIT, 0, &limit) < 0 && errno == ETIMEDOUT)
+			break;
+	check("shared futex: the child woke us", s->ready == 1);
+	usleep(50000);                  /* (for it to wait) */
+	s->value = 7;
+	long woken = futex(&s->value, FUTEX_WAKE, 1, NULL);
+	printf("info shared futex: woke %ld\n", woken);
+	usleep(50000);
+	sem_post(&s->sem);
+	check("shared futex, process-shared semaphore: the child saw them", child_status(pid) == 0);
+	munmap(s, 4096);
+	close(fd);
+}
+
 /* ------------------------------------------------- local sockets */
 
 static void *local_client(void *arg)
@@ -734,6 +800,8 @@ int main(int argc, char **argv)
 		return lock_child(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "echo"))
 		return echo_child();
+	if (argc == 2 && !strcmp(argv[1], "futex"))
+		return futex_child();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	startup(argc, argv);
 	library();
@@ -746,6 +814,7 @@ int main(int argc, char **argv)
 	timing();
 	timers();
 	locks(argv[0]);
+	shared_memory(argv[0]);
 	network();
 	local_sockets(argv[0]);
 	printf("musltest: %d failed\n", failures);

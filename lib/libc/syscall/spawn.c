@@ -6,7 +6,8 @@
  * A child is given the descriptors not marked close-on-exec (or those
  * it is told to have), as many as fit in its handles: each served
  * file's handle goes with it, after a FILE_DUP to its server, which
- * then expects one more FILE_CLOSE.
+ * then expects one more FILE_CLOSE; a memfd's memory object is shared
+ * (once it has one: after ftruncate).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -30,15 +31,26 @@
 
 extern char **__environ;
 
+/* Can a child have it?  An epoll instance, a process, an empty memfd, are ours alone. */
+static bool passed(const struct ofile *of)
+{
+	return of->type == OF_FILE || of->type == OF_KLOG || (of->type == OF_MEMOBJ && of->handle);
+}
+
+static struct spawn_fd describe(int fd, const struct ofile *of)
+{
+	return (struct spawn_fd){ .fd = fd, .handle = of->type == OF_KLOG ? 0 : of->handle,
+				  .flags = of->flags & ~O_TTY_RAW, .memobj = of->type == OF_MEMOBJ,
+				  .offset = of->offset };
+}
+
 int spawn_fd(int fd, struct spawn_fd *out)
 {
 	struct ofile *of = fd_get(fd);
 	int r = -EBADF;
 
-	/* An epoll instance, a memfd, a process, are ours alone. */
-	if (of && (of->type == OF_FILE || of->type == OF_KLOG)) {
-		*out = (struct spawn_fd){ .fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
-					  .flags = of->flags & ~O_TTY_RAW, .offset = of->offset };
+	if (of && passed(of)) {
+		*out = describe(fd, of);
 		r = 0;
 	}
 	of_put(of);
@@ -49,7 +61,7 @@ int spawn_fd(int fd, struct spawn_fd *out)
 static void file_refs(const struct spawn_fd *fds, int nfds, uint32_t label)
 {
 	for (int i = 0; i < nfds; i++) {
-		if (fds[i].handle) {
+		if (fds[i].handle && !fds[i].memobj) {
 			struct ipc_msg m = { .tag = label };
 			ipc_call(fds[i].handle, &m);
 		}
@@ -117,7 +129,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 						 .offset = pass[i].offset, .type = OF_KLOG };
 		if (pass[i].handle) {
 			handles[nhandles++] = pass[i].handle;
-			fds[nfds].type = OF_FILE;
+			fds[nfds].type = pass[i].memobj ? OF_MEMOBJ : OF_FILE;
 			fds[nfds].handle = nhandles;
 		}
 		nfds++;
@@ -404,13 +416,11 @@ int __inix_posix_spawn(pid_t *res, const char *path, const posix_spawn_file_acti
 	}
 	for (int fd = 0; fd < FD_MAX; fd++) {
 		struct ofile *of = cloexec[fd] ? NULL : slots[fd];
-		if (r == 0 && of && (of->type == OF_FILE || of->type == OF_KLOG)) {
+		if (r == 0 && of && passed(of)) {
 			if (npass == SPAWN_MAX_HANDLES - 2)
 				r = -EMFILE;
 			else
-				pass[npass++] = (struct spawn_fd){
-					.fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
-					.flags = of->flags & ~O_TTY_RAW, .offset = of->offset };
+				pass[npass++] = describe(fd, of);
 		}
 	}
 	if (r == 0) {

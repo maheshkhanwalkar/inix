@@ -220,7 +220,9 @@ IPC is synchronous and unbuffered, in the style of L4 and seL4
   handle made read-only (by its badge, which cannot be changed) maps
   only read-only, however far it is passed on. An object may grow, never
   shrink. libc makes them descriptors (`memfd_create`, `ftruncate`,
-  `mmap`), as POSIX programs expect.
+  `mmap`), as POSIX programs expect, which a child inherits like any;
+  futexes without `FUTEX_PRIVATE_FLAG` (process-shared mutexes and
+  semaphores) work across the processes sharing one.
 
 A round trip (call, reply) takes about 0.5 µs under KVM, and a null
 system call about 35 ns.
