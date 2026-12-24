@@ -4,7 +4,7 @@
  *   /proc/N/status   what the process is, a "key value" line each:
  *                    name, pid, ppid, pgid, uid, gid, threads, memory
  *                    (bytes), state (running, stopped, exiting, zombie),
- *                    domain (its process domain)
+ *                    domain (its process domain), cputime (ms)
  *   /proc/N/ns       its namespace's mount table, as mount(8) lists it
  *                    (the one it said is its own: SYS_proc_setns)
  *   /proc/N/ctl      write a command: kill, stop, cont, term, int, hup,
@@ -178,9 +178,10 @@ static int make_text(const struct fs_node *n, struct text *t)
 		return -ESRCH;
 	if (n->kind == K_STATUS) {
 		bool ok = add(t, "name %s\npid %d\nppid %d\npgid %d\nuid %u\ngid %u\n"
-				 "threads %u\nmemory %llu\nstate %s\ndomain %u\n",
+				 "threads %u\nmemory %llu\nstate %s\ndomain %u\ncputime %llu\n",
 			      pi.name, pi.pid, pi.ppid, pi.pgid, pi.uid, pi.gid, pi.nthreads,
-			      (unsigned long long)pi.mem, state(&pi), pi.domain);
+			      (unsigned long long)pi.mem, state(&pi), pi.domain,
+			      (unsigned long long)(pi.cpu_ns / 1000000));
 		return ok ? 0 : -ENOMEM;
 	}
 	for (int i = 0;; i++) {

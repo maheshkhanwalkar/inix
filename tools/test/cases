@@ -502,3 +502,7 @@ $ rm /tmp/empty /tmp/fromjail
 # A port's address goes by its slot: the next jail's is the last one's again.
 $ sleep 2; sudo jail -i -n /bin -n /sbin /sbin/ifconfig vn0
 ether 02:49:4e:00:00:01
+
+== CPU time and resource limits (limtest)
+$ /tests/limtest
+^limtest: 0 failed$

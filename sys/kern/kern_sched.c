@@ -134,6 +134,33 @@ void sched_add(struct thread *td)
 	}
 }
 
+/*
+ * CPU time: what the thread leaving this CPU has had since the last
+ * switch here.  (The idle threads' is not anyone's.)  Threads of one
+ * process may leave CPUs at once: their process's sum is added to
+ * atomically.
+ */
+static void account(struct cpu *c, struct thread *old)
+{
+	uint64_t now = nanouptime(), ran = now - c->switched_at;
+	c->switched_at = now;
+	if (old == c->idle)
+		return;
+	old->td_runtime += ran;
+	__atomic_add_fetch(&old->td_proc->p_runtime, ran, __ATOMIC_RELAXED);
+}
+
+uint64_t thread_runtime(const struct thread *td)
+{
+	return td->td_runtime + (td == curthread ? nanouptime() - this_cpu()->switched_at : 0);
+}
+
+uint64_t proc_runtime(const struct proc *p)
+{
+	uint64_t t = __atomic_load_n(&p->p_runtime, __ATOMIC_RELAXED);
+	return t + (p == curproc ? nanouptime() - this_cpu()->switched_at : 0);
+}
+
 void sched_switch(void)
 {
 	KDASSERT(kernel_locked());
@@ -154,6 +181,7 @@ void sched_switch(void)
 	new->td_state = TDS_RUNNING;
 	new->td_cpu = c;
 	c->ci_curthread = new;
+	account(c, old);
 	cpu_switch(old, new);
 	/* We are 'old' again, possibly on a different CPU. */
 	sched_switch_finish();
@@ -247,6 +275,7 @@ void sched_switch_to(struct thread *td)
 	td->td_state = TDS_RUNNING;
 	td->td_cpu = c;
 	c->ci_curthread = td;
+	account(c, old);
 	cpu_switch(old, td);
 	sched_switch_finish();
 }

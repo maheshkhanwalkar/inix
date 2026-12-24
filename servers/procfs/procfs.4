@@ -4,8 +4,9 @@
 directory for each process, named by its id, and in each:
 	status    what the process is, a "key value" line each: name, pid,
 	          ppid, pgid, uid, gid, threads, memory (bytes), state
-	          (running, stopped, exiting or zombie) and domain (its
-	          process domain); anyone may read it
+	          (running, stopped, exiting or zombie), domain (its
+	          process domain) and cputime (the CPU time it has had,
+	          in ms); anyone may read it
 	ns        its namespace's mount table, as mount(8) lists it; only
 	          its user (and root) may read it
 	ctl       write kill, stop, cont, term, int, hup or "signal N" to

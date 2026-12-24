@@ -145,9 +145,13 @@ static long clock_ns(clockid_t clock, int64_t *ns)
 	case CLOCK_MONOTONIC_RAW:
 	case CLOCK_MONOTONIC_COARSE:
 	case CLOCK_BOOTTIME:
-	case CLOCK_PROCESS_CPUTIME_ID:
-	case CLOCK_THREAD_CPUTIME_ID:
 		*ns = sys_clock();
+		return 0;
+	case CLOCK_PROCESS_CPUTIME_ID:
+		*ns = sys_cputime(CPUTIME_PROC);
+		return 0;
+	case CLOCK_THREAD_CPUTIME_ID:
+		*ns = sys_cputime(CPUTIME_THREAD);
 		return 0;
 	default:
 		return -EINVAL;

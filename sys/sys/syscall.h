@@ -80,7 +80,8 @@
 #define SYS_proc_setns      69   /* (handle): it is our namespace */
 #define SYS_proc_ns         70   /* (pid, endpoint, uint64_t *badge): its namespace's badge */
 #define SYS_proc_info_in    71   /* (domain, after pid, struct proc_info *): as it sees them */
-#define SYS_MAXSYSCALL      72
+#define SYS_cputime         72   /* (CPUTIME_*) -> ns of CPU time */
+#define SYS_MAXSYSCALL      73
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

@@ -55,6 +55,7 @@ struct thread {
 	void *td_kstack;                /* bottom of the kernel stack */
 	struct trap_frame *td_frame;    /* user registers, at the stack top */
 
+	uint64_t td_runtime;            /* ns of CPU time, to its last switch out */
 	uint64_t td_wakeup;             /* timed sleep: wakeup time in ns */
 	TAILQ_ENTRY(thread) td_sleepq;
 	bool td_sleeping;
@@ -147,6 +148,8 @@ struct proc {
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
 	struct domain *p_domain;        /* (counted; p_cred.domain is its id) */
+	uint64_t p_runtime;             /* ns of CPU time its threads have had */
+	uint64_t p_cruntime;            /* ... and its children's, once they are gone */
 	int p_pgid;                     /* process group (for signals) */
 	int p_ns;                       /* the handle that is our namespace (0: none said) */
 	struct sigaction p_sigacts[NSIG];
@@ -164,6 +167,10 @@ extern struct proclist allproc;
 extern unsigned nprocs, nthreads;
 
 extern struct proc proc0;           /* the kernel itself */
+
+/* CPU time in ns: of td, and of p (counting td's time since its last switch, if p's). */
+uint64_t thread_runtime(const struct thread *td);
+uint64_t proc_runtime(const struct proc *p);
 
 #define curthread (this_cpu()->ci_curthread)
 #define curproc   (curthread->td_proc)

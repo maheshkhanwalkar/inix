@@ -36,6 +36,7 @@ struct cpu {
 	bool want_resched;          /* switch at the next opportunity */
 	int slice;                  /* clock ticks left in the time slice */
 	struct thread *reap;        /* exited thread to free after switching */
+	uint64_t switched_at;       /* nanouptime of the last switch (CPU time) */
 
 	struct arch_cpu arch;
 };

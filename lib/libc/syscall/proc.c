@@ -298,17 +298,32 @@ long lx_prlimit64(int pid, int resource, const struct rlimit *new, struct rlimit
 	return new && new->rlim_cur > new->rlim_max ? -EINVAL : 0;   /* (taken, not kept) */
 }
 
+/*
+ * CPU time: ours, a thread's, or our children's that are gone.  The
+ * kernel does not tell user time from system time: it is all user time.
+ */
 long lx_getrusage(int who, struct rusage *ru)
 {
+	int which = who == RUSAGE_SELF ? CPUTIME_PROC : who == RUSAGE_THREAD ? CPUTIME_THREAD
+		  : who == RUSAGE_CHILDREN ? CPUTIME_CHILDREN : -1;
+	if (which < 0)
+		return -EINVAL;
+	long ns = sys_cputime(which);
+	if (ns < 0)
+		return ns;
 	memset(ru, 0, sizeof(*ru));
+	ru->ru_utime = (struct timeval){ .tv_sec = ns / 1000000000, .tv_usec = ns / 1000 % 1000000 };
 	return 0;
 }
+
+#define CLK_TCK_NS (1000000000 / 100)           /* sysconf(_SC_CLK_TCK) ticks */
 
 long lx_times(struct tms *t)
 {
 	if (t)
-		memset(t, 0, sizeof(*t));
-	return sys_clock() / (1000000000 / 100);       /* in sysconf(_SC_CLK_TCK) ticks */
+		*t = (struct tms){ .tms_utime = sys_cputime(CPUTIME_PROC) / CLK_TCK_NS,
+				   .tms_cutime = sys_cputime(CPUTIME_CHILDREN) / CLK_TCK_NS };
+	return sys_clock() / CLK_TCK_NS;
 }
 
 /* What getrandom asks of the kernel, 256 bytes at a time. */

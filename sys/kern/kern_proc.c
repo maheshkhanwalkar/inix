@@ -181,6 +181,7 @@ void proc_zombie(struct proc *p)
 	sched_wake_all(&p->p_waiters, 0);
 	struct proc *parent = proc_find(p->p_ppid);
 	if (parent) {
+		parent->p_cruntime += p->p_runtime + p->p_cruntime;
 		sched_wake_all(&parent->p_childq, 0);
 		psignal(parent, SIGCHLD);
 	}
@@ -404,9 +405,29 @@ static long proc_info(const struct domain *d, pid_t after, void *upi)
 		.gid = best->p_cred.gid,
 		.pgid = best->p_pgid,
 		.domain = best->p_domain->d_id,
+		.cpu_ns = proc_runtime(best),
 	};
 	strlcpy(pi.name, best->p_name, sizeof(pi.name));
 	return copyout(&pi, upi, sizeof(pi)) ? -EFAULT : best->p_pid;
+}
+
+/*
+ * (which) -> ns of CPU time: CPUTIME_PROC ours, CPUTIME_THREAD this
+ * thread's, CPUTIME_CHILDREN our children's that are gone (and theirs).
+ * There is no telling user from system time.
+ */
+long sys_cputime(struct trap_frame *f)
+{
+	switch (frame_arg(f, 0)) {
+	case CPUTIME_PROC:
+		return proc_runtime(curproc);
+	case CPUTIME_THREAD:
+		return thread_runtime(curthread);
+	case CPUTIME_CHILDREN:
+		return curproc->p_cruntime;
+	default:
+		return -EINVAL;
+	}
 }
 
 /* (after pid, struct proc_info *): as our domain sees them. */

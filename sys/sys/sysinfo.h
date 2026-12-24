@@ -30,7 +30,14 @@ struct proc_info {
 	uint32_t uid, gid;
 	int32_t pgid;
 	uint32_t domain;        /* its process domain (0: the system's) */
+	uint32_t pad;
+	uint64_t cpu_ns;        /* CPU time it has had */
 };
+
+/* SYS_cputime's which. */
+#define CPUTIME_PROC     0
+#define CPUTIME_THREAD   1
+#define CPUTIME_CHILDREN 2
 
 /* proc_info flags (the kernel's P_* of the same values). */
 #define PI_EXITING      0x2     /* its threads are dying */

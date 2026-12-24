@@ -201,6 +201,9 @@ static inline long sys_proc_info(long after, struct proc_info *pi)
 /* The same, as process domain 'domain' sees them (for servers of domain 0). */
 static inline long sys_proc_info_in(uint32_t domain, long after, struct proc_info *pi)
 { return __inix_syscall3(SYS_proc_info_in, domain, after, (long)pi); }
+/* ns of CPU time (CPUTIME_*: ours, this thread's, our children's that are gone). */
+static inline long sys_cputime(int which)
+{ return __inix_syscall1(SYS_cputime, which); }
 
 /* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
 static inline long sys_proc_setns(int h)
