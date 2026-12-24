@@ -33,17 +33,17 @@
 #define SYS_ipc_notify      22   /* (endpoint, bits) */
 #define SYS_irq_bind        23   /* (resource, isa irq, endpoint, bits) */
 #define SYS_irq_bind_msi    24   /* (resource, endpoint, bits, uint64_t msg[2]) */
-#define SYS_sysinfo         25   /* (struct sysinfo *) */
+#define SYS_sysinfo         25   /* (struct sys_sysinfo *) */
 #define SYS_klog_read       26   /* (buf, len) -> bytes */
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
 #define SYS_proc_info       28   /* (after pid, struct proc_info *) -> its pid */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
 #define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
 #define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */
-#define SYS_getcred         32   /* (struct ucred *) */
-#define SYS_setcred         33   /* (const struct ucred *)            [root] */
-#define SYS_ipc_cred        34   /* (reply token, struct ucred *) -> the caller's pid */
-#define SYS_ipc_setcred     35   /* (reply token, const struct ucred *) [root] */
+#define SYS_getcred         32   /* (struct cred *) */
+#define SYS_setcred         33   /* (const struct cred *)             [root] */
+#define SYS_ipc_cred        34   /* (reply token, struct cred *) -> the caller's pid */
+#define SYS_ipc_setcred     35   /* (reply token, const struct cred *) [root] */
 #define SYS_getrandom       36   /* (buf, len <= 256) -> len */
 #define SYS_reboot          37   /* (RB_* how)                         [root] */
 #define SYS_kill            38   /* (pid, sig): see sys_kill() */
@@ -71,9 +71,11 @@
 #define SYS_MAXSYSCALL      60
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
+#ifndef PROT_READ                       /* (<sys/mman.h> has them too) */
 #define PROT_READ   0x1
 #define PROT_WRITE  0x2
 #define PROT_EXEC   0x4
+#endif
 
 /* vm_map_phys cache modes. */
 #define MAP_CACHED          0

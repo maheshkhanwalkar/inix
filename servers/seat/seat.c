@@ -205,7 +205,7 @@ static long session_request(struct session *s, struct ipc_msg *req, struct ipc_m
 /* Is the caller root?  (Notifications have no caller.) */
 static bool from_root(const struct ipc_msg *req)
 {
-	struct ucred cr;
+	struct cred cr;
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
 }
 

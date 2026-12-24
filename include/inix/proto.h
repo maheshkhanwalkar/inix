@@ -88,7 +88,7 @@ struct io_dirent {
  * VFS, relative to the file system root for a file system server.
  *
  * The VFS asks the kernel who each client is and passes path requests
- * on with the client's credentials (struct ucred, <sys/ucred.h>) in front
+ * on with the client's credentials (struct cred, <sys/ucred.h>) in front
  * of the path; file systems check permissions against them.  They can
  * trust them because only the VFS holds a handle to their service.
  * Mounting and unmounting are for root only.

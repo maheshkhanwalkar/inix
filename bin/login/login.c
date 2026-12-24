@@ -74,7 +74,7 @@ static int use_terminal(int t)
 int main(int argc, char **argv)
 {
 	char name[64];
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	int term = 0;
 
 	if (argc == 3 && strcmp(argv[1], "-t") == 0) {

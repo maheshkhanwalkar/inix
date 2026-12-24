@@ -13,10 +13,10 @@ bool password_ok(const char *user, const char *password);
 void slow_down(void);
 
 /* The credentials of user pw: their user id, group and groups. */
-void user_cred(const struct passwd *pw, struct ucred *cr);
+void user_cred(const struct passwd *pw, struct cred *cr);
 
 /* AUTH_SUDO_*, from the caller cr (whose process id is pid). */
-long sudo_request(struct ipc_msg *req, char *buf, const struct ucred *cr, int pid,
+long sudo_request(struct ipc_msg *req, char *buf, const struct cred *cr, int pid,
 		  struct ipc_msg *reply);
 
 #endif

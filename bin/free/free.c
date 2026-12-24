@@ -4,7 +4,7 @@
 
 int main(void)
 {
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	unsigned long total = si.mem_total >> 10, free_kb = si.mem_free >> 10;
 	printf("%10s %10s %10s\n", "total", "used", "free");

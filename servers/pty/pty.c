@@ -84,7 +84,7 @@ static long reply(uint64_t token, long result, const void *data, size_t len)
 /* Is the caller still waiting for this answer? */
 static bool alive(uint64_t token)
 {
-	struct ucred cr;
+	struct cred cr;
 	return sys_ipc_cred(token, &cr) >= 0;
 }
 
@@ -172,7 +172,7 @@ static void hang_up(struct pty *p)
 
 static long open_pty(struct ipc_msg *req, struct ipc_msg *m)
 {
-	struct ucred cr;
+	struct cred cr;
 	int pid = sys_ipc_cred(req->token, &cr);
 	if (pid < 0)
 		return pid;
@@ -261,7 +261,7 @@ static long master_request(struct pty *p, int id, struct ipc_msg *req, const cha
 		p->masters++;
 		return 0;
 	case FILE_CLOSE: {
-		struct ucred cr;
+		struct cred cr;
 		if (sys_ipc_cred(req->token, &cr) == p->owner)
 			p->owner = 0;           /* (its death is no news now) */
 		if (--p->masters <= 0)

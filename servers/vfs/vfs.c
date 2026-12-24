@@ -131,10 +131,10 @@ static long do_mount(char *buf, size_t len, int fs)
 }
 
 static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
-		    const struct ipc_msg *req, const struct ucred *cr, struct ipc_msg *reply);
+		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply);
 
 /* Show directory 'target' again at 'path' (bulk "path\0target"). */
-static long do_bind(char *buf, size_t len, const struct ucred *cr)
+static long do_bind(char *buf, size_t len, const struct cred *cr)
 {
 	char *path = buf, *target = buf + strlen(buf) + 1, sub[PATH_MAX];
 	struct ipc_msg req = { 0 }, reply;
@@ -199,9 +199,9 @@ static long do_unmount(const char *path, bool force)
  * and bulk data (a struct stat) is copied.
  */
 static long forward(struct mount *mp, uint32_t label, const char *rel, size_t rellen,
-		    const struct ipc_msg *req, const struct ucred *cr, struct ipc_msg *reply)
+		    const struct ipc_msg *req, const struct cred *cr, struct ipc_msg *reply)
 {
-	static char out[sizeof(struct ucred) + 2 * PATH_MAX];
+	static char out[sizeof(struct cred) + 2 * PATH_MAX];
 	static union {
 		struct stat st;
 		struct statvfs sv;
@@ -293,7 +293,7 @@ static size_t components(const char *rel)
  * Links on the way are followed until the file system answers.
  */
 static long path_request(uint32_t label, char *buf, size_t len, const struct ipc_msg *req,
-			 const struct ucred *cr, struct ipc_msg *reply)
+			 const struct cred *cr, struct ipc_msg *reply)
 {
 	static char path[2][PATH_MAX], rel[2][PATH_MAX], out[2 * PATH_MAX];
 	bool two = label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK;
@@ -337,7 +337,7 @@ static long path_request(uint32_t label, char *buf, size_t len, const struct ipc
 	}
 }
 
-static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
+static long vfs_request(struct ipc_msg *req, char *buf, const struct cred *cr,
 			struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
@@ -390,7 +390,7 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct ucred *cr,
 /* Every request is on behalf of its caller, whose credentials go along. */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	struct ucred cr;
+	struct cred cr;
 
 	if (sys_ipc_cred(req->token, &cr) < 0)
 		return -ESRCH;

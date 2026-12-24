@@ -502,7 +502,7 @@ static void free_client(struct client *c)
 
 static long open_client(struct ipc_msg *req, struct ipc_msg *reply)
 {
-	struct ucred cr;
+	struct cred cr;
 	int pid = sys_ipc_cred(req->token, &cr);
 	if (pid < 0)
 		return pid;
@@ -656,7 +656,7 @@ static int attach_seat(int h)
 
 static bool from_root(const struct ipc_msg *req)
 {
-	struct ucred cr;
+	struct cred cr;
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
 }
 

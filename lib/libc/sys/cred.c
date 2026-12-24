@@ -4,9 +4,9 @@
 #include <inix/sys.h>
 #include "../gen/fd.h"
 
-static struct ucred get(void)
+static struct cred get(void)
 {
-	struct ucred cr;
+	struct cred cr;
 	sys_getcred(&cr);
 	return cr;
 }
@@ -18,7 +18,7 @@ gid_t getegid(void) { return get().gid; }
 
 int getgroups(int size, gid_t list[])
 {
-	struct ucred cr = get();
+	struct cred cr = get();
 	if (size == 0)
 		return cr.ngroups;
 	if (size < (int)cr.ngroups)
@@ -30,22 +30,22 @@ int getgroups(int size, gid_t list[])
 
 int setuid(uid_t uid)
 {
-	struct ucred cr = get();
+	struct cred cr = get();
 	cr.uid = uid;
 	return __seterr(sys_setcred(&cr));
 }
 
 int setgid(gid_t gid)
 {
-	struct ucred cr = get();
+	struct cred cr = get();
 	cr.gid = gid;
 	return __seterr(sys_setcred(&cr));
 }
 
 int setgroups(size_t size, const gid_t *list)
 {
-	struct ucred cr = get();
-	if (size > NGROUPS_MAX)
+	struct cred cr = get();
+	if (size > CRED_NGROUPS)
 		return __seterr(-EINVAL);
 	cr.ngroups = size;
 	for (size_t i = 0; i < size; i++)

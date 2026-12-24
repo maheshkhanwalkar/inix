@@ -31,7 +31,7 @@ struct spawn_opts {
 	int pgid;               /* with SPAWN_SETPGID: the group (0: a new one) */
 	int *pid;               /* if set, gets the child's process id */
 	int boot;               /* handle for the child to announce itself on */
-	const struct ucred *cred;       /* the child's credentials (root only); NULL: ours */
+	const struct cred *cred;        /* the child's credentials (root only); NULL: ours */
 	const char *cwd;                /* its working directory; NULL: ours */
 	const struct spawn_fd *fds;     /* with nfds, its descriptors instead of our 0-2 */
 	int nfds;

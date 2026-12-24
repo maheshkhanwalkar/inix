@@ -140,13 +140,13 @@ long sys_spawn(struct trap_frame *f)
 		return -EPERM;
 
 	/* Other credentials than ours are root's to give (authd's, for sudo). */
-	struct ucred cred = curproc->p_cred;
+	struct cred cred = curproc->p_cred;
 	if (a.cred) {
 		if (curproc->p_cred.uid != 0)
 			return -EPERM;
 		if (copyin(a.cred, &cred, sizeof(cred)))
 			return -EFAULT;
-		if (cred.ngroups > NGROUPS_MAX)
+		if (cred.ngroups > CRED_NGROUPS)
 			return -EINVAL;
 	}
 

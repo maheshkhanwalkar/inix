@@ -174,7 +174,7 @@ static void draw(struct gui_window *w, struct draw *d, void *arg)
 	if (power >= 0)
 		draw_power(d);
 
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	if (sys_sysinfo(&si) == 0) {
 		snprintf(t, sizeof(t), "%s %s (%s)", si.sysname, si.release, si.machine);
 		draw_text(d, ui_font(12), 16, height - 16, t, UI_DIM);

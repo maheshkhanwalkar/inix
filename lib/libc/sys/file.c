@@ -200,7 +200,7 @@ int chown(const char *path, uid_t uid, gid_t gid)
 int access(const char *path, int mode)
 {
 	struct stat st;
-	struct ucred cr;
+	struct cred cr;
 	unsigned bits;
 
 	if (stat(path, &st) < 0)

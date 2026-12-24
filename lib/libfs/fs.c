@@ -111,7 +111,7 @@ static struct open_file *file_get(uint64_t badge)
 #define MAY_WRITE 2
 #define MAY_EXEC  1
 
-static bool in_group(const struct ucred *cr, gid_t gid)
+static bool in_group(const struct cred *cr, gid_t gid)
 {
 	if (cr->gid == gid)
 		return true;
@@ -122,7 +122,7 @@ static bool in_group(const struct ucred *cr, gid_t gid)
 }
 
 /* May cr use a node with this stat in all the ways in 'want' (MAY_*)? */
-static int may(const struct stat *st, const struct ucred *cr, unsigned want)
+static int may(const struct stat *st, const struct cred *cr, unsigned want)
 {
 	unsigned bits;
 
@@ -183,7 +183,7 @@ static ssize_t read_link(struct fs_node *n, const struct stat *st, const char **
  * <inix/proto.h>).  Each directory is looked up from the root again,
  * which is simple and cheap with the file systems' caches.
  */
-static int walk(const char *path, bool follow, const struct ucred *cr, struct ipc_msg *reply)
+static int walk(const char *path, bool follow, const struct cred *cr, struct ipc_msg *reply)
 {
 	char dir[PATH_MAX];
 	struct fs_node *n;
@@ -231,7 +231,7 @@ static int walk(const char *path, bool follow, const struct ucred *cr, struct ip
  * write and search permission there (and on the way: see walk).
  * Returns the directory's stat.
  */
-static int may_change_dir(const char *path, const struct ucred *cr, struct stat *dir)
+static int may_change_dir(const char *path, const struct cred *cr, struct stat *dir)
 {
 	int err = stat_parent(path, dir);
 	if (err == 0)
@@ -244,7 +244,7 @@ static int may_change_dir(const char *path, const struct ucred *cr, struct stat 
  * 'dir'?  In a sticky directory such as /tmp only the owner of the entry
  * or of the directory may.
  */
-static int may_remove(const char *path, const struct stat *dir, const struct ucred *cr)
+static int may_remove(const char *path, const struct stat *dir, const struct cred *cr)
 {
 	struct fs_node *n;
 	struct stat st;
@@ -258,7 +258,7 @@ static int may_remove(const char *path, const struct stat *dir, const struct ucr
 	return st.st_uid == cr->uid ? 0 : -EPERM;
 }
 
-static int may_unlink(const char *path, const struct ucred *cr)
+static int may_unlink(const char *path, const struct cred *cr)
 {
 	struct stat dir;
 	int err = may_change_dir(path, cr, &dir);
@@ -267,7 +267,7 @@ static int may_unlink(const char *path, const struct ucred *cr)
 
 /* ------------------------------------------------------- path requests */
 
-static long do_open(const char *path, int flags, mode_t mode, const struct ucred *cr,
+static long do_open(const char *path, int flags, mode_t mode, const struct cred *cr,
 		    struct ipc_msg *reply)
 {
 	struct fs_node *n;
@@ -334,7 +334,7 @@ fail:
 	return err;
 }
 
-static long do_mkdir(const char *path, mode_t mode, const struct ucred *cr)
+static long do_mkdir(const char *path, mode_t mode, const struct cred *cr)
 {
 	struct stat dir;
 	int err;
@@ -346,7 +346,7 @@ static long do_mkdir(const char *path, mode_t mode, const struct ucred *cr)
 	return ops->mkdir(path, mode, cr->uid, dir.st_gid);
 }
 
-static long do_symlink(const char *path, const char *target, const struct ucred *cr)
+static long do_symlink(const char *path, const char *target, const struct cred *cr)
 {
 	struct stat dir;
 	int err;
@@ -360,7 +360,7 @@ static long do_symlink(const char *path, const char *target, const struct ucred 
 	return ops->symlink(path, target, cr->uid, dir.st_gid);
 }
 
-static long do_link(const char *from, const char *to, const struct ucred *cr)
+static long do_link(const char *from, const char *to, const struct cred *cr)
 {
 	struct fs_node *n;
 	struct stat st, dir;
@@ -376,7 +376,7 @@ static long do_link(const char *from, const char *to, const struct ucred *cr)
 	return ops->link(from, to);
 }
 
-static long do_rename(const char *from, const char *to, const struct ucred *cr)
+static long do_rename(const char *from, const char *to, const struct cred *cr)
 {
 	int err;
 	if (!ops->rename)
@@ -387,7 +387,7 @@ static long do_rename(const char *from, const char *to, const struct ucred *cr)
 }
 
 /* stat, readlink, chmod and chown: of the node at path. */
-static long do_attr(const struct ipc_msg *req, const char *path, const struct ucred *cr,
+static long do_attr(const struct ipc_msg *req, const char *path, const struct cred *cr,
 		    struct ipc_msg *reply)
 {
 	static struct stat st;
@@ -446,7 +446,7 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct uc
 static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
-	struct ucred cr;
+	struct cred cr;
 	char *path = buf + sizeof(cr), *path2 = NULL;
 
 	if (req->rlen < sizeof(cr))

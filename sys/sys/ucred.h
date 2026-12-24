@@ -13,13 +13,17 @@
 
 #include <stdint.h>
 
-#define NGROUPS_MAX 16
+#define CRED_NGROUPS 16          /* supplementary groups at most */
+#ifndef NGROUPS_MAX
+#define NGROUPS_MAX CRED_NGROUPS
+#endif
 
-struct ucred {
+/* (Not Linux's struct ucred, of a socket's peer.) */
+struct cred {
 	uint32_t uid;
 	uint32_t gid;
 	uint32_t ngroups;               /* supplementary groups in use */
-	uint32_t groups[NGROUPS_MAX];
+	uint32_t groups[CRED_NGROUPS];
 };
 
 #endif

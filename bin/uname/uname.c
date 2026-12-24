@@ -5,7 +5,7 @@
 
 int main(int argc, char **argv)
 {
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	if (argc > 1 && strcmp(argv[1], "-a") == 0)
 		printf("%s %s %s (%u CPUs)\n", si.sysname, si.release, si.machine, si.ncpus);

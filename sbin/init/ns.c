@@ -163,7 +163,7 @@ static long list(uint64_t i, struct ipc_msg *reply)
 
 static bool caller_is_root(uint64_t token)
 {
-	struct ucred cr;
+	struct cred cr;
 	return sys_ipc_cred(token, &cr) >= 0 && cr.uid == 0;
 }
 

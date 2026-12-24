@@ -6,7 +6,7 @@
 
 int clock_gettime(clockid_t clock, struct timespec *ts)
 {
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	int64_t ns;
 	if (clock == CLOCK_MONOTONIC) {
 		ns = sys_clock();

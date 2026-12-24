@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-struct sysinfo {
+struct sys_sysinfo {
 	uint64_t uptime_ns;
 	int64_t boot_time;      /* seconds since 1970 (UTC) at boot, 0 if unknown */
 	uint64_t mem_total;     /* bytes */

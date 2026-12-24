@@ -90,7 +90,7 @@ static long reply(uint64_t token, long result, const void *data, size_t len)
 /* Is the caller still waiting for this answer? */
 static bool alive(uint64_t token)
 {
-	struct ucred cr;
+	struct cred cr;
 	return sys_ipc_cred(token, &cr) >= 0;
 }
 

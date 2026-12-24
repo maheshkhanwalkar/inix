@@ -34,7 +34,7 @@ static void check(const char *what, bool ok)
 
 static uint64_t mem_free(void)
 {
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	return si.mem_free;
 }

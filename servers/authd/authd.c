@@ -47,23 +47,23 @@ void slow_down(void)
 	sys_sleep(1000000000ull);       /* (delays everyone: we are one thread) */
 }
 
-void user_cred(const struct passwd *pw, struct ucred *cr)
+void user_cred(const struct passwd *pw, struct cred *cr)
 {
 	gid_t groups[NGROUPS_MAX + 1];
 	int n = NGROUPS_MAX + 1;
 	char name[64];
 
-	*cr = (struct ucred){ .uid = pw->pw_uid, .gid = pw->pw_gid };
+	*cr = (struct cred){ .uid = pw->pw_uid, .gid = pw->pw_gid };
 	strlcpy(name, pw->pw_name, sizeof(name));
 	getgrouplist(name, pw->pw_gid, groups, &n);     /* groups[0] is pw_gid */
-	for (int i = 1; i < n && i <= NGROUPS_MAX; i++)
+	for (int i = 1; i < n && i <= CRED_NGROUPS; i++)
 		cr->groups[cr->ngroups++] = groups[i];
 }
 
 /* Give the caller the credentials of user pw. */
 static long become(uint64_t token, const struct passwd *pw)
 {
-	struct ucred cr;
+	struct cred cr;
 	user_cred(pw, &cr);
 	return sys_ipc_setcred(token, &cr);
 }
@@ -118,7 +118,7 @@ static long set_password(const char *user, const char *hash)
 static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 {
 	char *f[MAX_FIELDS] = { 0 };
-	struct ucred cr;
+	struct cred cr;
 	struct passwd *pw;
 	int n = 0;
 
@@ -162,7 +162,7 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token)
 static long request(struct ipc_msg *req, void *data, struct ipc_msg *reply)
 {
 	char *buf = data;
-	struct ucred cr;
+	struct cred cr;
 	long r;
 
 	buf[req->rlen] = '\0';

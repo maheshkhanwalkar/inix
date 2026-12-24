@@ -164,7 +164,7 @@ static struct socket *badge_socket(uint64_t badge)
 /* A request from a client: on the service, or on a socket. */
 static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *reply)
 {
-	struct ucred cr;
+	struct cred cr;
 	struct socket *so;
 	bool deferred = false;
 	long r;

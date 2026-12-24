@@ -272,7 +272,7 @@ static long nic_request(struct nic *n, struct ipc_msg *req, uint8_t *buf,
 		return (rd(n, REG_STATUS) & STATUS_LU) != 0;
 	}
 	case NET_ATTACH: {
-		struct ucred cr;
+		struct cred cr;
 		if (sys_ipc_cred(req->token, &cr) < 0 || cr.uid != 0)
 			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))

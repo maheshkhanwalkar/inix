@@ -150,7 +150,7 @@ static inline long sys_devres_info(int res, struct devres_info *di)
 static inline long sys_ioport_enable(int res)
 { return __inix_syscall1(SYS_ioport_enable, res); }
 
-static inline long sys_sysinfo(struct sysinfo *si)
+static inline long sys_sysinfo(struct sys_sysinfo *si)
 { return __inix_syscall1(SYS_sysinfo, (long)si); }
 
 static inline long sys_klog_read(char *buf, size_t len)
@@ -182,14 +182,14 @@ static inline long sys_console_release(void)
 { return __inix_syscall0(SYS_console_release); }
 
 /* Credentials (see <sys/ucred.h>). */
-static inline long sys_getcred(struct ucred *cr)
+static inline long sys_getcred(struct cred *cr)
 { return __inix_syscall1(SYS_getcred, (long)cr); }
 
-static inline long sys_setcred(const struct ucred *cr)
+static inline long sys_setcred(const struct cred *cr)
 { return __inix_syscall1(SYS_setcred, (long)cr); }
 
 /* The credentials of the caller waiting for the reply 'token'; returns its pid. */
-static inline long sys_ipc_cred(uint64_t token, struct ucred *cr)
+static inline long sys_ipc_cred(uint64_t token, struct cred *cr)
 { return __inix_syscall2(SYS_ipc_cred, token, (long)cr); }
 
 /* Restart or stop the machine (RB_*, <sys/reboot.h>); root only. */
@@ -200,7 +200,7 @@ static inline long sys_reboot(int how)
 static inline long sys_getrandom(void *buf, size_t len)
 { return __inix_syscall2(SYS_getrandom, (long)buf, len); }
 
-static inline long sys_ipc_setcred(uint64_t token, const struct ucred *cr)
+static inline long sys_ipc_setcred(uint64_t token, const struct cred *cr)
 { return __inix_syscall2(SYS_ipc_setcred, token, (long)cr); }
 
 #endif

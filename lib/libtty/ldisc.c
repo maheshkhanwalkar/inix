@@ -183,7 +183,7 @@ void ldisc_serve(struct ldisc *t)
 /* Forget readers that stopped waiting (ipc_cred knows only live callers). */
 static void prune_readers(struct ldisc *t)
 {
-	struct ucred cr;
+	struct cred cr;
 	for (int i = t->nreaders - 1; i >= 0; i--)
 		if (sys_ipc_cred(t->readers[i].token, &cr) < 0)
 			drop_reader(t, i);
@@ -195,7 +195,7 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 {
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ: {
-		struct ucred cr;
+		struct cred cr;
 		int pid = sys_ipc_cred(req->token, &cr);
 		if (pid < 0)
 			return SERVER_DEFER;    /* gone already */

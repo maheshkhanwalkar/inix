@@ -23,7 +23,7 @@
 
 long sys_sysinfo(struct trap_frame *f)
 {
-	struct sysinfo si = { 0 };
+	struct sys_sysinfo si = { 0 };
 	struct vm_phys_stats st;
 
 	vm_phys_stats(&st);

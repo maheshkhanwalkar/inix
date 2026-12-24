@@ -363,7 +363,7 @@ void so_collect(void)
 /* Is the caller still waiting (not dead, nor interrupted to call again)? */
 static bool alive(uint64_t token)
 {
-	struct ucred cr;
+	struct cred cr;
 	return sys_ipc_cred(token, &cr) >= 0;
 }
 
@@ -750,7 +750,7 @@ static long so_connect(struct socket *so, const void *words, uint64_t token, boo
 static void accept_one(struct socket *l, uint64_t token, struct ipc_msg *reply)
 {
 	struct socket *c = l->accq;
-	struct ucred cr;
+	struct cred cr;
 	int32_t pid = sys_ipc_cred(token, &cr);
 
 	int h = sys_handle_dup(endpoint, so_badge(c));

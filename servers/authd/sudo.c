@@ -86,7 +86,7 @@ static struct slot *slot_find(int pid, uid_t uid, bool create)
 	return free;
 }
 
-static long sudo_fd(struct ipc_msg *req, const struct ucred *cr, int pid)
+static long sudo_fd(struct ipc_msg *req, const struct cred *cr, int pid)
 {
 	unsigned fd = req->w[0];
 	if (fd >= NFDS)
@@ -179,7 +179,7 @@ static char **environment(const struct user *target, const struct user *me,
 	return env;
 }
 
-static long sudo_run(struct ipc_msg *req, char *buf, const struct ucred *cr, int pid,
+static long sudo_run(struct ipc_msg *req, char *buf, const struct cred *cr, int pid,
 		     struct ipc_msg *reply)
 {
 	char *f[FIELDS + MAX_ARGS + 1] = { 0 };
@@ -240,7 +240,7 @@ static long sudo_run(struct ipc_msg *req, char *buf, const struct ucred *cr, int
 	if (!S_ISREG(st.st_mode) || !(st.st_mode & 0111))
 		goto out;
 
-	struct ucred cred;
+	struct cred cred;
 	user_cred(&target.pw, &cred);
 	int child = 0;
 	struct spawn_opts opts = {
@@ -264,7 +264,7 @@ out:
 	return r;
 }
 
-long sudo_request(struct ipc_msg *req, char *buf, const struct ucred *cr, int pid,
+long sudo_request(struct ipc_msg *req, char *buf, const struct cred *cr, int pid,
 		  struct ipc_msg *reply)
 {
 	static char list[4096];

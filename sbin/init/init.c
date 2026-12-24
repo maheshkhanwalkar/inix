@@ -160,7 +160,7 @@ static int start_login(int b)
 {
 	if (b == GUI_EXITED) {
 		/* The greeter may end the system: there is no one signed in to ask. */
-		static const struct ucred nobody = { .uid = NOBODY, .gid = NOBODY };
+		static const struct cred nobody = { .uid = NOBODY, .gid = NOBODY };
 		struct spawn_handle power = { "power", sys_handle_dup(ns_ep, BADGE_POWER) };
 		int r = start("sbin/greeter", (char *[]){ "greeter", NULL },
 			      &(struct spawn_opts){ .cred = &nobody, .cwd = "/",

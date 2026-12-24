@@ -118,7 +118,7 @@ struct proc {
 	struct threadq p_stopq;         /* our threads, while we are stopped */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
-	struct ucred p_cred;            /* who the process acts for */
+	struct cred p_cred;             /* who the process acts for */
 	int p_pgid;                     /* process group (for signals) */
 	struct sigaction p_sigacts[NSIG];
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */

@@ -139,7 +139,7 @@ static long term_request(struct term *t, struct ipc_msg *req, const char *buf,
 /* Is the caller root?  (Notifications have no caller.) */
 static bool from_root(const struct ipc_msg *req)
 {
-	struct ucred cr;
+	struct cred cr;
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
 }
 

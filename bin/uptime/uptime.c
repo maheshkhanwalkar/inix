@@ -4,7 +4,7 @@
 
 int main(void)
 {
-	struct sysinfo si;
+	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	unsigned long s = si.uptime_ns / 1000000000ull;
 	printf("up %lu:%02lu:%02lu, %u processes, %u threads, %u CPUs\n",
