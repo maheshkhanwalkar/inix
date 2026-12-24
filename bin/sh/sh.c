@@ -86,8 +86,9 @@ static size_t expand_var(const char **pp, char *out, size_t room)
 	char status[16];
 	const char *val = NULL;
 
-	if (*p == '?' || *p == '!') {
-		snprintf(status, sizeof(status), "%d", *p == '?' ? last_status : last_background);
+	if (*p == '?' || *p == '!' || *p == '$') {
+		snprintf(status, sizeof(status), "%d", *p == '?' ? last_status :
+						       *p == '!' ? last_background : (int)getpid());
 		val = status;
 		p++;
 	} else {

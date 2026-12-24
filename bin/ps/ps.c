@@ -1,25 +1,79 @@
-/* ps: list processes, with their process group and user. */
+/*
+ * ps: list processes, with their process group and user, from each
+ * /proc/N/status (procfs(4)).
+ */
+#include <dirent.h>
+#include <err.h>
 #include <pwd.h>
+#include <stdbool.h>
 #include <stdio.h>
-#include <inix/sys.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct status {
+	char name[32], state[32];
+	long pid, ppid, pgid, uid, threads;
+	unsigned long long memory;
+};
+
+/* Read /proc/<pid>/status; false if the process went meanwhile. */
+static bool status(const char *pid, struct status *s)
+{
+	char path[300], line[128], key[16], val[32];
+	snprintf(path, sizeof(path), "/proc/%s/status", pid);
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return false;
+	memset(s, 0, sizeof(*s));
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, "%15s %31[^\n]", key, val) != 2)
+			continue;
+		if (!strcmp(key, "name"))
+			snprintf(s->name, sizeof(s->name), "%s", val);
+		else if (!strcmp(key, "state"))
+			snprintf(s->state, sizeof(s->state), "%s", val);
+		else if (!strcmp(key, "pid"))
+			s->pid = atol(val);
+		else if (!strcmp(key, "ppid"))
+			s->ppid = atol(val);
+		else if (!strcmp(key, "pgid"))
+			s->pgid = atol(val);
+		else if (!strcmp(key, "uid"))
+			s->uid = atol(val);
+		else if (!strcmp(key, "threads"))
+			s->threads = atol(val);
+		else if (!strcmp(key, "memory"))
+			s->memory = strtoull(val, NULL, 10);
+	}
+	fclose(f);
+	return s->pid > 0;
+}
 
 int main(void)
 {
-	struct proc_info pi;
-	long pid = 0;
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	struct status s;
 
+	if (!d)
+		err(1, "/proc");
 	printf("%5s %5s %5s %-8s %4s %8s  %s\n", "PID", "PPID", "PGID", "USER", "THR", "MEM(K)",
 	       "NAME");
-	while ((pid = sys_proc_info(pid, &pi)) > 0) {
-		struct passwd *pw = getpwuid(pi.uid);
+	/* (procfs lists the processes by pid.) */
+	while ((e = readdir(d))) {
+		if (e->d_name[0] < '0' || e->d_name[0] > '9' || !status(e->d_name, &s))
+			continue;
+		struct passwd *pw = getpwuid(s.uid);
 		char user[16];
 		if (pw)
 			snprintf(user, sizeof(user), "%s", pw->pw_name);
 		else
-			snprintf(user, sizeof(user), "%u", pi.uid);
-		printf("%5d %5d %5d %-8s %4u %8lu  %s%s\n", pi.pid, pi.ppid, pi.pgid, user,
-		       pi.nthreads, (unsigned long)(pi.mem >> 10), pi.name,
-		       pi.flags & PI_ZOMBIE ? " <zombie>" : "");
+			snprintf(user, sizeof(user), "%ld", s.uid);
+		bool usual = !strcmp(s.state, "running");
+		printf("%5ld %5ld %5ld %-8s %4ld %8llu  %s%s%s%s\n", s.pid, s.ppid, s.pgid, user,
+		       s.threads, s.memory >> 10, s.name, usual ? "" : " <", usual ? "" : s.state,
+		       usual ? "" : ">");
 	}
+	closedir(d);
 	return 0;
 }

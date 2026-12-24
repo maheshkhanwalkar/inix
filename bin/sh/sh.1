@@ -10,7 +10,7 @@ Run the commands and exit.
 .opt -l
 A login shell.
 .sh SYNTAX
-	cmd arg 'quoted' "with $VAR"   words; $VAR ${VAR} $? $!
+	cmd arg 'quoted' "with $VAR"   words; $VAR ${VAR} $? $! $$
 	*.c src/?/[a-m]*               wildcards
 	cmd < in > out >> log 2> err   redirection
 	cmd > log 2>&1   cmd >&2       standard error to output, and back
