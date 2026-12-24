@@ -213,7 +213,8 @@ changed after.
   it reaches the object without keeping it.
 - `handle_close(h)` drops one.  At exit every handle is closed.
 - A handle moves in a message (`IPC_TAG_HANDLE`), keeping its badge.
-  The kernel copies it, and the sender closes its own if it wants.
+  A call copies it; a reply moves it (the sender's is closed, delivered
+  or not).
 - A spawned child gets the handles its parent lists, in slots 1 to n.
   libc names them (`startup_handle("ns")`).
 

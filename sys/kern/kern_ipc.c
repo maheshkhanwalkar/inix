@@ -447,19 +447,27 @@ struct proc *ipc_caller(uint64_t token)
  * by token.  The caller is taken off our p_callers queue but left
  * blocked; it is returned in *caller so the reply_recv path can switch
  * to it directly.
+ *
+ * A handle in a reply moves: the sender's is closed once the caller has
+ * its copy, or if the reply could not be delivered, so a server never
+ * has to close what it sent, nor holds on to it meanwhile (which would
+ * keep a watched badge from being released).
  */
 static int do_reply(uint64_t token, struct trap_frame *f, struct thread **caller)
 {
 	struct thread *td = curthread;
 	struct thread *c = token_thread(token);
+	int err = -ESRCH;
 
 	*caller = NULL;
-	if (!c || c->td_state != TDS_BLOCKED || c->td_waitq != &td->td_proc->p_callers)
-		return -ESRCH;
-	int err = transfer(td, f, c, c->td_frame, 0, 0);
-	sched_dequeue(c);
-	c->td_wait_result = err;
-	*caller = c;
+	if (c && c->td_state == TDS_BLOCKED && c->td_waitq == &td->td_proc->p_callers) {
+		err = transfer(td, f, c, c->td_frame, 0, 0);
+		sched_dequeue(c);
+		c->td_wait_result = err;
+		*caller = c;
+	}
+	if (FRAME_IPC_TAG(f) & IPC_TAG_HANDLE)
+		handle_close(td->td_proc, FRAME_IPC_MR3(f));    /* (moved, or dropped) */
 	return err;
 }
 

@@ -217,6 +217,8 @@ $ sudo -u user id > /tmp/sudo.out; cat /tmp/sudo.out
 ^uid=1000\(user\)
 $ sudo sh -c 'exit 3'; echo $?
 ^3$
+$ sudo -u user true; sleep 1; ps | grep -c zombie
+^0$
 
 == /etc/sudoers
 $ printf 'bob\nbob\n' | adduser bob

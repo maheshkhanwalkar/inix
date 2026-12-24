@@ -7,14 +7,13 @@
 #include "libc.h"
 
 /*
- * Reply to 'token' (if not 0) with *m, closing a handle sent with it,
- * then wait for the next message on ep, received into buf, until
- * 'deadline' (0: as long as it takes).
+ * Reply to 'token' (if not 0) with *m (a handle sent with it moves: the
+ * kernel closes ours), then wait for the next message on ep, received
+ * into buf, until 'deadline' (0: as long as it takes).
  */
 static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, size_t max,
 		       uint64_t deadline)
 {
-	int sent = token && (m->tag & IPC_TAG_HANDLE) ? (int)m->w[3] : 0;
 	long r;
 	m->sbuf = token ? m->sbuf : NULL;
 	m->slen = token ? m->slen : 0;
@@ -28,8 +27,6 @@ static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, siz
 		*m = (struct ipc_msg){ .rbuf = buf, .rmax = max };
 		r = ipc_recv_until(ep, deadline, m);
 	}
-	if (sent)
-		sys_handle_close(sent);
 	return r;
 }
 

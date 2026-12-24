@@ -50,8 +50,9 @@ int spawn_server(const void *image, size_t len, char *const argv[],
  *
  * - A handle sent with the request is closed afterwards, unless fn
  *   keeps it with server_take_handle().
- * - A handle sent with the reply (IPC_TAG_HANDLE, w[3]) is closed once
- *   it is on its way, so replies move handles rather than copy them.
+ * - A handle sent with the reply (IPC_TAG_HANDLE, w[3]) moves to the
+ *   caller: the kernel closes ours, whether the reply arrives or not.
+ *   So does one in any ipc_reply.
  * - fn returns SERVER_DEFER to answer later, itself, with
  *   ipc_reply(req->token, ...).  A request put aside must have done
  *   nothing yet, and do it only when answered: its caller may give up

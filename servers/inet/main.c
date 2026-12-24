@@ -219,9 +219,7 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	if (if_loopback_pending()) {
 		if (req->token && r != SERVER_DEFER) {
 			reply->w[0] = r;
-			ipc_reply(req->token, reply);
-			if (reply->tag & IPC_TAG_HANDLE)
-				sys_handle_close(reply->w[3]);
+			ipc_reply(req->token, reply);   /* (a handle in it moves) */
 		}
 		r = SERVER_DEFER;
 		do {

@@ -476,8 +476,7 @@ static bool serve_acceptor(struct sock *s)
 				socks[a].next_pending = NONE;
 				s->npending--;
 				socks[a].refs = 1;
-			}
-			sys_handle_close(h);    /* (the caller has its own) */
+			}                       /* (h moved, or went) */
 		}
 	}
 	s->acceptors = w->next;

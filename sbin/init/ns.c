@@ -82,9 +82,12 @@ static struct name *find(const char *name)
 	return NULL;
 }
 
+/* Answer with a copy of handle (the reply moves it to the caller). */
 static void reply_handle(uint64_t token, int handle)
 {
-	struct ipc_msg m = { .tag = IPC_TAG_HANDLE, .w = { 0, 0, 0, handle } };
+	struct ipc_msg m = { .tag = IPC_TAG_HANDLE, .w = { 0, 0, 0, sys_handle_dup(handle, 0) } };
+	if ((int)m.w[3] < 0)
+		m = (struct ipc_msg){ .w = { m.w[3] } };
 	ipc_reply(token, &m);
 }
 

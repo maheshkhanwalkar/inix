@@ -110,9 +110,13 @@ request on a file's handle is about that file and nothing else.
 
 ## Handles in messages
 
-A message may carry one handle, in `w[3]` with `IPC_TAG_HANDLE`.  The
-kernel *copies* it into the receiver's table, with its badge.  The
-sender keeps its own, and closes it if it meant to move it.
+A message may carry one handle, in `w[3]` with `IPC_TAG_HANDLE`, which
+goes into the receiver's table with its badge.  In a call the kernel
+*copies* it: the caller keeps its own.  In a reply it *moves*: the
+kernel closes the server's once the caller has it, or if the reply
+can't be delivered.  So a server never holds on to what it handed out
+(which would keep a watched badge from being released), and never has
+to clean up after a caller that went away.
 
 One handle per message is a real limit, and protocols work around it:
 

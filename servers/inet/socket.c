@@ -650,9 +650,7 @@ void so_wakeup(struct socket *so)
 		}
 		m = (struct ipc_msg){ 0 };
 		accept_one(so, w->token, &m);
-		ipc_reply(w->token, &m);
-		if (m.tag & IPC_TAG_HANDLE)
-			sys_handle_close(m.w[3]);       /* (the caller has its copy) */
+		ipc_reply(w->token, &m);        /* (a handle in it moves) */
 		free(w);
 	}
 	while (so->readers) {
