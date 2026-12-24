@@ -199,10 +199,10 @@ long lx_fcntl(int fd, int cmd, long arg)
 		UNLOCK(table_lock);
 		break;
 	case F_GETFL:
-		r = of->flags & ~O_TTY_RAW;
+		r = of_flags(of) & ~O_TTY_RAW;
 		break;
 	case F_SETFL:
-		of->flags = (of->flags & ~SETFL_MASK) | (arg & SETFL_MASK);
+		of_change_flags(of, SETFL_MASK, arg & SETFL_MASK);
 		break;
 	case F_GETLK:
 	case F_SETLK:

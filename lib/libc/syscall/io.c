@@ -74,7 +74,7 @@ long of_stat(struct ofile *of, struct stat *st)
 /* O_NONBLOCK, as the servers have it. */
 static uint64_t nowait(const struct ofile *of)
 {
-	return of->flags & O_NONBLOCK ? IO_NOWAIT : 0;
+	return of_flags(of) & O_NONBLOCK ? IO_NOWAIT : 0;
 }
 
 static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
@@ -89,7 +89,7 @@ static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
 	default:
 		return -EINVAL;
 	}
-	if ((of->flags & O_ACCMODE) == O_WRONLY)
+	if ((of_flags(of) & O_ACCMODE) == O_WRONLY)
 		return -EBADF;
 	if (n > IPC_MAX_BULK)
 		n = IPC_MAX_BULK;
@@ -117,7 +117,7 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 	}
 	if (of->type != OF_FILE)
 		return -EINVAL;
-	if ((of->flags & O_ACCMODE) == O_RDONLY)
+	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
 		return -EBADF;
 	while (done < n) {
 		size_t chunk = n - done < IPC_MAX_BULK ? n - done : IPC_MAX_BULK;
@@ -166,7 +166,7 @@ static long rw(int fd, void *buf, size_t n, bool writing)
 	if (!of)
 		return -EBADF;
 	off_t off = of->offset;
-	long r = writing ? of_pwrite(of, buf, n, of->flags & O_APPEND ? -1 : off)
+	long r = writing ? of_pwrite(of, buf, n, of_flags(of) & O_APPEND ? -1 : off)
 			 : of_pread(of, buf, n, off);
 	if (r > 0) {
 		LOCK(of->lock);
@@ -282,7 +282,7 @@ long lx_ftruncate(int fd, off_t len)
 		r = -EINVAL;
 	} else if (of->type == OF_MEMOBJ) {
 		r = memfd_truncate(of, len);
-	} else if (of->type != OF_FILE || (of->flags & O_ACCMODE) == O_RDONLY) {
+	} else if (of->type != OF_FILE || (of_flags(of) & O_ACCMODE) == O_RDONLY) {
 		r = -EINVAL;
 	} else {
 		struct ipc_msg m = { .tag = FILE_TRUNCATE, .w = { len } };
@@ -471,7 +471,7 @@ static long tc_get(struct ofile *of, struct termios *t)
 			  [VMIN] = 1, [VSUSP] = 26, [VWERASE] = 23 },
 		.__c_ispeed = B38400, .__c_ospeed = B38400,
 	};
-	if (of->flags & O_TTY_RAW) {
+	if (of_flags(of) & O_TTY_RAW) {
 		t->c_iflag &= ~(ICRNL | IXON);
 		t->c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ISIG | IEXTEN);
 	}
@@ -484,7 +484,7 @@ static long tc_set(struct ofile *of, const struct termios *t)
 	bool raw = !(t->c_lflag & ICANON) || !(t->c_lflag & ECHO);
 	long r = tty_ioctl(of, IOCTL_TTY_RAW, raw, 0, &m);
 	if (r == 0)
-		of->flags = raw ? of->flags | O_TTY_RAW : of->flags & ~O_TTY_RAW;
+		of_change_flags(of, O_TTY_RAW, raw ? O_TTY_RAW : 0);
 	return r;
 }
 
@@ -529,7 +529,7 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m) < 0 ? -ENOTTY : 0;   /* (nothing to do) */
 		break;
 	case FIONBIO:
-		of->flags = *(const int *)arg ? of->flags | O_NONBLOCK : of->flags & ~O_NONBLOCK;
+		of_change_flags(of, O_NONBLOCK, *(const int *)arg ? O_NONBLOCK : 0);
 		r = 0;
 		break;
 	default:

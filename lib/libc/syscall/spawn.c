@@ -40,7 +40,7 @@ static bool passed(const struct ofile *of)
 static struct spawn_fd describe(int fd, const struct ofile *of)
 {
 	return (struct spawn_fd){ .fd = fd, .handle = of->type == OF_KLOG ? 0 : of->handle,
-				  .flags = of->flags & ~O_TTY_RAW, .memobj = of->type == OF_MEMOBJ,
+				  .flags = of_flags(of) & ~O_TTY_RAW, .memobj = of->type == OF_MEMOBJ,
 				  .offset = of->offset };
 }
 

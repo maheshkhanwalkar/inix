@@ -48,6 +48,24 @@ struct ofile {
 /* of->flags: a terminal set raw (io.c), not a Linux flag. */
 #define O_TTY_RAW 0x40000000
 
+/*
+ * The status flags change while other threads may use the file (fcntl's
+ * F_SETFL, FIONBIO, a terminal set raw): once the file is shared, its
+ * flags are read and changed atomically, with these.
+ */
+static inline unsigned of_flags(const struct ofile *of)
+{
+	return __atomic_load_n(&of->flags, __ATOMIC_RELAXED);
+}
+
+static inline void of_change_flags(struct ofile *of, unsigned clear, unsigned set)
+{
+	unsigned old = of_flags(of);
+	while (!__atomic_compare_exchange_n(&of->flags, &old, (old & ~clear) | set, true,
+					    __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+		continue;               /* (old is updated: try again) */
+}
+
 /* fd.c */
 struct ofile *of_new(enum of_type type, int handle, unsigned flags);
 void of_put(struct ofile *of);

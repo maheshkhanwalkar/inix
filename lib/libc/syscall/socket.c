@@ -78,7 +78,7 @@ static int sock_family(int fd)
 static bool nonblocking(int fd)
 {
 	struct ofile *of = fd_get(fd);
-	bool r = of && (of->flags & O_NONBLOCK);
+	bool r = of && (of_flags(of) & O_NONBLOCK);
 	if (of)
 		of_put(of);
 	return r;
@@ -93,7 +93,7 @@ static long sock_call(int fd, struct ipc_msg *m)
 	if (!of)
 		return -EBADF;
 	if (of->type == OF_FILE) {
-		if (of->flags & O_NONBLOCK)
+		if (of_flags(of) & O_NONBLOCK)
 			m->w[0] |= (IPC_LABEL(m->tag) == SOCK_SEND ||
 				    IPC_LABEL(m->tag) == SOCK_RECV) ? MSG_DONTWAIT : 0;
 		r = ipc_rpc(of->handle, m);
