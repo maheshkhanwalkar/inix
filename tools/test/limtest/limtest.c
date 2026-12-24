@@ -11,6 +11,10 @@
  *   limtest threads        (as a user) with RLIMIT_NPROC a few above the
  *                          user's threads, more threads fail with EAGAIN,
  *                          and so does spawning; exit 0 if so
+ *   limtest jailed         in a domain with limits (JAIL_*): the checks
+ *                          there, printed; exit status: how many failed
+ *   limtest nested         in a domain nested in that one, with limits of
+ *                          its own above the jail's: held to the jail's
  */
 #include <errno.h>
 #include <stdbool.h>
@@ -192,6 +196,85 @@ static void rlimits(void)
 	      RLIM_INFINITY, RLIM_INFINITY }) == 0);
 }
 
+/* ------------------------------------------------------- domain limits */
+
+#define JAIL_MEM        (24u << 20)
+#define JAIL_PROCS      3
+#define JAIL_THREADS    6
+
+static int sleeper(unsigned flags, const struct domain_limits *lim)
+{
+	return spawnv("/tests/limtest", (char *[]){ "limtest", "sleep", NULL },
+		      &(struct spawn_opts){ .flags = flags, .limits = lim });
+}
+
+static int jailed(void)
+{
+	struct domain_info di;
+	check("[jail] it knows its limits", sys_domain_info(&di) == 0 && di.id != 0 &&
+	      di.limit.mem == JAIL_MEM && di.limit.procs == JAIL_PROCS &&
+	      di.limit.threads == JAIL_THREADS && di.used.procs == 1 && di.used.threads == 1);
+
+	/* Processes: ourselves and two more. */
+	int a = sleeper(0, NULL), b = sleeper(0, NULL), c = sleeper(0, NULL);
+	check("[jail] processes stop at its limit (EAGAIN)", a >= 0 && b >= 0 && c == -EAGAIN);
+	/* Threads: ours, the two sleepers', and three more. */
+	pthread_t t;
+	int made = 0, err = 0;
+	while (made < 10 && !(err = pthread_create(&t, NULL, idle_thread, NULL)))
+		made++;
+	check("[jail] threads stop at its limit (EAGAIN)", made == 3 && err == EAGAIN);
+	if (a >= 0)
+		proc_wait(a);
+	if (b >= 0)
+		proc_wait(b);
+	struct domain_limits more = { .procs = 100 };
+	int n = spawnv("/tests/limtest", (char *[]){ "limtest", "nested", NULL },
+		       &(struct spawn_opts){ .flags = SPAWN_ISOLATE, .limits = &more });
+	check("[jail] a nested domain is held to the jail's limits", n >= 0 && proc_wait(n) == 0);
+
+	/* Memory: its own, and memory objects. */
+	sys_domain_info(&di);
+	size_t left = JAIL_MEM - di.used.mem;
+	void *small = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	void *big = mmap(NULL, left, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check("[jail] memory within its limit is had", small != MAP_FAILED);
+	check("[jail] past it, not (ENOMEM)", big == MAP_FAILED && errno == ENOMEM);
+	check("[jail] memory objects count too", sys_memobj_create(left) == -ENOMEM);
+	long mo = sys_memobj_create(1 << 20);
+	sys_domain_info(&di);
+	size_t with = di.used.mem;
+	sys_handle_close(mo);
+	sys_domain_info(&di);
+	check("[jail] and are given back when gone", mo > 0 && with - di.used.mem == 1 << 20);
+	munmap(small, 1 << 20);
+	sys_domain_info(&di);
+	check("[jail] memory unmapped is given back", with - di.used.mem == 2 << 20);
+	return failures;
+}
+
+/* In a domain with limits above its jail's, of which we are the second process. */
+static int nested(void)
+{
+	struct domain_info di;
+	int a = sleeper(0, NULL), b = sleeper(0, NULL);
+	if (a >= 0)
+		proc_wait(a);
+	return sys_domain_info(&di) == 0 && di.limit.procs == 100 && a >= 0 && b == -EAGAIN ? 0 : 1;
+}
+
+static void domain_limits(void)
+{
+	struct domain_limits lim = { JAIL_MEM, JAIL_PROCS, JAIL_THREADS };
+	int proc = spawnv("/tests/limtest", (char *[]){ "limtest", "jailed", NULL },
+			  &(struct spawn_opts){ .flags = SPAWN_ISOLATE, .limits = &lim });
+	long status = proc >= 0 ? proc_wait(proc) : -1;
+	check("the checks in the jail", status == 0);
+	struct domain_info di;
+	check("ours (the system's) has none", sys_domain_info(&di) == 0 && di.id == 0 &&
+	      !di.limit.mem && !di.limit.procs && !di.limit.threads);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 2 && strcmp(argv[1], "spin") == 0) {
@@ -207,6 +290,10 @@ int main(int argc, char **argv)
 		getrlimit(RLIMIT_NOFILE, &rl);
 		return rl.rlim_cur == (rlim_t)atol(argv[2]) ? 0 : 1;
 	}
+	if (argc > 1 && strcmp(argv[1], "jailed") == 0)
+		return jailed();
+	if (argc > 1 && strcmp(argv[1], "nested") == 0)
+		return nested();
 	if (argc > 1 && strcmp(argv[1], "threads") == 0) {
 		int r = threads_child();
 		struct rlimit rl = { 5, 5 };
@@ -218,6 +305,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	cpu_time();
 	rlimits();
+	domain_limits();
 	printf("limtest: %d failed\n", failures);
 	return 0;
 }

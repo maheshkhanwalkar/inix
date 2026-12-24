@@ -4,7 +4,12 @@
  * network of its own: a port on the switch, with its own address, and
  * an Internet server of its own on it, at the jail's /srv/inet.
  *
- *   jail [-i] [-a addr/len] [-g gateway] [-d dns] -n path [-n path]... command [arg...]
+ *   jail [-i] [-a addr/len] [-g gateway] [-d dns] [-m mem] [-p procs] [-t threads]
+ *        -n path [-n path]... command [arg...]
+ *
+ * -m, -p and -t limit what the jail's processes have together: bytes
+ * of memory (k, m or g after the number for KiB, MiB or GiB), processes
+ * and threads (<sys/rlimit.h>).  Our copy inside and its inet count too.
  *
  * The jail lasts as long as the command: then its inet is stopped, and
  * the port goes with the last handle to it.
@@ -40,12 +45,31 @@ static const char *paths[MAX_PATHS + 1];
 static int npaths;
 static bool net, inside;
 static in_addr_t addr, mask, gateway, dns;
+static struct domain_limits limits;
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: jail [-i] [-a addr/len] [-g gateway] [-d dns] "
-			"-n path [-n path]... command [arg...]\n");
+	fprintf(stderr, "usage: jail [-i] [-a addr/len] [-g gateway] [-d dns] [-m mem] "
+			"[-p procs] [-t threads]\n"
+			"            -n path [-n path]... command [arg...]\n");
 	return 2;
+}
+
+/* A count, or a size with k, m or g after it; false if it is neither (or 0). */
+static bool parse_count(const char *s, uint64_t *n, bool size)
+{
+	char *end;
+	unsigned long long v = strtoull(s, &end, 10);
+	int shift = 0;
+	if (size && *end && !end[1]) {
+		const char *u = strchr("kmg", *end | 0x20);
+		shift = u ? 10 * (int)(u - "kmg" + 1) : -1;
+		end += u != NULL;
+	}
+	if (end == s || *end || !v || shift < 0)
+		return false;
+	*n = (uint64_t)v << shift;
+	return true;
 }
 
 static bool parse_addr(const char *s, in_addr_t *a)
@@ -116,7 +140,7 @@ static int outside(int argc, char **argv)
 	args[1] = "-X";
 	memcpy(args + 2, argv + 1, (argc - 1) * sizeof(char *));
 	int proc = spawnv("/sbin/jail", args, &(struct spawn_opts){
-		.flags = SPAWN_ISOLATE, .handles = hs, .nhandles = nhs });
+		.flags = SPAWN_ISOLATE, .handles = hs, .nhandles = nhs, .limits = &limits });
 	for (int i = 0; i < nhs; i++)
 		sys_handle_close(hs[i].handle);         /* (it has its own) */
 	if (proc < 0) {
@@ -234,7 +258,8 @@ out:
 int main(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "+Xia:g:d:n:")) != -1) {
+	uint64_t n;
+	while ((c = getopt(argc, argv, "+Xia:g:d:m:p:t:n:")) != -1) {
 		switch (c) {
 		case 'X':
 			inside = true;
@@ -254,6 +279,16 @@ int main(int argc, char **argv)
 		case 'd':
 			if (!parse_addr(optarg, &dns))
 				return usage();
+			break;
+		case 'm':
+			if (!parse_count(optarg, &limits.mem, true))
+				return usage();
+			break;
+		case 'p':
+		case 't':
+			if (!parse_count(optarg, &n, false) || n > UINT32_MAX)
+				return usage();
+			*(c == 'p' ? &limits.procs : &limits.threads) = n;
 			break;
 		case 'n':
 			if (npaths == MAX_PATHS)

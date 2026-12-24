@@ -18,19 +18,32 @@ void memobj_free(struct kobj *o)
 	for (size_t i = 0; i < m->mo_npages; i++)
 		if (m->mo_pages[i])
 			vm_phys_free(m->mo_pages[i], 0);
+	if (m->mo_domain) {
+		domain_uncharge_mem(m->mo_domain, m->mo_npages * PAGE_SIZE);
+		domain_put(m->mo_domain);
+	}
 	kmem_free(m->mo_pages, m->mo_npages * sizeof(paddr_t));
 	kmem_free(m, sizeof(*m));
 }
 
+/* A new object, charged to our domain (and keeping it) as long as it is. */
 static struct memobj *memobj_alloc(size_t size)
 {
-	struct memobj *m = kmem_zalloc(sizeof(*m));
-	if (!m)
+	struct domain *d = curproc->p_domain;
+	if (domain_charge_mem(d, size))
 		return NULL;
+	struct memobj *m = kmem_zalloc(sizeof(*m));
+	if (!m) {
+		domain_uncharge_mem(d, size);
+		return NULL;
+	}
 	m->mo_kobj.ko_type = KOBJ_MEMOBJ;
 	m->mo_npages = size / PAGE_SIZE;
+	m->mo_domain = d;
+	d->d_refs++;
 	if (!(m->mo_pages = kmem_zalloc(m->mo_npages * sizeof(paddr_t)))) {
-		kmem_free(m, sizeof(*m));
+		m->mo_npages = 0;
+		memobj_free(&m->mo_kobj);
 		return NULL;
 	}
 	for (size_t i = 0; i < m->mo_npages; i++) {
@@ -78,14 +91,20 @@ long sys_memobj_resize(struct trap_frame *f)
 	size_t n = ALIGN_UP(size, PAGE_SIZE) / PAGE_SIZE;
 	if (n <= m->mo_npages)
 		return 0;
-	paddr_t *pages = kmem_zalloc(n * sizeof(paddr_t));
-	if (!pages)
+	size_t more = (n - m->mo_npages) * PAGE_SIZE;      /* (charged where it was made) */
+	if (domain_charge_mem(m->mo_domain, more))
 		return -ENOMEM;
+	paddr_t *pages = kmem_zalloc(n * sizeof(paddr_t));
+	if (!pages) {
+		domain_uncharge_mem(m->mo_domain, more);
+		return -ENOMEM;
+	}
 	for (size_t i = m->mo_npages; i < n; i++) {
 		if (!(pages[i] = vm_phys_alloc_zeroed(0))) {
 			while (--i >= m->mo_npages)
 				vm_phys_free(pages[i], 0);
 			kmem_free(pages, n * sizeof(paddr_t));
+			domain_uncharge_mem(m->mo_domain, more);
 			return -ENOMEM;
 		}
 	}

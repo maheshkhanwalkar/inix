@@ -31,6 +31,18 @@ static bool fits(const struct vmspace *vs, size_t size)
 	return vs->vs_size + size <= vs->vs_maxsize;
 }
 
+/*
+ * Charge size bytes of the space's own memory (anon and DMA) to its
+ * domain, if it has one and they fit: 0, or -ENOMEM.  (Memory objects'
+ * are charged where they are made, not where they are mapped.)
+ */
+static int charge(struct vmspace *vs, size_t size)
+{
+	if (!fits(vs, size))
+		return -ENOMEM;
+	return vs->vs_domain ? domain_charge_mem(vs->vs_domain, size) : 0;
+}
+
 static bool range_ok(vaddr_t addr, size_t size)
 {
 	return size && IS_ALIGNED(addr, PAGE_SIZE) && IS_ALIGNED(size, PAGE_SIZE) &&
@@ -95,6 +107,8 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 		kobj_unref(&r->r_obj->mo_kobj);    /* may free the pages */
 	if (r->r_type != VMR_PHYS)
 		vs->vs_size -= r->r_end - r->r_start;
+	if ((r->r_type == VMR_ANON || r->r_type == VMR_DMA) && vs->vs_domain)
+		domain_uncharge_mem(vs->vs_domain, r->r_end - r->r_start);
 	TAILQ_REMOVE(&vs->vs_regions, r, r_link);
 	kmem_free(r, sizeof(*r));
 }
@@ -102,25 +116,28 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
 {
 	size = ALIGN_UP(size, PAGE_SIZE);
-	if (!fits(vs, size))
-		return -ENOMEM;
+	int err = charge(vs, size);
+	if (err)
+		return err;
 	struct vm_region *r = region_insert(vs, addr, size);
-	if (!r)
+	if (!r) {
+		if (vs->vs_domain)
+			domain_uncharge_mem(vs->vs_domain, size);
 		return -EINVAL;
+	}
 	r->r_type = VMR_ANON;
 	r->r_prot = prot;
 	r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
+	vs->vs_size += size;            /* (region_release takes it all back) */
 	for (vaddr_t va = r->r_start; va < r->r_end; va += PAGE_SIZE) {
 		paddr_t pa = vm_phys_alloc_zeroed(0);
 		if (!pa || pmap_enter(vs->vs_pmap, va, pa, prot, 0)) {
 			if (pa)
 				vm_phys_free(pa, 0);
-			vs->vs_size += va - r->r_start;     /* what was mapped */
 			region_release(vs, r);
 			return -ENOMEM;
 		}
 	}
-	vs->vs_size += size;
 	return 0;
 }
 
@@ -148,16 +165,18 @@ int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 {
 	size = ALIGN_UP(size, PAGE_SIZE);
-	if (!fits(vs, size))
-		return -ENOMEM;
+	int err = charge(vs, size);
+	if (err)
+		return err;
 	unsigned order = vm_phys_order(size);
 	paddr_t phys = vm_phys_alloc_zeroed(order);
-	if (!phys)
-		return -ENOMEM;
-	struct vm_region *r = region_insert(vs, addr, size);
+	struct vm_region *r = phys ? region_insert(vs, addr, size) : NULL;
 	if (!r) {
-		vm_phys_free(phys, order);
-		return -EINVAL;
+		if (phys)
+			vm_phys_free(phys, order);
+		if (vs->vs_domain)
+			domain_uncharge_mem(vs->vs_domain, size);
+		return phys ? -EINVAL : -ENOMEM;
 	}
 	r->r_type = VMR_DMA;
 	r->r_prot = r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE;

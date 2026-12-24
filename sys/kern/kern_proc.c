@@ -94,6 +94,8 @@ struct proc *proc_create(const char *name, unsigned flags)
 	p->p_cred = curproc->p_cred;    /* (the kernel's, for init: root) */
 	p->p_domain = curproc->p_domain;
 	p->p_domain->d_refs++;
+	domain_count_proc(p->p_domain, 1);
+	p->p_vmspace->vs_domain = p->p_domain;
 	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
@@ -203,6 +205,7 @@ void proc_free(struct proc *p)
 	KASSERT(p->p_flags & P_ZOMBIE);
 	LIST_REMOVE(p, p_list);
 	nprocs--;
+	domain_count_proc(p->p_domain, -1);
 	domain_put(p->p_domain);
 	cpu_proc_free(p);
 	kmem_free(p, sizeof(*p));

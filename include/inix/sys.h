@@ -208,6 +208,9 @@ static inline long sys_cputime(int which)
 /* Our resource limit (<sys/rlimit.h>): set it to *new, and/or get it into *old. */
 static inline long sys_rlimit(int resource, const struct krlimit *new, struct krlimit *old)
 { return __inix_syscall3(SYS_rlimit, resource, (long)new, (long)old); }
+/* Our process domain's limits, and what it has (<sys/rlimit.h>). */
+static inline long sys_domain_info(struct domain_info *di)
+{ return __inix_syscall1(SYS_domain_info, (long)di); }
 
 /* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
 static inline long sys_proc_setns(int h)

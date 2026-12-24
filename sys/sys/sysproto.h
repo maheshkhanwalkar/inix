@@ -62,6 +62,7 @@ long sys_proc_info(struct trap_frame *f);
 long sys_proc_info_in(struct trap_frame *f);
 long sys_cputime(struct trap_frame *f);
 long sys_rlimit(struct trap_frame *f);
+long sys_domain_info(struct trap_frame *f);
 long sys_waitpid(struct trap_frame *f);
 
 /* kern_prot.c */

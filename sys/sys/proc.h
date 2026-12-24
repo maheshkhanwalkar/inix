@@ -119,6 +119,8 @@ struct domain {
 	uint32_t d_id;
 	int d_refs;
 	struct domain *d_parent;
+	struct domain_limits d_limit;   /* (0: none of its own) */
+	struct domain_limits d_used;    /* what it and the domains in it have */
 };
 
 extern struct domain domain0;
@@ -173,6 +175,10 @@ extern unsigned nprocs, nthreads;
 extern struct proc proc0;           /* the kernel itself */
 
 /* Resource limits and what is counted for them (kern_resource.c). */
+int domain_charge_mem(struct domain *d, size_t bytes);      /* 0, or -ENOMEM */
+void domain_uncharge_mem(struct domain *d, size_t bytes);
+void domain_count_proc(struct domain *d, int n);
+int domain_proc_check(const struct domain *d);              /* 0, or -EAGAIN */
 void rlimit_init(struct proc *p);
 void rlimit_clock(struct thread *td);
 void rlimit_cpu(struct thread *td);

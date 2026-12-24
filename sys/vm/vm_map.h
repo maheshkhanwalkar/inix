@@ -18,6 +18,8 @@
 #include <sys/queue.h>
 #include <sys/types.h>
 
+struct domain;
+
 enum vm_region_type {
 	VMR_ANON,               /* zeroed pages owned by the region */
 	VMR_PHYS,               /* device memory, not owned */
@@ -43,6 +45,7 @@ struct vmspace {
 	TAILQ_HEAD(, vm_region) vs_regions;
 	size_t vs_size;          /* bytes of memory owned by this space */
 	size_t vs_maxsize;       /* ... at most (RLIMIT_AS) */
+	struct domain *vs_domain;  /* its process's, which its memory is charged to */
 };
 
 struct vmspace *vmspace_create(void);

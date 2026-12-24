@@ -325,6 +325,47 @@ root there is still root to the files it can name, so a jail is given
 its files rather than all of its maker's.  jail(8) does the same, and
 can give the jail a network of its own (see networking.md).
 
+## Resource limits
+
+`sys/sys/rlimit.h`, `sys/kern/kern_resource.c`.  There are two kinds.
+
+**A process's** are POSIX's rlimits: inherited, lowered at will, soft
+limits raised up to the hard ones, hard ones raised only by root
+(`SYS_rlimit`, for our own process only).  The kernel enforces:
+
+- `RLIMIT_CPU`: the clock marks a thread whose process has a limit,
+  and it looks at its process's CPU time on its way back to user mode:
+  `SIGXCPU` at the soft limit, and each second after, `SIGKILL` at the
+  hard one;
+- `RLIMIT_AS`: the memory a process maps (`vs_maxsize`);
+- `RLIMIT_STACK`: the main thread's stack, set up at spawn (256 KiB to
+  256 MiB);
+- `RLIMIT_NPROC`: threads of the process's user, counted for each user
+  (`struct uidinfo`) as threads come and go and credentials change.  As
+  on Linux it counts threads, so it stops thread bombs too.  The
+  machine's root isn't held to it.
+
+libc holds new descriptors to `RLIMIT_NOFILE`.  The others are kept
+but not enforced.
+
+**A domain's** limit what all of its processes, and those of domains
+nested in it, have together: memory, processes and threads
+(`struct domain_limits`).  They're set as the domain is made
+(`spawn_args.limits`, with `SPAWN_ISOLATE`) and never change; a
+process reads its domain's with `SYS_domain_info`.  Each count is kept
+in the domain and every domain around it, and checked against every
+limit on the way up, so a nested domain can't get past its jail's.
+Memory counted is what a process maps of its own (anon and DMA, as
+`vs_domain` says) and memory objects, charged to the domain they were
+made in for as long as they last, wherever they're mapped.  The
+kernel's own memory for a process isn't counted, but processes and
+threads are, which bounds it.
+
+CPU time is counted at each switch (`account` in `kern_sched.c`):
+the leaving thread's time goes to it and to its process, and a
+process's, with its children's, goes to its parent when it becomes a
+zombie.  User and system time aren't told apart.
+
 ## Signals
 
 Signals follow Linux's numbers, flags and structures, so musl's code

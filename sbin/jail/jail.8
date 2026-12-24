@@ -1,5 +1,5 @@
 .brief run a command in a jail, with a network of its own
-.usage jail [-i] [-a address[/length]] [-g gateway] [-d dns] -n path [-n path]... command [arg...]
+.usage jail [-i] [-a address[/length]] [-g gateway] [-d dns] [-m mem] [-p procs] [-t threads] -n path [-n path]... command [arg...]
 .args command
 jail runs a command in a jail: a namespace holding only the paths given
 (as ns -n), and a process domain of its own (as ns -j), so that it sees
@@ -10,6 +10,12 @@ own on that port, at the jail's /srv/inet.  Its interface is vn0, and
 root in the jail may configure it (ifconfig(8), route(8)), as nothing
 it does there touches the system's.  Without either, the jail has no
 network at all, unless /srv/inet is one of its paths.
+
+-m, -p and -t limit what the jail's processes may have together, the
+processes of jails within it too: memory, processes and threads.  Past
+them, what asks for more fails (ENOMEM, EAGAIN), whoever asks, its root
+too.  jail's own copy inside the jail counts, as does its Internet
+server: give a few MiB for one.
 
 The jail lasts as long as the command: then its Internet server is
 stopped and the port goes.  A port's address goes by its slot on the
@@ -26,6 +32,13 @@ out) instead of DHCP's.
 Its default gateway.
 .opt -d address
 Its name server.
+.opt -m mem
+At most this much memory: bytes, or KiB, MiB or GiB with k, m or g
+after the number.
+.opt -p procs
+At most this many processes.
+.opt -t threads
+At most this many threads.
 .opt -n path
 Keep this path (a directory or a file).  The command is found in our
 namespace, but whatever it opens must be among them.  Give /srv/pipe
@@ -33,4 +46,5 @@ for a shell's pipes, /srv/console or /dev for a terminal.
 .sh EXAMPLES
 	sudo jail -i -n /bin -n /sbin -n /srv/pipe -n /dev sh
 	sudo jail -a 10.0.2.50/24 -g 10.0.2.2 -n /bin -n /www /bin/httpd
-.see ns(1) switch(4) ifconfig(8) sudo(8)
+	jail -m 64m -p 20 -n /bin -n /srv/pipe -n /dev sh
+.see ns(1) sh(1) switch(4) ifconfig(8) sudo(8)

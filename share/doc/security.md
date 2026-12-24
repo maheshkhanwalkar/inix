@@ -131,7 +131,9 @@ address on the switch, and its own inet (see
 [networking.md](networking.md)).  It reaches only what that address
 can, and its root may configure only its own interface.
 
-What a jail doesn't have yet: limits on its memory and processes.
+A jail may also have limits on its memory, processes and threads
+(jail(8) `-m`, `-p`, `-t`; see [kernel.md](kernel.md)), which hold
+everything in it, its root and jails within it too.
 
 ## Drivers
 
@@ -173,9 +175,11 @@ that misbehaves:
   says so once).  The password salts come from it.
 - Local sockets' names aren't files, so a directory's permissions don't
   guard them.
-- Resource limits are coarse.  There are fixed tables (threads,
-  handles, namespaces, sockets), but there are no per-user limits on
-  memory or processes.
+- Resource limits are partial.  A process has POSIX's rlimits (CPU
+  time, memory, stack, its user's threads, descriptors) and a jail its
+  own limits, but nothing limits a user's memory across processes, and
+  the servers' tables (sockets, pipes, terminals) are shared by all
+  users first come, first served.
 - The big kernel lock means a process can slow others by making long
   system calls, such as spawning large programs over and over.
 

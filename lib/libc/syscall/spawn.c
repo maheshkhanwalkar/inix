@@ -179,6 +179,7 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.priority = opts->priority,
 		.pgid = opts->pgid,
 		.cred = opts->cred,
+		.limits = opts->limits,
 	};
 	/* The child will close its copies: tell the servers to expect that. */
 	file_refs(pass, npass, FILE_DUP);

@@ -509,3 +509,21 @@ $ /tests/limtest
 $ ulimit -n; ulimit -t 5; ulimit -t; ulimit -H -t
 ^1024$
 ^5$
+
+== jails: limits
+$ jail -p 3 -n /bin -n /srv/pipe sh -c 'sleep 1 | sleep 1 | sleep 1; echo done'
+^sh: sleep: Resource temporarily unavailable$
+^done$
+$ jail -p 4 -n /bin -n /srv/pipe sh -c 'ls /bin | wc -l'
+^ *[1-9][0-9]* *$
+$ jail -m 100k -n /bin true; echo $?
+^jail: /sbin/jail: Out of memory$
+^1$
+$ jail -m 64m -n /bin true; echo $?
+^0$
+$ jail -t 2 -n /bin true; echo $?
+^0$
+$ jail -t 1 -n /bin true
+^jail: true: Resource temporarily unavailable$
+$ jail -p 0 -n /bin true
+^usage: jail

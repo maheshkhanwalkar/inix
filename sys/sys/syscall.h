@@ -82,7 +82,8 @@
 #define SYS_proc_info_in    71   /* (domain, after pid, struct proc_info *): as it sees them */
 #define SYS_cputime         72   /* (CPUTIME_*) -> ns of CPU time */
 #define SYS_rlimit          73   /* (resource, const struct krlimit *new, struct krlimit *old) */
-#define SYS_MAXSYSCALL      74
+#define SYS_domain_info     74   /* (struct domain_info *): our domain's limits */
+#define SYS_MAXSYSCALL      75
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

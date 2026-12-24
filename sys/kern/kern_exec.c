@@ -176,9 +176,16 @@ long sys_spawn(struct trap_frame *f)
 			err = -ENOMEM;
 			goto fail;
 		}
+		err = a.limits && copyin(a.limits, &d->d_limit, sizeof(d->d_limit)) ? -EFAULT : 0;
+		domain_count_proc(p->p_domain, -1);
 		domain_put(p->p_domain);
-		p->p_domain = d;
+		p->p_domain = p->p_vmspace->vs_domain = d;
+		domain_count_proc(d, 1);
+		if (err)
+			goto fail;              /* (d goes with p) */
 	}
+	if ((err = domain_proc_check(p->p_domain)))
+		goto fail;
 	cred.domain = p->p_domain->d_id;        /* (whatever was asked) */
 	res_set_cred(p, &cred);                 /* (no threads to move yet) */
 	struct vmspace *src = curproc->p_vmspace;

@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "rlimit.h"
 #include "ucred.h"
 
 #define SPAWN_DRIVER      0x1   /* driver rights: DMA memory, boot information
@@ -38,6 +39,8 @@ struct spawn_args {
 				   else an existing group; otherwise ours */
 	const struct cred *cred;   /* the child's credentials (root only); NULL: ours */
 	int pid;                /* out: the child's process id */
+	const struct domain_limits *limits;     /* SPAWN_ISOLATE: the new domain's
+						   (<sys/rlimit.h>); NULL: none */
 };
 
 #endif

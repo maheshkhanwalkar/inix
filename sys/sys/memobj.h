@@ -32,10 +32,13 @@
 #include <sys/kobj.h>
 #include <sys/types.h>
 
+struct domain;
+
 struct memobj {
 	struct kobj mo_kobj;    /* must be first */
 	size_t mo_npages;
 	paddr_t *mo_pages;
+	struct domain *mo_domain;       /* where it was made: charged for it */
 };
 
 void memobj_free(struct kobj *o);

@@ -17,6 +17,22 @@
  *                  Not the machine's root.
  *
  * and libc to RLIMIT_NOFILE.  The others are kept, not enforced.
+ *
+ * A process domain (a jail) may have limits too, on all of the
+ * processes in it and in the domains nested in it together: set as it
+ * is made (spawn_args.limits, with SPAWN_ISOLATE), not changed after.
+ * Every domain it is in holds a process to its limits, so a domain
+ * made in a jail is no way out of the jail's.  They hold its root too.
+ *
+ *   mem        bytes of memory: what processes map of their own (anon
+ *              and DMA memory) and the memory objects made in it, each
+ *              counted where it was made, for as long as it is
+ *   procs      processes (zombies until reaped too); spawn fails with
+ *              EAGAIN past it
+ *   threads    threads; a new one fails with EAGAIN past it
+ *
+ * The kernel's own memory for processes (their tables, stacks, handles)
+ * is not counted, but processes and threads are, which bounds it.
  */
 #ifndef _SYS_RLIMIT_H_
 #define _SYS_RLIMIT_H_
@@ -40,6 +56,19 @@
 /* (Linux's struct rlimit, as SYS_rlimit takes it.) */
 struct krlimit {
 	uint64_t cur, max;
+};
+
+/* A domain's limits (0: none), or what it has. */
+struct domain_limits {
+	uint64_t mem;
+	uint32_t procs, threads;
+};
+
+/* SYS_domain_info's: our domain's. */
+struct domain_info {
+	uint32_t id;
+	uint32_t pad;
+	struct domain_limits limit, used;
 };
 
 #endif

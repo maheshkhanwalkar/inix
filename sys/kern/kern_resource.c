@@ -1,6 +1,7 @@
 /*
  * Resource limits (see <sys/rlimit.h>): each process's rlimits, and
- * what is counted for them: the threads of each user.
+ * each domain's limits, and what is counted for them: the threads of
+ * each user, and the memory, processes and threads of each domain.
  */
 #include <sys/errno.h>
 #include <sys/kmem.h>
@@ -78,6 +79,58 @@ void rlimit_cpu(struct thread *td)
 	}
 }
 
+/* ------------------------------------------------------------- domains */
+
+/*
+ * Domains count what is in them and in the domains nested in them, so
+ * each charge goes to d and every domain it is in (domain0 too, which
+ * has no limits).
+ */
+
+/* Would n more of what used/limit point to (in each) go past a limit, d's or above? */
+#define OVER(d, field, n) ({                                                    \
+	bool _over = false;                                                     \
+	for (const struct domain *_d = (d); _d && !_over; _d = _d->d_parent)    \
+		_over = _d->d_limit.field && _d->d_used.field + (n) > _d->d_limit.field; \
+	_over;                                                                  \
+})
+#define COUNT(d, field, n) do {                                                 \
+	for (struct domain *_d = (d); _d; _d = _d->d_parent)                    \
+		_d->d_used.field += (n);                                        \
+} while (0)
+
+int domain_charge_mem(struct domain *d, size_t bytes)
+{
+	if (OVER(d, mem, bytes))
+		return -ENOMEM;
+	COUNT(d, mem, bytes);
+	return 0;
+}
+
+void domain_uncharge_mem(struct domain *d, size_t bytes)
+{
+	COUNT(d, mem, -bytes);
+}
+
+void domain_count_proc(struct domain *d, int n)
+{
+	COUNT(d, procs, n);
+}
+
+/* A process is counted already, when made: may it be? */
+int domain_proc_check(const struct domain *d)
+{
+	return OVER(d, procs, 0) ? -EAGAIN : 0;
+}
+
+/* (struct domain_info *): our domain's limits, and what it has. */
+long sys_domain_info(struct trap_frame *f)
+{
+	struct domain *d = curproc->p_domain;
+	struct domain_info di = { .id = d->d_id, .limit = d->d_limit, .used = d->d_used };
+	return copyout(&di, (void *)frame_arg(f, 0), sizeof(di)) ? -EFAULT : 0;
+}
+
 /* ------------------------------------------------------------- users */
 
 /* A user's count of threads (an entry goes with its last). */
@@ -121,6 +174,8 @@ static void uid_count(uint32_t uid, int n)
 /* May p have another thread?  0, or -EAGAIN. */
 int res_thread_check(const struct proc *p)
 {
+	if (OVER(p->p_domain, threads, 1))
+		return -EAGAIN;
 	if (cred_is_root(&p->p_cred))
 		return 0;
 	struct uidinfo *ui = uidinfo_get(p->p_cred.uid);
@@ -132,8 +187,10 @@ int res_thread_check(const struct proc *p)
 /* p has n more (or fewer) threads. */
 void res_thread_count(const struct proc *p, int n)
 {
-	if (p != &proc0)
-		uid_count(p->p_cred.uid, n);
+	if (p == &proc0)
+		return;
+	uid_count(p->p_cred.uid, n);
+	COUNT(p->p_domain, threads, n);
 }
 
 /* p's credentials become cr: its threads are cr's user's now. */
