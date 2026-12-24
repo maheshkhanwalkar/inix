@@ -1,0 +1,222 @@
+/*
+ * Inix's system interface under musl.
+ *
+ * musl makes Linux's system calls, and each comes here (see
+ * lib/libc/arch/<machine>/syscall_arch.h), with Linux's number and
+ * arguments.  This does what Linux would, with Inix's system calls and
+ * servers, and returns the result or a negative errno, as Linux does:
+ * so musl is used as it is, and what it builds on is one switch.
+ *
+ * Linux's calls that are older forms of others (open, of openat) become
+ * the newer; those that Inix has nothing for fail with ENOSYS, as on a
+ * Linux without them, and musl copes (falls back, or reports it).  A
+ * few that only advise succeed without doing anything.
+ *
+ * This file sees only musl's headers: Inix's SYS_* are other numbers.
+ * The functions it calls (lx.h) are in the files by subject.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include "lx.h"
+#include "pthread_impl.h"
+
+#define P(x)    ((void *)(x))
+
+/* For Inix's own functions (lib/libc/inix/libc.h): errno from a result. */
+long __seterr(long r)
+{
+	if (r < 0) {
+		errno = -r;
+		return -1;
+	}
+	return r;
+}
+
+long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
+{
+	switch (n) {
+	/* Descriptors and files (fd.c, io.c). */
+	case SYS_close:         return lx_close(a);
+	case SYS_dup:           return lx_dup(a);
+	case SYS_dup2:          return lx_dup2(a, b);
+	case SYS_dup3:          return lx_dup3(a, b, c);
+	case SYS_fcntl:         return lx_fcntl(a, b, c);
+	case SYS_read:          return lx_read(a, P(b), c);
+	case SYS_write:         return lx_write(a, P(b), c);
+	case SYS_pread64:       return lx_pread64(a, P(b), c, d);
+	case SYS_pwrite64:      return lx_pwrite64(a, P(b), c, d);
+	case SYS_readv:         return lx_readv(a, P(b), c);
+	case SYS_writev:        return lx_writev(a, P(b), c);
+	case SYS_preadv:        return lx_preadv(a, P(b), c, d);
+	case SYS_pwritev:       return lx_pwritev(a, P(b), c, d);
+	case SYS_lseek:         return lx_lseek(a, b, c);
+	case SYS_fstat:         return lx_fstat(a, P(b));
+	case SYS_ftruncate:     return lx_ftruncate(a, b);
+	case SYS_fsync:
+	case SYS_fdatasync:
+	case SYS_syncfs:        return lx_fsync(a);
+	case SYS_getdents64:    return lx_getdents64(a, P(b), c);
+	case SYS_ioctl:         return lx_ioctl(a, b, c);
+	case SYS_pipe:          return lx_pipe2(P(a), 0);
+	case SYS_pipe2:         return lx_pipe2(P(a), b);
+	case SYS_flock:         return 0;       /* (no locks are kept; see fcntl) */
+	case SYS_fadvise64:     return 0;
+
+	/* Paths (path.c). */
+	case SYS_open:          return lx_open(P(a), b, c);
+	case SYS_openat:        return lx_openat(a, P(b), c, d);
+	case SYS_creat:         return lx_open(P(a), O_CREAT | O_WRONLY | O_TRUNC, b);
+	case SYS_stat:          return lx_stat(P(a), P(b));
+	case SYS_lstat:         return lx_lstat(P(a), P(b));
+	case SYS_newfstatat:    return lx_newfstatat(a, P(b), P(c), d);
+	case SYS_readlink:      return lx_readlink(P(a), P(b), c);
+	case SYS_readlinkat:    return lx_readlinkat(a, P(b), P(c), d);
+	case SYS_access:        return lx_faccessat(AT_FDCWD, P(a), b, 0);
+	case SYS_faccessat:     return lx_faccessat(a, P(b), c, 0);
+	case SYS_faccessat2:    return lx_faccessat(a, P(b), c, d);
+	case SYS_chmod:         return lx_fchmodat(AT_FDCWD, P(a), b);
+	case SYS_fchmod:        return lx_fchmod(a, b);
+	case SYS_fchmodat:      return lx_fchmodat(a, P(b), c);
+	case SYS_chown:         return lx_fchownat(AT_FDCWD, P(a), b, c, 0);
+	case SYS_lchown:        return lx_fchownat(AT_FDCWD, P(a), b, c, AT_SYMLINK_NOFOLLOW);
+	case SYS_fchown:        return lx_fchown(a, b, c);
+	case SYS_fchownat:      return lx_fchownat(a, P(b), c, d, e);
+	case SYS_mkdir:         return lx_mkdirat(AT_FDCWD, P(a), b);
+	case SYS_mkdirat:       return lx_mkdirat(a, P(b), c);
+	case SYS_rmdir:         return lx_unlinkat(AT_FDCWD, P(a), AT_REMOVEDIR);
+	case SYS_unlink:        return lx_unlinkat(AT_FDCWD, P(a), 0);
+	case SYS_unlinkat:      return lx_unlinkat(a, P(b), c);
+	case SYS_rename:        return lx_renameat2(AT_FDCWD, P(a), AT_FDCWD, P(b), 0);
+	case SYS_renameat:      return lx_renameat2(a, P(b), c, P(d), 0);
+	case SYS_renameat2:     return lx_renameat2(a, P(b), c, P(d), e);
+	case SYS_link:          return lx_linkat(AT_FDCWD, P(a), AT_FDCWD, P(b), 0);
+	case SYS_linkat:        return lx_linkat(a, P(b), c, P(d), e);
+	case SYS_symlink:       return lx_symlinkat(P(a), AT_FDCWD, P(b));
+	case SYS_symlinkat:     return lx_symlinkat(P(a), b, P(c));
+	case SYS_umask:         return lx_umask(a);
+	case SYS_chdir:         return lx_chdir(P(a));
+	case SYS_fchdir:        return lx_fchdir(a);
+	case SYS_getcwd:        return lx_getcwd(P(a), b);
+	case SYS_statfs:        return lx_statfs(P(a), P(b));
+	case SYS_fstatfs:       return lx_fstatfs(a, P(b));
+	case SYS_truncate:      return lx_truncate(P(a), b);
+	case SYS_sync: {
+		long fd = lx_open("/", O_RDONLY, 0);
+		if (fd >= 0) {
+			lx_fsync(fd);
+			lx_close(fd);
+		}
+		return 0;
+	}
+
+	/* Memory (mem.c). */
+	case SYS_mmap:          return lx_mmap(P(a), b, c, d, e, f);
+	case SYS_munmap:        return lx_munmap(P(a), b);
+	case SYS_mprotect:      return lx_mprotect(P(a), b, c);
+	case SYS_brk:           return lx_brk(P(a));
+	case SYS_madvise:       return lx_madvise(P(a), b, c);
+	case SYS_memfd_create:  return lx_memfd_create(P(a), b);
+	case SYS_msync:
+	case SYS_mlock:
+	case SYS_munlock:
+	case SYS_mlockall:
+	case SYS_munlockall:    return 0;       /* (memory is never paged out) */
+
+	/* Processes (proc.c). */
+	case SYS_getpid:        return lx_getpid();
+	case SYS_getppid:       return lx_getppid();
+	case SYS_gettid:        return __pthread_self()->tid;
+	case SYS_getpgid:       return lx_getpgid(a);
+	case SYS_getsid:        return lx_getsid(a);
+	case SYS_setpgid:       return (a == 0 || a == lx_getpid()) &&
+				       (b == 0 || b == lx_getpgid(0)) ? 0 : -EPERM;
+	case SYS_setsid:        return -EPERM;
+	case SYS_exit:          lx_exit(a);
+	case SYS_exit_group:    lx_exit_group(a);
+	case SYS_wait4:         return lx_wait4(a, P(b), c, P(d));
+	case SYS_waitid:        return lx_waitid(a, b, P(c), d);
+	case SYS_getuid:
+	case SYS_geteuid:       return lx_getuid();
+	case SYS_getgid:
+	case SYS_getegid:       return lx_getgid();
+	case SYS_getresuid:     return lx_getresid(P(a), P(b), P(c), false);
+	case SYS_getresgid:     return lx_getresid(P(a), P(b), P(c), true);
+	case SYS_getgroups:     return lx_getgroups(a, P(b));
+	case SYS_setuid:        return lx_setresuid(-1, (int)a, -1);
+	case SYS_setgid:        return lx_setresgid(-1, (int)a, -1);
+	case SYS_setreuid:      return lx_setresuid((int)a, (int)b, -1);
+	case SYS_setregid:      return lx_setresgid((int)a, (int)b, -1);
+	case SYS_setresuid:     return lx_setresuid((int)a, (int)b, (int)c);
+	case SYS_setresgid:     return lx_setresgid((int)a, (int)b, (int)c);
+	case SYS_setgroups:     return lx_setgroups(a, P(b));
+	case SYS_uname:         return lx_uname(P(a));
+	case SYS_sysinfo:       return lx_sysinfo(P(a));
+	case SYS_sched_getaffinity: return lx_sched_getaffinity(a, b, P(c));
+	case SYS_sched_yield:   return lx_sched_yield();
+	case SYS_prlimit64:     return lx_prlimit64(a, b, P(c), P(d));
+	case SYS_getrlimit:     return lx_prlimit64(0, a, NULL, P(b));
+	case SYS_setrlimit:     return lx_prlimit64(0, a, P(b), NULL);
+	case SYS_getrusage:     return lx_getrusage(a, P(b));
+	case SYS_times:         return lx_times(P(a));
+	case SYS_getrandom:     return lx_getrandom(P(a), b, c);
+	case SYS_set_robust_list: return 0;     /* (robust mutexes are not recovered) */
+
+	/* Signals, futexes, clocks (signal.c). */
+	case SYS_rt_sigaction:  return lx_rt_sigaction(a, P(b), P(c), d);
+	case SYS_rt_sigprocmask: return lx_rt_sigprocmask(a, P(b), P(c), d);
+	case SYS_rt_sigpending: return lx_rt_sigpending(P(a), b);
+	case SYS_rt_sigsuspend: return lx_rt_sigsuspend(P(a), b);
+	case SYS_rt_sigtimedwait: return lx_rt_sigtimedwait(P(a), P(b), P(c), d);
+	case SYS_sigaltstack:   return lx_sigaltstack(P(a), P(b));
+	case SYS_pause: {
+		sigset_t mask;
+		lx_rt_sigprocmask(SIG_BLOCK, NULL, &mask, _NSIG / 8);
+		return lx_rt_sigsuspend(&mask, _NSIG / 8);
+	}
+	case SYS_kill:          return lx_kill(a, b);
+	case SYS_tkill:         return lx_tkill(a, b);
+	case SYS_tgkill:        return lx_tgkill(a, b, c);
+	case SYS_futex:         return lx_futex(P(a), b, c, d, P(e), f);
+	case SYS_set_tid_address: return lx_set_tid_address(P(a));
+	case SYS_clock_gettime: return lx_clock_gettime(a, P(b));
+	case SYS_clock_getres:  return lx_clock_getres(a, P(b));
+	case SYS_clock_settime: return lx_clock_settime(a, P(b));
+	case SYS_clock_nanosleep: return lx_clock_nanosleep(a, b, P(c), P(d));
+	case SYS_nanosleep:     return lx_nanosleep(P(a), P(b));
+
+	/* Waiting for files (epoll.c). */
+	case SYS_epoll_create:  return lx_epoll_create(a);
+	case SYS_epoll_create1: return lx_epoll_create1(a);
+	case SYS_epoll_ctl:     return lx_epoll_ctl(a, b, c, P(d));
+	case SYS_epoll_wait:    return lx_epoll_wait(a, P(b), c, d);
+	case SYS_epoll_pwait:   return lx_epoll_pwait(a, P(b), c, d, P(e), f);
+	case SYS_poll:          return lx_poll(P(a), b, c);
+	case SYS_ppoll:         return lx_ppoll(P(a), b, P(c), P(d), e);
+	case SYS_select:        return lx_select(a, P(b), P(c), P(d), P(e));
+	case SYS_pselect6:      return lx_pselect6(a, P(b), P(c), P(d), P(e), P(f));
+
+	/* Sockets (socket.c). */
+	case SYS_socket:        return lx_socket(a, b, c);
+	case SYS_socketpair:    return lx_socketpair(a, b, c, P(d));
+	case SYS_bind:          return lx_bind(a, P(b), c);
+	case SYS_connect:       return lx_connect(a, P(b), c);
+	case SYS_listen:        return lx_listen(a, b);
+	case SYS_accept:        return lx_accept(a, P(b), P(c));
+	case SYS_accept4:       return lx_accept4(a, P(b), P(c), d);
+	case SYS_sendto:        return lx_sendto(a, P(b), c, d, P(e), f);
+	case SYS_recvfrom:      return lx_recvfrom(a, P(b), c, d, P(e), P(f));
+	case SYS_sendmsg:       return lx_sendmsg(a, P(b), c);
+	case SYS_recvmsg:       return lx_recvmsg(a, P(b), c);
+	case SYS_shutdown:      return lx_shutdown(a, b);
+	case SYS_getsockname:   return lx_getsockname(a, P(b), P(c));
+	case SYS_getpeername:   return lx_getpeername(a, P(b), P(c));
+	case SYS_setsockopt:    return lx_setsockopt(a, b, c, P(d), e);
+	case SYS_getsockopt:    return lx_getsockopt(a, b, c, P(d), P(e));
+
+	default:
+		return -ENOSYS;
+	}
+}

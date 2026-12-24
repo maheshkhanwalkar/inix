@@ -1,0 +1,84 @@
+/*
+ * Inix's system interface under musl (see dispatch.c): what its files
+ * share.
+ *
+ * File descriptors are kept here, in the process, as in Unix they are
+ * kept in the kernel: a descriptor points to an open file object, which
+ * dup() shares and which carries the offset and the status flags.  An
+ * open file is mostly a handle to the server implementing it (OF_FILE),
+ * and reads and writes become IPC calls on that handle.  Kernel log
+ * files let the first process print before any server runs.
+ *
+ * Threads may use and close descriptors at once: a caller gets an open
+ * file with a reference (fd_get) and gives it back (of_put), so a file
+ * closed meanwhile goes only when the last user is done with it.
+ */
+#ifndef _LIBC_SYSCALL_FD_H_
+#define _LIBC_SYSCALL_FD_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#define FD_MAX 1024
+
+enum of_type {
+	OF_KLOG = 1,            /* write only: the kernel log */
+	OF_FILE = 2,            /* served over IPC (files, pipes, terminals, sockets) */
+	OF_EPOLL = 3,           /* an epoll instance (epoll.c); handle: its endpoint */
+	OF_MEMOBJ = 4,          /* memfd_create (mem.c); handle: the object, 0: none yet */
+	OF_PROC = 5,            /* a process (proc.c); handle: the process */
+};
+
+struct epoll;
+
+struct ofile {
+	enum of_type type;
+	int handle;
+	unsigned flags;         /* O_ACCMODE and the status flags (O_APPEND, O_NONBLOCK) */
+	off_t offset;
+	volatile int lock[1];   /* for offset */
+	volatile int refs;      /* descriptors and callers using it */
+	char *path;             /* what it was opened as (absolute), or NULL */
+	struct epoll *epoll;    /* OF_EPOLL */
+};
+
+/* of->flags: a terminal set raw (io.c), not a Linux flag. */
+#define O_TTY_RAW 0x40000000
+
+/* fd.c */
+struct ofile *of_new(enum of_type type, int handle, unsigned flags);
+void of_put(struct ofile *of);
+struct ofile *fd_get(int fd);           /* with a reference, or NULL */
+int fd_install(struct ofile *of, int min, bool cloexec);   /* takes over of's reference */
+int fd_install_at(struct ofile *of, int fd, bool cloexec);
+void fd_close_exec(void);               /* close those marked close-on-exec */
+bool fd_cloexec(int fd);
+
+/* path.c */
+int vfs_handle(void);
+long abspath(int dirfd, const char *path, char *out);  /* out: PATH_MAX bytes */
+extern char __cwd[];
+
+/* io.c */
+struct stat;
+struct io_stat;
+long file_close(int handle);            /* FILE_CLOSE, then the handle */
+void stat_from_io(struct stat *st, const struct io_stat *io);
+long of_stat(struct ofile *of, struct stat *st);
+long open_pair(int server, uint32_t create, uint32_t other, unsigned flags0, unsigned flags1,
+	       int fds[2], int flags);
+long lx_close(int fd);
+
+/* proc.c */
+long proc_read(struct ofile *of, void *buf, size_t n);
+
+/* start.c */
+extern int __ns_handle, __boot_handle;
+
+/* epoll.c, mem.c */
+void epoll_free(struct epoll *e);
+long memfd_truncate(struct ofile *of, off_t len);
+
+#endif

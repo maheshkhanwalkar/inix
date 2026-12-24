@@ -1,0 +1,210 @@
+/*
+ * The descriptor table (see fd.h), and the calls that only change it:
+ * close, dup, dup2, dup3, fcntl.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <inix/sys.h>
+#include "atomic.h"
+#include "fd.h"
+#include "lx.h"
+#include "lock.h"
+
+static struct ofile *table[FD_MAX];
+static bool cloexec[FD_MAX];
+static volatile int table_lock[1];
+
+struct ofile *of_new(enum of_type type, int handle, unsigned flags)
+{
+	struct ofile *of = calloc(1, sizeof(*of));
+	if (of) {
+		of->type = type;
+		of->handle = handle;
+		of->flags = flags;
+		of->refs = 1;
+	}
+	return of;
+}
+
+static void of_release(struct ofile *of)
+{
+	switch (of->type) {
+	case OF_FILE:
+		file_close(of->handle);
+		break;
+	case OF_EPOLL:
+		epoll_free(of->epoll);
+		break;
+	case OF_MEMOBJ:
+	case OF_PROC:
+		if (of->handle)
+			sys_handle_close(of->handle);
+		break;
+	case OF_KLOG:
+		break;
+	}
+	free(of->path);
+	free(of);
+}
+
+void of_put(struct ofile *of)
+{
+	if (of && a_fetch_add(&of->refs, -1) == 1)
+		of_release(of);
+}
+
+struct ofile *fd_get(int fd)
+{
+	struct ofile *of = NULL;
+
+	if (fd < 0 || fd >= FD_MAX)
+		return NULL;
+	LOCK(table_lock);
+	if ((of = table[fd]))
+		a_inc(&of->refs);
+	UNLOCK(table_lock);
+	return of;
+}
+
+/* Put of at fd (the table locked), closing what was there. */
+static struct ofile *place(struct ofile *of, int fd, bool exec)
+{
+	struct ofile *old = table[fd];
+	table[fd] = of;
+	cloexec[fd] = exec;
+	return old;
+}
+
+int fd_install(struct ofile *of, int min, bool exec)
+{
+	if (!of)
+		return -ENOMEM;
+	LOCK(table_lock);
+	for (int fd = min < 0 ? 0 : min; fd < FD_MAX; fd++) {
+		if (!table[fd]) {
+			place(of, fd, exec);
+			UNLOCK(table_lock);
+			return fd;
+		}
+	}
+	UNLOCK(table_lock);
+	of_put(of);
+	return -EMFILE;
+}
+
+int fd_install_at(struct ofile *of, int fd, bool exec)
+{
+	if (fd < 0 || fd >= FD_MAX) {
+		of_put(of);
+		return -EBADF;
+	}
+	LOCK(table_lock);
+	struct ofile *old = place(of, fd, exec);
+	UNLOCK(table_lock);
+	of_put(old);
+	return fd;
+}
+
+bool fd_cloexec(int fd)
+{
+	return fd >= 0 && fd < FD_MAX && cloexec[fd];
+}
+
+void fd_close_exec(void)
+{
+	for (int fd = 0; fd < FD_MAX; fd++) {
+		struct ofile *of = NULL;
+		LOCK(table_lock);
+		if (cloexec[fd])
+			of = place(NULL, fd, false);
+		UNLOCK(table_lock);
+		of_put(of);
+	}
+}
+
+long lx_close(int fd)
+{
+	if (fd < 0 || fd >= FD_MAX)
+		return -EBADF;
+	LOCK(table_lock);
+	struct ofile *of = place(NULL, fd, false);
+	UNLOCK(table_lock);
+	if (!of)
+		return -EBADF;
+	of_put(of);
+	return 0;
+}
+
+long lx_dup(int fd)
+{
+	struct ofile *of = fd_get(fd);
+	return of ? fd_install(of, 0, false) : -EBADF;
+}
+
+long lx_dup3(int fd, int newfd, int flags)
+{
+	if (flags & ~O_CLOEXEC)
+		return -EINVAL;
+	if (fd == newfd)
+		return -EINVAL;
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	return fd_install_at(of, newfd, flags & O_CLOEXEC);
+}
+
+long lx_dup2(int fd, int newfd)
+{
+	if (fd == newfd) {
+		struct ofile *of = fd_get(fd);
+		of_put(of);
+		return of ? newfd : -EBADF;
+	}
+	return lx_dup3(fd, newfd, 0);
+}
+
+/* The status flags fcntl may change. */
+#define SETFL_MASK (O_APPEND | O_NONBLOCK)
+
+long lx_fcntl(int fd, int cmd, long arg)
+{
+	struct ofile *of = fd_get(fd);
+	long r = 0;
+
+	if (!of)
+		return -EBADF;
+	switch (cmd) {
+	case F_DUPFD:
+	case F_DUPFD_CLOEXEC:
+		return fd_install(of, arg, cmd == F_DUPFD_CLOEXEC);
+	case F_GETFD:
+		r = fd_cloexec(fd) ? FD_CLOEXEC : 0;
+		break;
+	case F_SETFD:
+		LOCK(table_lock);
+		if (table[fd] == of)
+			cloexec[fd] = arg & FD_CLOEXEC;
+		UNLOCK(table_lock);
+		break;
+	case F_GETFL:
+		r = of->flags;
+		break;
+	case F_SETFL:
+		of->flags = (of->flags & ~SETFL_MASK) | (arg & SETFL_MASK);
+		break;
+	case F_GETLK:
+		/* Record locks are not kept: every region is free. */
+		((struct flock *)arg)->l_type = F_UNLCK;
+		break;
+	case F_SETLK:
+	case F_SETLKW:
+	case F_OFD_SETLK:
+	case F_OFD_SETLKW:
+		break;          /* (nobody else holds one) */
+	default:
+		r = -EINVAL;
+	}
+	of_put(of);
+	return r;
+}

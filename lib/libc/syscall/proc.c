@@ -1,0 +1,319 @@
+/*
+ * Processes: ids, exit, waiting for children, signals sent, credentials,
+ * limits and the like.
+ *
+ * Inix waits for a process through a handle to it; children started by
+ * posix_spawn are kept with theirs until waitpid has reported their
+ * exit, so that the kernel keeps them until then.
+ */
+#include <errno.h>
+#include <limits.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/sysinfo.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <inix/sys.h>
+#include "fd.h"
+#include "lock.h"
+#include "lx.h"
+
+/* ------------------------------------------------------- children */
+
+struct child {
+	int pid;
+	int handle;
+	struct child *next;
+};
+
+static struct child *children;
+static volatile int children_lock[1];
+
+void child_add(int pid, int handle)
+{
+	struct child *c = malloc(sizeof(*c));
+	if (!c) {
+		sys_handle_close(handle);       /* (waitpid still reports it, while it lasts) */
+		return;
+	}
+	*c = (struct child){ pid, handle, NULL };
+	LOCK(children_lock);
+	c->next = children;
+	children = c;
+	UNLOCK(children_lock);
+}
+
+/* An exit was reported: its handle is not needed any more. */
+static void child_gone(int pid)
+{
+	struct child **p, *c = NULL;
+
+	LOCK(children_lock);
+	for (p = &children; *p; p = &(*p)->next) {
+		if ((*p)->pid == pid) {
+			c = *p;
+			*p = c->next;
+			break;
+		}
+	}
+	UNLOCK(children_lock);
+	if (c) {
+		sys_handle_close(c->handle);
+		free(c);
+	}
+}
+
+long lx_wait4(int pid, int *status, int options, struct rusage *ru)
+{
+	int st = 0;
+
+	if (options & ~(WNOHANG | WUNTRACED | WCONTINUED))
+		return -EINVAL;
+	long r = sys_waitpid(pid, options, &st);
+	if (r > 0 && (WIFEXITED(st) || WIFSIGNALED(st)))
+		child_gone(r);
+	if (r > 0 && status)
+		*status = st;
+	if (ru)
+		memset(ru, 0, sizeof(*ru));
+	return r;
+}
+
+long lx_waitid(idtype_t type, id_t id, siginfo_t *info, int options)
+{
+	int st, pid = type == P_PID ? (int)id : type == P_PGID ? -(int)id : -1;
+
+	if (type != P_PID && type != P_PGID && type != P_ALL)
+		return -EINVAL;
+	if (!(options & (WEXITED | WSTOPPED | WCONTINUED)) ||
+	    (options & ~(WEXITED | WSTOPPED | WCONTINUED | WNOHANG)))
+		return -EINVAL;     /* (WNOWAIT is not kept to) */
+	long r = lx_wait4(pid, &st, (options & WNOHANG) | (options & WSTOPPED ? WUNTRACED : 0) |
+			  (options & WCONTINUED), NULL);
+	if (r < 0)
+		return r;
+	if (info) {
+		memset(info, 0, sizeof(*info));
+		if (r > 0) {
+			info->si_signo = SIGCHLD;
+			info->si_pid = r;
+			info->si_code = WIFEXITED(st) ? CLD_EXITED : WIFSIGNALED(st) ? CLD_KILLED :
+					WIFSTOPPED(st) ? CLD_STOPPED : CLD_CONTINUED;
+			info->si_status = WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ?
+					  WTERMSIG(st) : WIFSTOPPED(st) ? WSTOPSIG(st) : SIGCONT;
+		}
+	}
+	return 0;
+}
+
+/* A process descriptor (proc_fd): reading waits for its exit, and gives the status. */
+long proc_read(struct ofile *of, void *buf, size_t n)
+{
+	if (n < sizeof(int))
+		return -EINVAL;
+	long st = sys_wait(of->handle, 0);      /* (a signal: EINTR) */
+	if (st < 0)
+		return st;
+	*(int *)buf = st;
+	return sizeof(int);
+}
+
+/* ------------------------------------------------------ ids, exit */
+
+long lx_getppid(void)
+{
+	struct proc_info pi;
+	long pid = sys_getpid();
+	return sys_proc_info(pid - 1, &pi) == pid ? pi.ppid : 0;
+}
+
+long lx_getpid(void)
+{
+	return sys_getpid();
+}
+
+long lx_getpgid(int pid)
+{
+	return sys_getpgid(pid);
+}
+
+/* There is one session; its leader is the process's group's. */
+long lx_getsid(int pid)
+{
+	return sys_getpgid(pid);
+}
+
+/* musl ends a thread so, once its stack is not needed (see __unmapself.S). */
+long lx_exit(int status)
+{
+	sys_thread_exit();
+}
+
+long lx_exit_group(int status)
+{
+	sys_exit(status & 0xff);
+}
+
+/* ------------------------------------------------------ credentials */
+
+/* Real, effective and saved ids are the same: there is no set-user-id. */
+long lx_getuid(void)
+{
+	struct cred cr;
+	sys_getcred(&cr);
+	return cr.uid;
+}
+
+long lx_getgid(void)
+{
+	struct cred cr;
+	sys_getcred(&cr);
+	return cr.gid;
+}
+
+long lx_getresid(unsigned *r, unsigned *e, unsigned *s, bool group)
+{
+	struct cred cr;
+	sys_getcred(&cr);
+	*r = *e = *s = group ? cr.gid : cr.uid;
+	return 0;
+}
+
+long lx_getgroups(int n, gid_t *list)
+{
+	struct cred cr;
+	sys_getcred(&cr);
+	if (n == 0)
+		return cr.ngroups;
+	if ((unsigned)n < cr.ngroups)
+		return -EINVAL;
+	for (unsigned i = 0; i < cr.ngroups; i++)
+		list[i] = cr.groups[i];
+	return cr.ngroups;
+}
+
+/* Changing ids: root may; others may only "change" to what they are. */
+static long set_ids(long uid, long gid, long ngroups, const gid_t *groups)
+{
+	struct cred cr;
+	sys_getcred(&cr);
+	struct cred new = cr;
+	if (uid != -1)
+		new.uid = uid;
+	if (gid != -1)
+		new.gid = gid;
+	if (ngroups >= 0) {
+		if (ngroups > CRED_NGROUPS)
+			return -EINVAL;
+		new.ngroups = ngroups;
+		for (long i = 0; i < ngroups; i++)
+			new.groups[i] = groups[i];
+	}
+	if (!memcmp(&new, &cr, sizeof(cr)))
+		return 0;
+	return cr.uid == 0 ? sys_setcred(&new) : -EPERM;
+}
+
+long lx_setresuid(long r, long e, long s)
+{
+	if ((r != -1 && e != -1 && r != e) || (s != -1 && e != -1 && s != e))
+		return -EINVAL;     /* (they are one id here) */
+	return set_ids(e != -1 ? e : r != -1 ? r : s, -1, -1, NULL);
+}
+
+long lx_setresgid(long r, long e, long s)
+{
+	if ((r != -1 && e != -1 && r != e) || (s != -1 && e != -1 && s != e))
+		return -EINVAL;
+	return set_ids(-1, e != -1 ? e : r != -1 ? r : s, -1, NULL);
+}
+
+long lx_setgroups(long n, const gid_t *list)
+{
+	return n < 0 ? -EINVAL : set_ids(-1, -1, n, list);
+}
+
+/* ------------------------------------------------------ the system */
+
+long lx_uname(struct utsname *u)
+{
+	struct sys_sysinfo si;
+	sys_sysinfo(&si);
+	memset(u, 0, sizeof(*u));
+	strcpy(u->sysname, si.sysname);
+	strcpy(u->nodename, "inix");
+	strcpy(u->release, si.release);
+	strcpy(u->version, si.release);
+	strcpy(u->machine, si.machine);
+	return 0;
+}
+
+long lx_sysinfo(struct sysinfo *info)
+{
+	struct sys_sysinfo si;
+	sys_sysinfo(&si);
+	*info = (struct sysinfo){ .uptime = si.uptime_ns / 1000000000, .totalram = si.mem_total,
+				  .freeram = si.mem_free, .procs = si.nprocs, .mem_unit = 1 };
+	return 0;
+}
+
+/* Every CPU, for sysconf(_SC_NPROCESSORS_ONLN). */
+long lx_sched_getaffinity(int pid, size_t size, unsigned long *mask)
+{
+	struct sys_sysinfo si;
+	sys_sysinfo(&si);
+	size_t n = (si.ncpus + 8 * sizeof(long) - 1) / (8 * sizeof(long)) * sizeof(long);
+	if (size < n)
+		return -EINVAL;
+	memset(mask, 0, n);
+	for (unsigned i = 0; i < si.ncpus; i++)
+		mask[i / (8 * sizeof(long))] |= 1ul << (i % (8 * sizeof(long)));
+	return n;
+}
+
+/* Limits: none, but for the descriptors (and a usual stack). */
+long lx_prlimit64(int pid, int resource, const struct rlimit *new, struct rlimit *old)
+{
+	if (pid && pid != sys_getpid())
+		return -ESRCH;
+	if (resource < 0 || resource >= RLIM_NLIMITS)
+		return -EINVAL;
+	if (old) {
+		old->rlim_cur = old->rlim_max = RLIM_INFINITY;
+		if (resource == RLIMIT_NOFILE)
+			old->rlim_cur = old->rlim_max = FD_MAX;
+		else if (resource == RLIMIT_STACK)
+			old->rlim_cur = 8 << 20;
+	}
+	return new && new->rlim_cur > new->rlim_max ? -EINVAL : 0;   /* (taken, not kept) */
+}
+
+long lx_getrusage(int who, struct rusage *ru)
+{
+	memset(ru, 0, sizeof(*ru));
+	return 0;
+}
+
+long lx_times(struct tms *t)
+{
+	if (t)
+		memset(t, 0, sizeof(*t));
+	return sys_clock() / (1000000000 / 100);       /* in sysconf(_SC_CLK_TCK) ticks */
+}
+
+/* What getrandom asks of the kernel, 256 bytes at a time. */
+long lx_getrandom(void *buf, size_t n, unsigned flags)
+{
+	size_t done = 0;
+	while (done < n) {
+		long r = sys_getrandom((char *)buf + done, n - done < 256 ? n - done : 256);
+		if (r <= 0)
+			return done ? (long)done : r;
+		done += r;
+	}
+	return done;
+}

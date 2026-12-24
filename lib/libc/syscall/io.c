@@ -1,0 +1,498 @@
+/*
+ * I/O on descriptors: read, write and their variants, lseek, fstat,
+ * ftruncate, fsync, getdents64, ioctl (terminals), pipe2.  Reads and
+ * writes on served files are IPC calls with the data as bulk; the
+ * offset lives here, in the open file object.
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
+#include <inix/sys.h>
+#include "fd.h"
+#include "lx.h"
+#include "lock.h"
+
+long file_close(int handle)
+{
+	struct ipc_msg m = { .tag = FILE_CLOSE };
+	ipc_call(handle, &m);
+	return sys_handle_close(handle);
+}
+
+/* A file's status as Linux gives it, from a server's struct io_stat. */
+void stat_from_io(struct stat *st, const struct io_stat *io)
+{
+	*st = (struct stat){
+		.st_dev = io->dev, .st_ino = io->ino, .st_mode = io->mode,
+		.st_nlink = io->nlink, .st_uid = io->uid, .st_gid = io->gid,
+		.st_rdev = io->rdev, .st_size = io->size, .st_blksize = io->blksize,
+		.st_blocks = io->blocks,
+		.st_atim = { io->atime, 0 }, .st_mtim = { io->mtime, 0 },
+		.st_ctim = { io->ctime, 0 },
+	};
+}
+
+long of_stat(struct ofile *of, struct stat *st)
+{
+	struct io_stat io;
+
+	switch (of->type) {
+	case OF_KLOG:
+		*st = (struct stat){ .st_mode = S_IFCHR | 0222, .st_blksize = 4096 };
+		return 0;
+	case OF_MEMOBJ:
+		*st = (struct stat){ .st_mode = S_IFREG | 0600, .st_blksize = 4096,
+				     .st_size = of->handle ? sys_memobj_size(of->handle) : 0 };
+		return 0;
+	case OF_FILE: {
+		struct ipc_msg m = { .tag = FILE_STAT, .rbuf = &io, .rmax = sizeof(io) };
+		long r = ipc_rpc(of->handle, &m);
+		if (r == 0 && m.rlen != sizeof(io))
+			r = -EIO;
+		if (r == 0)
+			stat_from_io(st, &io);
+		return r;
+	}
+	default:
+		*st = (struct stat){ .st_mode = 0600, .st_blksize = 4096 };     /* (anonymous) */
+		return 0;
+	}
+}
+
+/* Read at off; served files may return less than asked (IPC_MAX_BULK at most). */
+static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
+{
+	switch (of->type) {
+	case OF_KLOG:
+		return 0;       /* the kernel log has no input */
+	case OF_PROC:
+		return proc_read(of, buf, n);
+	case OF_FILE:
+		break;
+	default:
+		return -EINVAL;
+	}
+	if ((of->flags & O_ACCMODE) == O_WRONLY)
+		return -EBADF;
+	if (n > IPC_MAX_BULK)
+		n = IPC_MAX_BULK;
+	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n }, .rbuf = buf, .rmax = n };
+	long r = ipc_rpc(of->handle, &m);
+	return r < 0 ? r : (long)m.rlen;
+}
+
+/* Write at off (-1: at the end); all of it, unless an error stops it. */
+static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
+{
+	size_t done = 0;
+
+	if (of->type == OF_KLOG) {
+		while (done < n) {
+			long r = sys_debug_write((const char *)buf + done, n - done);
+			if (r <= 0)
+				return done ? (long)done : r;
+			done += r;
+		}
+		return done;
+	}
+	if (of->type != OF_FILE)
+		return -EINVAL;
+	if ((of->flags & O_ACCMODE) == O_RDONLY)
+		return -EBADF;
+	while (done < n) {
+		size_t chunk = n - done < IPC_MAX_BULK ? n - done : IPC_MAX_BULK;
+		struct ipc_msg m = { .tag = FILE_WRITE,
+				     .w = { off < 0 ? (uint64_t)-1 : (uint64_t)(off + done) },
+				     .sbuf = (const char *)buf + done, .slen = chunk };
+		long r = ipc_rpc(of->handle, &m);
+		if (r <= 0)
+			return done ? (long)done : r ? r : -EIO;
+		done += r;
+		if ((size_t)r < chunk)
+			break;          /* (a non-blocking pipe, say) */
+	}
+	return done;
+}
+
+long lx_pread64(int fd, void *buf, size_t n, off_t off)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = off < 0 ? -EINVAL : of_pread(of, buf, n, off);
+	of_put(of);
+	return r;
+}
+
+long lx_pwrite64(int fd, const void *buf, size_t n, off_t off)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = off < 0 ? -EINVAL : of_pwrite(of, buf, n, off);
+	of_put(of);
+	return r;
+}
+
+/*
+ * At the file's offset, which moves past what was read or written.
+ * Calls on one open file are not made atomic with each other (a
+ * pipe's or a terminal's server keeps no offset anyway).
+ */
+static long rw(int fd, void *buf, size_t n, bool writing)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	off_t off = of->offset;
+	long r = writing ? of_pwrite(of, buf, n, of->flags & O_APPEND ? -1 : off)
+			 : of_pread(of, buf, n, off);
+	if (r > 0) {
+		LOCK(of->lock);
+		of->offset += r;
+		UNLOCK(of->lock);
+	}
+	of_put(of);
+	return r;
+}
+
+long lx_read(int fd, void *buf, size_t n)
+{
+	return rw(fd, buf, n, false);
+}
+
+long lx_write(int fd, const void *buf, size_t n)
+{
+	return rw(fd, (void *)buf, n, true);
+}
+
+/* One buffer after another, stopping at a short transfer. */
+static long rwv(int fd, const struct iovec *iov, int cnt, off_t off, bool writing)
+{
+	long total = 0;
+
+	if (cnt < 0 || cnt > IOV_MAX)
+		return -EINVAL;
+	for (int i = 0; i < cnt; i++) {
+		if (!iov[i].iov_len)
+			continue;
+		long r = off < 0 ? rw(fd, iov[i].iov_base, iov[i].iov_len, writing)
+				 : writing ? lx_pwrite64(fd, iov[i].iov_base, iov[i].iov_len, off + total)
+					   : lx_pread64(fd, iov[i].iov_base, iov[i].iov_len, off + total);
+		if (r < 0)
+			return total ? total : r;
+		total += r;
+		if ((size_t)r < iov[i].iov_len)
+			break;
+	}
+	return total;
+}
+
+long lx_readv(int fd, const struct iovec *iov, int cnt)
+{
+	return rwv(fd, iov, cnt, -1, false);
+}
+
+long lx_writev(int fd, const struct iovec *iov, int cnt)
+{
+	return rwv(fd, iov, cnt, -1, true);
+}
+
+long lx_preadv(int fd, const struct iovec *iov, int cnt, off_t off)
+{
+	return off < 0 ? -EINVAL : rwv(fd, iov, cnt, off, false);
+}
+
+long lx_pwritev(int fd, const struct iovec *iov, int cnt, off_t off)
+{
+	return off < 0 ? -EINVAL : rwv(fd, iov, cnt, off, true);
+}
+
+long lx_lseek(int fd, off_t off, int whence)
+{
+	struct ofile *of = fd_get(fd);
+	struct stat st;
+	long r = 0;
+
+	if (!of)
+		return -EBADF;
+	LOCK(of->lock);
+	switch (whence) {
+	case SEEK_SET:
+		break;
+	case SEEK_CUR:
+		off += of->offset;
+		break;
+	case SEEK_END:
+		if ((r = of_stat(of, &st)) == 0)
+			off += st.st_size;
+		break;
+	default:
+		r = -EINVAL;
+	}
+	if (r == 0 && off < 0)
+		r = -EINVAL;
+	if (r == 0)
+		r = of->offset = off;
+	UNLOCK(of->lock);
+	of_put(of);
+	return r;
+}
+
+long lx_fstat(int fd, struct stat *st)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = of_stat(of, st);
+	of_put(of);
+	return r;
+}
+
+long lx_ftruncate(int fd, off_t len)
+{
+	struct ofile *of = fd_get(fd);
+	long r;
+
+	if (!of)
+		return -EBADF;
+	if (len < 0) {
+		r = -EINVAL;
+	} else if (of->type == OF_MEMOBJ) {
+		r = memfd_truncate(of, len);
+	} else if (of->type != OF_FILE || (of->flags & O_ACCMODE) == O_RDONLY) {
+		r = -EINVAL;
+	} else {
+		struct ipc_msg m = { .tag = FILE_TRUNCATE, .w = { len } };
+		r = ipc_rpc(of->handle, &m);
+	}
+	of_put(of);
+	return r;
+}
+
+long lx_fsync(int fd)
+{
+	struct ofile *of = fd_get(fd);
+	long r = 0;
+
+	if (!of)
+		return -EBADF;
+	if (of->type == OF_FILE) {
+		struct ipc_msg m = { .tag = FILE_SYNC };
+		r = ipc_rpc(of->handle, &m);
+		if (r == -ENOSYS || r == -EINVAL)
+			r = 0;          /* nothing to write back */
+	}
+	of_put(of);
+	return r;
+}
+
+/*
+ * Directory entries, as Linux's struct dirent (the C library's).  The
+ * server's are smaller (struct io_dirent), so it is asked for no more
+ * than will fit once converted.  The offset is the server's cookie for
+ * the next batch, which is every entry's d_off.
+ */
+long lx_getdents64(int fd, void *buf, size_t n)
+{
+	struct ofile *of = fd_get(fd);
+	char tmp[4096] __attribute__((aligned(8)));
+	long r;
+
+	if (!of)
+		return -EBADF;
+	if (of->type != OF_FILE) {
+		of_put(of);
+		return -ENOTDIR;
+	}
+	size_t ask = n / 3 * 2 < sizeof(tmp) ? n / 3 * 2 : sizeof(tmp);
+	LOCK(of->lock);
+	struct ipc_msg m = { .tag = FILE_READDIR, .w = { of->offset, ask },
+			     .rbuf = tmp, .rmax = ask };
+	r = ipc_rpc(of->handle, &m);
+	if (r >= 0 && (m.tag & IPC_TAG_TRUNCATED))
+		r = -EIO;               /* the server ignored our limit */
+	if (r >= 0) {
+		size_t in = 0, out = 0;
+		while (in + sizeof(struct io_dirent) <= m.rlen) {
+			const struct io_dirent *e = (const void *)(tmp + in);
+			size_t len = (offsetof(struct dirent, d_name) + e->namelen + 1 + 7) & ~7ul;
+			if (e->reclen == 0 || out + len > n)
+				break;  /* (cannot happen: we asked for little enough) */
+			struct dirent *d = (void *)((char *)buf + out);
+			d->d_ino = e->ino;
+			d->d_off = m.w[1];
+			d->d_reclen = len;
+			d->d_type = e->type;
+			memcpy(d->d_name, e->name, e->namelen);
+			d->d_name[e->namelen] = '\0';
+			in += e->reclen;
+			out += len;
+		}
+		if (out == 0 && m.rlen > 0)
+			r = -EINVAL;    /* buf too small for even one */
+		else {
+			of->offset = m.w[1];
+			r = out;
+		}
+	}
+	UNLOCK(of->lock);
+	of_put(of);
+	return r;
+}
+
+/* ------------------------------------------------------------ ioctl */
+
+static long tty_ioctl(struct ofile *of, uint64_t req, uint64_t a, uint64_t b, struct ipc_msg *m)
+{
+	if (of->type != OF_FILE)
+		return -ENOTTY;
+	*m = (struct ipc_msg){ .tag = FILE_IOCTL, .w = { req, a, b } };
+	long r = ipc_rpc(of->handle, m);
+	return r == -EINVAL || r == -ENOSYS ? -ENOTTY : r;
+}
+
+/*
+ * A terminal is cooked (line editing, echo, ^C) or raw; struct termios
+ * says so with ICANON and ECHO, cooked with both.  What was last set
+ * is told back.
+ */
+static long tc_get(struct ofile *of, struct termios *t)
+{
+	struct ipc_msg m;
+	long r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m);       /* (a terminal?) */
+	if (r < 0)
+		return r;
+	*t = (struct termios){
+		.c_iflag = ICRNL | IXON, .c_oflag = OPOST | ONLCR, .c_cflag = CS8 | CREAD | B38400,
+		.c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK | IEXTEN,
+		.c_cc = { [VINTR] = 3, [VQUIT] = 28, [VERASE] = 127, [VKILL] = 21, [VEOF] = 4,
+			  [VMIN] = 1, [VSUSP] = 26, [VWERASE] = 23 },
+		.__c_ispeed = B38400, .__c_ospeed = B38400,
+	};
+	if (of->flags & O_TTY_RAW) {
+		t->c_iflag &= ~(ICRNL | IXON);
+		t->c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ISIG | IEXTEN);
+	}
+	return 0;
+}
+
+static long tc_set(struct ofile *of, const struct termios *t)
+{
+	struct ipc_msg m;
+	bool raw = !(t->c_lflag & ICANON) || !(t->c_lflag & ECHO);
+	long r = tty_ioctl(of, IOCTL_TTY_RAW, raw, 0, &m);
+	if (r == 0)
+		of->flags = raw ? of->flags | O_TTY_RAW : of->flags & ~O_TTY_RAW;
+	return r;
+}
+
+long lx_ioctl(int fd, unsigned long req, long arg)
+{
+	struct ofile *of = fd_get(fd);
+	struct ipc_msg m;
+	long r;
+
+	if (!of)
+		return -EBADF;
+	switch (req) {
+	case TCGETS:
+		r = tc_get(of, (struct termios *)arg);
+		break;
+	case TCSETS:
+	case TCSETSW:
+	case TCSETSF:
+		r = tc_set(of, (const struct termios *)arg);
+		break;
+	case TIOCGWINSZ:
+		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m);
+		if (r == 0)
+			*(struct winsize *)arg = (struct winsize){ .ws_col = m.w[1], .ws_row = m.w[2] };
+		break;
+	case TIOCSWINSZ: {
+		const struct winsize *ws = (const void *)arg;
+		r = tty_ioctl(of, IOCTL_TTY_SETSIZE, ws->ws_col, ws->ws_row, &m);
+		break;
+	}
+	case TIOCGPGRP:
+		r = tty_ioctl(of, IOCTL_TTY_GETPGRP, 0, 0, &m);
+		if (r == 0)
+			*(int *)arg = m.w[1];
+		break;
+	case TIOCSPGRP:
+		r = tty_ioctl(of, IOCTL_TTY_SETPGRP, *(const int *)arg, 0, &m);
+		break;
+	case TCFLSH:
+	case TCXONC:
+	case TCSBRK:
+		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m) < 0 ? -ENOTTY : 0;   /* (nothing to do) */
+		break;
+	case FIONBIO:
+		of->flags = *(const int *)arg ? of->flags | O_NONBLOCK : of->flags & ~O_NONBLOCK;
+		r = 0;
+		break;
+	default:
+		r = -ENOTTY;
+	}
+	of_put(of);
+	return r;
+}
+
+/* ------------------------------------------------------------ pipes */
+
+/* A pair of new files from a server's request (PIPE_*, PTY_*): their descriptors. */
+long open_pair(int server, uint32_t create, uint32_t other, unsigned flags0, unsigned flags1,
+	       int fds[2], int flags)
+{
+	struct ipc_msg m = { .tag = create };
+	long r = ipc_rpc(server, &m);
+
+	if (r < 0)
+		return r;
+	int h0 = m.w[3];
+	m = (struct ipc_msg){ .tag = other };
+	if ((r = ipc_rpc(h0, &m)) < 0) {
+		file_close(h0);
+		return r;
+	}
+	int h1 = m.w[3];
+	unsigned st = flags & O_NONBLOCK;
+	int a = fd_install(of_new(OF_FILE, h0, flags0 | st), 0, flags & O_CLOEXEC);
+	if (a < 0) {
+		file_close(h1);
+		return a;
+	}
+	int b = fd_install(of_new(OF_FILE, h1, flags1 | st), 0, flags & O_CLOEXEC);
+	if (b < 0) {
+		lx_close(a);
+		return b;
+	}
+	fds[0] = a;
+	fds[1] = b;
+	return 0;
+}
+
+long lx_pipe2(int fds[2], int flags)
+{
+	static int server;
+
+	if (flags & ~(O_CLOEXEC | O_NONBLOCK))
+		return -EINVAL;
+	if (!server) {
+		int h = ns_lookup("pipe", true);
+		if (h < 0)
+			return h;
+		server = h;
+	}
+	return open_pair(server, PIPE_CREATE, PIPE_WRITER, O_RDONLY, O_WRONLY, fds, flags);
+}

@@ -1,0 +1,417 @@
+/*
+ * Starting programs: Inix's spawn (<inix/spawn.h>), which builds the
+ * startup block (startup.h) a child's libc unpacks, and posix_spawn on
+ * top of it.  There is no fork or exec.
+ *
+ * A child is given the descriptors not marked close-on-exec (or those
+ * it is told to have), as many as fit in its handles: each served
+ * file's handle goes with it, after a FILE_DUP to its server, which
+ * then expects one more FILE_CLOSE.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/spawn.h>
+#include <inix/sys.h>
+#include "atomic.h"
+#include "fd.h"
+#include "lx.h"
+#include "../inix/libc.h"
+#include "lock.h"
+#include "startup.h"
+
+extern char **__environ;
+
+int spawn_fd(int fd, struct spawn_fd *out)
+{
+	struct ofile *of = fd_get(fd);
+	int r = -EBADF;
+
+	/* An epoll instance, a memfd, a process, are ours alone. */
+	if (of && (of->type == OF_FILE || of->type == OF_KLOG)) {
+		*out = (struct spawn_fd){ .fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
+					  .flags = of->flags & ~O_TTY_RAW, .offset = of->offset };
+		r = 0;
+	}
+	of_put(of);
+	return r;
+}
+
+/* Send FILE_DUP or FILE_CLOSE for each served descriptor passed on. */
+static void file_refs(const struct spawn_fd *fds, int nfds, uint32_t label)
+{
+	for (int i = 0; i < nfds; i++) {
+		if (fds[i].handle) {
+			struct ipc_msg m = { .tag = label };
+			ipc_call(fds[i].handle, &m);
+		}
+	}
+}
+
+/* Our descriptors a child inherits, as many as fit in n. */
+static int inherited(struct spawn_fd *out, int n)
+{
+	int count = 0;
+	for (int fd = 0; fd < FD_MAX && count < n; fd++)
+		if (!fd_cloexec(fd) && spawn_fd(fd, &out[count]) == 0)
+			count++;
+	return count;
+}
+
+int spawn_image(const void *image, size_t len, char *const argv[],
+		char *const envp[], const struct spawn_opts *opts)
+{
+	static const struct spawn_opts none;
+	int handles[SPAWN_MAX_HANDLES];
+	struct spawn_handle named[SPAWN_MAX_HANDLES];
+	struct spawn_fd mine[SPAWN_MAX_HANDLES];
+	struct startup_fd fds[SPAWN_MAX_HANDLES];
+	int argc = 0, envc = 0, nfds = 0, nhandles = 0, nnamed = 0;
+
+	if (!opts)
+		opts = &none;
+	if (!envp)
+		envp = __environ;
+	const char *cwd = opts->cwd ? opts->cwd : __cwd;
+	size_t strsize = strlen(cwd) + 1;
+	while (argv[argc])
+		strsize += strlen(argv[argc++]) + 1;
+	while (envp && envp[envc])
+		strsize += strlen(envp[envc++]) + 1;
+
+	/*
+	 * The child's handles: those passed by name (the caller's, the boot
+	 * handle, the name service), then the descriptors'.  The child's
+	 * handle numbers start at 1, in this order.
+	 */
+	if (opts->nhandles < 0 || opts->nhandles > SPAWN_MAX_HANDLES - 2)
+		return -EINVAL;
+	for (int i = 0; i < opts->nhandles; i++)
+		named[nnamed++] = opts->handles[i];
+	if (opts->boot)
+		named[nnamed++] = (struct spawn_handle){ "boot", opts->boot };
+	if (__ns_handle)
+		named[nnamed++] = (struct spawn_handle){ "ns", __ns_handle };
+	for (int i = 0; i < nnamed; i++) {
+		handles[nhandles++] = named[i].handle;
+		strsize += strlen(named[i].name) + 1;
+	}
+	const struct spawn_fd *pass = opts->fds;
+	int npass = opts->nfds;
+	if (!pass) {
+		pass = mine;
+		npass = inherited(mine, SPAWN_MAX_HANDLES - nhandles);
+	}
+	if (npass < 0 || npass > SPAWN_MAX_HANDLES - nhandles)
+		return -EMFILE;
+	for (int i = 0; i < npass; i++) {
+		fds[nfds] = (struct startup_fd){ .fd = pass[i].fd, .flags = pass[i].flags,
+						 .offset = pass[i].offset, .type = OF_KLOG };
+		if (pass[i].handle) {
+			handles[nhandles++] = pass[i].handle;
+			fds[nfds].type = OF_FILE;
+			fds[nfds].handle = nhandles;
+		}
+		nfds++;
+	}
+
+	size_t named_at = sizeof(struct startup_hdr) + nfds * sizeof(struct startup_fd);
+	size_t offs_at = named_at + nnamed * sizeof(struct startup_handle);
+	size_t str_at = offs_at + (argc + envc) * sizeof(uint32_t);
+	size_t total = str_at + strsize;
+	char *block = malloc(total);
+	if (!block)
+		return -ENOMEM;
+
+	struct startup_hdr *h = (struct startup_hdr *)block;
+	*h = (struct startup_hdr){ .magic = STARTUP_MAGIC, .argc = argc, .envc = envc,
+				   .nfds = nfds, .nhandles = nnamed };
+	memcpy(h + 1, fds, nfds * sizeof(fds[0]));
+	struct startup_handle *sh = (struct startup_handle *)(block + named_at);
+	size_t pos = str_at;
+	for (int i = 0; i < nnamed; i++) {
+		size_t n = strlen(named[i].name) + 1;
+		memcpy(block + pos, named[i].name, n);
+		sh[i] = (struct startup_handle){ .name = pos, .handle = i + 1 };
+		pos += n;
+	}
+	uint32_t *offs = (uint32_t *)(block + offs_at);
+	for (int i = 0; i <= argc + envc; i++) {
+		const char *s = i < argc ? argv[i] : i < argc + envc ? envp[i - argc] : cwd;
+		size_t n = strlen(s) + 1;
+		memcpy(block + pos, s, n);
+		if (i < argc + envc)
+			offs[i] = pos;
+		else
+			h->cwd = pos;
+		pos += n;
+	}
+
+	const char *name = argc ? strrchr(argv[0], '/') : NULL;
+	struct spawn_args a = {
+		.name = name ? name + 1 : argc ? argv[0] : "?",
+		.startup = block,
+		.startup_len = total,
+		.handles = handles,
+		.nhandles = nhandles,
+		.flags = opts->flags,
+		.priority = opts->priority,
+		.pgid = opts->pgid,
+		.cred = opts->cred,
+	};
+	/* The child will close its copies: tell the servers to expect that. */
+	file_refs(pass, npass, FILE_DUP);
+	long r = sys_spawn(image, len, &a);
+	if (r < 0)
+		file_refs(pass, npass, FILE_CLOSE);
+	else if (opts->pid)
+		*opts->pid = a.pid;
+	free(block);
+	return r;
+}
+
+/* A whole regular file in malloc'ed memory. */
+int __read_file(const char *path, void **data, size_t *len)
+{
+	struct stat st;
+	long fd = lx_open(path, O_RDONLY | O_CLOEXEC, 0), r = 0;
+
+	if (fd < 0)
+		return fd;
+	if ((r = lx_fstat(fd, &st)) == 0 && !S_ISREG(st.st_mode))
+		r = -EACCES;
+	char *buf = r ? NULL : malloc(st.st_size ? st.st_size : 1);
+	off_t got = 0;
+	while (buf && got < st.st_size) {
+		long n = lx_read(fd, buf + got, st.st_size - got);
+		if (n <= 0)
+			break;
+		got += n;
+	}
+	lx_close(fd);
+	if (r == 0 && (!buf || got < st.st_size)) {
+		free(buf);
+		r = buf ? -EIO : -ENOMEM;
+	}
+	if (r == 0) {
+		*data = buf;
+		*len = st.st_size;
+	}
+	return r;
+}
+
+int spawnve(const char *path, char *const argv[], char *const envp[],
+	    const struct spawn_opts *opts)
+{
+	void *image;
+	size_t len;
+	long r = lx_faccessat(AT_FDCWD, path, X_OK, 0);
+	if (r == 0)
+		r = __read_file(path, &image, &len);
+	if (r < 0)
+		return r;
+	r = spawn_image(image, len, argv, envp, opts);
+	free(image);
+	return r;
+}
+
+int spawnv(const char *path, char *const argv[], const struct spawn_opts *opts)
+{
+	return spawnve(path, argv, NULL, opts);
+}
+
+/* Each directory of $PATH in turn, until one has 'file'. */
+static int spawn_search(const char *file, char *const argv[], char *const envp[],
+			const struct spawn_opts *opts)
+{
+	if (strchr(file, '/'))
+		return spawnve(file, argv, envp, opts);
+	const char *path = getenv("PATH");
+	if (!path)
+		path = "/bin:/sbin";
+	int r = -ENOENT;
+	while (*path) {
+		char buf[PATH_MAX];
+		size_t n = strcspn(path, ":");
+		if (n + 1 + strlen(file) < sizeof(buf)) {
+			memcpy(buf, path, n);
+			buf[n] = '/';
+			strcpy(buf + n + 1, file);
+			r = spawnve(buf, argv, envp, opts);
+			if (r != -ENOENT && r != -ENOTDIR)
+				return r;
+		}
+		path += n;
+		if (*path == ':')
+			path++;
+	}
+	return r;
+}
+
+int spawnvp(const char *file, char *const argv[], const struct spawn_opts *opts)
+{
+	return spawn_search(file, argv, NULL, opts);
+}
+
+int proc_fd(int proc)
+{
+	return fd_install(of_new(OF_PROC, proc, O_RDONLY), 0, true);
+}
+
+int proc_wait(int proc)
+{
+	long r;
+	while ((r = sys_wait(proc, 0)) == -EINTR)
+		;                       /* a signal came: keep waiting */
+	sys_handle_close(proc);
+	return r;
+}
+
+/* ------------------------------------------------------- posix_spawn */
+
+#include "process/fdop.h"         /* (musl's file actions) */
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
+
+/* path, from the directory dir (absolute), made absolute and canonical. */
+static long path_from(const char *dir, const char *path, char *out)
+{
+	char tmp[PATH_MAX];
+	size_t n = strlen(dir);
+
+	if (path[0] == '/')
+		return abspath(AT_FDCWD, path, out);
+	if (n + 1 + strlen(path) >= sizeof(tmp))
+		return -ENAMETOOLONG;
+	memcpy(tmp, dir, n);
+	tmp[n] = '/';
+	strcpy(tmp + n + 1, path);
+	return abspath(AT_FDCWD, tmp, out);
+}
+
+/*
+ * posix_spawn: the file actions are done on a copy of our descriptor
+ * table, which becomes the child's, less the descriptors then marked
+ * close-on-exec; those it opens are opened here.
+ * Of the attributes, the process group is kept; the child starts with
+ * no signal blocked or caught anyway.
+ */
+int __inix_posix_spawn(pid_t *res, const char *path, const posix_spawn_file_actions_t *fa,
+		       const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
+		       bool search)
+{
+	static struct ofile *slots[FD_MAX];     /* the child's table (one posix_spawn at a time) */
+	static bool cloexec[FD_MAX];
+	static volatile int lock[1];
+	struct spawn_fd pass[SPAWN_MAX_HANDLES];
+	char cwd[PATH_MAX];
+	int npass = 0, pid = 0;
+	long r = 0;
+
+	LOCK(lock);
+	strcpy(cwd, __cwd);
+	for (int fd = 0; fd < FD_MAX; fd++) {
+		slots[fd] = fd_get(fd);
+		cloexec[fd] = fd_cloexec(fd);
+	}
+	struct fdop *op = fa ? fa->__actions : NULL;
+	while (op && op->next)
+		op = op->next;
+	for (; op && r == 0; op = op->prev) {
+		if (op->fd < 0 || op->fd >= FD_MAX) {
+			r = -EBADF;
+			break;
+		}
+		struct ofile **s = &slots[op->fd];
+		switch (op->cmd) {
+		case FDOP_CLOSE:
+			of_put(*s);
+			*s = NULL;
+			break;
+		case FDOP_DUP2:
+			if (op->srcfd < 0 || op->srcfd >= FD_MAX || !slots[op->srcfd]) {
+				r = -EBADF;
+				break;
+			}
+			if (op->srcfd != op->fd) {
+				a_inc(&slots[op->srcfd]->refs);
+				of_put(*s);
+				*s = slots[op->srcfd];
+			}
+			cloexec[op->fd] = false;        /* (even when it is srcfd) */
+			break;
+		case FDOP_OPEN: {
+			char abs[PATH_MAX];
+			if ((r = path_from(cwd, op->path, abs)) < 0)
+				break;
+			long fd = lx_open(abs, op->oflag | O_CLOEXEC, op->mode);
+			if (fd < 0) {
+				r = fd;
+				break;
+			}
+			of_put(*s);
+			*s = fd_get(fd);
+			cloexec[op->fd] = op->oflag & O_CLOEXEC;
+			lx_close(fd);
+			break;
+		}
+		case FDOP_CHDIR:
+		case FDOP_FCHDIR: {
+			char abs[PATH_MAX];
+			struct stat st;
+			if (op->cmd == FDOP_FCHDIR) {
+				if (!*s || !(*s)->path) {
+					r = *s ? -ENOTDIR : -EBADF;
+					break;
+				}
+				strcpy(abs, (*s)->path);
+			} else if ((r = path_from(cwd, op->path, abs)) < 0) {
+				break;
+			}
+			if ((r = lx_stat(abs, &st)) == 0 && !S_ISDIR(st.st_mode))
+				r = -ENOTDIR;
+			if (r == 0)
+				strcpy(cwd, abs);
+			break;
+		}
+		}
+	}
+	for (int fd = 0; fd < FD_MAX; fd++) {
+		struct ofile *of = cloexec[fd] ? NULL : slots[fd];
+		if (r == 0 && of && (of->type == OF_FILE || of->type == OF_KLOG)) {
+			if (npass == SPAWN_MAX_HANDLES - 2)
+				r = -EMFILE;
+			else
+				pass[npass++] = (struct spawn_fd){
+					.fd = fd, .handle = of->type == OF_FILE ? of->handle : 0,
+					.flags = of->flags & ~O_TTY_RAW, .offset = of->offset };
+		}
+	}
+	if (r == 0) {
+		struct spawn_opts opts = { .pid = &pid, .cwd = cwd, .fds = pass, .nfds = npass };
+		if (attr && (attr->__flags & POSIX_SPAWN_SETPGROUP)) {
+			opts.flags |= SPAWN_SETPGID;
+			opts.pgid = attr->__pgrp;
+		}
+		r = search ? spawn_search(path, argv, envp, &opts) : spawnve(path, argv, envp, &opts);
+	}
+	/* (The files are not needed any more once the child has its handles.) */
+	for (int fd = 0; fd < FD_MAX; fd++)
+		of_put(slots[fd]);
+	UNLOCK(lock);
+	if (r < 0)
+		return -r;
+	child_add(pid, r);
+	if (res)
+		*res = pid;
+	return 0;
+}

@@ -1,0 +1,415 @@
+/*
+ * Calls on paths: they go to the VFS server (found through the name
+ * service), which forwards them to the file system holding the path.
+ * The VFS takes absolute paths, so relative ones are made absolute
+ * here, against the working directory or, for the *at calls, the path
+ * the directory descriptor was opened as.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
+#include <inix/sys.h>
+#include "fd.h"
+#include "lx.h"
+
+char __cwd[PATH_MAX] = "/";
+static mode_t cmask = 022;
+
+int vfs_handle(void)
+{
+	static int vfs;
+	if (!vfs) {
+		int h = ns_lookup("vfs", 1);
+		if (h < 0)
+			return h;
+		vfs = h;
+	}
+	return vfs;
+}
+
+/*
+ * Make path absolute, from the directory dirfd (AT_FDCWD: the working
+ * one), and canonical: no ".", "..", or repeated slashes.  ".." is
+ * taken here, so after a symbolic link to a directory it goes back
+ * where the path came from, as in a shell.
+ */
+long abspath(int dirfd, const char *path, char *out)
+{
+	char tmp[PATH_MAX];
+	size_t len = 0;
+
+	if (!*path)
+		return -ENOENT;
+	if (path[0] != '/') {
+		const char *base = __cwd;
+		struct ofile *of = NULL;
+		if (dirfd != AT_FDCWD) {
+			if (!(of = fd_get(dirfd)))
+				return -EBADF;
+			if (!of->path) {
+				of_put(of);
+				return -ENOTDIR;
+			}
+			base = of->path;
+		}
+		size_t n = strlen(base);
+		bool fits = n + 1 + strlen(path) < sizeof(tmp);
+		if (fits) {
+			memcpy(tmp, base, n);
+			tmp[n] = '/';
+			strcpy(tmp + n + 1, path);
+		}
+		of_put(of);
+		if (!fits)
+			return -ENAMETOOLONG;
+		path = tmp;
+	}
+	out[0] = '/';
+	len = 1;
+	while (*path) {
+		while (*path == '/')
+			path++;
+		const char *end = path;
+		while (*end && *end != '/')
+			end++;
+		size_t n = end - path;
+		if (n == 0 || (n == 1 && path[0] == '.')) {
+			/* nothing */
+		} else if (n == 2 && path[0] == '.' && path[1] == '.') {
+			while (len > 1 && out[len - 1] != '/')
+				len--;
+			if (len > 1)
+				len--;      /* the slash before the removed component */
+		} else {
+			if (len + (len > 1) + n >= PATH_MAX)
+				return -ENAMETOOLONG;
+			if (len > 1)
+				out[len++] = '/';
+			memcpy(out + len, path, n);
+			len += n;
+		}
+		path = end;
+	}
+	out[len] = '\0';
+	return 0;
+}
+
+/* A VFS request about one path, with what it answers in m. */
+static long vfs_call(uint32_t label, int dirfd, const char *path, uint64_t w0, uint64_t w1,
+		     void *rbuf, size_t rmax, struct ipc_msg *m)
+{
+	char abs[PATH_MAX];
+	int vfs = vfs_handle();
+	long r;
+
+	if (vfs < 0)
+		return vfs;
+	if ((r = abspath(dirfd, path, abs)) < 0)
+		return r;
+	*m = (struct ipc_msg){ .tag = label, .w = { w0, w1 }, .sbuf = abs, .slen = strlen(abs),
+			       .rbuf = rbuf, .rmax = rmax };
+	return ipc_rpc(vfs, m);
+}
+
+/* The flags the VFS and file systems are told of. */
+#define OPEN_FLAGS (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND | O_DIRECTORY | O_NOFOLLOW)
+
+long lx_openat(int dirfd, const char *path, int flags, mode_t mode)
+{
+	char abs[PATH_MAX];
+	struct ipc_msg m;
+	long r;
+
+	if ((r = abspath(dirfd, path, abs)) < 0)
+		return r;
+	if (flags & O_CREAT)
+		mode &= ~cmask;
+	r = vfs_call(VFS_OPEN, AT_FDCWD, abs, flags & OPEN_FLAGS, mode, NULL, 0, &m);
+	if (r < 0)
+		return r;
+	struct ofile *of = of_new(OF_FILE, m.w[3], flags & (O_ACCMODE | O_APPEND | O_NONBLOCK));
+	if (!of || !(of->path = strdup(abs))) {
+		file_close(m.w[3]);
+		free(of);
+		return -ENOMEM;
+	}
+	return fd_install(of, 0, flags & O_CLOEXEC);
+}
+
+long lx_open(const char *path, int flags, mode_t mode)
+{
+	return lx_openat(AT_FDCWD, path, flags, mode);
+}
+
+/* Asked of the VFS by path, so no permission to read the file is needed. */
+long lx_newfstatat(int dirfd, const char *path, struct stat *st, int flags)
+{
+	struct io_stat io;
+	struct ipc_msg m;
+
+	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH | AT_NO_AUTOMOUNT))
+		return -EINVAL;
+	if ((flags & AT_EMPTY_PATH) && !*path)
+		return lx_fstat(dirfd, st);
+	long r = vfs_call(flags & AT_SYMLINK_NOFOLLOW ? VFS_LSTAT : VFS_STAT, dirfd, path, 0, 0,
+			  &io, sizeof(io), &m);
+	if (r == 0 && m.rlen != sizeof(io))
+		r = -EIO;
+	if (r == 0)
+		stat_from_io(st, &io);
+	return r;
+}
+
+long lx_stat(const char *path, struct stat *st)
+{
+	return lx_newfstatat(AT_FDCWD, path, st, 0);
+}
+
+long lx_lstat(const char *path, struct stat *st)
+{
+	return lx_newfstatat(AT_FDCWD, path, st, AT_SYMLINK_NOFOLLOW);
+}
+
+/* A link's target, not terminated; its length (at most n). */
+long lx_readlinkat(int dirfd, const char *path, char *buf, size_t n)
+{
+	struct ipc_msg m;
+	if ((long)n <= 0)
+		return -EINVAL;
+	long r = vfs_call(VFS_READLINK, dirfd, path, 0, 0, buf, n, &m);
+	return r < 0 ? r : (long)m.rlen;
+}
+
+long lx_readlink(const char *path, char *buf, size_t n)
+{
+	return lx_readlinkat(AT_FDCWD, path, buf, n);
+}
+
+long lx_fchmodat(int dirfd, const char *path, mode_t mode)
+{
+	struct ipc_msg m;
+	return vfs_call(VFS_CHMOD, dirfd, path, 0, mode & 07777, NULL, 0, &m);
+}
+
+long lx_fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
+{
+	struct ipc_msg m;
+	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))
+		return -EINVAL;
+	if ((flags & AT_EMPTY_PATH) && !*path)
+		return lx_fchown(dirfd, uid, gid);
+	return vfs_call(VFS_CHOWN, dirfd, path, uid, gid, NULL, 0, &m);
+}
+
+/* By the path the descriptor was opened as. */
+static long by_path(int fd, long (*fn)(int, const char *, uint64_t, uint64_t),
+		    uint64_t a, uint64_t b)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = of->path ? fn(AT_FDCWD, of->path, a, b) : -EINVAL;
+	of_put(of);
+	return r;
+}
+
+static long chmod_fn(int dirfd, const char *path, uint64_t mode, uint64_t unused)
+{
+	return lx_fchmodat(dirfd, path, mode);
+}
+
+static long chown_fn(int dirfd, const char *path, uint64_t uid, uint64_t gid)
+{
+	return lx_fchownat(dirfd, path, uid, gid, 0);
+}
+
+long lx_fchmod(int fd, mode_t mode)
+{
+	return by_path(fd, chmod_fn, mode, 0);
+}
+
+long lx_fchown(int fd, uid_t uid, gid_t gid)
+{
+	return by_path(fd, chown_fn, uid, gid);
+}
+
+/*
+ * Permissions from the file's mode and our credentials (there is no
+ * set-user-id, so real and effective are the same).  Root may do
+ * anything but execute a file without any execute bit.
+ */
+long lx_faccessat(int dirfd, const char *path, int mode, int flags)
+{
+	struct stat st;
+	struct cred cr;
+	unsigned bits;
+
+	if (mode & ~7)
+		return -EINVAL;
+	long r = lx_newfstatat(dirfd, path, &st, flags & AT_SYMLINK_NOFOLLOW);
+	if (r < 0)
+		return r;
+	sys_getcred(&cr);
+	if (cr.uid == 0) {
+		bits = S_ISDIR(st.st_mode) || (st.st_mode & 0111) ? 7 : 6;
+	} else if (cr.uid == st.st_uid) {
+		bits = st.st_mode >> 6;
+	} else {
+		bits = st.st_mode;
+		for (uint32_t i = 0; i <= cr.ngroups; i++)
+			if ((i == cr.ngroups ? cr.gid : cr.groups[i]) == st.st_gid)
+				bits = st.st_mode >> 3;
+	}
+	return (bits & mode & 7) == (unsigned)mode ? 0 : -EACCES;
+}
+
+long lx_mkdirat(int dirfd, const char *path, mode_t mode)
+{
+	struct ipc_msg m;
+	return vfs_call(VFS_MKDIR, dirfd, path, 0, mode & ~cmask & 07777, NULL, 0, &m);
+}
+
+long lx_unlinkat(int dirfd, const char *path, int flags)
+{
+	struct ipc_msg m;
+	if (flags & ~AT_REMOVEDIR)
+		return -EINVAL;
+	return vfs_call(flags & AT_REMOVEDIR ? VFS_RMDIR : VFS_UNLINK, dirfd, path, 0, 0,
+			NULL, 0, &m);
+}
+
+/* A request with two strings: a path and b (a path too, unless a symlink's target). */
+static long two_strings(uint32_t label, int adir, const char *a, int bdir, const char *b,
+			bool b_is_path)
+{
+	char buf[2 * PATH_MAX];
+	int vfs = vfs_handle();
+	long r;
+
+	if (vfs < 0)
+		return vfs;
+	if ((r = abspath(adir, a, buf)) < 0)
+		return r;
+	size_t len = strlen(buf) + 1;
+	if (b_is_path)
+		r = abspath(bdir, b, buf + len);
+	else if (strlen(b) >= PATH_MAX)
+		r = -ENAMETOOLONG;
+	else
+		strcpy(buf + len, b);
+	if (r < 0)
+		return r;
+	len += strlen(buf + len);
+	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
+	return ipc_rpc(vfs, &m);
+}
+
+long lx_renameat2(int olddir, const char *old, int newdir, const char *new, unsigned flags)
+{
+	return flags ? -EINVAL : two_strings(VFS_RENAME, olddir, old, newdir, new, true);
+}
+
+long lx_linkat(int olddir, const char *old, int newdir, const char *new, int flags)
+{
+	if (flags & ~AT_SYMLINK_FOLLOW)
+		return -EINVAL;
+	return two_strings(VFS_LINK, olddir, old, newdir, new, true);
+}
+
+/* The target is kept as it is given: a relative one is from the link's directory. */
+long lx_symlinkat(const char *target, int dirfd, const char *path)
+{
+	return two_strings(VFS_SYMLINK, dirfd, path, AT_FDCWD, target, false);
+}
+
+long lx_umask(mode_t mask)
+{
+	mode_t old = cmask;
+	cmask = mask & 0777;
+	return old;
+}
+
+long lx_chdir(const char *path)
+{
+	char abs[PATH_MAX];
+	struct stat st;
+	long r;
+
+	if ((r = abspath(AT_FDCWD, path, abs)) < 0 || (r = lx_stat(abs, &st)) < 0)
+		return r;
+	if (!S_ISDIR(st.st_mode))
+		return -ENOTDIR;
+	strcpy(__cwd, abs);
+	return 0;
+}
+
+long lx_fchdir(int fd)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = of->path ? lx_chdir(of->path) : -ENOTDIR;
+	of_put(of);
+	return r;
+}
+
+/* Linux's getcwd returns the length, with the terminating NUL. */
+long lx_getcwd(char *buf, size_t size)
+{
+	size_t n = strlen(__cwd) + 1;
+	if (n > size)
+		return -ERANGE;
+	memcpy(buf, __cwd, n);
+	return n;
+}
+
+/* Linux's struct statfs, from the server's struct io_statvfs. */
+static long statfs_path(const char *path, struct statfs *sf)
+{
+	struct io_statvfs io;
+	struct ipc_msg m;
+	long r = vfs_call(VFS_STATFS, AT_FDCWD, path, 0, 0, &io, sizeof(io), &m);
+
+	if (r == 0 && m.rlen != sizeof(io))
+		r = -EIO;
+	if (r == 0)
+		*sf = (struct statfs){
+			.f_bsize = io.bsize, .f_frsize = io.frsize, .f_blocks = io.blocks,
+			.f_bfree = io.bfree, .f_bavail = io.bavail, .f_files = io.files,
+			.f_ffree = io.ffree, .f_fsid = { { io.fsid, io.fsid >> 32 } },
+			.f_flags = io.flag, .f_namelen = io.namemax,
+		};
+	return r;
+}
+
+long lx_statfs(const char *path, struct statfs *sf)
+{
+	return statfs_path(path, sf);
+}
+
+long lx_fstatfs(int fd, struct statfs *sf)
+{
+	struct ofile *of = fd_get(fd);
+	if (!of)
+		return -EBADF;
+	long r = of->path ? statfs_path(of->path, sf) : -ENOSYS;
+	of_put(of);
+	return r;
+}
+
+long lx_truncate(const char *path, off_t len)
+{
+	long fd = lx_open(path, O_WRONLY, 0);
+	if (fd < 0)
+		return fd;
+	long r = lx_ftruncate(fd, len);
+	lx_close(fd);
+	return r;
+}

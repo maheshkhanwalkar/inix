@@ -347,6 +347,10 @@ $ /tests/sigtest
 $ /tests/thrtest
 ^thrtest: 0 failed$
 
+== the C library to come: musl over Inix (musltest)
+$ /tests/musltest
+^musltest: 0 failed$
+
 == what a user must not do (sectest)
 $ sudo -u user /tests/sectest
 ^sectest: 0 failed$

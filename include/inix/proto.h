@@ -15,6 +15,8 @@
 #ifndef _INIX_PROTO_H_
 #define _INIX_PROTO_H_
 
+#include <stdint.h>
+
 #define BADGE_SERVICE   1
 #define BADGE_POWER     2       /* init's, to the greeter: may INIT_REBOOT */
 
@@ -43,7 +45,7 @@
  */
 #define FILE_READ       0x0200  /* w0: offset, w1: length -> bulk */
 #define FILE_WRITE      0x0201  /* w0: offset (-1: append), bulk -> w0: bytes written */
-#define FILE_STAT       0x0202  /* -> bulk: struct stat */
+#define FILE_STAT       0x0202  /* -> bulk: struct io_stat */
 #define FILE_READDIR    0x0203  /* w0: cookie, w1: max bytes -> bulk: struct io_dirent...,
                                    w1: next cookie */
 #define FILE_CLOSE      0x0204
@@ -73,6 +75,32 @@
 #define IOCTL_TTY_SETPGRP 3     /* w1: the foreground process group (gets ^C) */
 #define IOCTL_TTY_GETPGRP 4     /* -> w1: the foreground process group */
 #define IOCTL_TTY_SETSIZE 5     /* w1: columns, w2: rows (a pty's master) */
+
+/*
+ * A file's status as FILE_STAT, VFS_STAT and VFS_LSTAT return it (the
+ * old C library's struct stat), and its file system's as VFS_STATFS
+ * does (its struct statvfs).
+ */
+struct io_stat {
+	uint64_t dev, ino;
+	uint32_t mode, nlink;
+	uint32_t uid, gid;
+	uint64_t rdev;
+	int64_t size;
+	int64_t blksize;
+	int64_t blocks;             /* 512 byte units */
+	int64_t atime, mtime, ctime;
+};
+
+struct io_statvfs {
+	uint64_t bsize;             /* preferred I/O size */
+	uint64_t frsize;            /* the unit of the block counts */
+	uint64_t blocks, bfree, bavail;
+	uint64_t files, ffree, favail;
+	uint64_t fsid;
+	uint64_t flag;              /* ST_RDONLY 1, ST_NOSUID 2 */
+	uint64_t namemax;
+};
 
 /* Directory entries as FILE_READDIR returns them, 8 byte aligned. */
 struct io_dirent {
@@ -110,13 +138,13 @@ struct io_dirent {
 #define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
 #define VFS_RMDIR       0x0305  /* bulk: path */
 #define VFS_RENAME      0x0306  /* bulk: "old\0new" */
-#define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct statvfs (<sys/statvfs.h>) */
+#define VFS_STATFS      0x0307  /* bulk: path -> bulk: struct io_statvfs */
 #define VFS_MOUNTS      0x0308  /* w0: index -> bulk: "path\0description" */
-#define VFS_STAT        0x0309  /* bulk: path -> bulk: struct stat */
+#define VFS_STAT        0x0309  /* bulk: path -> bulk: struct io_stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
 #define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
 #define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too */
-#define VFS_LSTAT       0x030d  /* bulk: path -> bulk: struct stat (of a link itself) */
+#define VFS_LSTAT       0x030d  /* bulk: path -> bulk: struct io_stat (of a link itself) */
 #define VFS_READLINK    0x030e  /* bulk: path -> w0: length, bulk: a link's target */
 #define VFS_SYMLINK     0x030f  /* bulk: "path\0target": make a symbolic link */
 #define VFS_LINK        0x0310  /* bulk: "old\0new": another name for old (a hard link) */

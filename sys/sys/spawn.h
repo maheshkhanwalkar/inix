@@ -10,7 +10,7 @@
 				   (requires them ourselves; device access
 				   comes from device resources instead) */
 #define SPAWN_SETPGID     0x2   /* put the child in process group 'pgid' */
-#define SPAWN_MAX_HANDLES 16
+#define SPAWN_MAX_HANDLES 64
 #define SPAWN_MAX_STARTUP (64 * 1024)
 
 /* Thread priorities (lower is more urgent); below DEFAULT needs SPAWN_DRIVER rights. */

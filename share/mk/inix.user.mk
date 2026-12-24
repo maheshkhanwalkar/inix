@@ -54,6 +54,9 @@ $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
 endef
 $(foreach l,$(LIBRARIES),$(eval $(call user-lib,$(l))))
 
+# The C library to come: musl with Inix's system interface.
+include lib/libc/musl.mk
+
 # Programs; optional ones are added to PROGS-y by their configuration option.
 PROGS :=
 PROGS-y :=
@@ -64,14 +67,17 @@ include drivers/files.mk
 include tools/test/files.mk
 PROGS += $(PROGS-y)
 
+# (A program with <prog>_LIBC := musl is built with musl instead: see musl.mk.)
 define user-prog
 $(1)_DEST ?= $(1)
-$(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(O)/lib/libc.a
-$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
+$(1)_OBJDIR := $(if $(filter musl,$($(1)_LIBC)),$(O)/muser,$(O)/user)
+$(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) \
+	$(if $(filter musl,$($(1)_LIBC)),$(LIBC_A),$(O)/lib/libc.a)
+$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$$($(1)_OBJDIR)/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
 	@mkdir -p $$(dir $$@)
 	@echo "  LD      $$@"
 	$(Q)$(LD) -nostdlib -static -z noexecstack -T $(USER_LDS) -o $$@ \
-		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
+		$(CRT0) $(patsubst %,$$($(1)_OBJDIR)/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
 
 $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 	@mkdir -p $$(dir $$@)
