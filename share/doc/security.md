@@ -45,6 +45,7 @@ knows the objects:
 | ahci | only root reads or writes block devices |
 | inet | only root reconfigures interfaces and routes |
 | init | only root sends `INIT_REBOOT` |
+| procfs | each process's files are its user's: `status` anyone's to read, `ns` the user's, `ctl` the user's to write; a write to `ctl` checks the process still has that user, in case the pid was reused |
 | authd | passwords, as below |
 
 **Trust between servers is a badge, too.**

@@ -1,0 +1,18 @@
+.brief the processes, as files, in /proc
+.usage /proc/N/status /proc/N/ns /proc/N/ctl
+/proc is served by procfs, which init mounts there at boot.  It has a
+directory for each process, named by its id, and in each:
+	status    what the process is, a "key value" line each: name, pid,
+	          ppid, pgid, uid, gid, threads, memory (bytes) and state
+	          (running, stopped, exiting or zombie); anyone may read it
+	ns        its namespace's mount table, as mount(8) lists it; only
+	          its user (and root) may read it
+	ctl       write kill, stop, cont, term, int, hup or "signal N" to
+	          send the process that signal; only its user (and root)
+	          may write it
+The files belong to the process's user.  A process's namespace is the
+one it says is its own (libc does so at start and in ns_set).
+	echo stop > /proc/42/ctl
+	cat /proc/$$/ns
+ps(1) reads the status files.
+.see ps(1) kill(1) ns(1) mount(8)

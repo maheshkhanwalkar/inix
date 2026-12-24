@@ -217,6 +217,8 @@ of processes that died.
 
 ## Tools
 
+- `cat /proc/N/ns` lists process N's (see procfs(4)): its user's, or
+  root's, to read.
 - `mount` (no arguments) lists the caller's namespace.  `mount -b`
   binds in it, without root outside ns 0.  `sudo mount ...` changes
   ns 0, for everyone.

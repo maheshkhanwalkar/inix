@@ -94,6 +94,27 @@ $ sudo -u user cat /dev/tty
 No such device
 $ rm /tmp/mine /home/user/tmp/theirs
 
+== /proc (procfs)
+$ sleep 100 & sleep 1; grep state /proc/$!/status
+^state running$
+$ echo stop > /proc/$!/ctl; sleep 1; grep state /proc/$!/status; ps | grep sleep
+^state stopped$
+sleep <stopped>
+$ echo kill > /proc/$!/ctl; sleep 1; cat /proc/$!/status
+(No such file|state zombie)
+$ grep '^/dev/tty ' /proc/$$/ns
+^/dev/tty +terminal
+$ ns sh -c 'mount -b /tests /mnt; grep -c "^/mnt " /proc/$$/ns'; grep -c '^/mnt ' /proc/$$/ns
+^1$
+^0$
+$ su user
+$ grep -c '^name init' /proc/1/status; cat /proc/1/ns
+^1$
+Permission denied
+$ echo kill > /proc/1/ctl
+Permission denied
+$ exit
+
 == the initrd (tarfs)
 $ ls /sbin/init /sbin/vfs
 ^/sbin/init$

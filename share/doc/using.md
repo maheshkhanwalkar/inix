@@ -89,6 +89,7 @@ format.
 | `/home`, `/root` | the data partition's |
 | `/tmp` | your own: `$HOME/tmp`, bound there when you log in |
 | `/dev` | `null`, `zero`, `random`, ..., and `tty`, your terminal |
+| `/proc` | the processes: `cat /proc/$$/status`, `cat /proc/$$/ns`, `echo stop > /proc/N/ctl` |
 | `/data` | the data partition itself (ext4), with the system's source in `/data/src` |
 | `/boot` | the EFI system partition (FAT32): the loader, the kernel, the initrd |
 | `/srv` | the services: `ls /srv`, `ls /srv/blk` |

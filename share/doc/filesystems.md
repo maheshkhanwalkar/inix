@@ -164,6 +164,19 @@ devfs (`servers/devfs`) is `/dev`: `null`, `zero`, `full`, `random`,
 [namespaces.md](namespaces.md)).  It is a fixed table of character
 devices, mode 0666; init mounts it after `/srv`.  See `man 4 devfs`.
 
+## procfs
+
+procfs (`servers/procfs`) is `/proc`: a directory for each process,
+with `status` (key-value lines: name, ids, threads, memory, state),
+`ns` (its namespace's mount table) and `ctl` (write `kill`, `stop`,
+`cont`, ... to signal it).  It keeps nothing: each lookup asks the
+kernel (`proc_info`), and each read makes the text anew.  The files
+belong to the process's user: `status` is anyone's to read, `ns` the
+user's, and `ctl` the user's to write.  `ns` comes from the VFS
+(`VFS_MOUNTS` with a pid), which asks the kernel which handle is the
+process's namespace (`proc_ns`).  `ps` reads `status`.  See
+`man 4 procfs`.
+
 ## tarfs
 
 tarfs (`servers/tarfs`) serves the initrd as the root, read-only.
