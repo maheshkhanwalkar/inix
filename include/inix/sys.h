@@ -8,6 +8,7 @@
 
 #include <sys/types.h>
 #include <sys/devres.h>
+#include <sys/futex.h>
 #include <sys/memobj.h>
 #include <sys/syscall.h>
 #include <sys/spawn.h>
@@ -138,6 +139,15 @@ static inline long sys_bootinfo(struct sys_bootinfo *bi)
 /* The first process with a pid above 'after': returns its pid, 0 at the end. */
 static inline long sys_proc_info(long after, struct proc_info *pi)
 { return __syscall2(SYS_proc_info, after, (long)pi); }
+
+/* Futexes: <sys/futex.h>. */
+static inline long sys_futex(volatile uint32_t *addr, int op, uint32_t val, long timeout_or_n,
+			     volatile uint32_t *addr2, uint32_t val3)
+{ return __syscall6(SYS_futex, (long)addr, op, val, timeout_or_n, (long)addr2, val3); }
+
+/* When this thread exits, *addr becomes 0 and is woken as a futex.  Returns the tid. */
+static inline long sys_set_tid_address(volatile uint32_t *addr)
+{ return __syscall1(SYS_set_tid_address, (long)addr); }
 
 static inline long sys_set_tls(void *base)
 { return __syscall1(SYS_set_tls, (long)base); }

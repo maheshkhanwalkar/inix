@@ -133,6 +133,7 @@ void kmain(struct bootinfo *bi)
 	cpu_startup();
 
 	thread_init();
+	futex_init();
 	sched_init();
 #ifdef CONFIG_SMP
 	cpu_boot_secondary_processors();

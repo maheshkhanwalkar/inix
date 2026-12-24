@@ -59,6 +59,8 @@ struct thread {
 	bool td_killed;                 /* exit at the next return to user */
 	uint32_t td_restart;            /* the system call to make again (EINTR), or 0 */
 	sigset_t td_sigmask;            /* signals this thread blocks */
+	uintptr_t td_futex;             /* the futex we sleep on (kern_futex.c), or 0 */
+	uintptr_t td_cleartid;          /* zeroed, and woken as a futex, when we exit */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */
 	uint64_t td_ipc_token;          /* IPC: the reply token of our call (see kern_ipc.c) */
@@ -145,6 +147,11 @@ void thread_interrupt(struct thread *td);  /* stop waiting (EINTR), see userret(
  */
 bool thread_interrupted(const struct thread *td);
 void userret(void);
+
+/* kern_futex.c */
+void futex_init(void);
+/* Wake n sleepers on addr, move m more to addr2: the number woken and moved. */
+long futex_wake(struct vmspace *vs, uintptr_t addr, long n, long m, uintptr_t addr2);
 
 /* kern_proc.c */
 struct proc *proc_create(const char *name, unsigned flags);

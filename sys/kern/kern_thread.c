@@ -5,7 +5,8 @@
  * IPC reply tokens in particular, can refer to a thread without holding
  * a pointer to it.  A tid is the index into thread_table plus a
  * generation count in the upper bits, so a stale tid never matches a
- * thread that later reuses the same slot.
+ * thread that later reuses the same slot.  Tids stay below 2^30: user
+ * locks keep the owner's tid in a word's low 30 bits, as in Linux.
  */
 #include <sys/errno.h>
 #include <sys/kmem.h>
@@ -18,11 +19,13 @@
 #include <sys/wait.h>
 #include <vm/pmap.h>
 #include <vm/vm.h>
+#include <vm/vm_map.h>
 #include <vm/vm_phys.h>
 #include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
 #define TID_INDEX_BITS 16
+#define TID_GEN_BITS   14
 #define TID_INDEX(tid) ((tid) & ((1u << TID_INDEX_BITS) - 1))
 
 struct proc proc0 = { .p_pid = 0, .p_name = "kernel" };
@@ -53,7 +56,8 @@ static bool tid_assign(struct thread *td)
 		if (i == 0 || thread_table[i])
 			continue;           /* tid 0 means "no thread" */
 		thread_table[i] = td;
-		td->td_tid = (uint32_t)++thread_gen[i] << TID_INDEX_BITS | i;
+		thread_gen[i] = (thread_gen[i] + 1) & ((1u << TID_GEN_BITS) - 1);
+		td->td_tid = (uint32_t)thread_gen[i] << TID_INDEX_BITS | i;
 		thread_hint = i + 1;
 		return true;
 	}
@@ -138,6 +142,8 @@ void thread_start(void)
 /*
  * Terminate the current thread.  Its memory is freed after the switch;
  * if it was the last thread of its process, the process exits too.
+ * Otherwise its clear-tid word is zeroed and woken: user space learns
+ * that way that the thread no longer uses its stack.
  */
 void thread_exit(void)
 {
@@ -146,6 +152,11 @@ void thread_exit(void)
 
 	if (p != &proc0 && p->p_nthreads == 1)
 		proc_exit(p, p->p_status);
+	if (td->td_cleartid && !(p->p_flags & P_EXITING)) {
+		uint32_t zero = 0;
+		if (copyout(&zero, (void *)td->td_cleartid, sizeof(zero)) == 0)
+			futex_wake(p->p_vmspace, td->td_cleartid, 1, 0, 0);
+	}
 	ipc_thread_exit(td);
 	td->td_state = TDS_ZOMBIE;
 	this_cpu()->reap = td;
@@ -215,6 +226,15 @@ long sys_yield(struct trap_frame *f)
 long sys_sleep(struct trap_frame *f)
 {
 	return sched_sleep(frame_arg(f, 0));     /* -EINTR when a signal (or death) cuts it short */
+}
+
+long sys_set_tid_address(struct trap_frame *f)
+{
+	uintptr_t addr = frame_arg(f, 0);
+	if (addr % sizeof(uint32_t) || addr >= USER_TOP)
+		return -EINVAL;
+	curthread->td_cleartid = addr;
+	return curthread->td_tid;
 }
 
 long sys_set_tls(struct trap_frame *f)

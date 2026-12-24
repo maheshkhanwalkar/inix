@@ -59,6 +59,9 @@ long sys_ipc_setcred(struct trap_frame *f);
 /* kern_random.c */
 long sys_getrandom(struct trap_frame *f);
 
+/* kern_futex.c */
+long sys_futex(struct trap_frame *f);
+
 /* kern_sig.c */
 long sys_kill(struct trap_frame *f);
 long sys_sigaction(struct trap_frame *f);
@@ -71,6 +74,7 @@ long sys_thread_exit(struct trap_frame *f);
 long sys_yield(struct trap_frame *f);
 long sys_sleep(struct trap_frame *f);
 long sys_set_tls(struct trap_frame *f);
+long sys_set_tid_address(struct trap_frame *f);
 
 /* subr_prf.c */
 long sys_debug_write(struct trap_frame *f);

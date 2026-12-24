@@ -59,7 +59,9 @@
 #define SYS_vm_map_obj      48   /* (handle, offset, size, prot) -> addr */
 #define SYS_ipc_watch       49   /* (reply token, endpoint, bits): notify when the caller exits */
 #define SYS_memobj_resize   50   /* (handle, size): grow a memory object */
-#define SYS_MAXSYSCALL      51
+#define SYS_futex           51   /* (addr, op, val, timeout or n, addr2, val3): <sys/futex.h> */
+#define SYS_set_tid_address 52   /* (addr): zeroed and woken as a futex when we exit -> tid */
+#define SYS_MAXSYSCALL      53
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #define PROT_READ   0x1

@@ -1,0 +1,220 @@
+/*
+ * thrtest: what threads synchronize with, for make test: futexes, and
+ * the word a thread clears when it exits.  One line per check, "ok" or
+ * "FAIL", then "thrtest: N failed".
+ */
+#include <errno.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <time.h>
+#include <unistd.h>
+#include <inix/sys.h>
+#include <inix/thread.h>
+
+static int failures;
+
+static void check(const char *what, bool ok)
+{
+	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	failures += !ok;
+}
+
+static uint64_t ms_since(uint64_t start)
+{
+	return (sys_clock() - start) / 1000000;
+}
+
+static void ms_sleep(int ms)
+{
+	sys_sleep(ms * 1000000ull);
+}
+
+static long futex_wait(volatile uint32_t *addr, uint32_t val, const struct timespec *timeout)
+{
+	return sys_futex(addr, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, val, (long)timeout, NULL, 0);
+}
+
+static long futex_wake(volatile uint32_t *addr, int n)
+{
+	return sys_futex(addr, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, n, 0, NULL, 0);
+}
+
+/* Wait until *addr is 0, a futex at a time. */
+static void wait_zero(volatile uint32_t *addr)
+{
+	uint32_t v;
+	while ((v = *addr))
+		futex_wait(addr, v, NULL);
+}
+
+static void waits(void)
+{
+	volatile uint32_t word = 1;
+	struct timespec ts = { 0, 50 * 1000000 };
+
+	check("wait: the word has changed (EAGAIN)", futex_wait(&word, 2, NULL) == -EAGAIN);
+	uint64_t start = sys_clock();
+	long r = futex_wait(&word, 1, &ts);
+	check("wait: the timeout (ETIMEDOUT), not before its time",
+	      r == -ETIMEDOUT && ms_since(start) >= 50);
+	ts.tv_nsec = 1000000000;
+	check("wait: a bad timeout (EINVAL)", futex_wait(&word, 1, &ts) == -EINVAL);
+	check("wait: a misaligned word (EINVAL)",
+	      futex_wait((uint32_t *)((char *)&word + 1), 0, NULL) == -EINVAL);
+	check("wait: a bad address (EFAULT)", futex_wait((uint32_t *)8, 0, NULL) == -EFAULT);
+	check("wake: nobody to wake", futex_wake(&word, INT_MAX) == 0);
+}
+
+/* Sleepers: each waits on *arg while it is 0, counts itself out, ends. */
+static volatile uint32_t sleeping, results;
+static void sleeper(void *arg)
+{
+	volatile uint32_t *word = arg;
+	__atomic_add_fetch(&sleeping, 1, __ATOMIC_SEQ_CST);
+	long r = futex_wait(word, 0, NULL);
+	__atomic_add_fetch(&results, r == 0, __ATOMIC_SEQ_CST);
+	__atomic_sub_fetch(&sleeping, 1, __ATOMIC_SEQ_CST);
+}
+
+/* Start n sleepers on word and give them time to be asleep. */
+static void start_sleepers(volatile uint32_t *word, int n)
+{
+	for (int i = 0; i < n; i++)
+		thread_create(sleeper, (void *)word, 0);
+	while (sleeping < (uint32_t)n)
+		sys_yield();
+	ms_sleep(20);
+}
+
+static void wakes(void)
+{
+	static volatile uint32_t a, b;
+
+	results = 0;
+	start_sleepers(&a, 1);
+	check("wake: one sleeper woken", futex_wake(&a, 1) == 1);
+	while (sleeping)
+		sys_yield();
+	check("wake: the sleeper's wait returns 0", results == 1);
+
+	results = 0;
+	start_sleepers(&a, 4);
+	check("wake: two of four", futex_wake(&a, 2) == 2);
+	ms_sleep(20);
+	check("wake: the other two still sleep", sleeping == 2);
+	check("wake: all the rest", futex_wake(&a, INT_MAX) == 2);
+	while (sleeping)
+		sys_yield();
+	check("wake: each woken once", results == 4);
+
+	start_sleepers(&a, 3);
+	long r = sys_futex(&a, FUTEX_CMP_REQUEUE, 1, 2, &b, 1);
+	check("cmp_requeue: the word has changed (EAGAIN)", r == -EAGAIN);
+	r = sys_futex(&a, FUTEX_CMP_REQUEUE, 1, 2, &b, 0);
+	check("cmp_requeue: one woken, two moved", r == 3);
+	ms_sleep(20);
+	check("requeue: none left on the first word", futex_wake(&a, INT_MAX) == 0);
+	check("requeue: the two moved are woken on the second", futex_wake(&b, INT_MAX) == 2);
+	while (sleeping)
+		sys_yield();
+}
+
+/* A mutex on a futex (Drepper's: 0 free, 1 locked, 2 locked, contended). */
+static volatile uint32_t lock, counter;
+
+static void lock_it(void)
+{
+	uint32_t c = 0;
+	if (__atomic_compare_exchange_n(&lock, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+		return;
+	if (c != 2)
+		c = __atomic_exchange_n(&lock, 2, __ATOMIC_ACQUIRE);
+	while (c != 0) {
+		futex_wait(&lock, 2, NULL);
+		c = __atomic_exchange_n(&lock, 2, __ATOMIC_ACQUIRE);
+	}
+}
+
+static void unlock_it(void)
+{
+	if (__atomic_exchange_n(&lock, 0, __ATOMIC_RELEASE) == 2)
+		futex_wake(&lock, 1);
+}
+
+#define ADDERS 4
+#define ADDS   20000
+static volatile uint32_t adders_left;
+static void adder(void *arg)
+{
+	(void)arg;
+	for (int i = 0; i < ADDS; i++) {
+		lock_it();
+		counter = counter + 1;  /* not atomic: the lock protects it */
+		unlock_it();
+	}
+	__atomic_sub_fetch(&adders_left, 1, __ATOMIC_SEQ_CST);
+	futex_wake(&adders_left, 1);
+}
+
+static void mutex(void)
+{
+	adders_left = ADDERS;
+	for (int i = 0; i < ADDERS; i++)
+		thread_create(adder, NULL, 0);
+	wait_zero(&adders_left);
+	check("a futex mutex: four threads add 20000 each", counter == ADDERS * ADDS);
+}
+
+/* A thread that sets its clear-tid word and exits. */
+static volatile uint32_t tid_word = 1, its_tid;
+static void exiter(void *arg)
+{
+	(void)arg;
+	its_tid = sys_set_tid_address(&tid_word);
+	ms_sleep(20);
+}
+
+static void clear_tid(void)
+{
+	long tid = thread_create(exiter, NULL, 0);
+	wait_zero(&tid_word);
+	check("set_tid_address: our own tid", its_tid == (uint32_t)tid);
+	check("tids fit in 30 bits", tid > 0 && tid < (1l << 30));
+	check("exit: the word is cleared, and its waiter woken", tid_word == 0);
+}
+
+/* A signal interrupts a wait. */
+static void on_usr1(int sig)
+{
+	(void)sig;
+}
+
+static void signaller(void *arg)
+{
+	(void)arg;
+	sigset_t usr1 = 1ull << SIGUSR1;
+	sigprocmask(SIG_BLOCK, &usr1, NULL);
+	ms_sleep(50);
+	kill(getpid(), SIGUSR1);
+}
+
+static void interrupted(void)
+{
+	volatile uint32_t word = 0;
+	struct sigaction sa = { .sa_handler = on_usr1, .sa_flags = SA_RESTART };
+	sigaction(SIGUSR1, &sa, NULL);
+	thread_create(signaller, NULL, 0);
+	check("wait: a signal interrupts it (EINTR)", futex_wait(&word, 0, NULL) == -EINTR);
+}
+
+int main(void)
+{
+	waits();
+	wakes();
+	mutex();
+	clear_tid();
+	interrupted();
+	printf("thrtest: %d failed\n", failures);
+	return failures != 0;
+}

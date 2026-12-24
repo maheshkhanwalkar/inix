@@ -2,6 +2,7 @@
 #define _TIME_H_
 
 #include <sys/types.h>
+#include <sys/time.h>
 
 struct tm {
 	int tm_sec, tm_min, tm_hour;
@@ -9,11 +10,6 @@ struct tm {
 	int tm_wday, tm_yday, tm_isdst;
 	long tm_gmtoff;                 /* seconds east of UTC */
 	const char *tm_zone;            /* the zone's abbreviation: "UTC", "PDT" */
-};
-
-struct timespec {
-	time_t tv_sec;
-	long tv_nsec;
 };
 
 #define CLOCK_REALTIME  0       /* the time of day, since 1970 (UTC) */

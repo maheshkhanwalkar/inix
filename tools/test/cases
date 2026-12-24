@@ -343,6 +343,10 @@ $ /tests/memtest
 $ /tests/sigtest
 ^sigtest: 0 failed$
 
+== threads: futexes, and the word an exiting thread clears (thrtest)
+$ /tests/thrtest
+^thrtest: 0 failed$
+
 == what a user must not do (sectest)
 $ sudo -u user /tests/sectest
 ^sectest: 0 failed$
