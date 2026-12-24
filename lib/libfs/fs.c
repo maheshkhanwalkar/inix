@@ -334,6 +334,8 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 	return 0;
 fail:
 	put(n);
+	if (created && ops->unlink)
+		ops->unlink(path);              /* a failed open leaves nothing behind */
 	return err;
 }
 

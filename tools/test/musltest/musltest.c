@@ -36,6 +36,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <net/if.h>
+#include <inix/auth.h>
 #include <inix/inet.h>
 
 extern char **environ;
@@ -794,6 +795,53 @@ static void timing(void)
 	check("time", time(NULL) > 1700000000);
 }
 
+/* What a failed open leaves (nothing), and authd's rewriting of /etc/shadow. */
+static void files_written(void)
+{
+	const char *path = "/tmp/musltest.created";
+	struct stat st;
+
+	int fd = open(path, O_CREAT | O_DIRECTORY | O_RDWR, 0644);
+	check("open: O_CREAT with O_DIRECTORY fails", fd < 0);
+	check("and leaves no file behind", stat(path, &st) < 0 && errno == ENOENT);
+
+	/*
+	 * Long lines, longer than any buffer: another user's is kept whole,
+	 * and the changed user's is replaced whole, leaving no piece of it.
+	 */
+	static char saved[8192], line[1024], own[1024], now[8192];
+	FILE *f = fopen("/etc/shadow", "r");
+	size_t n = f ? fread(saved, 1, sizeof(saved) - 1, f) : 0;
+	if (f)
+		fclose(f);
+	memset(line, 'x', 700);
+	memcpy(line, "longline:", 9);
+	strcpy(line + 700, ":::::::\n");
+	memset(own, 'y', 700);
+	memcpy(own, "user:", 5);
+	strcpy(own + 700, ":::::::\n");
+	if ((f = fopen("/etc/shadow", "a"))) {
+		fputs(line, f);
+		fputs(own, f);          /* (a second line for user: both are changed) */
+		fclose(f);
+	}
+	check("passwd: root changes a password", auth_passwd("user", NULL, "user") == 0);
+	f = fopen("/etc/shadow", "r");
+	size_t m = f ? fread(now, 1, sizeof(now) - 1, f) : 0;
+	if (f)
+		fclose(f);
+	now[m] = '\0';
+	check("and a long line in /etc/shadow stays whole", strstr(now, line) != NULL);
+	check("and the user's own long line is replaced whole", !strstr(now, "yyyy"));
+	if (n && (f = fopen("/etc/shadow", "w"))) {
+		fwrite(saved, 1, n, f);         /* (as it was) */
+		fclose(f);
+	}
+
+	char buf[8];
+	check("a reply into no room at all: EINVAL", auth_sudo_list(buf, 0) < 0 && errno == EINVAL);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 3 && !strcmp(argv[1], "lock"))
@@ -807,6 +855,7 @@ int main(int argc, char **argv)
 	library();
 	protection();
 	files();
+	files_written();
 	threads();
 	guard();
 	cancellation();
