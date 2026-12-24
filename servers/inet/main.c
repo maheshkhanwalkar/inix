@@ -28,6 +28,7 @@
 uint64_t now_ms;
 int endpoint;
 uint32_t caller_uid;
+bool caller_root;               /* the machine's root (cred_is_root) */
 
 static void ticker(void *arg)
 {
@@ -99,7 +100,7 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 		reply->slen = sizeof(info);
 		return 0;
 	case INET_IFSET:
-		if (caller_uid != 0)
+		if (!caller_root)
 			return -EPERM;
 		if (req->rlen != sizeof(info))
 			return -EINVAL;
@@ -117,7 +118,7 @@ static long service(const struct ipc_msg *req, const uint8_t *data, struct ipc_m
 		reply->slen = sizeof(conf);
 		return 0;
 	case INET_SETCONF:
-		if (caller_uid != 0)
+		if (!caller_root)
 			return -EPERM;
 		if (req->rlen != sizeof(conf))
 			return -EINVAL;
@@ -173,6 +174,7 @@ static long client_request(struct ipc_msg *req, uint8_t *buf, struct ipc_msg *re
 	if (pid < 0)
 		return SERVER_DEFER;            /* the caller is gone already */
 	caller_uid = cr.uid;
+	caller_root = cred_is_root(&cr);
 	if (req->badge == BADGE_SERVICE) {
 		r = service(req, buf, reply, pid);
 	} else if ((so = badge_socket(req->badge))) {

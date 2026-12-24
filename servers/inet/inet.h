@@ -64,6 +64,7 @@ static inline struct in6_addr addr_from4(in_addr_t a)
 extern uint64_t now_ms;                 /* milliseconds since boot, at the latest message */
 extern int endpoint;                    /* ours */
 extern uint32_t caller_uid;             /* who sent the request being handled */
+extern bool caller_root;                /* (and whether that is the machine's root) */
 
 /* ------------------------------------------------------------- packets */
 

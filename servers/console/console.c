@@ -140,7 +140,7 @@ static long term_request(struct term *t, struct ipc_msg *req, const char *buf,
 static bool from_root(const struct ipc_msg *req)
 {
 	struct cred cr;
-	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
+	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cred_is_root(&cr);
 }
 
 /* Show terminal n (or none of ours: the seat shows another session's). */

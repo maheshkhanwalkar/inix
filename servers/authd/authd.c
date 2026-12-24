@@ -15,6 +15,10 @@
  * A password sent is always checked, even for root: login runs as root.
  * Root may leave it out.  A wrong one is answered after a second, to
  * slow guessing down (see refuse()).
+ *
+ * A caller in a process domain (<sys/proc.h>) may become another user,
+ * staying in its domain and namespace, but may not sudo (what we start
+ * is the system's), and its root is not root to the password file.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -149,18 +153,27 @@ void user_cred(const struct passwd *pw, struct cred *cr)
  */
 static long become(uint64_t token, const struct passwd *pw, struct ipc_msg *reply)
 {
-	struct cred cr;
-	int ns = ns_fork();
+	struct cred cr, caller;
+	if (sys_ipc_cred(token, &caller) < 0)
+		return -ESRCH;
+	/*
+	 * A caller confined to a process domain keeps its namespace: one of
+	 * the system's would take it out of what it was confined to.
+	 */
+	int ns = caller.domain ? 0 : ns_fork();
 	if (ns < 0)
 		return -errno;
 	user_cred(pw, &cr);
 	long r = sys_ipc_setcred(token, &cr);
 	if (r < 0) {
-		sys_handle_close(ns);
+		if (ns)
+			sys_handle_close(ns);
 		return r;
 	}
-	reply->tag = IPC_TAG_HANDLE;
-	reply->w[3] = ns;               /* (moved to the caller) */
+	if (ns) {
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[3] = ns;       /* (moved to the caller) */
+	}
 	return 0;
 }
 
@@ -243,7 +256,8 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token, struct i
 		if (n < 2 || !*f[1])
 			return -EINVAL;
 		pw = getpwnam(f[0]);
-		if (!pw || (cr.uid != 0 && cr.uid != pw->pw_uid) || (n < 3 && cr.uid != 0))
+		/* (Root of a domain is not root here: the passwords are the system's.) */
+		if (!pw || (!cred_is_root(&cr) && cr.uid != pw->pw_uid) || (n < 3 && !cred_is_root(&cr)))
 			return -EACCES;
 		if (n >= 3 && (guess_barred(cr.uid, f[0]) || !password_ok(f[0], f[2])))
 			return refuse(token, cr.uid, f[0]);
@@ -270,7 +284,13 @@ static long request(struct ipc_msg *req, void *data, struct ipc_msg *reply)
 	case AUTH_SUDO_FD:
 	case AUTH_SUDO_RUN:
 	case AUTH_SUDO_LIST:
+		/*
+		 * Not for a process domain: what we start is in ours, the
+		 * system's, and in our namespace.
+		 */
 		r = sys_ipc_cred(req->token, &cr);
+		if (r >= 0 && cr.domain)
+			r = -EPERM;
 		if (r >= 0)
 			r = sudo_request(req, buf, &cr, r, reply);
 		break;

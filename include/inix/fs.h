@@ -80,6 +80,14 @@ struct fs_ops {
 	int (*unmount)(void);
 };
 
+/*
+ * Who asked for the path operation being done (the lookups for it
+ * included), as the VFS says: for a file system whose contents depend on
+ * the asker, as /proc's on the process domain.  NULL at other times.
+ */
+struct cred;
+const struct cred *fs_caller(void);
+
 /* Announce ourselves to our parent and serve forever. */
 void fs_serve(const struct fs_ops *ops) __attribute__((noreturn));
 

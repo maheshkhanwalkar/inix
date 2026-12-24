@@ -206,7 +206,7 @@ static long session_request(struct session *s, struct ipc_msg *req, struct ipc_m
 static bool from_root(const struct ipc_msg *req)
 {
 	struct cred cr;
-	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cr.uid == 0;
+	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cred_is_root(&cr);
 }
 
 static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg *reply)

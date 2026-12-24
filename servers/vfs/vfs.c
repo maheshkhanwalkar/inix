@@ -119,7 +119,7 @@ struct ns {
 	struct mount *mounts[MAX_MOUNTS];
 	struct ns *parent;          /* layered on (VFS_NS_FORK), or NULL */
 	int refs;                   /* its handles (one for all), layered children, requests */
-	uid_t maker;                /* for the limit on each user */
+	uint64_t maker;             /* for the limit on each user: domain, uid */
 	uint32_t gen;               /* in the badge: a slot reused is a new namespace */
 	bool used;
 };
@@ -235,10 +235,15 @@ static void ns_put(struct ns *ns)
 	ns_put(parent);
 }
 
-/* A new namespace (the table locked), its one reference its handles'. */
-static struct ns *ns_alloc(uid_t maker, long *err)
+/*
+ * A new namespace (the table locked), its one reference its handles'.
+ * Each user may make MAX_NS_USER (a user in a process domain, root too,
+ * as many again), the machine's root any number.
+ */
+static struct ns *ns_alloc(const struct cred *cr, long *err)
 {
 	struct ns *ns = NULL;
+	uint64_t maker = (uint64_t)cr->domain << 32 | cr->uid;
 	int mine = 0;
 
 	for (int i = 0; i < MAX_NS; i++) {
@@ -248,7 +253,7 @@ static struct ns *ns_alloc(uid_t maker, long *err)
 			ns = &spaces[i];
 	}
 	*err = -ENOSPC;
-	if (!ns || (maker != 0 && mine >= MAX_NS_USER))
+	if (!ns || (!cred_is_root(cr) && mine >= MAX_NS_USER))
 		return NULL;
 	ns->used = true;
 	ns->refs = 1;
@@ -787,8 +792,8 @@ static long list_proc_mount(int pid, uint64_t i, const struct cred *cr, char *bu
 	struct proc_info pi;
 	uint64_t badge;
 
-	if (pid <= 0 || sys_proc_info(pid - 1, &pi) != pid)
-		return -ESRCH;
+	if (pid <= 0 || sys_proc_info_in(cr->domain, pid - 1, &pi) != pid)
+		return -ESRCH;          /* (or one the caller's domain does not see) */
 	if (cr->uid != 0 && cr->uid != pi.uid)
 		return -EACCES;
 	long r = sys_proc_ns(pid, endpoint, &badge);
@@ -806,7 +811,7 @@ static long do_ns_fork(struct ns *ns, const struct cred *cr, struct ipc_msg *rep
 {
 	long err;
 	pthread_mutex_lock(&lock);
-	struct ns *child = ns_alloc(cr->uid, &err);
+	struct ns *child = ns_alloc(cr, &err);
 	if (child) {
 		child->parent = ns;
 		ns->refs++;
@@ -829,7 +834,7 @@ static long do_ns_new(struct ns *ns, char *buf, size_t len, const struct cred *c
 	long err;
 
 	pthread_mutex_lock(&lock);
-	struct ns *new = ns_alloc(cr->uid, &err);
+	struct ns *new = ns_alloc(cr, &err);
 	pthread_mutex_unlock(&lock);
 	if (!new)
 		return err;
@@ -1502,7 +1507,7 @@ static long ns_request(struct ns *ns, uint32_t label, const char *name,
 		if (!*name || strncmp(path, "/srv/", 5) != 0 || strcmp(path + 5, name) != 0)
 			return -EINVAL;
 	}
-	bool counted = label == NS_LOOKUP && req->w[0] && cr->uid != 0;
+	bool counted = label == NS_LOOKUP && req->w[0] && !cred_is_root(cr);
 	if (counted && __atomic_add_fetch(&lookups, 1, __ATOMIC_SEQ_CST) > USER_LOOKUPS) {
 		__atomic_sub_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
 		return -EAGAIN;
@@ -1522,13 +1527,13 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 	bool changes = label == VFS_MOUNT || label == VFS_UNMOUNT || label == VFS_BIND;
 
 	buf[req->rlen] = '\0';
-	if (changes && ns == &system_ns && cr->uid != 0)
+	if (changes && ns == &system_ns && !cred_is_root(cr))
 		return -EPERM;          /* (the others are their holders' own) */
 	switch (label) {
 	case VFS_MOUNT:
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
-		return do_mount(ns, buf, req->rlen, server_take_handle(req), cr->uid != 0,
+		return do_mount(ns, buf, req->rlen, server_take_handle(req), !cred_is_root(cr),
 				req->w[0] & VFS_MOUNT_FILE);
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);

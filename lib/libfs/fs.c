@@ -41,6 +41,7 @@ static const struct fs_ops *ops;
 static int endpoint;
 static struct open_file *files;
 static size_t nfiles;
+static const struct cred *caller;       /* (path requests': fs_caller) */
 
 bool fs_dirbuf_add(struct fs_dirbuf *b, uint64_t ino, unsigned type,
 		   const char *name, size_t namelen)
@@ -471,19 +472,38 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct cr
  * build their answer in 'reply'; the result goes into reply->w[0].
  * Path requests carry the caller's credentials in front of the path.
  */
+const struct cred *fs_caller(void)
+{
+	return caller;
+}
+
+static long path_op(const struct ipc_msg *req, char *buf, const struct cred *cr,
+		    struct ipc_msg *reply);
+
+/* A request about a path, from the VFS: who asks, then the path(s). */
 static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 {
-	uint32_t label = IPC_LABEL(req->tag);
 	struct cred cr;
-	char *path = buf + sizeof(cr), *path2 = NULL;
-
 	if (req->rlen < sizeof(cr))
 		return -EINVAL;
 	memcpy(&cr, buf, sizeof(cr));
 	buf[req->rlen] = '\0';
+	caller = &cr;
+	long r = path_op(req, buf + sizeof(cr), &cr, reply);
+	caller = NULL;
+	return r;
+}
+
+static long path_op(const struct ipc_msg *req, char *buf, const struct cred *cr,
+		    struct ipc_msg *reply)
+{
+	uint32_t label = IPC_LABEL(req->tag);
+	char *path = buf, *path2 = NULL;
+	const char *end = buf + req->rlen - sizeof(*cr);
+
 	if (label == VFS_RENAME || label == VFS_LINK || label == VFS_SYMLINK) {
 		path2 = path + strlen(path) + 1;
-		if (path2 > buf + req->rlen)
+		if (path2 > end)
 			return -EINVAL;
 	}
 
@@ -493,10 +513,10 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 		      label == VFS_CHOWN || (label == VFS_UTIMES && !(req->w[2] & IO_NOFOLLOW)) ||
 		      (label == VFS_OPEN && !(flags & O_NOFOLLOW) &&
 		       (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
-	long err = walk(path, follow, &cr, reply);
+	long err = walk(path, follow, cr, reply);
 	reply->w[2] = 0;
 	if (err == 0 && path2 && label != VFS_SYMLINK) {
-		err = walk(path2, false, &cr, reply);
+		err = walk(path2, false, cr, reply);
 		reply->w[2] = 1;
 	}
 	if (err)
@@ -504,12 +524,12 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 
 	switch (label) {
 	case VFS_OPEN:
-		return do_open(path, req->w[0], req->w[1], &cr, reply);
+		return do_open(path, req->w[0], req->w[1], cr, reply);
 	case VFS_MKDIR:
-		return do_mkdir(path, req->w[1], &cr);
+		return do_mkdir(path, req->w[1], cr);
 	case VFS_UNLINK:
 	case VFS_RMDIR: {
-		int err = may_unlink(path, &cr);
+		int err = may_unlink(path, cr);
 		if (err)
 			return err;
 		if (IPC_LABEL(req->tag) == VFS_UNLINK)
@@ -517,11 +537,11 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 		return ops->rmdir ? ops->rmdir(path) : -EROFS;
 	}
 	case VFS_RENAME:
-		return do_rename(path, path2, &cr);
+		return do_rename(path, path2, cr);
 	case VFS_SYMLINK:
-		return do_symlink(path, path2, &cr);
+		return do_symlink(path, path2, cr);
 	case VFS_LINK:
-		return do_link(path, path2, &cr);
+		return do_link(path, path2, cr);
 	case VFS_STATFS: {
 		static struct io_statvfs io;
 		struct statvfs sv = { .f_namemax = 255 };
@@ -540,7 +560,7 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 	case VFS_CHMOD:
 	case VFS_CHOWN:
 	case VFS_UTIMES:
-		return do_attr(req, path, &cr, reply);
+		return do_attr(req, path, cr, reply);
 	default:
 		return -ENOSYS;
 	}

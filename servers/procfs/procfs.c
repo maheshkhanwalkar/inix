@@ -3,7 +3,8 @@
  *
  *   /proc/N/status   what the process is, a "key value" line each:
  *                    name, pid, ppid, pgid, uid, gid, threads, memory
- *                    (bytes), state (running, stopped, exiting, zombie)
+ *                    (bytes), state (running, stopped, exiting, zombie),
+ *                    domain (its process domain)
  *   /proc/N/ns       its namespace's mount table, as mount(8) lists it
  *                    (the one it said is its own: SYS_proc_setns)
  *   /proc/N/ctl      write a command: kill, stop, cont, term, int, hup,
@@ -15,6 +16,10 @@
  * root, so libfs's check at open is the check: a write to ctl also
  * makes sure the process still has the user it had when opened, in case
  * its pid has gone to someone else's since.
+ *
+ * Each process sees the processes of its own process domain and the
+ * domains nested in it (<sys/proc.h>), as the kernel would show them to
+ * it: a node remembers the domain of whoever looked it up.
  *
  * Nothing is kept: every lookup asks the kernel (proc_info), every read
  * makes the text anew, and a process that is gone is ESRCH.
@@ -30,6 +35,7 @@
 #include <inix/fs.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <inix/sys/ucred.h>
 
 enum kind { K_ROOT, K_DIR, K_STATUS, K_NS, K_CTL };
 
@@ -49,14 +55,13 @@ struct fs_node {
 	int pid;
 	uid_t uid;                      /* the process's, when looked up */
 	gid_t gid;
+	uint32_t domain;                /* whose view: the looker's domain */
 };
 
-static struct fs_node root = { K_ROOT, 0, 0, 0 };
-
-/* The process pid's information; false if there is no such process. */
-static bool info(int pid, struct proc_info *pi)
+/* Process pid's information, as domain sees it; false if there is no such process. */
+static bool info(uint32_t domain, int pid, struct proc_info *pi)
 {
-	return pid > 0 && sys_proc_info(pid - 1, pi) == pid;
+	return pid > 0 && sys_proc_info_in(domain, pid - 1, pi) == pid;
 }
 
 /* A pid: digits only, no leading zero. */
@@ -75,17 +80,19 @@ static int parse_pid(const char *s, size_t len)
 
 static int p_lookup(const char *path, struct fs_node **node)
 {
-	struct proc_info pi;
-	enum kind kind = K_DIR;
+	struct proc_info pi = { 0 };
+	enum kind kind = K_ROOT;
+	const struct cred *cr = fs_caller();
+	uint32_t domain = cr ? cr->domain : 0;
+	int pid = 0;
 
-	if (!*path) {
-		*node = &root;
-		return 0;
-	}
 	size_t len = strcspn(path, "/");
-	int pid = parse_pid(path, len);
-	if (pid < 0 || !info(pid, &pi))
-		return -ENOENT;
+	if (*path) {
+		kind = K_DIR;
+		pid = parse_pid(path, len);
+		if (pid < 0 || !info(domain, pid, &pi))
+			return -ENOENT;
+	}
 	if (path[len]) {
 		const char *name = path + len + 1;
 		size_t i;
@@ -98,15 +105,14 @@ static int p_lookup(const char *path, struct fs_node **node)
 	struct fs_node *n = malloc(sizeof(*n));
 	if (!n)
 		return -ENOMEM;
-	*n = (struct fs_node){ kind, pid, pi.uid, pi.gid };
+	*n = (struct fs_node){ kind, pid, pi.uid, pi.gid, domain };
 	*node = n;
 	return 0;
 }
 
 static void p_put(struct fs_node *n)
 {
-	if (n != &root)
-		free(n);
+	free(n);
 }
 
 static int p_stat(struct fs_node *n, struct stat *st)
@@ -168,13 +174,13 @@ static int make_text(const struct fs_node *n, struct text *t)
 	struct proc_info pi;
 	char path[PATH_MAX], what[128];
 
-	if (!info(n->pid, &pi))
+	if (!info(n->domain, n->pid, &pi))
 		return -ESRCH;
 	if (n->kind == K_STATUS) {
 		bool ok = add(t, "name %s\npid %d\nppid %d\npgid %d\nuid %u\ngid %u\n"
-				 "threads %u\nmemory %llu\nstate %s\n",
+				 "threads %u\nmemory %llu\nstate %s\ndomain %u\n",
 			      pi.name, pi.pid, pi.ppid, pi.pgid, pi.uid, pi.gid, pi.nthreads,
-			      (unsigned long long)pi.mem, state(&pi));
+			      (unsigned long long)pi.mem, state(&pi), pi.domain);
 		return ok ? 0 : -ENOMEM;
 	}
 	for (int i = 0;; i++) {
@@ -249,7 +255,7 @@ static ssize_t p_write(struct fs_node *n, off_t off, const void *buf, size_t len
 	if (!sig)
 		return -EINVAL;
 	/* (Not a pid that has since gone to someone else.) */
-	if (!info(n->pid, &pi) || pi.uid != n->uid || (pi.flags & PI_ZOMBIE))
+	if (!info(n->domain, n->pid, &pi) || pi.uid != n->uid || (pi.flags & PI_ZOMBIE))
 		return -ESRCH;
 	if (kill(n->pid, sig) < 0)
 		return -errno;
@@ -285,7 +291,7 @@ static int p_readdir(struct fs_node *n, uint64_t *cookie, struct fs_dirbuf *b)
 	if (n->kind != K_ROOT)
 		return -ENOTDIR;
 	long pid;
-	while ((pid = sys_proc_info(*cookie, &pi)) > 0) {
+	while ((pid = sys_proc_info_in(n->domain, *cookie, &pi)) > 0) {
 		int len = snprintf(name, sizeof(name), "%ld", pid);
 		if (!fs_dirbuf_add(b, (ino_t)pid * 8 + K_DIR, DT_DIR, name, len))
 			break;

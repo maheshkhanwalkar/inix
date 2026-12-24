@@ -186,7 +186,7 @@ static long list(uint64_t i, struct ipc_msg *reply)
 static bool caller_is_root(uint64_t token)
 {
 	struct cred cr;
-	return sys_ipc_cred(token, &cr) >= 0 && cr.uid == 0;
+	return sys_ipc_cred(token, &cr) >= 0 && cred_is_root(&cr);
 }
 
 /* -------------------------------------------------------- the file system */
@@ -358,7 +358,7 @@ static long mount_request(struct ipc_msg *req, char *buf, size_t len, struct ipc
 	char *path = buf + sizeof(cr);
 	switch (IPC_LABEL(req->tag)) {
 	case NS_REGISTER:
-		if (cr.uid != 0)
+		if (!cred_is_root(&cr))
 			return -EPERM;
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
