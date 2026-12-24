@@ -1,6 +1,6 @@
 #
 # The C library: musl (contrib/musl), with Inix's system interface under
-# it (lib/libc/syscall), built into $(O)/lib/libc-musl.a.
+# it (lib/libc/syscall), built into $(O)/lib/libc.a.
 #
 # musl makes Linux's system calls; lib/libc/arch/$(MACHINE)/syscall_arch.h
 # turns each into a call of __syscall_dispatch, which does what Linux
@@ -16,7 +16,7 @@
 MUSL     := contrib/musl
 MUSL_O   := $(O)/musl
 LIBC_INC := $(MUSL_O)/include
-LIBC_A   := $(O)/lib/libc-musl.a
+LIBC_A   := $(O)/lib/libc.a
 
 # ------------------------------------------------------------- headers
 

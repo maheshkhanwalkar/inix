@@ -347,7 +347,7 @@ $ /tests/sigtest
 $ /tests/thrtest
 ^thrtest: 0 failed$
 
-== the C library to come: musl over Inix (musltest)
+== the C library: musl over Inix (musltest)
 $ /tests/musltest
 ^musltest: 0 failed$
 

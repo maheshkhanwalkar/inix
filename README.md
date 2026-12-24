@@ -108,14 +108,14 @@ The layout follows the BSDs:
                         scheduler, IPC, system calls, ELF loading
       vm/               physical memory, address spaces, kernel memory
       dev/              the early framebuffer console, ACPI, fonts
-      sys/              kernel headers (also <sys/...> for user code)
+      sys/              kernel headers (<inix/sys/...> for user code)
       arch/amd64/       machine dependent code and <machine/...> headers
       stand/efiboot/    the UEFI bootloader
       conf/             source lists
-    common/             code shared by the kernel, the loader and libc
+    common/             code shared by the kernel and the loader
     lib/
       csu/              program start-up (crt0) and the user link script
-      libc/             the C library
+      libc/             the C library: musl, over Inix's system interface
       libfs/            the file system server framework and block cache
       libpci/           PCI for drivers, through the pci server
       libman/           manual pages, for man and the shell
@@ -123,7 +123,8 @@ The layout follows the BSDs:
       libtty/           the terminal line discipline, for the console and ptys
       libdraw/          drawing: anti-aliased shapes, pixmaps, text
       libgui/           windows on the display, for programs
-    include/            user headers; <inix/...> are Inix interfaces
+    include/inix/       Inix's own interfaces, <inix/...>
+    contrib/            code from elsewhere: musl
     sbin/               init, mount, umount, ifconfig, route, ...
     bin/                commands: sh, ls, cat, cp, grep, nc, fetch, ...
     servers/            console, seat, display, vfs, tarfs, pipe, pty,
@@ -390,7 +391,13 @@ The protocols between processes are in `include/inix/proto.h`:
   only for files that fired or were just reported. Level- and
   edge-triggered and one-shot all work. Pipes, the console and sockets
   can be watched; disk files are always ready. `poll` and `select` are
-  not there, but could be a thin libc layer over it.
+  made of it in libc.
+- **The C library** is musl (`contrib/musl`, unchanged). Its system
+  calls go to `lib/libc/syscall`, which does each with Inix's calls and
+  servers: Linux's numbers and structures on one side, IPC on the other.
+  The few files of musl's that Inix does differently (process creation,
+  threads, start-up, cancellation) are replaced from `lib/libc/musl`.
+  There is no `fork`: `posix_spawn` makes processes.
 
 ## Porting
 
@@ -408,6 +415,9 @@ interfaces in `sys/sys/machdep.h`, `sys/vm/pmap.h` and the
 - `sys/arch/<machine>/stand/efiboot/`: the loader's entry point,
   relocation, and the jump into the kernel;
 - `lib/csu/<machine>/`: crt0 and the link script for programs;
+- `lib/libc/arch/<machine>/`: how musl's system calls reach
+  `__syscall_dispatch`, and musl's own `arch/<machine>` (with the
+  replacements in `lib/libc/musl/*/<machine>/`);
 - `share/mk/inix.<machine>.mk`: compiler flags and how to run QEMU;
 - a Kconfig choice for the new architecture.
 
@@ -420,7 +430,7 @@ This is a hobby system and it has gaps:
 
 - no set-user-id programs (authd does what they are mostly for);
 - no IP fragment reassembly, no TCP window scaling (64 KiB in flight
-  per connection), and no `select` or `poll` (only `epoll`);
+  per connection);
   IPv6 without duplicate address detection, multicast listener reports
   (MLD), privacy addresses or DHCPv6, and with one default router;
 - no USB;

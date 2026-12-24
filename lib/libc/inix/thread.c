@@ -1,34 +1,46 @@
-/* Threads (see <inix/thread.h>). */
+/*
+ * Threads (see <inix/thread.h>): detached pthreads, so that the C
+ * library knows them (their own errno, thread-local storage, locks).
+ */
 #include <errno.h>
-#include <stdint.h>
+#include <pthread.h>
 #include <stdlib.h>
-#include <inix/sys.h>
 #include <inix/thread.h>
+#include "pthread_impl.h"
 
-#define DEFAULT_STACK (64 * 1024)
+struct start {
+	void (*fn)(void *);
+	void *arg;
+};
 
-/* Where fn returns to. */
-static void thread_return(void)
+static void *run(void *p)
 {
-	sys_thread_exit();
+	struct start s = *(struct start *)p;
+	free(p);
+	s.fn(s.arg);
+	return NULL;
 }
 
 long thread_create(void (*fn)(void *), void *arg, size_t stack_size)
 {
-	if (!stack_size)
-		stack_size = DEFAULT_STACK;
-	char *stack = malloc(stack_size);
-	if (!stack)
-		return -ENOMEM;
+	struct start *s = malloc(sizeof(*s));
+	pthread_attr_t attr;
+	pthread_t t;
 
-	/*
-	 * Make it look as if fn had been called: a return address on a
-	 * 16 byte aligned stack, as the ABI requires at function entry.
-	 */
-	uintptr_t *sp = (uintptr_t *)(((uintptr_t)stack + stack_size) & ~(uintptr_t)15);
-	*--sp = (uintptr_t)thread_return;
-	long r = sys_thread_create(fn, sp, arg);
-	if (r < 0)
-		free(stack);
-	return r;
+	if (!s)
+		return -ENOMEM;
+	*s = (struct start){ fn, arg };
+	pthread_attr_init(&attr);
+	if (stack_size)
+		pthread_attr_setstacksize(&attr, stack_size);
+	int err = pthread_create(&t, &attr, run, s);
+	pthread_attr_destroy(&attr);
+	if (err) {
+		free(s);
+		return -err;
+	}
+	/* (Joinable until its tid is read: a detached thread may be gone at once.) */
+	long tid = t->tid;
+	pthread_detach(t);
+	return tid;
 }

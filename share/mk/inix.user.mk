@@ -23,7 +23,7 @@ include lib/libc/musl.mk
 
 USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
 	-nostdinc -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include) \
-	-idirafter include -Icommon
+	-idirafter include
 USER_LDS    := lib/csu/$(MACHINE)/ld.script
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
 USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))

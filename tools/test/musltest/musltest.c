@@ -1,5 +1,5 @@
 /*
- * musltest: the C library to come (musl over Inix's system interface,
+ * musltest: the C library (musl over Inix's system interface,
  * lib/libc/syscall) at work: start-up, stdio, memory, files and
  * directories, threads and thread-local storage, signals, processes,
  * pipes and poll, time.  Prints "ok" or "FAIL" for each check.

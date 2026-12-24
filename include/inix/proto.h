@@ -96,9 +96,9 @@
 #define IOCTL_TTY_SETSIZE 5     /* w1: columns, w2: rows (a pty's master) */
 
 /*
- * A file's status as FILE_STAT, VFS_STAT and VFS_LSTAT return it (the
- * old C library's struct stat), and its file system's as VFS_STATFS
- * does (its struct statvfs).
+ * A file's status as FILE_STAT, VFS_STAT and VFS_LSTAT return it, and
+ * its file system's as VFS_STATFS does (<inix/iostat.h> makes them of
+ * a struct stat and struct statvfs).
  */
 struct io_stat {
 	uint64_t dev, ino;

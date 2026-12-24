@@ -1,5 +1,5 @@
 # Inix's system interface under musl (see dispatch.c), and Inix's own
-# functions (lib/libc/inix), for $(O)/lib/libc-musl.a.
+# functions (lib/libc/inix), for $(O)/lib/libc.a.
 libc-syscall-y := \
 	lib/libc/syscall/dispatch.c \
 	lib/libc/syscall/epoll.c \
@@ -12,7 +12,6 @@ libc-syscall-y := \
 	lib/libc/syscall/socket.c \
 	lib/libc/syscall/spawn.c \
 	lib/libc/syscall/start.c \
-	lib/libc/syscall/thread.c \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/inet.c \
 	lib/libc/inix/init.c \
@@ -21,4 +20,5 @@ libc-syscall-y := \
 	lib/libc/inix/server.c \
 	lib/libc/inix/sha256.c \
 	lib/libc/inix/signame.c \
+	lib/libc/inix/thread.c \
 	lib/libc/inix/watch.c

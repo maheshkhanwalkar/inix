@@ -1,6 +1,6 @@
 /*
- * What Inix's own functions (lib/libc/inix) need of the C library
- * they are part of, whichever it is.
+ * What Inix's own functions (lib/libc/inix) need of the rest of the C
+ * library (lib/libc/syscall).
  */
 #ifndef _LIBC_INIX_LIBC_H_
 #define _LIBC_INIX_LIBC_H_
