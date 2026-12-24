@@ -210,7 +210,7 @@ static long forward(struct mount *mp, uint32_t label, const char *rel, size_t re
 
 	memcpy(out, cr, sizeof(*cr));
 	memcpy(out + sizeof(*cr), rel, rellen);
-	*reply = (struct ipc_msg){ .tag = label, .w = { req->w[0], req->w[1] },
+	*reply = (struct ipc_msg){ .tag = label, .w = { req->w[0], req->w[1], req->w[2] },
 				   .sbuf = out, .slen = sizeof(*cr) + rellen,
 				   .rbuf = &in, .rmax = sizeof(in) };
 	long r = ipc_call(mp->fs, reply);
@@ -377,6 +377,7 @@ static long vfs_request(struct ipc_msg *req, char *buf, const struct cred *cr,
 	case VFS_READLINK:
 	case VFS_CHMOD:
 	case VFS_CHOWN:
+	case VFS_UTIMES:
 	case VFS_OPEN:
 	case VFS_MKDIR:
 	case VFS_RMDIR:

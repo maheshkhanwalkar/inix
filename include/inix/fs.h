@@ -18,7 +18,7 @@
  * VFS, so operations are only given paths without links on the way.
  *
  * Optional operations may be NULL, which makes them fail with EROFS
- * (modifications), EPERM (chmod, chown) or ENOSYS.
+ * (modifications), EPERM (chmod, chown, utimes) or ENOSYS.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -64,6 +64,8 @@ struct fs_ops {
 	int (*link)(const char *from, const char *to);         /* never a directory */
 	int (*chmod)(struct fs_node *node, mode_t mode);       /* mode & 07777 */
 	int (*chown)(struct fs_node *node, uid_t uid, gid_t gid);
+	/* The access and modification times (seconds; libfs fills in "now" and "unchanged"). */
+	int (*utimes)(struct fs_node *node, time_t atime, time_t mtime);
 	/*
 	 * Write back what is modified.  Called after every request that
 	 * modifies something, so that answered requests are on the disk.

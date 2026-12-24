@@ -148,6 +148,16 @@ struct io_dirent {
 #define VFS_READLINK    0x030e  /* bulk: path -> w0: length, bulk: a link's target */
 #define VFS_SYMLINK     0x030f  /* bulk: "path\0target": make a symbolic link */
 #define VFS_LINK        0x0310  /* bulk: "old\0new": another name for old (a hard link) */
+#define VFS_UTIMES      0x0311  /* bulk: path, w0: atime, w1: mtime (seconds, or IO_TIME_*),
+				   w2: IO_NOFOLLOW (of a link itself) */
+
+/*
+ * VFS_UTIMES's times: the time now (which whoever may write the file may
+ * set), or the time unchanged.  Others are for the owner and root.
+ */
+#define IO_TIME_NOW     INT64_MIN
+#define IO_TIME_OMIT    (INT64_MIN + 1)
+#define IO_NOFOLLOW     1
 
 #define FS_FOLLOW       (-512)  /* (an answer, not an error: see above) */
 

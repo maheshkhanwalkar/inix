@@ -17,6 +17,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <inix/bcache.h>
 #include <inix/fs.h>
 #include <inix/ipc.h>
@@ -386,7 +387,7 @@ static long do_rename(const char *from, const char *to, const struct cred *cr)
 	return ops->rename(from, to);
 }
 
-/* stat, readlink, chmod and chown: of the node at path. */
+/* stat, readlink, chmod, chown and utimes: of the node at path. */
 static long do_attr(const struct ipc_msg *req, const char *path, const struct cred *cr,
 		    struct ipc_msg *reply)
 {
@@ -433,6 +434,27 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct cr
 		else
 			err = ops->chown ? ops->chown(n, uid, gid) : ops->write ? -EPERM : -EROFS;
 		break;
+	case VFS_UTIMES: {
+		/*
+		 * The owner and root may set any times; whoever may write
+		 * the node may set them to now.
+		 */
+		int64_t at = req->w[0], mt = req->w[1];
+		bool now_only = (at == IO_TIME_NOW || at == IO_TIME_OMIT) &&
+				(mt == IO_TIME_NOW || mt == IO_TIME_OMIT);
+		time_t t = time(NULL);
+		if (at == IO_TIME_OMIT && mt == IO_TIME_OMIT)
+			err = 0;
+		else if (cr->uid != 0 && cr->uid != st.st_uid &&
+			 (!now_only || may(&st, cr, MAY_WRITE) < 0))
+			err = now_only ? -EACCES : -EPERM;
+		else if (!ops->utimes)
+			err = ops->write ? -EPERM : -EROFS;
+		else
+			err = ops->utimes(n, at == IO_TIME_NOW ? t : at == IO_TIME_OMIT ? st.st_atime : at,
+					  mt == IO_TIME_NOW ? t : mt == IO_TIME_OMIT ? st.st_mtime : mt);
+		break;
+	}
 	}
 	put(n);
 	return err;
@@ -462,7 +484,7 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 	/* The way to each path (a symlink's second string is its target). */
 	int flags = req->w[0];
 	bool follow = label == VFS_STAT || label == VFS_STATFS || label == VFS_CHMOD ||
-		      label == VFS_CHOWN ||
+		      label == VFS_CHOWN || (label == VFS_UTIMES && !(req->w[2] & IO_NOFOLLOW)) ||
 		      (label == VFS_OPEN && !(flags & O_NOFOLLOW) &&
 		       (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
 	long err = walk(path, follow, &cr, reply);
@@ -510,6 +532,7 @@ static long path_request(const struct ipc_msg *req, char *buf, struct ipc_msg *r
 	case VFS_READLINK:
 	case VFS_CHMOD:
 	case VFS_CHOWN:
+	case VFS_UTIMES:
 		return do_attr(req, path, &cr, reply);
 	default:
 		return -ENOSYS;
@@ -595,7 +618,7 @@ static bool modifies(const struct ipc_msg *req)
 	case VFS_OPEN:
 		return req->badge == BADGE_SERVICE && (req->w[0] & (O_CREAT | O_TRUNC));
 	case VFS_MKDIR: case VFS_UNLINK: case VFS_RMDIR: case VFS_RENAME:
-	case VFS_SYMLINK: case VFS_LINK: case VFS_CHMOD: case VFS_CHOWN:
+	case VFS_SYMLINK: case VFS_LINK: case VFS_CHMOD: case VFS_CHOWN: case VFS_UTIMES:
 		return req->badge == BADGE_SERVICE;
 	case FILE_WRITE: case FILE_TRUNCATE:
 		return req->badge != BADGE_SERVICE;

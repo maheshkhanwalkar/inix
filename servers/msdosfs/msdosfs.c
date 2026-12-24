@@ -126,15 +126,19 @@ static uint64_t cluster_off(uint32_t c)
 	return ((uint64_t)data_start + (uint64_t)(c - 2) * spc) * bps;
 }
 
-static void fat_now(uint16_t *date, uint16_t *tm_)
+static void fat_set_time(time_t t, uint16_t *date, uint16_t *tm_)
 {
-	time_t t = time(NULL);
 	struct tm tm;
 	gmtime_r(&t, &tm);
 	if (tm.tm_year < 80)
 		tm = (struct tm){ .tm_year = 80, .tm_mday = 1 };
 	*date = (tm.tm_year - 80) << 9 | (tm.tm_mon + 1) << 5 | tm.tm_mday;
 	*tm_ = tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec / 2;
+}
+
+static void fat_now(uint16_t *date, uint16_t *tm_)
+{
+	fat_set_time(time(NULL), date, tm_);
 }
 
 static time_t fat_time(uint16_t date, uint16_t t)
@@ -1047,6 +1051,15 @@ static struct dirent83 new_entry(uint8_t attr, uint32_t first)
 	return de;
 }
 
+/* FAT keeps the modification time, and the access date only. */
+static int m_utimes(struct fs_node *n, time_t atime, time_t mtime)
+{
+	uint16_t unused;
+	fat_set_time(mtime, &n->de.mdate, &n->de.mtime);
+	fat_set_time(atime, &n->de.adate, &unused);
+	return node_update(n);
+}
+
 /* FAT has no owners: everything belongs to root (see m_stat). */
 static int m_create(const char *path, mode_t mode, uid_t uid, gid_t gid, struct fs_node **np)
 {
@@ -1324,7 +1337,7 @@ static struct fs_ops msdosfs_ops = {
 	.lookup = m_lookup, .put = m_put, .stat = m_stat, .read = m_read,
 	.readdir = m_readdir, .write = m_write, .truncate = m_truncate,
 	.create = m_create, .mkdir = m_mkdir, .unlink = m_unlink, .rmdir = m_rmdir,
-	.rename = m_rename, .sync = m_sync, .statfs = m_statfs,
+	.rename = m_rename, .utimes = m_utimes, .sync = m_sync, .statfs = m_statfs,
 };
 
 int main(int argc, char **argv)

@@ -584,6 +584,14 @@ static int e_chown(struct fs_node *n, uid_t uid, gid_t gid)
 	return inode_write(n);
 }
 
+static int e_utimes(struct fs_node *n, time_t atime, time_t mtime)
+{
+	n->in.atime = atime;
+	n->in.mtime = mtime;
+	n->in.ctime = now();
+	return inode_write(n);
+}
+
 static int e_statfs(struct statvfs *sv)
 {
 	bool is64 = has_incompat(INCOMPAT_64BIT);
@@ -773,7 +781,8 @@ static struct fs_ops ext2fs_ops = {
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
 	.rename = e_rename, .symlink = e_symlink, .link = e_link, .statfs = e_statfs,
-	.chmod = e_chmod, .chown = e_chown, .sync = e_sync, .unmount = e_unmount,
+	.chmod = e_chmod, .chown = e_chown, .utimes = e_utimes, .sync = e_sync,
+	.unmount = e_unmount,
 };
 
 int main(int argc, char **argv)
@@ -804,6 +813,7 @@ int main(int argc, char **argv)
 		ext2fs_ops.link = NULL;
 		ext2fs_ops.chmod = NULL;
 		ext2fs_ops.chown = NULL;
+		ext2fs_ops.utimes = NULL;
 		ext2fs_ops.sync = NULL;
 		ext2fs_ops.unmount = NULL;
 	}
