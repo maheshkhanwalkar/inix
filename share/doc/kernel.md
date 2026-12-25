@@ -195,9 +195,12 @@ to a waiting server switches straight to it (see [ipc.md](ipc.md)).
 
 The TSC gives the time since boot (`nanouptime`), and each CPU's local
 APIC timer gives the clock interrupt (`sys/arch/amd64/amd64/clock.c`).
-Both are calibrated against the PIT at boot.  The timer is set for the
-next tick (100 Hz), or for the first sleeper's wakeup if that comes
-sooner, so sleeps end when they should.  On arm64 the generic timer does
+Both are calibrated against the PIT at boot, for 20 ms.  Under a
+hypervisor that leaves the TSC's rate off by as much as 0.1%, so after
+two seconds the kernel measures it again against the ACPI power
+management timer, as Linux does, and goes on at that rate.  The timer
+is set for the next tick (100 Hz), or for the first sleeper's wakeup if
+that comes sooner, so sleeps end when they should.  On arm64 the generic timer does
 both: its counter is the time, and each CPU's virtual timer the clock
 interrupt (`sys/arch/arm64/arm64/clock.c`).
 
