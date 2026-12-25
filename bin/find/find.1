@@ -1,13 +1,42 @@
 .brief walk directory trees
-.usage find [path ...] [-maxdepth n] [-name pattern] [-type f|d|l|c|b]
+.usage find [-L] [path ...] [expression]
 .args dir...
-find prints each file under the paths (. if none) that passes all the
-tests.  Symbolic links are not followed.
+find evaluates the expression for each file under the paths (. if
+none): its tests and actions, joined by -a (and, which putting them side
+by side also means), -o (or) and ! (not), and grouped by ( and ), from
+left to right as far as decides it.  Without an action (-print, -print0
+or -exec), the files it holds for are printed.  Symbolic links are not
+followed (but with -L).  Quote patterns, (, ) and ; from the shell:
+find . -name '*.o' -exec rm {} ';'.
 .opt -name pattern
-The file's last name matches the shell pattern (quote it: '*.c').
-.opt -type f|d|l|c|b
+The file's last name matches the shell pattern; -iname ignoring case.
+.opt -path pattern
+The whole path matches the pattern (whose * matches / too).
+.opt -type f|d|l|c|b|p|s
 It is a regular file, directory, symbolic link, character or block
-device.
+device, FIFO or socket.
+.opt -newer file
+It was modified after file was.
+.opt -mtime n
+It was modified n days ago (+n: more, -n: fewer); -mmin in minutes.
+.opt -size n[ckM]
+It is n 512-byte blocks big, rounded up (or bytes, KiB, MiB); +n, -n.
+.opt -perm [-]mode
+Its permissions are mode, in octal (with -: include its bits).
+.opt -empty
+It is an empty file or directory.
+.opt -print
+Print the path, and a newline (-print0: a NUL, for xargs -0).
+.opt -exec command ... ;
+Run the command, with {} the path; true if it exits with 0.
+.opt -exec command ... {} +
+Run the command with as many paths as fit, at the end of its
+arguments; always true.
+.opt -prune
+Go no further down this directory.
+.opt -depth
+Visit a directory's files before the directory.
 .opt -maxdepth n
-Go no further than n levels below the paths.
-.see ls(1) grep(1)
+Go no further than n levels below the paths (-mindepth: only test the
+files at least n levels below).
+.see ls(1) xargs(1) grep(1)

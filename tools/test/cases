@@ -503,6 +503,23 @@ $ find /tmp/fd -maxdepth 1 -type f
 ^/tmp/fd/z.h$
 $ cd /tmp/fd; find . -name 'y*'; cd /
 ^./a/b/y.c$
+$ find /tmp/fd \( -name '*.c' -o -name b \) ! -type d -size -2k | sort
+^/tmp/fd/a/b/y.c$
+^/tmp/fd/a/x.c$
+$ find /tmp/fd -name b -prune -o -type f -print | sort
+^/tmp/fd/a/x.c$
+^/tmp/fd/z.h$
+$ find /tmp/fd -depth -type d | head -n 1
+^/tmp/fd/a/b$
+$ find /tmp/fd -type f -exec echo each {} ';' | sort; find /tmp/fd -type f -exec echo all {} + | wc -w
+^each /tmp/fd/a/b/y.c$
+^each /tmp/fd/a/x.c$
+^each /tmp/fd/z.h$
+^ *4 *$
+$ find /tmp/fd -name z.h -print0 | xargs -0 echo found; find /tmp/fd -bogus; echo status $?
+^found /tmp/fd/z.h$
+^find: -bogus: not a test or action$
+^status 2$
 $ echo /tmp/fd/*.h
 ^/tmp/fd/z.h$
 $ rm /tmp/fd/a/x.c /tmp/fd/a/b/y.c /tmp/fd/z.h /tmp/fd/l; rmdir /tmp/fd/a/b /tmp/fd/a /tmp/fd
