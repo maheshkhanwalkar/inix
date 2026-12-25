@@ -1,0 +1,27 @@
+.brief make an ext2 or ext3 file system
+.usage mkfs.ext2 [-Fjq] [-b block-size] [-i bytes-per-inode] [-I inode-size] [-L label] [-m reserved-percent] [-N inodes] device [blocks]
+.args - file
+mkfs.ext2 makes an empty ext2 file system, with a root directory and
+lost+found, on a block device (/srv/blk/sd0p2, see lsblk(1)) or a file,
+all of it or its first blocks.  It refuses a device that has a file
+system or partition table on it, unless -F.  Mount it with mount -t
+ext2fs.
+.opt -b block-size
+1024, 2048 or 4096 (the default: 1024 below 512 MiB).
+.opt -i bytes-per-inode
+An inode for each so many bytes (16384 by default; 4096 below 512 MiB).
+.opt -N inodes
+At least so many inodes, rather than one for each bytes-per-inode.
+.opt -I inode-size
+128 or 256 (the default).
+.opt -j
+A journal, making it ext3.
+.opt -L label
+The volume's label, up to 16 characters.
+.opt -m reserved-percent
+The blocks kept for root (5 per cent by default).
+.opt -F
+Replace what is there.
+.opt -q
+Say nothing.
+.see fsck.ext2(8) mkfs.fat(8) mount(8)

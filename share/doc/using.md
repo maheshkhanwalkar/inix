@@ -132,6 +132,16 @@ partition:
 Each login has a namespace of its own, so that mount is seen only in
 this session.  For every session, use `sudo mount`.
 
+**Disks.**  Each disk and partition is also a file, `/srv/blk/<name>`,
+that root may read and write like any other, with `dd` for instance.
+`gpt` shows and edits partition tables; `mkfs.ext2` (`-j` for ext3)
+and `mkfs.fat` make file systems; `fsck.ext2` and `fsck.fat` check them
+when unmounted, and repair them with `-y`:
+
+    gpt show /srv/blk/sd1
+    mkfs.ext2 -j /srv/blk/sd1p1
+    fsck.ext2 /srv/blk/sd1p1
+
 **Namespaces.**  Each process has its own view of the files.
 `ns sh` starts a shell whose mounts and binds are its own, with no root
 needed:

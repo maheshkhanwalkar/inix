@@ -1,0 +1,29 @@
+.brief show and edit GUID partition tables
+.usage gpt show device
+.usage gpt create [-f] device
+.usage gpt add [-t type] [-b start] [-s size] [-l label] device
+.usage gpt remove -i index device
+.args - file
+gpt works on the partition table of a disk (/srv/blk/sd0, see
+lsblk(1)) or a disk image file.  Each change writes both copies of the
+table, and a protective MBR.  Disk drivers read the partitions when
+they find a disk, so changes to a disk in use are seen after a
+restart.
+.opt show
+List the partitions: index, start, end and size in sectors, type and
+label.
+.opt create
+Write an empty table.  -f: even over a table or file system already
+there.
+.opt add
+Add a partition in the first free space that holds it (all of it,
+without -s), starting on a 1 MiB boundary.  -t: efi, linux, msdata
+(FAT), swap, or a GUID (linux if not given); -b: where it starts;
+-s: its size; -l: its label.  Starts and sizes are sectors, or bytes
+with K, M or G.
+.opt remove -i index
+Take partition index out.
+	gpt create /tmp/disk.img
+	gpt add -t efi -s 64M -l boot /tmp/disk.img
+	gpt add -l data /tmp/disk.img
+.see lsblk(1) mkfs.fat(8) mkfs.ext2(8)

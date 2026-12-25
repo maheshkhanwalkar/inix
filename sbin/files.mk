@@ -24,3 +24,11 @@ sbin/jail_SRCS := sbin/jail/jail.c
 PROGS += sbin/keymap
 sbin/keymap_SRCS := sbin/keymap/keymap.c
 sbin/keymap_LIBS := libkbd
+
+# Disks: partitions, file systems and their checks.
+PROGS += sbin/gpt sbin/mkfs.ext2 sbin/fsck.ext2 sbin/mkfs.fat sbin/fsck.fat
+sbin/gpt_SRCS := sbin/gpt/gpt.c
+sbin/mkfs.ext2_SRCS := sbin/mkfs.ext2/mkfs.ext2.c servers/ext2fs/csum.c
+sbin/fsck.ext2_SRCS := sbin/fsck.ext2/fsck.ext2.c servers/ext2fs/csum.c
+sbin/mkfs.fat_SRCS := sbin/mkfs.fat/mkfs.fat.c
+sbin/fsck.fat_SRCS := sbin/fsck.fat/fsck.fat.c

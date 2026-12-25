@@ -1,0 +1,22 @@
+.brief check and repair an ext2, ext3 or ext4 file system
+.usage fsck.ext2 [-n | -y] [-fv] device
+.args - file
+fsck.ext2 checks a file system that is not mounted: every inode's
+blocks (block maps or extents), every directory's entries, that each
+directory is reached from the root, link counts, the bitmaps and the
+free counts, and checksums where the file system has them.  It reports
+what is wrong and, with -y, repairs bitmaps, counts, link counts,
+i_blocks, file types, entries naming free inodes, .. and checksums.
+A block outside the file system or claimed twice, or an inode no
+directory names, is reported but not repaired.  A journal that needs
+recovery is replayed by mounting the file system: mount it and unmount
+it first.
+It exits 0 if the file system is clean, 1 if it was repaired, 4 if
+errors are left and 8 if it could not check it.
+.opt -n
+Only report (the default).
+.opt -y
+Repair.
+.opt -f
+Accepted: it always checks.
+.see mkfs.ext2(8) fsck.fat(8)

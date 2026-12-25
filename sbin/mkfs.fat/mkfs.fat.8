@@ -1,0 +1,21 @@
+.brief make a FAT file system
+.usage mkfs.fat [-Iq] [-F 12|16|32] [-n label] [-s sectors-per-cluster] device
+.args - file
+mkfs.fat makes an empty FAT file system on a block device
+(/srv/blk/sd0p1, see lsblk(1)) or a file: FAT12 below 16 MiB, FAT16
+below 512 MiB and FAT32 above, with clusters of the sizes other systems
+choose.  The number of clusters decides the type, so a type that does
+not suit the size is refused.  It refuses a device that has a file
+system or partition table on it, unless -I.  Mount it with mount -t
+msdosfs.
+.opt -F 12|16|32
+The type.
+.opt -n label
+The volume's label, up to 11 characters.
+.opt -s sectors-per-cluster
+The cluster size: a power of two up to 128.
+.opt -I
+Replace what is there.
+.opt -q
+Say nothing.
+.see fsck.fat(8) mkfs.ext2(8) mount(8)

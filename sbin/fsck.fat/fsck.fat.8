@@ -1,0 +1,20 @@
+.brief check and repair a FAT file system
+.usage fsck.fat [-n | -y] [-v] device
+.args - file
+fsck.fat checks a FAT file system that is not mounted.  It follows each
+file's and directory's cluster chain from the root: a chain must stay
+on the volume, not run into a free cluster or another file's chain, and
+be as long as the file.  It compares the FATs, finds clusters in use
+that no file reaches, and checks FAT32's free count and whether the
+file system was unmounted cleanly.  With -y it cuts bad chains (and
+fits file sizes to them), frees lost clusters, copies the first FAT
+over the others and sets the counts.  Long names are not checked.
+It exits 0 if the file system is clean, 1 if it was repaired, 4 if
+errors are left and 8 if it could not check it.
+.opt -n
+Only report (the default).
+.opt -y
+Repair.
+.opt -v
+List each file as it is checked.
+.see mkfs.fat(8) fsck.ext2(8)

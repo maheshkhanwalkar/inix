@@ -184,6 +184,14 @@ $ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/n
 ^the test disk$
 ^on sata$
 
+== the disk tools: dd, du, truncate, gpt, mkfs and fsck on the test disk (disktest) [amd64]
+$ sh /tests/disktest nvme0n1
+^disktest: 0 failed$
+
+== the disk tools: dd, du, truncate, gpt, mkfs and fsck on the test disk (disktest) [arm64]
+$ sh /tests/disktest sd0
+^disktest: 0 failed$
+
 == files on ext4
 $ mkdir /tmp/t && echo one > /tmp/t/a && cat /tmp/t/a
 ^one$

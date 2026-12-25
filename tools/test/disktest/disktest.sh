@@ -1,0 +1,113 @@
+#!/bin/sh
+# The disk tools: dd, truncate, du, gpt, mkfs and fsck, on files and on
+# the test disk (disktest nvme0n1: its first partition is made over).
+# Prints "disktest: N failed" at the end; make test wants 0.
+
+failed=0
+check() {
+	if [ "$2" != "$3" ]; then
+		printf 'FAIL %s: expected [%s], got [%s]\n' "$1" "$2" "$3"
+		failed=$((failed + 1))
+	fi
+}
+# A file's size.
+size() {
+	ls -l "$1" | tr -s ' ' | cut -d' ' -f5
+}
+# A command's exit status.
+status() {
+	"$@" > /dev/null 2>&1
+	echo $?
+}
+
+disk=${1:?usage: disktest disk}
+part=/srv/blk/${disk}p1
+dir=$(mktemp -d) || exit 1
+cd "$dir" || exit 1
+
+# truncate, dd, du
+truncate -s 1M f
+check 'truncate -s' 1048576 "$(size f)"
+truncate -s -512K f
+check 'truncate -s -' 524288 "$(size f)"
+truncate -s +1K f
+check 'truncate -s +' 525312 "$(size f)"
+truncate -c -s 1K none
+check 'truncate -c' no "$([ -e none ] && echo yes || echo no)"
+seq 1 1000 > lines
+dd if=lines of=copy bs=100 status=none
+check dd "$(cksum < lines)" "$(cksum < copy)"
+check 'dd skip count' 2 "$(dd if=lines bs=2 skip=1 count=1 status=none)"
+printf 'X' | dd of=copy bs=1 seek=2 conv=notrunc status=none
+check 'dd seek notrunc' '1|X|3|' "$(head -n 3 copy | tr '\n' '|')"
+check 'dd counts' '2+1 records in' "$(dd if=lines of=/dev/null bs=1500 2>&1 | head -n 1)"
+mkdir -p tree/a
+dd if=/dev/zero of=tree/a/big bs=1K count=64 status=none
+big=$(du -s tree | cut -f1)
+check 'du -s' yes "$([ "$big" -ge 64 ] && echo yes || echo no)"
+check 'du -a' 'tree/a/big|tree/a|tree|' "$(du -a tree | cut -f2 | tr '\n' '|')"
+check 'du -d 0' 'tree|' "$(du -d 0 tree | cut -f2 | tr '\n' '|')"
+
+# gpt, on an image
+truncate -s 8M g.img
+gpt create g.img
+gpt add -t efi -s 2M -l boot g.img > /dev/null
+gpt add -l data g.img > /dev/null
+check 'gpt show' '1 2048 6143 efi boot|2 6144 16350 linux data|' \
+	"$(gpt show g.img | tail -n +3 | tr -s ' ' | cut -d' ' -f2,3,4,6,7 | tr '\n' '|')"
+gpt remove -i 1 g.img
+check 'gpt remove' '2|' "$(gpt show g.img | tail -n +3 | tr -s ' ' | cut -d' ' -f2 | tr '\n' '|')"
+check 'gpt create again' 1 "$(status gpt create g.img)"
+check 'gpt create -f' 0 "$(status gpt create -f g.img)"
+check 'gpt on the disk' 'efi ESP|' \
+	"$(gpt show /srv/blk/$disk | tail -n +3 | tr -s ' ' | cut -d' ' -f6,7 | tr '\n' '|')"
+
+# FAT: made on a file, then on the disk, mounted, written and checked
+truncate -s 4M fat.img
+check 'mkfs.fat' 'fat.img: FAT12, 2036 clusters of 2048 bytes' "$(mkfs.fat fat.img)"
+check 'fsck.fat clean' 0 "$(status fsck.fat fat.img)"
+check 'mkfs.fat refuses' 1 "$(status mkfs.fat fat.img)"
+mkfs.fat -q -I -n scratch $part
+mount -t msdosfs blk/${disk}p1 /mnt && {
+	seq 1 20000 > /mnt/seq.txt
+	mkdir /mnt/sub && echo deep > /mnt/sub/deep.txt
+	umount /mnt
+}
+check 'fsck.fat after use' 0 "$(status fsck.fat $part)"
+mount -t msdosfs blk/${disk}p1 /mnt && {
+	check 'FAT kept it' "$(seq 1 20000 | cksum)" "$(cksum < /mnt/seq.txt)"
+	umount /mnt
+}
+# Clusters in use in the first FAT (at sector 1), by no file, so the
+# FATs differ: found (4), repaired (1), then clean.
+printf 'abcd' | dd of=fat.img bs=1 seek=520 conv=notrunc status=none
+check 'fsck.fat -n finds' 4 "$(status fsck.fat -n fat.img)"
+check 'fsck.fat -y repairs' 1 "$(status fsck.fat -y fat.img)"
+check 'fsck.fat then clean' 0 "$(status fsck.fat fat.img)"
+
+# ext2 (and ext3): made on the disk, mounted, written and checked
+mkfs.ext2 -q -F -j -L scratch $part
+check 'fsck.ext2 new' 0 "$(status fsck.ext2 $part)"
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	seq 1 50000 > /mnt/seq.txt
+	mkdir -p /mnt/a/b && echo deep > /mnt/a/b/deep.txt
+	ln /mnt/seq.txt /mnt/a/link
+	ln -s ../seq.txt /mnt/a/sym
+	rm /mnt/a/b/deep.txt
+	umount /mnt
+}
+check 'fsck.ext2 after use' 0 "$(status fsck.ext2 $part)"
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	check 'ext2 kept it' "$(seq 1 50000 | cksum)" "$(cksum < /mnt/a/link)"
+	umount /mnt
+}
+# A wrong free count in the superblock (at 1024 + 12): found, repaired.
+truncate -s 8M e.img
+mkfs.ext2 -q e.img
+dd if=/dev/zero of=e.img bs=1 seek=1036 count=4 conv=notrunc status=none
+check 'fsck.ext2 -n finds' 4 "$(status fsck.ext2 -n e.img)"
+check 'fsck.ext2 -y repairs' 1 "$(status fsck.ext2 -y e.img)"
+check 'fsck.ext2 then clean' 0 "$(status fsck.ext2 e.img)"
+
+cd / && rm -r "$dir"
+echo "disktest: $failed failed"

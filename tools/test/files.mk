@@ -5,7 +5,7 @@ tools/test/kbdtest_LIBS := libkbd
 tools/test/iommutest_LIBS := libpci
 
 # Scripts for make test, installed in /tests as they are (tools/test/NAME/NAME.sh).
-TEST_SCRIPTS := shtest texttest
+TEST_SCRIPTS := shtest texttest disktest
 define test-script
 $(DESTDIR)/tests/$(1): tools/test/$(1)/$(1).sh
 	@mkdir -p $$(dir $$@)
