@@ -128,5 +128,9 @@ help:
 	@sed -n '3,11p' Makefile | sed 's/^# \{0,1\}//'
 
 # Pull in compiler-generated header dependencies.
-# (Not the ports' work directories: other people's builds.)
--include $(shell find $(O) -path $(O)/ports -prune -o -name '*.d' -type f -print 2>/dev/null)
+# Ours are foo.c.d and foo.S.d, beside the objects; not in the ports'
+# work directories, nor (with O=build) the other trees kept in build/:
+# other people's sources and builds.
+DEP_PRUNE := $(addprefix $(O)/,ports src host-tools distfiles)
+-include $(shell find $(O) $(foreach d,$(DEP_PRUNE),-path $(d) -prune -o) \
+	\( -name '*.c.d' -o -name '*.S.d' \) -type f -print 2>/dev/null)
