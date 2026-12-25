@@ -1,0 +1,16 @@
+/*
+ * <linux/futex.h>, for programs that make Linux's futex system call
+ * themselves (syscall(SYS_futex, ...): libc++'s atomic waits): Inix's
+ * futexes, whose operations are Linux's (<inix/sys/futex.h>).
+ */
+#ifndef _LINUX_FUTEX_H
+#define _LINUX_FUTEX_H
+
+#include <inix/sys/futex.h>
+
+#define FUTEX_WAIT_PRIVATE          (FUTEX_WAIT | FUTEX_PRIVATE_FLAG)
+#define FUTEX_WAKE_PRIVATE          (FUTEX_WAKE | FUTEX_PRIVATE_FLAG)
+#define FUTEX_REQUEUE_PRIVATE       (FUTEX_REQUEUE | FUTEX_PRIVATE_FLAG)
+#define FUTEX_CMP_REQUEUE_PRIVATE   (FUTEX_CMP_REQUEUE | FUTEX_PRIVATE_FLAG)
+
+#endif

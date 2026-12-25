@@ -5,6 +5,7 @@
 #   make menuconfig     change options interactively
 #   make                build everything
 #   make run            boot the disk image in QEMU
+#   make sdk            the SDK, to build other programs for Inix
 #   make clean          remove the build directory
 #
 # The build is non-recursive: every component contributes a make fragment
@@ -112,6 +113,7 @@ ifneq ($(MACHINE),)
 include sys/stand/efiboot/files.mk
 include sys/Makefile.kern.mk
 include share/mk/inix.user.mk
+include share/mk/inix.sdk.mk
 include share/mk/inix.image.mk
 endif
 
