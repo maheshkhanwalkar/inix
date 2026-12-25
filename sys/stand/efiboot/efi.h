@@ -54,7 +54,7 @@ enum {
 
 enum { AllocateAnyPages, AllocateMaxAddress, AllocateAddress };
 
-typedef struct {
+typedef struct efi_memory_descriptor {
 	uint32_t type;
 	uint32_t pad;
 	uint64_t physical_start;

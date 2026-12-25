@@ -65,4 +65,8 @@ bool cpu_random(uint64_t *v);
 /* A fast counter for mixing into weak randomness (a cycle counter). */
 uint64_t cpu_counter(void);
 
+/* Fill in the machine's devices that init hands out (the serial console, PCI). */
+struct sys_bootinfo;
+void cpu_bootinfo(struct sys_bootinfo *b);
+
 #endif

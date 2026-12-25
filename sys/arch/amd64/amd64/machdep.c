@@ -10,6 +10,7 @@
 #include <machine/intr.h>
 #include <machine/pio.h>
 #include <sys/reboot.h>
+#include <sys/sysinfo.h>
 #include <dev/acpi/acpivar.h>
 #include <vm/vm_kern.h>
 
@@ -121,6 +122,14 @@ bool cpu_random(uint64_t *v)
 uint64_t cpu_counter(void)
 {
 	return rdtsc();
+}
+
+/* A PC: COM1, and configuration space through the I/O ports. */
+void cpu_bootinfo(struct sys_bootinfo *b)
+{
+	b->serial_type = SERIAL_16550;
+	b->serial_base = 0x3f8;
+	b->serial_irq = 4;
 }
 
 /* Write to an ACPI register in I/O or memory space. */

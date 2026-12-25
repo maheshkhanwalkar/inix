@@ -42,6 +42,9 @@ enum {
 	MADT_ISO = 2,               /* interrupt source override */
 	MADT_LAPIC_ADDR = 5,
 	MADT_X2APIC = 9,
+	MADT_GICC = 0xb,            /* arm: a CPU, and its GIC interface */
+	MADT_GICD = 0xc,            /* arm: the GIC distributor */
+	MADT_GIC_MSI_FRAME = 0xd,   /* arm: a GICv2m frame, for MSI */
 };
 
 struct madt_entry {
@@ -88,6 +91,42 @@ struct madt_x2apic {
 
 #define MADT_LAPIC_ENABLED        0x1
 #define MADT_LAPIC_ONLINE_CAPABLE 0x2
+
+struct madt_gicc {
+	struct madt_entry h;
+	uint16_t reserved;
+	uint32_t cpu_interface;
+	uint32_t uid;
+	uint32_t flags;             /* MADT_LAPIC_* */
+	uint32_t parking_version;
+	uint32_t perf_gsiv;
+	uint64_t parked_address;
+	uint64_t base;              /* the GICv2 CPU interface */
+	uint64_t gicv, gich;
+	uint32_t vgic_gsiv;
+	uint64_t gicr_base;
+	uint64_t mpidr;             /* the CPU's affinity (MPIDR_EL1) */
+} __packed;
+
+struct madt_gicd {
+	struct madt_entry h;
+	uint16_t reserved;
+	uint32_t gic_id;
+	uint64_t base;
+	uint32_t vector_base;
+	uint8_t version;            /* 0: (find out), 2, 3, ... */
+	uint8_t reserved2[3];
+} __packed;
+
+struct madt_gic_msi_frame {
+	struct madt_entry h;
+	uint16_t reserved;
+	uint32_t frame_id;
+	uint64_t base;
+	uint32_t flags;             /* bit 0: spi_count and spi_base, not the frame's own */
+	uint16_t spi_count;
+	uint16_t spi_base;
+} __packed;
 
 /* Generic address structure: a register in some address space. */
 struct acpi_gas {
@@ -151,7 +190,47 @@ struct acpi_fadt {
 } __packed;
 
 #define FADT_RESET_REG_SUP  (1u << 10)
+#define FADT_ARM_PSCI       (1u << 0)   /* arm_boot_arch: PSCI is there */
+#define FADT_ARM_PSCI_HVC   (1u << 1)   /* ... called with hvc (else smc) */
 #define FADT_HW_REDUCED     (1u << 20)
+
+/* GTDT: the generic timer (arm). */
+struct acpi_gtdt {
+	struct acpi_table_header hdr;
+	uint64_t cnt_control_base;
+	uint32_t reserved;
+	uint32_t secure_el1_gsiv, secure_el1_flags;
+	uint32_t el1_gsiv, el1_flags;
+	uint32_t virtual_gsiv, virtual_flags;
+	uint32_t el2_gsiv, el2_flags;
+} __packed;
+
+/* SPCR: the firmware's serial console. */
+struct acpi_spcr {
+	struct acpi_table_header hdr;
+	uint8_t interface;          /* SPCR_* */
+	uint8_t reserved[3];
+	struct acpi_gas base;
+	uint8_t interrupt_type;
+	uint8_t pc_irq;
+	uint32_t gsiv;
+	uint8_t baud_rate;
+} __packed;
+
+#define SPCR_16550  0
+#define SPCR_PL011  3
+
+/* MCFG: PCI configuration space, memory mapped (ECAM). */
+struct acpi_mcfg {
+	struct acpi_table_header hdr;
+	uint64_t reserved;
+	struct mcfg_entry {
+		uint64_t base;      /* bus 0's configuration space */
+		uint16_t segment;
+		uint8_t start_bus, end_bus;
+		uint32_t reserved;
+	} __packed entries[];
+} __packed;
 
 /* PM1 control register bits. */
 #define PM1_SLP_TYP_SHIFT   10

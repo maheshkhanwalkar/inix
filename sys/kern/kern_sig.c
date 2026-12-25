@@ -518,5 +518,5 @@ long sys_sigreturn(struct trap_frame *f)
 		return -EFAULT;
 	}
 	curthread->td_sigmask = mask & ~UNCATCHABLE;
-	return frame_syscall_num(f);    /* = the restored rax, the call's result */
+	return frame_retval(f);         /* (the restored one: the call's result) */
 }

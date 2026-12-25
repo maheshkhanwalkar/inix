@@ -7,6 +7,7 @@
  * The kernel image is mapped with 4 KiB pages at its link address.
  */
 #include <sys/bootinfo.h>
+#include <stand/efiboot/efi.h>
 #include <stand/efiboot/efiboot.h>
 
 #define PTE_P   (1ull << 0)
@@ -34,10 +35,19 @@ static unsigned idx(uint64_t va, int level)
 	return (va >> (12 + 9 * level)) & 511;
 }
 
-void arch_prepare_paging(uint64_t ram_top, uint64_t kvirt, uint64_t kphys, uint64_t ksize)
+void arch_prepare_paging(struct bootinfo *bi, uint64_t kvirt,
+			 const struct efi_memory_descriptor *map, uint64_t count, uint64_t dsz)
 {
-	uint64_t phys;
+	uint64_t phys, kphys = bi->kernel_phys, ksize = bi->kernel_size;
 	pml4 = alloc_pages(1, &phys);
+
+	uint64_t ram_top = 0;
+	for (uint64_t i = 0; i < count; i++) {
+		const EFI_MEMORY_DESCRIPTOR *d = EFI_DESC(map, i, dsz);
+		uint64_t end = d->physical_start + d->number_of_pages * PAGE_SIZE;
+		if (efi_is_ram(d->type) && end > ram_top)
+			ram_top = end;
+	}
 
 	if (ram_top < 4 * GIB)
 		ram_top = 4 * GIB;

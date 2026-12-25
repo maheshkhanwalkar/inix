@@ -69,6 +69,7 @@ static inline uint64_t frame_arg(const struct trap_frame *f, int n)
 
 #define frame_syscall_num(f)    ((f)->rax)
 #define frame_set_retval(f, v)  ((f)->rax = (uint64_t)(v))
+#define frame_retval(f)         ((f)->rax)
 
 /*
  * Make the system call 'num' that returned through f again: back over

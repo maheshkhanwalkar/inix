@@ -60,6 +60,18 @@ struct sys_bootinfo {
 	uint8_t fb_red_shift, fb_green_shift, fb_blue_shift, fb_pad;
 	uint64_t initrd_phys;
 	uint64_t initrd_size;
+	/* The serial console's registers and interrupt line (a DEVRES_IRQ number). */
+	uint32_t serial_type;           /* SERIAL_* */
+	uint32_t serial_irq;
+	uint64_t serial_base;           /* an I/O port, or a physical address */
+	/* PCI configuration space: memory mapped (ECAM, bus 0's), or 0: I/O ports 0xcf8. */
+	uint64_t pci_ecam;
+	uint32_t pci_buses;             /* (from bus 0) */
+	uint32_t pad2;
 };
+
+#define SERIAL_NONE  0
+#define SERIAL_16550 1                  /* a PC's COM port, at I/O ports */
+#define SERIAL_PL011 2                  /* ARM's PL011, memory mapped */
 
 #endif

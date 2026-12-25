@@ -69,6 +69,9 @@ static inline void cli(void) { __asm__ volatile("cli" ::: "memory"); }
 static inline void sti(void) { __asm__ volatile("sti" ::: "memory"); }
 static inline void hlt(void) { __asm__ volatile("hlt" ::: "memory"); }
 static inline void cpu_relax(void) { __asm__ volatile("pause" ::: "memory"); }
+/* (The names machine independent code uses.) */
+static inline void intr_disable(void) { cli(); }
+static inline void intr_enable(void) { sti(); }
 
 static inline void invlpg(vaddr_t va)
 {

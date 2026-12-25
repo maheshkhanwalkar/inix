@@ -10,6 +10,7 @@
 #define ET_EXEC     2
 #define ET_DYN      3
 #define EM_X86_64   62
+#define EM_AARCH64  183
 #define PT_LOAD     1
 #define PF_X        1
 #define PF_W        2
@@ -64,6 +65,8 @@ typedef struct {
 
 #if defined(__x86_64__)
 #define ELF_MACHINE_NATIVE EM_X86_64
+#elif defined(__aarch64__)
+#define ELF_MACHINE_NATIVE EM_AARCH64
 #endif
 
 #endif

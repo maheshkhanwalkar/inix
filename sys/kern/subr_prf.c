@@ -115,7 +115,7 @@ void panic(const char *fmt, ...)
 {
 	va_list ap;
 
-	cli();
+	intr_disable();
 	/* A nested panic (e.g. from inside printf) must not deadlock. */
 	if (__atomic_exchange_n(&panicking, 1, __ATOMIC_SEQ_CST)) {
 		arch_halt();

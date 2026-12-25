@@ -620,7 +620,7 @@ static struct irq_binding *new_binding(int res, uint64_t irq, int h, uint64_t bi
 	return NULL;
 }
 
-/* (resource, isa irq, endpoint, bits) */
+/* (resource, irq line, endpoint, bits) */
 long sys_irq_bind(struct trap_frame *f)
 {
 	int err;

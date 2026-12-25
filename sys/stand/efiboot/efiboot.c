@@ -194,19 +194,29 @@ static void setup_framebuffer(struct boot_framebuffer *fb)
 	}
 
 #if CONFIG_BOOT_FB_WIDTH > 0 && CONFIG_BOOT_FB_HEIGHT > 0
-	/* Look for the requested resolution; keep the current mode otherwise. */
+	/*
+	 * Take the requested resolution, or else the largest that fits in it
+	 * (QEMU's ramfb, on arm64, goes up to 1024x768); keep the current
+	 * mode if none does.
+	 */
+	uint32_t best = UINT32_MAX;
+	uint64_t best_area = 0;
 	for (uint32_t m = 0; m < gop->mode->max_mode; m++) {
 		EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
 		UINTN isz;
-		if (EFI_ERROR(gop->query_mode(gop, m, &isz, &info)))
+		if (EFI_ERROR(gop->query_mode(gop, m, &isz, &info)) ||
+		    info->pixel_format == PixelBltOnly ||
+		    info->horizontal_resolution > CONFIG_BOOT_FB_WIDTH ||
+		    info->vertical_resolution > CONFIG_BOOT_FB_HEIGHT)
 			continue;
-		if (info->horizontal_resolution == CONFIG_BOOT_FB_WIDTH &&
-		    info->vertical_resolution == CONFIG_BOOT_FB_HEIGHT &&
-		    info->pixel_format != PixelBltOnly) {
-			gop->set_mode(gop, m);
-			break;
+		uint64_t area = (uint64_t)info->horizontal_resolution * info->vertical_resolution;
+		if (area > best_area) {
+			best = m;
+			best_area = area;
 		}
 	}
+	if (best != UINT32_MAX && best != gop->mode->mode)
+		gop->set_mode(gop, best);
 #endif
 
 	EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = gop->mode->info;
@@ -270,13 +280,11 @@ static uint32_t convert_type(uint32_t efi_type)
 	}
 }
 
-static bool is_ram(uint32_t efi_type)
+bool efi_is_ram(uint32_t efi_type)
 {
 	return efi_type != EfiMemoryMappedIO && efi_type != EfiMemoryMappedIOPortSpace &&
 	       efi_type != EfiReservedMemoryType && efi_type != EfiUnusableMemory;
 }
-
-#define DESC(map, i, dsz) ((EFI_MEMORY_DESCRIPTOR *)((uint8_t *)(map) + (i) * (dsz)))
 
 /*
  * The time of day from the firmware's clock, as seconds since 1970 (UTC),
@@ -310,7 +318,7 @@ static uint32_t build_mem_map(struct boot_mem_range *out, uint32_t cap,
 	uint32_t n = 0;
 
 	for (UINTN i = 0; i < count && n < cap; i++) {
-		EFI_MEMORY_DESCRIPTOR *d = DESC(map, i, dsz);
+		EFI_MEMORY_DESCRIPTOR *d = EFI_DESC(map, i, dsz);
 		struct boot_mem_range r = {
 			.base = d->physical_start,
 			.size = d->number_of_pages * PAGE_SIZE,
@@ -385,19 +393,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	UINTN map_cap = map_size + 64 * dsz;
 	EFI_MEMORY_DESCRIPTOR *map = alloc_pages(PAGES(map_cap), NULL);
 
-	/* Find the top of RAM so the arch code knows how much to map. */
+	/* The RAM there is, for the arch code to map. */
 	map_size = map_cap;
 	s = bs->get_memory_map(&map_size, map, &key, &dsz, &dver);
 	if (EFI_ERROR(s))
 		fatal("cannot read memory map", s);
-	uint64_t ram_top = 0;
-	for (UINTN i = 0; i < map_size / dsz; i++) {
-		EFI_MEMORY_DESCRIPTOR *d = DESC(map, i, dsz);
-		uint64_t end = d->physical_start + d->number_of_pages * PAGE_SIZE;
-		if (is_ram(d->type) && end > ram_top)
-			ram_top = end;
-	}
-	arch_prepare_paging(ram_top, kvbase, bi->kernel_phys, bi->kernel_size);
+	arch_prepare_paging(bi, kvbase, map, map_size / dsz, dsz);
 
 	/*
 	 * Exit boot services.  The map key changes whenever memory is

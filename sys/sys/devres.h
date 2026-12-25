@@ -29,8 +29,12 @@
 #define DEVRES_IRQ      3
 #define DEVRES_PCI      4
 
-/* Interrupt lines are 0..15 (ISA); this one means "MSI vectors". */
-#define DEVRES_IRQ_MSI  16
+/*
+ * Interrupt lines are below this, the machine's numbers for them (a PC's
+ * ISA lines 0..15, the GIC's interrupt ids on arm64); this one means
+ * "MSI vectors".
+ */
+#define DEVRES_IRQ_MSI  1024
 
 /* init's handles to the root resources. */
 #define DEVRES_ROOT_MEM  1

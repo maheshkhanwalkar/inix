@@ -59,6 +59,7 @@ long sys_bootinfo(struct trap_frame *f)
 		.initrd_phys = boot_info.initrd_phys,
 		.initrd_size = boot_info.initrd_size,
 	};
+	cpu_bootinfo(&b);
 	if (!(curproc->p_flags & P_DRIVER))
 		return -EPERM;
 	return copyout(&b, (void *)frame_arg(f, 0), sizeof(b));
