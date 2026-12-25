@@ -1,6 +1,6 @@
 .brief make an ext2 or ext3 file system
 .usage mkfs.ext2 [-Fjq] [-b block-size] [-i bytes-per-inode] [-I inode-size] [-L label] [-m reserved-percent] [-N inodes] device [blocks]
-.args - file
+.args file
 mkfs.ext2 makes an empty ext2 file system, with a root directory and
 lost+found, on a block device (/srv/blk/sd0p2, see lsblk(1)) or a file,
 all of it or its first blocks.  It refuses a device that has a file

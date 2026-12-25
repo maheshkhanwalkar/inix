@@ -3,7 +3,7 @@
 .usage gpt create [-f] device
 .usage gpt add [-t type] [-b start] [-s size] [-l label] device
 .usage gpt remove -i index device
-.args - file
+.args show|create|add|remove file
 gpt works on the partition table of a disk (/srv/blk/sd0, see
 lsblk(1)) or a disk image file.  Each change writes both copies of the
 table, and a protective MBR.  Disk drivers read the partitions when

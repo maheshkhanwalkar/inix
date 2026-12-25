@@ -1,6 +1,6 @@
 .brief check and repair a FAT file system
 .usage fsck.fat [-n | -y] [-v] device
-.args - file
+.args file
 fsck.fat checks a FAT file system that is not mounted.  It follows each
 file's and directory's cluster chain from the root: a chain must stay
 on the volume, not run into a free cluster or another file's chain, and
