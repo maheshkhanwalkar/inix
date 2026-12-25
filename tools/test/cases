@@ -3,7 +3,7 @@
 
 == the system and who we are
 $ uname -a
-^Inix .* amd64
+^Inix .* (amd64|arm64)
 $ id
 ^uid=0\(root\) gid=0\(wheel\)
 $ whoami
@@ -20,11 +20,11 @@ $ echo 'NZST-12NZDT,M9.5.0,M4.1.0/3' > /tmp/zone; export TZ=:/tmp/zone; date; un
 $ date -x
 ^usage: date \[-u\]$
 
-== the keyboard (i8042, the seat, the console's keymap)
+== the keyboard (i8042, the seat, the console's keymap) [amd64]
 % echo typed on the keyboard
 ^typed on the keyboard$
 
-== keymaps (kbdtest, keymap)
+== keymaps (kbdtest, keymap) [amd64]
 $ /tests/kbdtest
 ^kbdtest: 0 failed$
 $ keymap de
@@ -36,7 +36,7 @@ $ keymap us
 $ keymap nonesuch
 No such file
 
-== the mouse (i8042), seen by a monitor of the seat
+== the mouse (i8042), seen by a monitor of the seat [amd64]
 $ /tests/inputtest > /tmp/input &
 ! mouse_move 30 20
 ! mouse_move 10 5

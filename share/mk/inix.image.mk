@@ -49,6 +49,6 @@ run: $(IMAGE) $(QEMU_DEPS)
 # CASES chooses another file of cases.
 CASES ?= tools/test/cases
 test: $(IMAGE) $(QEMU_DEPS)
-	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
+	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) -display none \
 		-snapshot -no-reboot

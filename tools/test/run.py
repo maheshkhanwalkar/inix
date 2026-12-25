@@ -3,7 +3,7 @@
 Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
-    run.py [--log FILE] [--monitor SOCK] CASES -- QEMU ARGS...
+    run.py [--log FILE] [--monitor SOCK] [--machine NAME] CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
 reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
@@ -11,7 +11,7 @@ on that socket so a case can also type on the PS/2 keyboard (sendkey).
 
 A cases file is a list of cases:
 
-    == name
+    == name [machine ...]   the machines it is for, if not every one
     $ command               typed on the serial line
     % command               typed on the keyboard
     expected                a regular expression
@@ -22,7 +22,8 @@ The expected lines of a command must each match (re.search) a line of
 what it printed, in order.  <Tab> in a command types a Tab, for the
 shell's completion: what it printed then starts with what the completion
 listed, if anything.  Lines starting with # are comments.  After
-the last case the system is powered off, which must go cleanly.
+the last case the system is powered off, which must go cleanly.  A
+case for other machines than --machine's (amd64, arm64) is skipped.
 
 Exits 0 if every case passes.
 """
@@ -177,22 +178,24 @@ def qcode(c):
 
 
 def parse(path):
-    """The cases: [(name, [(command, keyboard, [expected])])]."""
+    """The cases: [(name, machines, [(command, how, [expected])])]."""
     cases = []
     for n, line in enumerate(open(path), 1):
         line = line.rstrip('\n')
         if not line.strip() or line.startswith('#'):
             continue
         if line.startswith('== '):
-            cases.append((line[3:].strip(), []))
+            m = re.match(r'(.*?)\s*\[([\w ]+)\]$', line[3:].strip())
+            name, machines = (m.group(1), m.group(2).split()) if m else (line[3:].strip(), None)
+            cases.append((name, machines, []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
         elif line[:2] in ('$ ', '% ', '! '):
-            cases[-1][1].append((line[2:].replace('<Tab>', '\t'), line[0], []))
-        elif not cases[-1][1]:
+            cases[-1][2].append((line[2:].replace('<Tab>', '\t'), line[0], []))
+        elif not cases[-1][2]:
             sys.exit('%s:%d: expected a command' % (path, n))
         else:
-            cases[-1][1][-1][2].append(line)
+            cases[-1][2][-1][2].append(line)
     return cases
 
 
@@ -210,13 +213,15 @@ def check(out, expected):
 
 def main():
     args = sys.argv[1:]
-    log = monitor = None
+    log = monitor = machine = None
     while args and args[0].startswith('--'):
         opt = args.pop(0)
         if opt == '--log':
             log = args.pop(0)
         elif opt == '--monitor':
             monitor = args.pop(0)
+        elif opt == '--machine':
+            machine = args.pop(0)
         else:
             break
     if len(args) < 3 or args[1] != '--':
@@ -228,7 +233,7 @@ def main():
         qemu += ['-monitor', 'unix:%s,server,nowait' % monitor]
 
     con = Console(qemu, log, monitor)
-    failed = 0
+    failed = skipped = 0
     try:
         if not con.wait(r'login: ', timeout=BOOT_TIMEOUT):
             print('FAIL boot: no login prompt')
@@ -243,7 +248,11 @@ def main():
         # that not come in the middle of a command line.
         con.wait(r'from DHCP', timeout=20)
 
-        for name, commands in cases:
+        for name, machines, commands in cases:
+            if machines and machine and machine not in machines:
+                print('skip %s (on %s only)' % (name, ', '.join(machines)))
+                skipped += 1
+                continue
             why = None
             for command, how, expected in commands:
                 if how != '$' and not monitor:
@@ -280,8 +289,9 @@ def main():
     finally:
         con.stop()
 
-    total = len(cases) + 1
-    print('%d of %d passed' % (total - min(failed, total), total))
+    total = len(cases) + 1 - skipped
+    print('%d of %d passed%s' % (total - min(failed, total), total,
+                                 ', %d skipped' % skipped if skipped else ''))
     return 1 if failed else 0
 
 
