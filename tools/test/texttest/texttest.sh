@@ -87,6 +87,14 @@ check tee 'x|x|' "$(echo x | tee copy | tr '\n' '|'; cat copy | tr '\n' '|')"
 echo y | tee -a copy > /dev/null
 check 'tee -a' 'x|y|' "$(flat cat copy)"
 
+# cksum -a sha256 (FIPS 180-2's example)
+printf abc > abc
+check 'cksum -a sha256' 'SHA256 (abc) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' \
+	"$(cksum -a sha256 abc)"
+check 'cksum -qa sha256' 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' \
+	"$(cksum -q -a sha256 < abc)"
+check 'cksum' '1219131554 3 abc' "$(cksum abc)"
+
 # cmp, diff
 cp lines same
 check 'cmp same' 0 "$(cmp lines same; echo $?)"

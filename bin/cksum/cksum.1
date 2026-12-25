@@ -1,6 +1,11 @@
 .brief checksum files
-.usage cksum [file ...]
+.usage cksum [-q] [-a cksum|sha256] [file ...]
 .args file...
 cksum prints the POSIX checksum (a CRC-32 over the data and then its
 length), the size in bytes and the name of each file, or of standard
 input.
+.opt -a algorithm
+cksum, the default, or sha256: the SHA-256 digest, as "SHA256 (file) =
+digest", the form of the ports' distinfo files.
+.opt -q
+The digest alone.
