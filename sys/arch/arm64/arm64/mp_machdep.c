@@ -122,7 +122,7 @@ void cpu_boot_secondary_processors(void)
 void ap_main(struct cpu *c)
 {
 	arch_cpu_setup();
-	pmap_activate(pmap_kernel());           /* (away from the identity map) */
+	pmap_init_cpu();                        /* (away from the identity map) */
 	gic_init_cpu();
 	sched_init_cpu(c);
 	ap_started = true;

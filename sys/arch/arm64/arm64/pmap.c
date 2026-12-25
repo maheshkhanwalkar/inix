@@ -5,17 +5,19 @@
  * address space; a process's are only its user half (TTBR0).  Page
  * tables are reached through the direct map.
  *
- * User mappings are not global, and all share address space id 0, so
- * a switch of address spaces flushes this CPU's TLB of them (as amd64
- * does without PCIDs).  The TLB instructions broadcast to every CPU
- * (the inner shareable domain), so a page unmapped is gone from all of
- * them when pmap_remove returns: pmap_update has nothing left to do.
+ * User mappings are not global: the TLB tags them with the address
+ * space id (ASID) in TTBR0, so a switch of address spaces keeps what
+ * the TLB holds of each (see "Address space ids" below).  The TLB
+ * instructions broadcast to every CPU (the inner shareable domain), so
+ * a page unmapped is gone from all of them when pmap_remove returns:
+ * pmap_update has nothing left to do.
  *
  * A valid entry is never changed into another valid one for a different
  * page or memory type without being made invalid (and flushed) first
  * ("break before make"); permissions may change in place.
  */
 #include <sys/boot.h>
+#include <sys/cpu.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
 #include <sys/machdep.h>
@@ -36,6 +38,29 @@ static spinlock_t kernel_pmap_lock = SPINLOCK_INIT;
 static paddr_t empty_root;              /* TTBR0 of kernel threads: nothing mapped */
 static bool icache_sync_needed, dcache_clean_needed;
 static unsigned dcache_line;
+
+/*
+ * Address space ids.  pm_asid holds a generation in its upper bits and
+ * the id, 8 or 16 bits (ID_AA64MMFR0_EL1.ASIDBits), in the lower.  Ids
+ * are handed out in order as address spaces are loaded; when none is
+ * left, a new generation begins: the TLBs of every CPU are flushed and
+ * each address space gets a new id when next loaded.  Those loaded on
+ * some CPU at that moment keep theirs into the new generation, since
+ * their CPUs go on using them.  Id 0 is the kernel's, for its empty
+ * user half.  Everything here is under the kernel lock.
+ */
+#define ASID_MASK       UL(0xffff)
+#define ASID_GEN        (ASID_MASK + 1)         /* one generation */
+#define TTBR_ASID_SHIFT 48
+
+static unsigned asid_limit = 1u << 8;           /* ids: 1 .. asid_limit - 1 */
+static uint64_t asid_gen = ASID_GEN;            /* the current generation */
+static unsigned asid_next = 1;
+static uint64_t asid_used[(ASID_MASK + 1) / 64];  /* this generation's ids */
+static struct pmap *cur_pmap[MAX_CPUS];         /* each CPU's address space */
+
+/* A new generation keeps an id for each CPU, and must have one left over. */
+_Static_assert(MAX_CPUS < (1 << 8) - 1, "more CPUs than 8-bit address space ids");
 
 struct pmap *pmap_kernel(void)
 {
@@ -60,7 +85,9 @@ static inline void tlb_flush_page(struct pmap *pm, vaddr_t va)
 	if (pm == &kernel_pmap)
 		__asm__ volatile("tlbi vaale1is, %0" : : "r"(arg) : "memory");
 	else
-		__asm__ volatile("tlbi vale1is, %0" : : "r"(arg) : "memory");
+		__asm__ volatile("tlbi vale1is, %0"
+				 : : "r"(arg | (pm->pm_asid & ASID_MASK) << TTBR_ASID_SHIFT)
+				 : "memory");
 	dsb_ish();
 	isb();
 }
@@ -253,27 +280,88 @@ static void free_tables(paddr_t pa, int level)
 	vm_phys_free(pa & PTE_ADDR, 0);
 }
 
+/*
+ * Its id is not taken back: nothing has it again before the next
+ * generation, whose flush takes what the TLBs still hold under it.
+ */
 void pmap_destroy(struct pmap *pm)
 {
 	KASSERT(pm != &kernel_pmap);
-	KASSERT((READ_SPECIALREG(ttbr0_el1) & PTE_ADDR) != pm->pm_root);
+	for (unsigned i = 0; i < cpu_count; i++)
+		KASSERT(cur_pmap[i] != pm);
 	free_tables(pm->pm_root, 3);
 	kmem_free(pm, sizeof(*pm));
 }
 
-/*
- * Load pm's user half on this CPU (the kernel's: nothing there), and
- * flush the TLB of the last one's.
- */
+static void asid_take(unsigned id)
+{
+	asid_used[id / 64] |= UL(1) << (id % 64);
+}
+
+/* A new generation: see "Address space ids" at the top. */
+static void asid_rollover(void)
+{
+	asid_gen += ASID_GEN;
+	asid_next = 1;
+	memset(asid_used, 0, sizeof(asid_used));
+	asid_take(0);
+	for (unsigned i = 0; i < cpu_count; i++) {
+		struct pmap *pm = cur_pmap[i];
+		if (pm && pm != &kernel_pmap) {
+			pm->pm_asid = asid_gen | (pm->pm_asid & ASID_MASK);
+			asid_take(pm->pm_asid & ASID_MASK);
+		}
+	}
+	__asm__ volatile("dsb ishst; tlbi vmalle1is; dsb ish; isb" ::: "memory");
+}
+
+static uint64_t asid_alloc(void)
+{
+	for (;;) {
+		for (; asid_next < asid_limit; asid_next++) {
+			if (!(asid_used[asid_next / 64] & (UL(1) << (asid_next % 64)))) {
+				asid_take(asid_next);
+				return asid_gen | asid_next++;
+			}
+		}
+		asid_rollover();
+	}
+}
+
+/* Load pm's user half on this CPU (the kernel's: nothing there). */
 void pmap_activate(struct pmap *pm)
 {
-	paddr_t root = pm == &kernel_pmap ? empty_root : pm->pm_root;
-	if ((READ_SPECIALREG(ttbr0_el1) & PTE_ADDR) == root)
+	unsigned cpu = this_cpu()->id;
+	paddr_t root = empty_root;
+	uint64_t asid = 0;
+
+	if (cur_pmap[cpu] == pm)
 		return;
+	if (pm != &kernel_pmap) {
+		KDASSERT(kernel_locked());
+		if ((pm->pm_asid & ~ASID_MASK) != asid_gen)
+			pm->pm_asid = asid_alloc();     /* (none yet, or an old generation's) */
+		root = pm->pm_root;
+		asid = pm->pm_asid & ASID_MASK;
+	}
+	cur_pmap[cpu] = pm;
 	dsb_ishst();
-	WRITE_SPECIALREG(ttbr0_el1, root);
+	WRITE_SPECIALREG(ttbr0_el1, root | asid << TTBR_ASID_SHIFT);
 	isb();
-	__asm__ volatile("tlbi aside1, xzr; dsb nsh; isb" ::: "memory");
+}
+
+/*
+ * A CPU just started: off the identity map it started on, and its TLB
+ * flushed of that map's global block, which no id would keep apart from
+ * user addresses.
+ */
+void pmap_init_cpu(void)
+{
+	cur_pmap[this_cpu()->id] = &kernel_pmap;
+	dsb_ishst();
+	WRITE_SPECIALREG(ttbr0_el1, empty_root);
+	isb();
+	__asm__ volatile("tlbi vmalle1; dsb nsh; isb" ::: "memory");
 }
 
 /* The TLB instructions have done it all (see the top). */
@@ -286,9 +374,18 @@ void pmap_tlb_poll(void)
 {
 }
 
+/* (A user address: under every id.) */
 void pmap_invalidate_page(vaddr_t va)
 {
-	tlb_flush_page(va >= USER_TOP ? &kernel_pmap : NULL, va);
+	if (va >= USER_TOP) {
+		tlb_flush_page(&kernel_pmap, va);
+		return;
+	}
+	dsb_ishst();
+	__asm__ volatile("tlbi vaae1is, %0" : : "r"((va >> PAGE_SHIFT) & 0xfffffffffful)
+			 : "memory");
+	dsb_ish();
+	isb();
 }
 
 /* ------------------------------------------------------------ bootstrap */
@@ -354,9 +451,17 @@ void pmap_bootstrap(void)
 			   ALIGN_DOWN(boot_info.serial.base, PAGE_SIZE),
 			   VM_PROT_READ | VM_PROT_WRITE, PMAP_NOCACHE);
 
+	/* 16-bit ids if the CPUs have them (the others copy our TCR). */
+	if (((READ_SPECIALREG(id_aa64mmfr0_el1) >> 4) & 0xf) == 2) {
+		WRITE_SPECIALREG(tcr_el1, READ_SPECIALREG(tcr_el1) | TCR_AS);
+		asid_limit = ASID_MASK + 1;
+	}
+	asid_take(0);
+
 	dsb_ishst();
 	WRITE_SPECIALREG(ttbr1_el1, kernel_pmap.pm_root);
 	WRITE_SPECIALREG(ttbr0_el1, empty_root);
+	cur_pmap[0] = &kernel_pmap;
 	isb();
 	__asm__ volatile("tlbi vmalle1is; dsb ish; isb" ::: "memory");
 }

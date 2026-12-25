@@ -6,8 +6,10 @@
 
 struct pmap {
 	paddr_t pm_root;            /* physical address of the level 0 table */
+	uint64_t pm_asid;           /* generation and address space id (pmap.c) */
 };
 
 void pmap_tlb_poll(void);
+void pmap_init_cpu(void);
 
 #endif

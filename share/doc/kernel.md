@@ -94,6 +94,11 @@ the kernel half TTBR1's):
   256 PDPT pages, made once at boot, so kernel mappings appear in
   every address space.  (arm64's kernel half has tables of its own,
   in TTBR1, the same for every address space: `sys/arch/arm64/arm64/pmap.c`.)
+  Switching address spaces flushes the TLB's user entries on amd64,
+  which uses no PCIDs.  On arm64 each address space has an ASID, so
+  the TLB keeps every one's entries apart and nothing is flushed.  Ids
+  are given out in generations, and the TLBs are flushed when one is
+  used up.
 - **Address spaces** (`sys/vm/vm_map.c`) are a pmap and a sorted list
   of regions.  There are four kinds of region:
   - anonymous memory, demand-zero;

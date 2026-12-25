@@ -48,6 +48,7 @@ static inline void dsb_ishst(void) { __asm__ volatile("dsb ishst" ::: "memory");
 #define TCR_SH1_IS      (UL(3) << 28)
 #define TCR_TG1_4K      (UL(2) << 30)
 #define TCR_IPS(n)      (UL(n) << 32)   /* ID_AA64MMFR0_EL1.PARange */
+#define TCR_AS          (UL(1) << 36)   /* 16-bit ASIDs */
 /* 48-bit halves, 4 KiB pages, table walks write-back cacheable and shared. */
 #define TCR_INIX        (TCR_T0SZ(16) | TCR_IRGN0_WBWA | TCR_ORGN0_WBWA | TCR_SH0_IS | \
 			 TCR_TG0_4K | TCR_T1SZ(16) | TCR_IRGN1_WBWA | TCR_ORGN1_WBWA | \
