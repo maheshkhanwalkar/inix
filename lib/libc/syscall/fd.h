@@ -44,6 +44,7 @@ struct ofile {
 	volatile int refs;      /* descriptors and callers using it */
 	char *path;             /* what it was opened as (absolute), or NULL */
 	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
+	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
 };
 

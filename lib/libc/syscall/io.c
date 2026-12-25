@@ -70,20 +70,40 @@ long of_stat(struct ofile *of, struct stat *st)
 	}
 }
 
-/* Read at off; served files may return less than asked (IPC_MAX_BULK at most). */
 /* O_NONBLOCK, as the servers have it. */
 static uint64_t nowait(const struct ofile *of)
 {
 	return of_flags(of) & O_NONBLOCK ? IO_NOWAIT : 0;
 }
 
+/* Whether of is a regular file, asked of its server once. */
+static bool of_regular(struct ofile *of)
+{
+	int regular = __atomic_load_n(&of->regular, __ATOMIC_RELAXED);
+	struct stat st;
+
+	if (regular == 0) {
+		regular = of_stat(of, &st) == 0 && S_ISREG(st.st_mode) ? 1 : -1;
+		__atomic_store_n(&of->regular, regular, __ATOMIC_RELAXED);
+	}
+	return regular > 0;
+}
+
 /*
  * Read at off; or with *pos (not NULL), at the open file's position:
  * a server that keeps positions (IO_POSITION) uses its own and says
  * where it moved, which *pos gets (-1 if it keeps none, and used off).
+ *
+ * A request moves at most IPC_MAX_BULK.  From a regular file a longer
+ * read makes as many as it needs, as POSIX has it: only the end of the
+ * file makes it short (programs read a whole file in one call).  From
+ * anything else it gives what one request brings: a pipe's next would
+ * wait for more.
  */
 static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *pos)
 {
+	size_t done = 0;
+
 	switch (of->type) {
 	case OF_KLOG:
 		return 0;       /* the kernel log has no input */
@@ -96,14 +116,22 @@ static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *
 	}
 	if ((of_flags(of) & O_ACCMODE) == O_WRONLY)
 		return -EBADF;
-	if (n > IPC_MAX_BULK)
-		n = IPC_MAX_BULK;
-	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n, nowait(of) | (pos ? IO_POSITION : 0) },
-			     .rbuf = buf, .rmax = n };
-	long r = ipc_rpc(of->handle, &m);
 	if (pos)
-		*pos = m.w[2] & IO_POSITION ? (off_t)m.w[1] : -1;
-	return r < 0 ? r : (long)m.rlen;
+		*pos = -1;
+	for (;;) {
+		size_t chunk = n - done < IPC_MAX_BULK ? n - done : IPC_MAX_BULK;
+		struct ipc_msg m = { .tag = FILE_READ,
+				     .w = { off + done, chunk, nowait(of) | (pos ? IO_POSITION : 0) },
+				     .rbuf = (char *)buf + done, .rmax = chunk };
+		long r = ipc_rpc(of->handle, &m);
+		if (r < 0)
+			return done ? (long)done : r;
+		if (pos)
+			*pos = m.w[2] & IO_POSITION ? (off_t)m.w[1] : -1;
+		done += m.rlen;
+		if (m.rlen < chunk || done == n || !of_regular(of))
+			return done;
+	}
 }
 
 static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
