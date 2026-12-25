@@ -77,7 +77,12 @@ static uint64_t nowait(const struct ofile *of)
 	return of_flags(of) & O_NONBLOCK ? IO_NOWAIT : 0;
 }
 
-static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
+/*
+ * Read at off; or with *pos (not NULL), at the open file's position:
+ * a server that keeps positions (IO_POSITION) uses its own and says
+ * where it moved, which *pos gets (-1 if it keeps none, and used off).
+ */
+static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *pos)
 {
 	switch (of->type) {
 	case OF_KLOG:
@@ -93,16 +98,24 @@ static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
 		return -EBADF;
 	if (n > IPC_MAX_BULK)
 		n = IPC_MAX_BULK;
-	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n, nowait(of) }, .rbuf = buf, .rmax = n };
+	struct ipc_msg m = { .tag = FILE_READ, .w = { off, n, nowait(of) | (pos ? IO_POSITION : 0) },
+			     .rbuf = buf, .rmax = n };
 	long r = ipc_rpc(of->handle, &m);
+	if (pos)
+		*pos = m.w[2] & IO_POSITION ? (off_t)m.w[1] : -1;
 	return r < 0 ? r : (long)m.rlen;
+}
+
+static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
+{
+	return of_read_at(of, buf, n, off, NULL);
 }
 
 /*
  * Write at off (-1: at the end); all of it, unless an error stops it or
- * (O_NONBLOCK) the file takes no more now.
+ * (O_NONBLOCK) the file takes no more now.  *pos as for of_read_at.
  */
-static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
+static long of_write_at(struct ofile *of, const void *buf, size_t n, off_t off, off_t *pos)
 {
 	size_t done = 0;
 
@@ -119,13 +132,17 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 		return -EINVAL;
 	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
 		return -EBADF;
+	if (pos)
+		*pos = -1;
 	while (done < n) {
 		size_t chunk = n - done < IPC_MAX_BULK ? n - done : IPC_MAX_BULK;
 		struct ipc_msg m = { .tag = FILE_WRITE,
 				     .w = { off < 0 ? (uint64_t)-1 : (uint64_t)(off + done), 0,
-					    nowait(of) },
+					    nowait(of) | (pos ? IO_POSITION : 0) },
 				     .sbuf = (const char *)buf + done, .slen = chunk };
 		long r = ipc_rpc(of->handle, &m);
+		if (pos && r >= 0)
+			*pos = m.w[2] & IO_POSITION ? (off_t)m.w[1] : -1;
 		if (r <= 0)
 			return done ? (long)done : r ? r : -EIO;
 		done += r;
@@ -133,6 +150,11 @@ static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
 			break;          /* (a non-blocking pipe, say) */
 	}
 	return done;
+}
+
+static long of_pwrite(struct ofile *of, const void *buf, size_t n, off_t off)
+{
+	return of_write_at(of, buf, n, off, NULL);
 }
 
 long lx_pread64(int fd, void *buf, size_t n, off_t off)
@@ -157,20 +179,23 @@ long lx_pwrite64(int fd, const void *buf, size_t n, off_t off)
 
 /*
  * At the file's offset, which moves past what was read or written.
- * Calls on one open file are not made atomic with each other (a
- * pipe's or a terminal's server keeps no offset anyway).
+ * A file server that keeps positions keeps the offset (IO_POSITION),
+ * shared with the processes we pass the file to, as POSIX has it; ours
+ * follows it.  Otherwise the offset is ours alone, and calls on one open
+ * file are not made atomic with each other (a pipe's or a terminal's
+ * server keeps no offset anyway).
  */
 static long rw(int fd, void *buf, size_t n, bool writing)
 {
 	struct ofile *of = fd_get(fd);
 	if (!of)
 		return -EBADF;
-	off_t off = of->offset;
-	long r = writing ? of_pwrite(of, buf, n, of_flags(of) & O_APPEND ? -1 : off)
-			 : of_pread(of, buf, n, off);
-	if (r > 0) {
+	off_t off = of->offset, pos = -1;
+	long r = writing ? of_write_at(of, buf, n, of_flags(of) & O_APPEND ? -1 : off, &pos)
+			 : of_read_at(of, buf, n, off, &pos);
+	if (pos >= 0 || r > 0) {
 		LOCK(of->lock);
-		of->offset += r;
+		of->offset = pos >= 0 ? pos : of->offset + r;
 		UNLOCK(of->lock);
 	}
 	of_put(of);
@@ -238,6 +263,21 @@ long lx_lseek(int fd, off_t off, int whence)
 
 	if (!of)
 		return -EBADF;
+	/* The server's position, if it keeps one. */
+	if (of->type == OF_FILE) {
+		struct ipc_msg m = { .tag = FILE_SEEK, .w = { off, whence } };
+		r = ipc_rpc(of->handle, &m);
+		if (r >= 0) {
+			LOCK(of->lock);
+			of->offset = r;
+			UNLOCK(of->lock);
+		}
+		if (r >= 0 || r == -ESPIPE) {
+			of_put(of);
+			return r;
+		}
+		r = 0;          /* (it keeps none, or refused: ours, which says why) */
+	}
 	LOCK(of->lock);
 	switch (whence) {
 	case SEEK_SET:

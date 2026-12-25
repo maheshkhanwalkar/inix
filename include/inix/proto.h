@@ -66,6 +66,7 @@
                                    w3: endpoint (with bits) -> w0: the events ready */
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
 				   w2: start, w3: length (0: to the end) */
+#define FILE_SEEK       0x020b  /* w0: offset, w1: SEEK_SET, _CUR or _END -> the position */
 
 /*
  * IO_NOWAIT (O_NONBLOCK): a read or write that would wait fails with
@@ -74,6 +75,18 @@
  * never wait, such as disk files, ignore it.
  */
 #define IO_NOWAIT       1
+
+/*
+ * IO_POSITION (in w2, with FILE_READ and FILE_WRITE): at the open
+ * file's position rather than w0, moving it past what is read or
+ * written (an append moves it to the end).  The reply has the new
+ * position in w1, and IO_POSITION in w2 from a server that keeps
+ * positions; one that does not uses w0.  Everyone holding the open file
+ * (as a child given a descriptor does) shares its position, which is
+ * how POSIX has an open file description's offset shared.  FILE_SEEK
+ * sets and reads it.
+ */
+#define IO_POSITION     2
 
 /*
  * FILE_LOCK: get (-> w0: the holder's pid, w1-w3: its lock, or w1

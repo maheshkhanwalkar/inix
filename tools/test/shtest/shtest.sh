@@ -211,6 +211,13 @@ check '.' yes "$sourced"
 # (A script is parsed as its lines come: a \ at a line's end goes on.)
 printf 'echo one \\\n\ttwo\necho thr\\\nee\n' > $t
 check 'continued lines' 'one two|three' "$(sh $t | tr '\n' '|' | sed 's/|$//')"
+
+# (Commands given one open file share its offset, as POSIX has them.)
+{ seq 1 3; seq 4 5; } > $t
+check 'a group to one file' '1,2,3,4,5,' "$(tr '\n' , < $t)"
+for i in 1 2 3; do echo $i | cat; done > $t
+check 'a loop to one file' '1,2,3,' "$(tr '\n' , < $t)"
+check 'reading after a command' '2 13' "$({ read a; sh -c 'read b; echo $b'; read c; echo $a$c; } < $t | tr '\n' ' ' | sed 's/ $//')"
 rm $t
 
 echo "shtest: $failed failed"

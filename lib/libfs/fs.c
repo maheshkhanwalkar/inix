@@ -55,10 +55,17 @@
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
 #define MAX_WORKERS 8           /* threads serving requests (ops->concurrent) */
 
+/* An open file's position (IO_POSITION): the slot's, for as long as the table lives. */
+struct position {
+	pthread_mutex_t lock;       /* held while it is read or written at */
+	off_t offset;
+};
+
 struct open_file {
 	struct fs_node *node;       /* NULL: free slot */
 	int flags;
 	uint32_t gen;               /* of the slot: one more for each file */
+	struct position *pos;
 };
 
 static const struct fs_ops *ops;
@@ -226,7 +233,15 @@ static int64_t file_new(struct fs_node *n, int flags)
 		files = f;
 		nfiles = nn;
 	}
-	files[i] = (struct open_file){ n, flags, files[i].gen + 1 };
+	struct position *pos = files[i].pos;
+	if (!pos && (pos = malloc(sizeof(*pos))))
+		pthread_mutex_init(&pos->lock, NULL);
+	if (!pos) {
+		r = -ENOMEM;
+		goto out;
+	}
+	pos->offset = 0;
+	files[i] = (struct open_file){ n, flags, files[i].gen + 1, pos };
 	r = FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
 out:
 	pthread_mutex_unlock(&files_lock);
@@ -731,6 +746,15 @@ static int32_t caller_pid(const struct ipc_msg *req)
 	return sys_ipc_cred(req->token, &cr);
 }
 
+/* A read or write at the position is done: it moves to 'to', which the reply says. */
+static void position_done(struct position *pos, off_t to, struct ipc_msg *reply)
+{
+	pos->offset = to;
+	reply->w[1] = to;
+	reply->w[2] = IO_POSITION;
+	pthread_mutex_unlock(&pos->lock);
+}
+
 static long file_request(const struct open_file *f, const struct ipc_msg *req, char *buf,
 			 struct ipc_msg *reply)
 {
@@ -740,25 +764,60 @@ static long file_request(const struct open_file *f, const struct ipc_msg *req, c
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ: {
 		size_t len = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
+		bool at_pos = req->w[2] & IO_POSITION;
 		if ((f->flags & O_ACCMODE) == O_WRONLY)
 			return -EBADF;
-		r = ops->read(f->node, req->w[0], buf, len);
+		if (at_pos)
+			pthread_mutex_lock(&f->pos->lock);
+		r = ops->read(f->node, at_pos ? f->pos->offset : (off_t)req->w[0], buf, len);
 		if (r > 0) {
 			reply->sbuf = buf;
 			reply->slen = r;
 		}
+		if (at_pos)
+			position_done(f->pos, r > 0 ? f->pos->offset + r : f->pos->offset, reply);
 		return r;
 	}
 	case FILE_WRITE: {
 		off_t off = req->w[0];
+		bool at_pos = req->w[2] & IO_POSITION;
 		if ((f->flags & O_ACCMODE) == O_RDONLY)
 			return -EBADF;
+		if (at_pos) {
+			pthread_mutex_lock(&f->pos->lock);
+			off = f->pos->offset;
+		}
 		if (req->w[0] == (uint64_t)-1) {        /* append */
-			if ((r = ops->stat(f->node, &st)))
+			if ((r = ops->stat(f->node, &st))) {
+				if (at_pos)
+					position_done(f->pos, f->pos->offset, reply);
 				return r;
+			}
 			off = st.st_size;
 		}
-		return ops->write(f->node, off, buf, req->rlen);
+		r = ops->write(f->node, off, buf, req->rlen);
+		if (at_pos)
+			position_done(f->pos, r > 0 ? off + r : f->pos->offset, reply);
+		return r;
+	}
+	case FILE_SEEK: {
+		off_t to = req->w[0];
+		pthread_mutex_lock(&f->pos->lock);
+		if (req->w[1] == SEEK_CUR) {
+			to += f->pos->offset;
+		} else if (req->w[1] == SEEK_END) {
+			if ((r = ops->stat(f->node, &st))) {
+				pthread_mutex_unlock(&f->pos->lock);
+				return r;
+			}
+			to += st.st_size;
+		} else if (req->w[1] != SEEK_SET) {
+			to = -1;
+		}
+		if (to >= 0)
+			f->pos->offset = to;
+		pthread_mutex_unlock(&f->pos->lock);
+		return to >= 0 ? to : -EINVAL;
 	}
 	case FILE_STAT: {
 		static __thread struct io_stat io;

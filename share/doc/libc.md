@@ -73,7 +73,13 @@ closed meanwhile goes when its last user is done.  The status flags
 (`O_NONBLOCK`, `O_APPEND`) change atomically.
 
 Reads and writes (`io.c`) send `FILE_READ` and `FILE_WRITE` with the
-data as bulk, up to 64 KiB per message.  `O_NONBLOCK` passes
+data as bulk, up to 64 KiB per message.  `read` and `write` ask for the
+open file's own position (`IO_POSITION`), and `lseek` sets it
+(`FILE_SEEK`): a file server built on libfs keeps it, per open file, so
+that a child given the descriptor shares it with us, as POSIX has
+processes share an open file description's offset (`{ cmd1; cmd2; } >
+file` puts one's output after the other's).  With a server that keeps
+none, the offset is ours alone.  `O_NONBLOCK` passes
 `IO_NOWAIT`, and the server answers `EAGAIN` rather than waiting.  A
 write to a pipe or socket with no reader raises `SIGPIPE`.
 
