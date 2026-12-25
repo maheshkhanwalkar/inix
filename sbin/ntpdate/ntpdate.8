@@ -1,0 +1,21 @@
+.brief set the clock by an NTP server now
+.usage ntpdate [-bq] [server ...]
+ntpdate has the time server (timed(8)) ask an NTP server the time and
+set the clock by it: an offset of more than 128 ms is stepped, a
+smaller one slewed (as date -a does).  The servers, host or host:port
+(port 123 by default), are tried in turn until one answers; each is
+asked three times, two seconds apart, and the quickest answer counts.
+It prints the server's answer and what was done:
+	server pool.ntp.org, stratum 2, offset +0.012345 s, delay 0.020000 s
+	slewing the clock by +0.012345 s
+Setting the clock is root's; asking (-q) anyone's.
+
+With no server, ntpdate shows the clock: the time, whether it is
+synchronized (an NTP server answered timed, so the kernel keeps the
+hardware clock), what is left to slew, the hardware clock's time (for root: it is slow
+to read), and timed's last answer.
+.opt -b
+Step the clock, however small the offset.
+.opt -q
+Only ask: change nothing.
+.see timed(8) timed.conf(5) date(1)

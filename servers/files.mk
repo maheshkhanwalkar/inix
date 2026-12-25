@@ -56,6 +56,10 @@ PROGS += servers/authd
 servers/authd_SRCS := servers/authd/authd.c servers/authd/sudo.c servers/authd/sudoers.c
 servers/authd_DEST := sbin/authd
 
+PROGS += servers/timed
+servers/timed_SRCS := servers/timed/timed.c servers/timed/sntp.c
+servers/timed_DEST := sbin/timed
+
 PROGS-$(CONFIG_SRV_INET) += servers/inet
 servers/inet_SRCS := servers/inet/main.c servers/inet/if.c servers/inet/ip.c servers/inet/ip6.c \
 	servers/inet/socket.c servers/inet/tcp.c servers/inet/dhcp.c

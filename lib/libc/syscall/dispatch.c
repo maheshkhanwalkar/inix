@@ -280,6 +280,10 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_clock_gettime: return lx_clock_gettime(a, P(b));
 	case SYS_clock_getres:  return lx_clock_getres(a, P(b));
 	case SYS_clock_settime: return lx_clock_settime(a, P(b));
+	case SYS_clock_adjtime: return lx_clock_adjtime(a, P(b));
+#ifdef SYS_adjtimex
+	case SYS_adjtimex:      return lx_clock_adjtime(CLOCK_REALTIME, P(a));
+#endif
 	case SYS_clock_nanosleep: return lx_clock_nanosleep(a, b, P(c), P(d));
 	case SYS_nanosleep:     return lx_nanosleep(P(a), P(b));
 

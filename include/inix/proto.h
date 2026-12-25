@@ -253,6 +253,21 @@ struct io_dirent {
 #define AUTH_SUDO_LIST  0x0704  /* -> bulk: the rules for the caller, one a line */
 
 /*
+ * The time server (timed, /srv/time), which alone changes the time of
+ * day (<inix/sys/clock.h>); changes are the machine's root's to ask for.
+ * NTP servers are named "host[:port]".  Results are struct time_status
+ * (<inix/timed.h>).
+ */
+#define TIME_SET        0x0f00  /* w0: the time of day (ns since 1970): step to it */
+#define TIME_ADJUST     0x0f01  /* w0: ns, w1: CLOCK_STEP or CLOCK_SLEW -> w1: the
+				   slew that was left (ns) */
+#define TIME_SYNC       0x0f02  /* bulk: an NTP server, w0: TIME_* -> bulk: how it went */
+#define TIME_STATUS     0x0f03  /* -> bulk: the clock and the last synchronization */
+
+#define TIME_QUERY      1       /* TIME_SYNC: only ask; change nothing */
+#define TIME_FORCE_STEP 2       /* ... step, however small the offset */
+
+/*
  * Network interfaces.  Ethernet drivers register each controller as
  * nic/en0, ...; the switch (servers/switch) attaches to them and
  * registers a port of its own for each as net/en0, ..., with the

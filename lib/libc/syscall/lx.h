@@ -145,6 +145,8 @@ long lx_set_tid_address(volatile uint32_t *addr);
 long lx_clock_gettime(clockid_t clock, struct timespec *ts);
 long lx_clock_getres(clockid_t clock, struct timespec *ts);
 long lx_clock_settime(clockid_t clock, const struct timespec *ts);
+struct timex;
+long lx_clock_adjtime(clockid_t clock, struct timex *tx);
 long lx_clock_nanosleep(clockid_t clock, int flags, const struct timespec *req,
 			struct timespec *rem);
 long lx_nanosleep(const struct timespec *req, struct timespec *rem);

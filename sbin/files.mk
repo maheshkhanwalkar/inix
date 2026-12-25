@@ -39,3 +39,8 @@ sbin/userdel_SRCS := sbin/userdel/userdel.c sbin/accounts/db.c
 sbin/usermod_SRCS := sbin/usermod/usermod.c sbin/accounts/db.c
 sbin/groupadd_SRCS := sbin/groupadd/groupadd.c sbin/accounts/db.c
 sbin/groupdel_SRCS := sbin/groupdel/groupdel.c sbin/accounts/db.c
+
+# The clock, beside the time server (servers/timed).
+PROGS-$(CONFIG_SRV_INET) += sbin/ntpdate
+sbin/ntpdate_SRCS := sbin/ntpdate/ntpdate.c
+

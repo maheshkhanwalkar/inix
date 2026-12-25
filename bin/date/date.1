@@ -1,5 +1,25 @@
-.brief show the date and time
-.usage date [-u]
+.brief show or set the date and time
+.usage date [-ju] [-a [-]seconds] [-r seconds] [+format] [[[[[cc]yy]mm]dd]HH]MM[.SS]]
 date prints the current date and time in the local time zone
-(localtime(5)), or with -u in UTC.
-.see uptime(1) localtime(5)
+(localtime(5)), or with -u in UTC, as the format says (strftime(3)'s
+%-conversions: the default is "%a %b %e %H:%M:%S %Z %Y").
+
+Given a time, root sets the clock to it and prints it: the minutes
+(MM) and, as far as given, the hour, day, month and year (yy, 69 to 99
+being 19yy, or ccyy), and the seconds after a full stop (SS; else 0).
+What is left out stays as it is now.  The time server (timed(8)) steps
+the clock, and the hardware clock with it.
+	date 1230             half past twelve today
+	date 202701010000     the new year
+	date +%s              seconds since 1970
+.opt -a [-]seconds
+Slew the clock by this much (a fraction too, up to an hour) instead
+of stepping it: it runs half a millisecond a second fast or slow until
+the change is made up, so it never goes back.  Root only.
+.opt -j
+Do not set the clock: only print the time given.
+.opt -r seconds
+Print the time that many seconds after 1970, not now.
+.opt -u
+In UTC, not the local time zone.
+.see ntpdate(8) timed(8) uptime(1) localtime(5)

@@ -7,6 +7,10 @@
 #include <signal.h>
 #include <time.h>
 #include <sys/time.h>
+#include <sys/timex.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/sys.h>
 #include "lx.h"
 
@@ -126,20 +130,13 @@ long lx_set_tid_address(volatile uint32_t *addr)
 
 #define NS 1000000000ll
 
-/*
- * The time of a clock in ns.  The real time is the boot time and the
- * time since; there is no CPU time kept, so the CPU time clocks give
- * the time since boot, which is at least more than any.
- */
+/* The time of a clock in ns. */
 static long clock_ns(clockid_t clock, int64_t *ns)
 {
-	struct sys_sysinfo si;
-
 	switch (clock) {
 	case CLOCK_REALTIME:
 	case CLOCK_REALTIME_COARSE:
-		sys_sysinfo(&si);
-		*ns = si.boot_time_ns + (int64_t)si.uptime_ns;
+		*ns = sys_realtime();
 		return 0;
 	case CLOCK_MONOTONIC:
 	case CLOCK_MONOTONIC_RAW:
@@ -176,10 +173,73 @@ long lx_clock_getres(clockid_t clock, struct timespec *ts)
 	return r;
 }
 
-/* Setting the clock is the time server's (timed): not ours. */
+/*
+ * Setting the clock is the time server's (timed(8)): we ask it, and it
+ * asks who we are (the machine's root may).
+ */
+static long time_call(struct ipc_msg *m)
+{
+	static int timed;
+	if (!timed) {
+		int h = ns_lookup("time", false);
+		if (h < 0)
+			return h == -ENOENT ? -EPERM : h;
+		timed = h;
+	}
+	return ipc_rpc(timed, m);
+}
+
 long lx_clock_settime(clockid_t clock, const struct timespec *ts)
 {
-	return -EPERM;
+	if (clock != CLOCK_REALTIME)
+		return -EINVAL;
+	if (ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= NS || ts->tv_sec > INT64_MAX / NS - 1)
+		return -EINVAL;
+	struct ipc_msg m = { .tag = TIME_SET, .w = { ts->tv_sec * NS + ts->tv_nsec } };
+	return time_call(&m);
+}
+
+/*
+ * adjtimex: what adjtime(3) and settimeofday's friends use.  We know
+ * ADJ_OFFSET_SINGLESHOT (slew by offset us, as adjtime) and its reading
+ * ADJ_OFFSET_SS_READ, ADJ_SETOFFSET (step by time), and reading the
+ * state (modes 0); there is no frequency to discipline.  The result is
+ * TIME_OK, or TIME_ERROR while the clock is not synchronized.
+ */
+long lx_clock_adjtime(clockid_t clock, struct timex *tx)
+{
+	struct clock_state st;
+	long r;
+
+	if (clock != CLOCK_REALTIME)
+		return -EINVAL;
+	if (tx->modes == ADJ_OFFSET_SINGLESHOT) {
+		if (tx->offset < -CLOCK_SLEW_MAX / 1000 || tx->offset > CLOCK_SLEW_MAX / 1000)
+			return -EINVAL;
+		struct ipc_msg m = { .tag = TIME_ADJUST, .w = { tx->offset * 1000ll, CLOCK_SLEW } };
+		if ((r = time_call(&m)) < 0)
+			return r;
+		sys_clock_adjust(0, 0, &st);
+		st.slew_left = (int64_t)m.w[1];         /* (the old one, which adjtime returns) */
+	} else if ((tx->modes & ~(ADJ_NANO | ADJ_MICRO)) == ADJ_SETOFFSET) {
+		int64_t frac = tx->modes & ADJ_NANO ? tx->time.tv_usec : tx->time.tv_usec * 1000ll;
+		if (frac < 0 || frac >= NS)
+			return -EINVAL;
+		struct ipc_msg m = { .tag = TIME_ADJUST,
+				     .w = { tx->time.tv_sec * NS + frac, CLOCK_STEP } };
+		if ((r = time_call(&m)) < 0)
+			return r;
+		sys_clock_adjust(0, 0, &st);
+	} else if (tx->modes == 0 || tx->modes == ADJ_OFFSET_SS_READ) {
+		sys_clock_adjust(0, 0, &st);
+	} else {
+		return -EINVAL;
+	}
+	tx->offset = st.slew_left / 1000;
+	tx->status = st.flags & CLOCK_F_SYNCED ? 0 : STA_UNSYNC;
+	tx->time = (struct timeval){ st.realtime / NS, st.realtime % NS / 1000 };
+	tx->precision = 1;
+	return st.flags & CLOCK_F_SYNCED ? TIME_OK : TIME_ERROR;
 }
 
 /*

@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/timex.h>
 #include <sys/un.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -745,6 +746,35 @@ static void posix_timers(void)
 	long ms = (then.tv_sec - now.tv_sec) * 1000 + (then.tv_nsec - now.tv_nsec) / 1000000;
 	check("timer: TIMER_ABSTIME on CLOCK_REALTIME", ms >= 25 && ms < 1000);
 	timer_delete(t);
+
+	/*
+	 * The clock set past a time of day a timer waits for: it expires
+	 * then (we are root, whom the time server lets).  Then back, by a
+	 * step relative to now (adjtimex).
+	 */
+	clock_gettime(CLOCK_REALTIME, &now);
+	its = (struct itimerspec){ .it_value = { now.tv_sec + 60, now.tv_nsec } };
+	timer_sig = 0;
+	timer_create(CLOCK_REALTIME, &ev, &t);
+	timer_settime(t, TIMER_ABSTIME, &its, NULL);
+	struct timespec later = { now.tv_sec + 120, now.tv_nsec };
+	check("clock_settime", clock_settime(CLOCK_REALTIME, &later) == 0);
+	for (int i = 0; i < 100 && !timer_sig; i++)
+		usleep(10000);
+	check("timer: the clock set past its time", timer_sig == SIGUSR2);
+	timer_delete(t);
+	struct timex tx = { .modes = ADJ_SETOFFSET | ADJ_NANO, .time = { -120, 0 } };
+	check("clock_adjtime: ADJ_SETOFFSET", clock_adjtime(CLOCK_REALTIME, &tx) >= 0);
+	clock_gettime(CLOCK_REALTIME, &then);
+	check("... the clock back", then.tv_sec >= now.tv_sec && then.tv_sec < now.tv_sec + 5);
+
+	/* adjtime: slewing, and what is left of it; then none. */
+	struct timeval slew = { 0, 200000 }, left = { 1, 0 };
+	check("adjtime", adjtime(&slew, NULL) == 0 && adjtime(NULL, &left) == 0 &&
+	      left.tv_sec == 0 && left.tv_usec > 150000 && left.tv_usec <= 200000);
+	slew = (struct timeval){ 0 };
+	check("adjtime: no more", adjtime(&slew, &left) == 0 && left.tv_usec > 0 &&
+	      adjtime(NULL, &left) == 0 && left.tv_sec == 0 && left.tv_usec == 0);
 
 	/* SIGEV_THREAD: a function run in a thread of its own. */
 	ev = (struct sigevent){ .sigev_notify = SIGEV_THREAD, .sigev_notify_function = on_notify,

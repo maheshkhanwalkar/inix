@@ -37,6 +37,7 @@ endpoint, or dies.  Each gets exactly the handles it needs:
 | 14 | switch | | `switch`, `net/en0`, ... |
 | 15 | inet | | `inet` |
 | 16 | authd | | `auth` |
+| 17 | timed | the right to set the clock (`SPAWN_CLOCK`) | `time` |
 
 Servers run at priority 12 and drivers at 8; programs run at 16.
 A server or driver that is configured out isn't in the initrd, and init
@@ -128,6 +129,7 @@ asks for one with `startup_handle("name")`.
 | switch | `servers/switch` | a virtual Ethernet switch on each controller, for jails' networks | [networking.md](networking.md) |
 | pci | `servers/pci` | the PCI configuration space | below |
 | authd | `servers/authd` | `/etc/shadow`; logging in, passwords, sudo | below |
+| timed | `servers/timed` | the time of day: setting it, and keeping it by NTP | below |
 
 File system servers other than tarfs aren't started by init: `mount`
 starts them (`/sbin/ext2fs`, `/sbin/msdosfs`), and they exit when they
@@ -223,3 +225,18 @@ everyone else, since the refusal is deferred rather than slept on.
 The defaults: `root` and `user`, each with its name as its password.
 `user` is in `wheel`, which `/etc/sudoers` lets run anything.
 `adduser` makes more accounts.
+
+### timed
+
+**timed** (`servers/timed`) is the time server, at `/srv/time`.  The
+kernel keeps the time of day but changes it only as timed says, and
+timed alone may: init starts it with that right (`SPAWN_CLOCK`).
+Everyone else asks it (`TIME_*`): the C library's `clock_settime` and
+`adjtime`, and so `date`, and `ntpdate`.  Changes are the machine's
+root's to ask for.  timed also keeps the clock by NTP, as a simple
+client, asking the servers of `/etc/timed.conf` in turn.  An offset of
+more than 128 ms is stepped, a smaller one slewed.  While a server
+answers, the kernel writes the time to the hardware clock every half
+hour.  The asking has threads of its own, so that a slow server keeps
+no one waiting to set the clock.
+

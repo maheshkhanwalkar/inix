@@ -1,0 +1,12 @@
+.brief the NTP servers timed keeps the clock by
+.usage /etc/timed.conf
+/etc/timed.conf lists the NTP servers that timed(8) asks the time, a
+line for each, asked in turn until one answers:
+	server pool.ntp.org
+	server 192.168.1.1:123
+A server is a host name or address, with a :port if not 123 (an IPv6
+address with a port in brackets: [::1]:123).  Up to eight are used.
+Other lines, and text after #, are ignored.  timed reads the file
+again before each time it asks, so a change needs no restart.  With
+no servers, timed leaves the clock to date(1).
+.see timed(8) ntpdate(8)

@@ -1,0 +1,23 @@
+.brief the time server
+.usage /sbin/timed
+timed is the one process that may change the time of day: init starts
+it with that right, at /srv/time, and everyone else asks it.  The C
+library's clock_settime, settimeofday and adjtime do, and so date(1)
+and ntpdate(8).  Only the machine's root may change the time.
+
+timed also keeps the clock right by NTP, as a simple client (SNTP).
+It asks the servers of /etc/timed.conf (timed.conf(5)) in turn until
+one answers: every 64 seconds at first, and less often as the clock
+holds, up to every 17 minutes.  An offset of more than 128 ms is
+stepped; a smaller one slewed, half a millisecond a second.  The
+configuration is read again each time.
+
+The kernel keeps the time, and writes it to the hardware clock (the
+CMOS clock on amd64, the PL031 on arm64), as BSD's kernels do: when
+the clock steps, every half hour while an NTP server answers, and at
+shutdown if the time was ever set.  Setting the time by hand ends the
+synchronization until a server answers again: to keep a time set by
+hand, leave timed.conf without servers.  Timers set for a time of day
+(timer_settime with TIMER_ABSTIME on CLOCK_REALTIME) expire when the
+clock steps past their time.
+.see timed.conf(5) ntpdate(8) date(1) init(8)

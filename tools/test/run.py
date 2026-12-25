@@ -27,6 +27,10 @@ there: what follows is typed at once, for the program the line starts
 the last case the system is powered off, which must go cleanly.  A
 case for other machines than --machine's (amd64, arm64) is skipped.
 
+The cases have NTP servers on the host, which QEMU's user network shows
+the machine at 10.0.2.2: on port 12300 with our time, and on the ports
+of NTP_PORTS with our time and an offset.
+
 Exits 0 if every case passes.
 """
 import codecs
@@ -44,6 +48,38 @@ TIMEOUT = 30            # seconds, for a command
 # Messages from servers may follow it on the same line.
 PROMPT = re.compile(r'\n[^\n]*@inix:[^\n]*[#$] ')
 ANSI = re.compile(r'\x1b\[[0-9;=?]*[A-Za-z]')
+NTP_PORTS = {12300: 0.0, 12301: 3600.0, 12302: 0.05}    # port: offset (s)
+NTP_EPOCH = 2208988800  # 1970 less 1900, in seconds
+
+
+def ntp_time(t):
+    """A time (since 1970) as an NTP timestamp."""
+    t += NTP_EPOCH
+    return (int(t) & 0xffffffff).to_bytes(4, 'big') + \
+        int((t % 1) * 2**32).to_bytes(4, 'big')
+
+
+def ntp_server(port, offset):
+    """Answer NTP requests on port, offset seconds from our time."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # (Another run beside us may serve the port too: either answers.)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    try:
+        s.bind(('127.0.0.1', port))
+    except OSError as e:
+        print('warning: no NTP server on port %d: %s' % (port, e))
+        return
+    while True:
+        req, peer = s.recvfrom(512)
+        received = time.time() + offset
+        if len(req) < 48 or req[0] & 7 != 3:
+            continue
+        # Leap 0, version 4, mode 4 (server); stratum 2; a reference of
+        # our own; the request's transmit time as the origin.
+        reply = bytes([4 << 3 | 4, 2, req[2], 0xec]) + bytes(8) + b'LOCL' + \
+            ntp_time(received) + req[40:48] + ntp_time(received) + \
+            ntp_time(time.time() + offset)
+        s.sendto(reply, peer)
 
 
 class Console:
@@ -235,6 +271,8 @@ def main():
             os.unlink(monitor)
         qemu += ['-monitor', 'unix:%s,server,nowait' % monitor]
 
+    for port, offset in NTP_PORTS.items():
+        threading.Thread(target=ntp_server, args=(port, offset), daemon=True).start()
     con = Console(qemu, log, monitor)
     failed = skipped = 0
     try:

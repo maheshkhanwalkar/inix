@@ -112,7 +112,7 @@ The usual tools work on text in pipelines and scripts: `grep`, `sed`,
 |---|---|
 | `/bin`, `/sbin` | commands, from the initrd (read-only) |
 | `/share/man`, `/share/keymaps` | manual pages, keymaps |
-| `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd` (the data partition's, bound over the initrd's) |
+| `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd`, `timed.conf` (the data partition's, bound over the initrd's) |
 | `/home`, `/root` | the data partition's |
 | `/tmp` | your own: `$HOME/tmp`, bound there when you log in |
 | `/dev` | `null`, `zero`, `random`, ..., and `tty`, your terminal |
@@ -184,4 +184,8 @@ The keyboard:
     keymap de           # German, with AltGr and dead keys
 
 The time zone is `/etc/localtime`, a POSIX TZ string (`man 5
-localtime`), or `$TZ`.
+localtime`), or `$TZ`.  The clock is kept by NTP (`/etc/timed.conf`):
+
+    ntpdate             # how the clock is kept
+    ntpdate -q pool.ntp.org
+    date 202701010000   # as root; timed sets it, and the hardware clock

@@ -25,6 +25,7 @@
  *             net/... (others are jails', jail(8))
  *   inet      the Internet server (TCP/IP over those), registered as inet
  *   authd     checks passwords (for login, su and passwd)
+ *   timed     the time server: the one that may set the clock
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
  * and then keeps login running on each of the console's terminals.  On
@@ -323,6 +324,11 @@ static void boot(void *arg)
 	int auth;
 	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
 		ns_add("auth", 4, auth);
+	int timed;
+	static const struct spawn_opts clock = { .priority = SPAWN_PRIO_SERVER,
+						 .flags = SPAWN_CLOCK };
+	if (start("sbin/timed", (char *[]){ "timed", NULL }, &clock, &timed) >= 0)
+		ns_add("time", 4, timed);
 
 	logins = sys_endpoint_create();
 	if (initrd_find("etc/rc", &len)) {

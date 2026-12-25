@@ -18,7 +18,7 @@ $ export TZ=IST-5:30; date; unset TZ
 $ echo 'NZST-12NZDT,M9.5.0,M4.1.0/3' > /tmp/zone; export TZ=:/tmp/zone; date; unset TZ
 ^... ... .. ..:..:.. NZ[SD]T 20..$
 $ date -x
-^usage: date \[-u\]$
+^usage: date \[-ju\] \[-a \[-\]seconds\]
 
 == the keyboard (i8042, the seat, the console's keymap) [amd64]
 % echo typed on the keyboard
@@ -615,3 +615,50 @@ $ ulimit -t; ulimit -H -t
 ^9$
 $ exit
 $ cp /tmp/limits /etc/limits; rm /tmp/limits
+
+== the clock: date, timed, ntpdate, against NTP servers on the host
+# (timed asks the configured servers meanwhile: none, for now)
+$ cp /etc/timed.conf /tmp/timed.conf; echo > /etc/timed.conf
+$ ntpdate -q 10.0.2.2:12300
+^server 10.0.2.2:12300, stratum 2, offset [-+][01]\.[0-9]{6} s, delay 0\.
+$ ntpdate -b 10.0.2.2:12300
+^stepped the clock by [-+][01]\.
+$ ntpdate -q 10.0.2.2:12300
+^server 10.0.2.2:12300, stratum 2, offset [-+]0\.0[0-2]
+# (an hour's offset is stepped, 50 ms slewed)
+$ ntpdate 10.0.2.2:12301
+^stepped the clock by \+(3599\.9|3600\.0)
+$ ntpdate 10.0.2.2:12300
+^stepped the clock by -(3599\.9|3600\.0)
+$ ntpdate 10.0.2.2:12302
+^slewing the clock by \+0\.0[3-6]
+$ ntpdate
+^clock: .*, synchronized$
+^slewing: \+0\.0[2-6][0-9]* s to go$
+^hardware clock: 
+^last answer, [0-9]+ s ago: server 10.0.2.2:12302, stratum 2
+# (by hand: stepped, the hardware clock with it, and not synchronized)
+$ date 203001020304.05; date +%Y%m%d
+^Wed Jan  2 03:04:05 .* 2030$
+^20300102$
+$ ntpdate; ntpdate | grep -c slewing
+^clock: .* 2030, not synchronized$
+^hardware clock: .* 2030$
+^0$
+$ ntpdate 10.0.2.2:12300; test $(date +%Y) -lt 2030 && echo back
+^stepped the clock by -[0-9]+\.
+^back$
+$ date -a 0.25; ntpdate | grep slewing; date -a -0; ntpdate | grep -c slewing
+^slewing: \+0\.2[45][0-9]* s to go$
+^0$
+$ date -j 202701010000; date -u -r 0 '+%Y-%m-%d %H:%M:%S'
+^Fri Jan  1 00:00:00 .* 2027$
+^1970-01-01 00:00:00$
+$ su user
+$ date 0101; date -a 1; ntpdate 10.0.2.2:12300
+^date: cannot set the time: Operation not permitted$
+^date: adjtime: Operation not permitted$
+^ntpdate: 10.0.2.2:12300: Operation not permitted$
+$ exit
+$ cp /tmp/timed.conf /etc/timed.conf; rm /tmp/timed.conf
+

@@ -171,6 +171,16 @@ or for `AF_UNIX` to local, each found once in `/srv`.  A socket is an
 (`AF_*`, `SO_*`, `MSG_*`) are Linux's.  See
 [networking.md](networking.md).
 
+## Time
+
+`clock_gettime` reads the kernel's clocks: `CLOCK_REALTIME` with the
+`realtime` call, the others with `clock`.  Setting the time is the time
+server's (timed): `clock_settime`, and so `settimeofday`, asks it to
+step the clock, and `adjtime` (through `adjtimex`) to slew it; timed
+asks who is calling.  `adjtimex` knows `ADJ_OFFSET_SINGLESHOT`,
+`ADJ_SETOFFSET` and reading the state; there is no frequency to
+discipline.
+
 ## Memory
 
 - **Anonymous mappings and memfds** map directly (`mem.c`).
