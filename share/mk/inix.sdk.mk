@@ -78,27 +78,34 @@ $(SDK)/bin/$(SDK_TRIPLE)-%:
 	$(Q)ln -sf $$(command -v llvm-$*) $@
 
 # Headers: musl's (with <inix/sys/...>, the kernel's), Inix's own, the
-# machine's, which the kernel's include, and lib/libc/include's: Linux's
-# that programs from there look for (<linux/futex.h>).
+# machine's, which the kernel's include, lib/libc/include's: Linux's
+# that programs from there look for (<linux/futex.h>), and LibreSSL's
+# (<openssl/...>, <tls.h>).
 $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 		$(wildcard include/inix/*.h sys/sys/*.h sys/arch/$(MACHINE)/include/*.h \
-		lib/libc/include/*/*.h)
+		lib/libc/include/*/*.h $(LIBRESSL)/include/openssl/*.h $(LIBRESSL)/include/tls.h)
 	@echo "  INSTALL $(SDK_SYSROOT)/usr/include"
 	$(Q)rm -rf $(dir $@) && mkdir -p $(dir $@)machine
 	$(Q)cp -RL $(LIBC_INC)/. $(dir $@)
 	$(Q)cp include/inix/*.h $(dir $@)inix/
 	$(Q)cp sys/arch/$(MACHINE)/include/*.h $(dir $@)machine/
 	$(Q)cp -R lib/libc/include/. $(dir $@)
+	$(Q)cp -R $(LIBRESSL)/include/openssl $(LIBRESSL)/include/tls.h $(dir $@)
 	$(Q)touch $@
 
 # Libraries: libc, our crt0 as crt1.o (with empty crti.o and crtn.o, as
-# the C library runs the constructors), and musl's empty archives, so
-# that -lm, -lpthread, ... link.
+# the C library runs the constructors), musl's empty archives, so that
+# -lm, -lpthread, ... link, and the base system's LibreSSL (-ltls -lssl
+# -lcrypto).
 SDK_EMPTY_LIBS := m pthread rt dl util xnet crypt resolv
+SDK_BASE_LIBS := crypto ssl tls
 SDK_LIBS := $(SDK_SYSROOT)/usr/lib/libc.a $(SDK_SYSROOT)/usr/lib/crt1.o \
 	$(SDK_SYSROOT)/usr/lib/crti.o $(SDK_SYSROOT)/usr/lib/crtn.o \
-	$(foreach l,$(SDK_EMPTY_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a)
+	$(foreach l,$(SDK_EMPTY_LIBS) $(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a)
 $(SDK_SYSROOT)/usr/lib/libc.a: $(LIBC_A)
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+$(foreach l,$(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a): $(SDK_SYSROOT)/usr/lib/%.a: $(O)/lib/%.a
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 $(SDK_SYSROOT)/usr/lib/crt1.o: $(CRT0)

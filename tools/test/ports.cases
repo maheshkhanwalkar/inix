@@ -85,6 +85,11 @@ $ cc -c -o /tmp/hello.o /tmp/hello.c && ld.lld --version && clang -o /tmp/hello2
 ^hello, inix$
 $ ar rc /tmp/libh.a /tmp/hello.o && nm /tmp/libh.a | grep main
 ^[0-9a-f]+ T main$
+# The base system's LibreSSL, in the sysroot.
+$ echo '#include <stdio.h>' > /tmp/sha.c; echo '#include <openssl/sha.h>' >> /tmp/sha.c
+$ echo 'int main(void) { unsigned char d[32]; SHA256((const unsigned char *)"abc", 3, d); printf("%02x%02x\n", d[0], d[31]); return 0; }' >> /tmp/sha.c
+$ cc -o /tmp/sha /tmp/sha.c -lcrypto && /tmp/sha
+^baad$
 
 == clang on Inix: C++ (devel/llvm, devel/libcxx) (120 s)
 $ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.cc
