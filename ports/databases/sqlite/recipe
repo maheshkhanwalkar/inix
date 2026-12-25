@@ -1,0 +1,12 @@
+# SQLite: the library, and its shell (sqlite3).
+name=sqlite
+version=3.55.0
+comment="SQLite: an embedded SQL database, and its shell"
+license=blessing
+www=https://www.sqlite.org/
+distfiles="https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz"
+wrksrc=sqlite-autoconf-3550000
+
+# (Its configure is autosetup's, which builds jimsh with the host's cc
+# to run itself.)  Static; the shell's line editing is its own.
+configure_args="--disable-shared --disable-readline --disable-editline"

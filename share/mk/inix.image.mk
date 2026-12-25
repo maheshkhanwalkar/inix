@@ -10,11 +10,13 @@ DATA_MIB := $(or $(CONFIG_IMAGE_DATA_MB),0)
 # The data partition gets share/data, a copy of the source tree and the
 # directories /etc/rc shows in the root: etc (the initrd's, but writable),
 # home (one directory for each user in etc/passwd from uid 1000 up, nobody
-# aside), root, tmp and var (var/log for syslogd, var/cron for cron).
+# aside), root, tmp and var (var/log for syslogd, var/cron for cron),
+# and local, with the packages of CONFIG_IMAGE_PORTS installed in it.
 # Everything on it is root's except the homes.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib sbin servers share sys tools
 
-$(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG)
+$(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
+		$(foreach p,$(IMAGE_PORTS),$(call port-stamp,$(p)))
 	@echo "  IMAGE   $@"
 	$(Q)rm -rf $(ESP_DIR) $(DATA_DIR)
 	$(Q)mkdir -p $(ESP_DIR)/EFI/BOOT $(ESP_DIR)/inix
@@ -35,6 +37,10 @@ ifneq ($(DATA_MIB),0)
 	$(Q)chmod 700 $(DATA_DIR)/var/cron/tabs
 	$(Q)awk -F: '$$3 >= 1000 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/data.owners
 	$(Q)while read home owner; do mkdir -p $(DATA_DIR)$$home; done < $(O)/data.owners
+ifneq ($(IMAGE_PORTS),)
+	$(Q)mkdir -p $(DATA_DIR)/local/bin
+	$(Q)DESTBASE=$(abspath $(DATA_DIR))/local $(PORT_SH) install $(IMAGE_PORTS)
+endif
 endif
 	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners \
 		$(or $(call unquote,$(CONFIG_IMAGE_DATA_FS)),ext4)

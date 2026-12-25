@@ -1,0 +1,24 @@
+# The One True Awk: Aho, Weinberger and Kernighan's awk, from the book.
+name=onetrue-awk
+version=20261106
+comment="The One True Awk, from \"The AWK Programming Language\""
+license=MIT
+www=https://salsa.debian.org/debian/original-awk
+# (The upstream repository is gone; Debian's copy of its source.)
+distfiles="https://deb.debian.org/debian/pool/main/o/original-awk/original-awk_2026-11-06.orig.tar.gz"
+wrksrc=original-awk-2026-11-06
+style=make
+
+# The grammar is bison's (on the host, cross), and maketab, which writes
+# proctab.c from it, runs where it is built: HOSTCC.
+make_args="CC='$CC' HOSTCC='$HOST_CC' CFLAGS='$CFLAGS'"
+
+do_build() {
+	eval "$MAKE -j$JOBS $make_args"
+}
+
+do_install() {
+	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/man/man1"
+	install -m 755 a.out "$stagedir$PREFIX/bin/awk"
+	install -m 644 awk.1 "$stagedir$PREFIX/man/man1/awk.1"
+}

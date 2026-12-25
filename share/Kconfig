@@ -21,4 +21,13 @@ config IMAGE_DATA_FS
 	default "ext4"
 	depends on IMAGE_DATA_MB != 0
 
+config IMAGE_PORTS
+	string "ports to install in /local (category/name ..., by spaces)"
+	default ""
+	depends on IMAGE_DATA_MB != 0
+	help
+	  Ports (ports/README.md) whose packages go on the data partition,
+	  in /local, which /etc/rc shows there, with their commands in /bin.
+	  They are built with the SDK, and the host's clang and lld.
+
 endmenu

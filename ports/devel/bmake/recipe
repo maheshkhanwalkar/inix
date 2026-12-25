@@ -1,0 +1,26 @@
+# bmake: NetBSD's make, as Simon Gerraty keeps it portable.
+name=bmake
+version=20261221
+comment="NetBSD's make (BSD make)"
+license=BSD-3-Clause
+www=https://www.crufty.net/help/sjg/bmake.html
+distfiles="https://www.crufty.net/ftp/pub/sjg/bmake-$version.tar.gz"
+wrksrc=bmake
+
+# Its own makefiles (bsd.prog.mk and the rest) go in /local/share/mk,
+# where it looks.  Meta mode needs filemon, which Inix lacks.  Commands
+# are spawned (patches/spawn.patch): there is no fork.
+configure_args="--with-default-sys-path=$PREFIX/share/mk --without-meta \
+	--with-defshell=sh --with-machine=$MACHINE --without-makefile"
+
+do_build() {
+	sh make-bootstrap.sh
+}
+
+do_install() {
+	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/man/man1" \
+		"$stagedir$PREFIX/share/mk"
+	install -m 755 bmake "$stagedir$PREFIX/bin/bmake"
+	install -m 644 bmake.1 "$stagedir$PREFIX/man/man1/bmake.1"
+	sh mk/install-mk -v -m 644 "$stagedir$PREFIX/share/mk"
+}

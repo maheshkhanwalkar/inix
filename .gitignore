@@ -3,3 +3,8 @@
 /.config.old
 __pycache__/
 *.pyc
+
+# The ports' work, when port.sh runs without make (on Inix, say).
+/ports/distfiles/
+/ports/work/
+/ports/packages/

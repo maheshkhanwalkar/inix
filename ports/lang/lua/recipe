@@ -1,0 +1,21 @@
+# Lua, a small embeddable scripting language.
+name=lua
+version=5.4.7
+comment="A small embeddable scripting language"
+license=MIT
+www=https://www.lua.org/
+distfiles="https://www.lua.org/ftp/lua-$version.tar.gz"
+style=make
+make_target=posix
+
+# (Lua's makefiles take the tools on the command line.)
+make_args="CC='$CC -std=gnu99' AR='$AR rcu' RANLIB=$RANLIB MYCFLAGS='$CFLAGS'"
+
+do_build() {
+	eval "$MAKE -j$JOBS $make_args posix"
+}
+
+do_install() {
+	eval "$MAKE $make_args INSTALL_TOP=$stagedir$PREFIX \
+		INSTALL_MAN=$stagedir$PREFIX/share/man/man1 install"
+}

@@ -1,0 +1,415 @@
+#!/bin/sh
+#
+# port.sh: build ports into packages, and install packages.
+#
+#   port.sh [-f] target origin...
+#
+# An origin is a port's directory, category/name (lang/lua), holding its
+# recipe (see ports/README.md), its distinfo, and patches/*.patch.  The
+# targets, each doing those before it as needed:
+#
+#   fetch       get the distfiles, into $DISTDIR
+#   checksum    check them against distinfo
+#   extract     unpack them, into $WRKDIRPREFIX/<origin>
+#   patch       apply patches/*.patch, in order, with patch -p1
+#   configure   configure (by the recipe's style: configure, cmake, make)
+#   build       build
+#   stage       install into the work directory's stage/ (with DESTDIR)
+#   package     make $PKGDIR/<name>-<version>.tgz (if not newer than the port)
+#   install     install the package into $DESTBASE (default: $LOCALBASE),
+#               registering it in $DESTBASE/var/db/pkg/<name>, in place
+#               of the one installed before (another version, say)
+#   deinstall   remove the package installed in $DESTBASE
+#   clean       remove the work directory
+#   makesum     write distinfo from the distfiles fetched
+#   installed   exit 0 if the port's version is installed in $DESTBASE
+#   pkgname     print <name>-<version>
+#
+# -f forces package to build again.  Before configuring, the port's
+# depends are packaged and installed into $LOCALBASE, where it finds them.
+#
+# Built on the host (cross), with the SDK ($SDK, from make sdk), packages
+# are for Inix's machine, and $LOCALBASE is the SDK itself, which is laid
+# out as /local is; on Inix (native), the tools are /local's.  Either way
+# packages install under $PREFIX, /local.
+#
+set -eu
+
+PORTSDIR=${PORTSDIR:-$(cd "$(dirname "$0")/.." && pwd)}
+DISTDIR=${DISTDIR:-$PORTSDIR/distfiles}
+WRKDIRPREFIX=${WRKDIRPREFIX:-$PORTSDIR/work}
+PKGDIR=${PKGDIR:-$PORTSDIR/packages}
+PREFIX=/local
+JOBS=${JOBS:-$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)}
+
+msg() { echo "===> $*" >&2; }
+die() { echo "port.sh: $*" >&2; exit 1; }
+
+# ---------------------------------------------------------- the toolchain
+
+if [ -n "${SDK:-}" ]; then
+	MODE=cross
+	SDK=$(cd "$SDK" && pwd)
+	cfg=$(ls "$SDK"/bin/*.cfg 2>/dev/null | head -n 1)
+	[ -n "$cfg" ] || die "$SDK: no SDK (make sdk)"
+	TRIPLE=$(basename "$cfg" .cfg)
+	LOCALBASE=${LOCALBASE:-$SDK}
+	t=$SDK/bin/$TRIPLE
+	CC=$t-clang CXX=$t-clang++ CPP="$t-clang -E" LD=$t-ld
+	AR=$t-ar RANLIB=$t-ranlib NM=$t-nm STRIP=$t-strip OBJCOPY=$t-objcopy
+	OBJDUMP=$t-objdump READELF=$t-readelf
+	HOST_CC=${HOST_CC:-cc}		# (for programs run while building)
+	BUILD_TRIPLE=$($HOST_CC -dumpmachine)
+else
+	MODE=native
+	[ "$(uname -s)" = Inix ] || die "set SDK to build on another system (make sdk)"
+	TRIPLE=$(cc -dumpmachine)
+	LOCALBASE=${LOCALBASE:-$PREFIX}
+	CC=cc CXX=c++ CPP="cc -E" LD=ld AR=ar RANLIB=ranlib NM=nm STRIP=strip HOST_CC=cc
+	OBJCOPY=objcopy OBJDUMP=objdump READELF=readelf
+fi
+ARCH=${TRIPLE%%-*}		# (x86_64, aarch64: the compiler's name for it)
+case $ARCH in			# (amd64, arm64: Inix's, uname -m)
+x86_64) MACHINE=amd64 ;;
+aarch64) MACHINE=arm64 ;;
+*) MACHINE=$ARCH ;;
+esac
+CFLAGS=${CFLAGS:--O2}
+CXXFLAGS=${CXXFLAGS:-$CFLAGS}
+MAKE=${MAKE:-make}
+export CC CXX CPP LD AR RANLIB NM STRIP OBJCOPY OBJDUMP READELF CFLAGS CXXFLAGS
+
+sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | sed 's/ .*//'
+	else
+		cksum -q -a sha256 "$1"
+	fi
+}
+
+fetch_url() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 2 -o "$2" "$1"
+	else
+		fetch -o "$2" "$1"
+	fi
+}
+
+# ---------------------------------------------------------- a port
+
+# Read origin's recipe, and work out its directories.
+load() {
+	origin=$1
+	portdir=$PORTSDIR/$origin
+	[ -f "$portdir/recipe" ] || die "$origin: no such port"
+	name= version= revision=0 comment= license= www= distfiles= wrksrc=
+	depends= run_depends= style=configure configure_args= cmake_args=
+	make_args= make_target= install_target=install configure_env= extract_only=
+	unset -f post_patch pre_configure do_configure post_configure do_build \
+		do_install post_install 2>/dev/null || true
+	. "$portdir/recipe"
+	[ -n "$name" ] && [ -n "$version" ] || die "$origin: no name or version"
+	pkgname=$name-$version
+	[ "$revision" = 0 ] || pkgname=${pkgname}_$revision
+	wrkdir=$WRKDIRPREFIX/$origin
+	wrksrc=$wrkdir/${wrksrc:-$name-$version}
+	stagedir=$wrkdir/stage
+	builddir=$wrkdir/build
+	pkgfile=$PKGDIR/$pkgname.tgz
+}
+
+done_() { [ -f "$wrkdir/.$1_done" ]; }
+mark() { touch "$wrkdir/.$1_done"; }
+
+distfile_name() { basename "${1%%\?*}"; }
+
+phase_fetch() {
+	mkdir -p "$DISTDIR"
+	for url in $distfiles; do
+		f=$(distfile_name "$url")
+		[ -f "$DISTDIR/$f" ] && continue
+		msg "fetching $f"
+		fetch_url "$url" "$DISTDIR/$f.part" && mv "$DISTDIR/$f.part" "$DISTDIR/$f" ||
+			die "$f: cannot fetch $url"
+	done
+}
+
+phase_checksum() {
+	phase_fetch
+	[ -f "$portdir/distinfo" ] || die "$origin: no distinfo (port.sh makesum $origin)"
+	for url in $distfiles; do
+		f=$(distfile_name "$url")
+		want=$(sed -n "s/^SHA256 ($f) = //p" "$portdir/distinfo")
+		[ -n "$want" ] || die "$f: not in distinfo"
+		got=$(sha256 "$DISTDIR/$f")
+		[ "$got" = "$want" ] || die "$f: checksum mismatch (got $got)"
+	done
+}
+
+phase_makesum() {
+	phase_fetch
+	: > "$portdir/distinfo"
+	for url in $distfiles; do
+		f=$(distfile_name "$url")
+		echo "SHA256 ($f) = $(sha256 "$DISTDIR/$f")" >> "$portdir/distinfo"
+		echo "SIZE ($f) = $(wc -c < "$DISTDIR/$f" | tr -d ' ')" >> "$portdir/distinfo"
+	done
+}
+
+# A tar on standard input, into the work directory: all of it, or the
+# recipe's extract_only (the paths in it that the port needs).
+untar() {
+	(cd "$wrkdir" && tar xf - $extract_only)
+}
+
+phase_extract() {
+	done_ extract && return
+	phase_checksum
+	rm -rf "$wrkdir" && mkdir -p "$wrkdir"
+	for url in $distfiles; do
+		f=$(distfile_name "$url")
+		msg "extracting $f"
+		case $f in
+		*.tar.gz|*.tgz)   gzip -dc "$DISTDIR/$f" | untar ;;
+		*.tar.xz|*.txz)   xz -dc "$DISTDIR/$f" | untar ;;
+		*.tar.bz2|*.tbz2) bzip2 -dc "$DISTDIR/$f" | untar ;;
+		*.tar)            untar < "$DISTDIR/$f" ;;
+		*)                cp "$DISTDIR/$f" "$wrkdir/" ;;
+		esac
+	done
+	mark extract
+}
+
+phase_patch() {
+	done_ patch && return
+	phase_extract
+	for p in "$portdir"/patches/*.patch; do
+		[ -f "$p" ] || continue
+		msg "applying $(basename "$p")"
+		patch -s -p1 -d "$wrksrc" -i "$p" || die "$(basename "$p") did not apply"
+	done
+	if command -v post_patch >/dev/null 2>&1; then (cd "$wrksrc" && post_patch); fi
+	mark patch
+}
+
+# Build dependencies: packaged, and installed into LOCALBASE.
+phase_depends() {
+	for dep in $depends; do
+		if ! DESTBASE=$LOCALBASE sh "$SELF" installed "$dep"; then
+			msg "$origin needs $dep"
+			DESTBASE=$LOCALBASE sh "$SELF" install "$dep"
+		fi
+	done
+}
+
+# A CMake toolchain file, for cross builds.
+cmake_toolchain() {
+	cat > "$wrkdir/toolchain.cmake" <<-EOF
+	set(CMAKE_SYSTEM_NAME Linux)
+	set(CMAKE_SYSTEM_PROCESSOR $ARCH)
+	set(CMAKE_C_COMPILER $CC)
+	set(CMAKE_CXX_COMPILER $CXX)
+	set(CMAKE_ASM_COMPILER $CC)
+	set(CMAKE_AR $AR CACHE FILEPATH "")
+	set(CMAKE_RANLIB $RANLIB CACHE FILEPATH "")
+	set(CMAKE_NM $NM CACHE FILEPATH "")
+	set(CMAKE_STRIP $STRIP CACHE FILEPATH "")
+	set(CMAKE_OBJCOPY $OBJCOPY CACHE FILEPATH "")
+	set(CMAKE_FIND_ROOT_PATH $LOCALBASE $LOCALBASE/sysroot)
+	set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+	set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+	set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+	set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+	EOF
+}
+
+default_configure() {
+	case $style in
+	configure)
+		host=
+		[ $MODE = native ] || host="--build=$BUILD_TRIPLE --host=$TRIPLE"
+		(cd "$wrksrc" && env CONFIG_SITE="$PORTSDIR/Mk/config.site" $configure_env \
+			./configure $host --prefix=$PREFIX $configure_args) ;;
+	cmake)
+		tc=
+		if [ $MODE = cross ]; then
+			cmake_toolchain
+			tc=-DCMAKE_TOOLCHAIN_FILE=$wrkdir/toolchain.cmake
+		fi
+		cmake -S "$wrksrc" -B "$builddir" -G Ninja $tc -DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_INSTALL_PREFIX=$PREFIX $cmake_args ;;
+	make|none) ;;
+	*) die "$origin: no such style: $style" ;;
+	esac
+}
+
+default_build() {
+	case $style in
+	configure|make) (cd "$wrksrc" && $MAKE -j"$JOBS" $make_args $make_target) ;;
+	cmake) cmake --build "$builddir" -j "$JOBS" ${make_target:+--target $make_target} ;;
+	none) ;;
+	esac
+}
+
+default_install() {
+	case $style in
+	configure|make) (cd "$wrksrc" && $MAKE $make_args DESTDIR="$stagedir" PREFIX=$PREFIX \
+				$install_target) ;;
+	cmake) DESTDIR=$stagedir cmake --install "$builddir" ;;
+	none) ;;
+	esac
+}
+
+phase_configure() {
+	done_ configure && return
+	phase_patch
+	phase_depends
+	msg "configuring $pkgname"
+	if command -v pre_configure >/dev/null 2>&1; then (cd "$wrksrc" && pre_configure); fi
+	if command -v do_configure >/dev/null 2>&1; then do_configure; else default_configure; fi
+	if command -v post_configure >/dev/null 2>&1; then (cd "$wrksrc" && post_configure); fi
+	mark configure
+}
+
+phase_build() {
+	done_ build && return
+	phase_configure
+	msg "building $pkgname"
+	if command -v do_build >/dev/null 2>&1; then (cd "$wrksrc" && do_build); else default_build; fi
+	mark build
+}
+
+# Stripped programs; no libtool archives or info directory.
+phase_stage() {
+	done_ stage && return
+	phase_build
+	msg "staging $pkgname"
+	rm -rf "$stagedir" && mkdir -p "$stagedir$PREFIX"
+	if command -v do_install >/dev/null 2>&1; then (cd "$wrksrc" && do_install); else default_install; fi
+	if command -v post_install >/dev/null 2>&1; then (cd "$wrksrc" && post_install); fi
+	[ -d "$stagedir$PREFIX" ] || die "$origin: nothing installed under $PREFIX"
+	find "$stagedir$PREFIX" -name '*.la' -type f -exec rm -f {} +
+	rm -f "$stagedir$PREFIX/share/info/dir"
+	for d in bin sbin libexec; do
+		[ -d "$stagedir$PREFIX/$d" ] || continue
+		find "$stagedir$PREFIX/$d" -type f | while read -r f; do
+			if [ "$(dd if="$f" bs=1 skip=1 count=3 2>/dev/null)" = ELF ]; then
+				$STRIP "$f"
+			fi
+		done
+	done
+	mark stage
+}
+
+# Is the package newer than everything in the port's directory?
+pkg_current() {
+	[ -f "$pkgfile" ] || return 1
+	[ -z "$(find "$portdir" -newer "$pkgfile" -print | head -n 1)" ]
+}
+
+phase_package() {
+	if [ "$force" = no ] && pkg_current; then
+		return
+	fi
+	[ "$force" = no ] || rm -f "$wrkdir/.build_done" "$wrkdir/.stage_done"
+	phase_stage
+	msg "packaging $pkgname"
+	root=$stagedir$PREFIX
+	meta=$wrkdir/meta
+	rm -rf "$meta" && mkdir -p "$meta"
+	{
+		echo "name $name"
+		echo "version $version"
+		echo "revision $revision"
+		echo "origin $origin"
+		echo "arch $ARCH"
+		echo "comment $comment"
+		echo "license $license"
+		for d in $run_depends; do echo "depends $d"; done
+	} > "$meta/+MANIFEST"
+	# Each file and link, with its digest or target.
+	(cd "$root" && find . ! -type d | sed 's|^\./||' | LC_ALL=C sort) | while read -r f; do
+		if [ -L "$root/$f" ]; then
+			echo "link $(readlink "$root/$f") $f"
+		else
+			echo "file $(sha256 "$root/$f") $f"
+		fi
+	done > "$meta/+CONTENTS"
+	mkdir -p "$PKGDIR"
+	tarflags=
+	tar --version 2>/dev/null | grep -q GNU && tarflags="--format=pax --owner=0 --group=0 --numeric-owner"
+	(cd "$root" && tar -cf - $tarflags -C "$meta" +MANIFEST +CONTENTS -C "$root" .) |
+		gzip -9 > "$pkgfile.part"
+	mv "$pkgfile.part" "$pkgfile"
+	msg "$pkgfile"
+}
+
+phase_installed() {
+	[ -f "$DESTBASE/var/db/pkg/$name/+MANIFEST" ] &&
+		grep -q "^version $version\$" "$DESTBASE/var/db/pkg/$name/+MANIFEST"
+}
+
+# Remove the installed package of the name (any version): its files and
+# links, then the directories they leave empty.
+phase_deinstall() {
+	db=$DESTBASE/var/db/pkg/$name
+	[ -f "$db/+CONTENTS" ] || return 0
+	msg "removing $(sed -n 's/^version //p' "$db/+MANIFEST") of $name from $DESTBASE"
+	sed 's/^[a-z]* [^ ]* //' "$db/+CONTENTS" | while read -r f; do
+		rm -f "$DESTBASE/$f"
+		d=$(dirname "$f")
+		while [ "$d" != . ] && rmdir "$DESTBASE/$d" 2>/dev/null; do
+			d=$(dirname "$d")
+		done
+	done
+	rm -rf "$db"
+}
+
+phase_install() {
+	phase_package
+	phase_installed && [ "$force" = no ] && return
+	phase_deinstall
+	msg "installing $pkgname into $DESTBASE"
+	db=$DESTBASE/var/db/pkg/$name
+	mkdir -p "$DESTBASE" "$db"
+	gzip -dc "$pkgfile" | (cd "$DESTBASE" && tar xf -)
+	mv "$DESTBASE/+MANIFEST" "$DESTBASE/+CONTENTS" "$db/"
+}
+
+# ---------------------------------------------------------- main
+
+SELF=$0
+force=no
+while getopts f c; do
+	case $c in
+	f) force=yes ;;
+	*) die "usage: port.sh [-f] target origin..." ;;
+	esac
+done
+shift $((OPTIND - 1))
+[ $# -ge 2 ] || die "usage: port.sh [-f] target origin..."
+target=$1
+shift
+DESTBASE=${DESTBASE:-$LOCALBASE}
+export PORTSDIR DISTDIR WRKDIRPREFIX PKGDIR SDK LOCALBASE DESTBASE JOBS
+
+for o in "$@"; do
+	load "$o"
+	case $target in
+	fetch)     phase_fetch ;;
+	checksum)  phase_checksum ;;
+	makesum)   phase_makesum ;;
+	extract)   phase_extract ;;
+	patch)     phase_patch ;;
+	configure) phase_configure ;;
+	build)     phase_build ;;
+	stage)     phase_stage ;;
+	package)   phase_package ;;
+	install)   phase_install ;;
+	installed) phase_installed ;;
+	deinstall) phase_deinstall ;;
+	clean)     rm -rf "$wrkdir" ;;
+	pkgname)   echo "$pkgname" ;;
+	*) die "no such target: $target" ;;
+	esac
+done

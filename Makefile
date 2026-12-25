@@ -6,6 +6,7 @@
 #   make                build everything
 #   make run            boot the disk image in QEMU
 #   make sdk            the SDK, to build other programs for Inix
+#   make port P=lang/lua    a port's package (ports/README.md)
 #   make clean          remove the build directory
 #
 # The build is non-recursive: every component contributes a make fragment
@@ -114,6 +115,7 @@ include sys/stand/efiboot/files.mk
 include sys/Makefile.kern.mk
 include share/mk/inix.user.mk
 include share/mk/inix.sdk.mk
+include share/mk/inix.ports.mk
 include share/mk/inix.image.mk
 endif
 
@@ -123,7 +125,7 @@ distclean: clean
 	rm -f $(CONFIG) $(CONFIG).old
 
 help:
-	@sed -n '3,10p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,11p' Makefile | sed 's/^# \{0,1\}//'
 
 # Pull in compiler-generated header dependencies.
 -include $(shell find $(O) -name '*.d' 2>/dev/null)

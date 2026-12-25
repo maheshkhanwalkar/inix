@@ -1,0 +1,12 @@
+# XZ Utils: xz, unxz, xzcat and liblzma.
+name=xz
+version=5.8.5
+comment="XZ Utils: LZMA2 compression (xz, unxz, xzcat) and liblzma"
+license=0BSD
+www=https://tukaani.org/xz/
+distfiles="https://github.com/tukaani-project/xz/releases/download/v$version/xz-$version.tar.gz"
+
+# Static, with neither translations nor the scripts (xzgrep and the rest
+# are GPL, and want a shell's worth of tools).
+configure_args="--disable-shared --disable-nls --disable-scripts \
+	--disable-doc --disable-lzmadec --disable-lzmainfo"

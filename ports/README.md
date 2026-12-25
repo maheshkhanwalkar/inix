@@ -1,0 +1,104 @@
+# Ports
+
+Other people's programs, built for Inix.  A port is a directory,
+`category/name`, holding:
+
+- `recipe`: a shell fragment saying what the program is and how to build
+  it;
+- `distinfo`: the SHA-256 and size of each file it downloads;
+- `patches/*.patch`: changes to the program for Inix, applied in order
+  with `patch -p1`.
+
+`Mk/port.sh` builds a port into a package, a `.tgz`, and installs
+packages.  Everything is installed under `/local`, which `/etc/rc`
+binds from the data partition (`/data/local`), with `/local/bin` also
+in `/bin`.
+
+## On the host
+
+Ports are built on the host with the SDK, `make sdk`: clang and lld
+from the host, and Inix's headers, C library and compiler runtime.  The
+SDK's compiler is `$(O)/sdk/bin/<arch>-inix-linux-musl-clang`.  Clang
+sees Inix as Linux with musl: programs are static, and configure
+scripts work with `--host`.
+
+    make port P=lang/lua        lang/lua's package, in $(O)/packages
+    make host-tools             CMake and Ninja (for ports that use them)
+
+The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
+(`category/name`, separated by spaces) into `/local`.  Their tests
+are in `tools/test/ports.cases`; for a configuration with every port
+there:
+
+    make test CASES=tools/test/ports.cases
+
+`port.sh` can also be run alone, given the SDK:
+
+    SDK=obj/sdk sh ports/Mk/port.sh package lang/lua
+
+Its targets are `fetch`, `checksum`, `extract`, `patch`, `configure`,
+`build`, `stage`, `package`, `install` and `deinstall` (each doing
+those before it as needed), and `clean`, `makesum` (writing
+`distinfo`), `installed` and `pkgname`.  `-f` builds the package
+again even when it is newer than its port.
+
+## A recipe
+
+    name=xz
+    version=5.8.5
+    comment="XZ Utils: LZMA2 compression (xz, unxz, xzcat) and liblzma"
+    license=0BSD
+    www=https://tukaani.org/xz/
+    distfiles="https://github.com/tukaani-project/xz/releases/download/v$version/xz-$version.tar.gz"
+    configure_args="--disable-shared --disable-nls"
+
+Its variables:
+
+| variable | meaning |
+| --- | --- |
+| `name`, `version` | the package is `name-version.tgz` |
+| `revision` | bumped when the port changes but not the program |
+| `comment`, `license`, `www` | for the package's `+MANIFEST` |
+| `distfiles` | URLs, kept in `$DISTDIR` once fetched |
+| `wrksrc` | the directory they unpack to, if not `name-version` |
+| `style` | `configure` (the default), `cmake`, `make` or `none` |
+| `configure_args`, `configure_env` | for `./configure` |
+| `cmake_args` | for `cmake` |
+| `make_args`, `make_target`, `install_target` | for `make` |
+| `depends` | ports it is built with, installed first into the SDK |
+| `run_depends` | ports it needs installed to run |
+
+A recipe can define the functions `post_patch`, `pre_configure`,
+`do_configure`, `post_configure`, `do_build`, `do_install` and
+`post_install`; `do_` ones are used instead of the style's.  They run
+in the source directory and install into `$stagedir$PREFIX`.  These are
+set for them: `CC`, `CXX`, `AR`, `RANLIB` and the other tools, `CFLAGS`,
+`MAKE`, `JOBS`, `PREFIX` (`/local`), `ARCH` (x86_64, aarch64: the
+compiler's name), `MACHINE` (amd64, arm64: Inix's) and `HOST_CC`.
+
+Configure scripts are given `Mk/config.site`: what they cannot find out
+when cross-compiling, and what they would get wrong (there is no `fork`).
+
+## Packages
+
+A package is a gzipped tar of what the port installs, relative to
+`/local`, with two files first:
+
+- `+MANIFEST`: `name`, `version`, `revision`, `origin`, `arch`,
+  `comment`, `license`, and `depends` for each run dependency;
+- `+CONTENTS`: a line for each file, `file <sha256> <path>`, or link,
+  `link <target> <path>`.
+
+Installed, these are kept in `/local/var/db/pkg/<name>/`.  Installing a
+package removes the one of its name installed before.
+
+## Things to know when porting
+
+- There is no `fork` or `exec`: programs are started with `posix_spawn`
+  (or `system` and `popen`, which use it).  A program that forks must be
+  changed (`devel/bmake`'s `patches/spawn.patch`).
+- Programs are static.  There are no shared libraries, so no `dlopen`.
+- File mappings are private copies: a shared, writable mapping of a file
+  fails (`ENODEV`).
+- Man pages are installed in `/local/share/man`, but Inix's `man` does
+  not read troff.

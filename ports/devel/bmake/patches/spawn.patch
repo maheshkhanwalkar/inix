@@ -1,0 +1,156 @@
+--- a/compat.c
++++ b/compat.c
+@@ -90,6 +90,10 @@
+ #include "make.h"
+ #include "dir.h"
+ #include "job.h"
++#ifdef __inix__
++#include <spawn.h>		/* Inix: no fork, programs are spawned */
++extern char **environ;
++#endif
+ #ifdef USE_META
+ # include "meta.h"
+ #endif
+@@ -207,6 +211,14 @@
+ static int
+ Compat_Spawn(const char **av)
+ {
++#ifdef __inix__
++	pid_t pid;
++	int err = posix_spawnp(&pid, av[0], NULL, NULL,
++	    (char *const *)UNCONST(av), environ);
++	if (err != 0)
++		Fatal("Could not spawn %s: %s", av[0], strerror(err));
++	return pid;
++#else
+ 	int pid = FORK_FUNCTION();
+ 	if (pid < 0)
+ 		Fatal("Could not fork");
+@@ -220,6 +232,7 @@
+ 		execDie("exec", av[0]);
+ 	}
+ 	return pid;
++#endif
+ }
+ 
+ /*
+--- a/job.c
++++ b/job.c
+@@ -130,6 +130,10 @@
+ #include "make.h"
+ #include "dir.h"
+ #include "job.h"
++#ifdef __inix__
++#include <spawn.h>		/* Inix: no fork, programs are spawned */
++extern char **environ;
++#endif
+ #ifdef USE_META
+ # include "meta.h"
+ #endif
+@@ -1568,6 +1572,49 @@
+ 	Var_ReexportVars(job->node);
+ 	Var_ExportStackTrace(job->node->name, NULL);
+ 
++#ifdef __inix__
++	{
++		/*
++		 * As the child below does: the script on standard input
++		 * (read from its start: the offset is shared), the output
++		 * to the pipe, the token pipe for submakes, signals as they
++		 * were, in a process group of its own.
++		 */
++		posix_spawn_file_actions_t fa;
++		posix_spawnattr_t attr;
++		sigset_t none, all;
++		int err;
++
++		if (lseek(fileno(job->cmdFILE), 0, SEEK_SET) == -1)
++			Punt("lseek to 0: %s", strerror(errno));
++		posix_spawn_file_actions_init(&fa);
++		posix_spawn_file_actions_adddup2(&fa, fileno(job->cmdFILE),
++		    STDIN_FILENO);
++		if (job->node->type & (OP_MAKE | OP_SUBMAKE)) {
++			posix_spawn_file_actions_adddup2(&fa,
++			    tokenPoolJob.inPipe, tokenPoolJob.inPipe);
++			posix_spawn_file_actions_adddup2(&fa,
++			    tokenPoolJob.outPipe, tokenPoolJob.outPipe);
++		}
++		posix_spawn_file_actions_adddup2(&fa, job->outPipe,
++		    STDOUT_FILENO);
++		posix_spawn_file_actions_adddup2(&fa, job->outPipe,
++		    STDERR_FILENO);
++		posix_spawnattr_init(&attr);
++		sigemptyset(&none);
++		sigfillset(&all);
++		posix_spawnattr_setsigmask(&attr, &none);
++		posix_spawnattr_setsigdefault(&attr, &all);
++		posix_spawnattr_setpgroup(&attr, 0);
++		posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK |
++		    POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
++		err = posix_spawn(&cpid, shellPath, &fa, &attr, argv, environ);
++		posix_spawnattr_destroy(&attr);
++		posix_spawn_file_actions_destroy(&fa);
++		if (err != 0)
++			Punt("spawn %s: %s", shellPath, strerror(err));
++	}
++#else
+ 	cpid = FORK_FUNCTION();
+ 	if (cpid == -1)
+ 		Punt("fork: %s", strerror(errno));
+@@ -1640,6 +1687,7 @@
+ 		(void)execv(shellPath, argv);
+ 		execDie("exec", shellPath);
+ 	}
++#endif
+ 
+ 	/* Parent, continuing after the child exec */
+ 	job->pid = cpid;
+--- a/main.c
++++ b/main.c
+@@ -88,6 +88,10 @@
+ #include <sys/types.h>
+ #include <sys/time.h>
+ #include <sys/param.h>
++#ifdef __inix__
++#include <spawn.h>		/* Inix: no fork, programs are spawned */
++extern char **environ;
++#endif
+ #include <sys/resource.h>
+ #include <sys/stat.h>
+ #if defined(MAKE_NATIVE) && defined(HAVE_SYSCTL)
+@@ -1799,6 +1803,27 @@
+ 	Var_ReexportVars(SCOPE_GLOBAL);
+ 	Var_ExportStackTrace(NULL, cmd);
+ 
++#ifdef __inix__
++	{
++		posix_spawn_file_actions_t fa;
++
++		posix_spawn_file_actions_init(&fa);
++		posix_spawn_file_actions_adddup2(&fa, pipefds[1],
++		    STDOUT_FILENO);
++		posix_spawn_file_actions_addclose(&fa, pipefds[0]);
++		posix_spawn_file_actions_addclose(&fa, pipefds[1]);
++		if (posix_spawn(&cpid, shellPath, &fa, NULL, UNCONST(args),
++		    environ) != 0)
++			cpid = -1;
++		posix_spawn_file_actions_destroy(&fa);
++	}
++	if (cpid == -1) {
++		(void)close(pipefds[0]);
++		(void)close(pipefds[1]);
++		*error = str_concat3("Couldn't exec \"", cmd, "\"");
++		return bmake_strdup("");
++	}
++#else
+ 	switch (cpid = FORK_FUNCTION()) {
+ 	case 0:
+ 		(void)close(pipefds[0]);
+@@ -1812,6 +1837,7 @@
+ 		*error = str_concat3("Couldn't exec \"", cmd, "\"");
+ 		return bmake_strdup("");
+ 	}
++#endif
+ 
+ 	(void)close(pipefds[1]);	/* No need for the writing half */
+ 

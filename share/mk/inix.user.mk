@@ -138,7 +138,7 @@ $(DESTDIR)/share/zoneinfo/%: share/zoneinfo/%
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(ZONES))
 
-ROOT_DIRS := boot data dev home mnt proc root srv tmp var
+ROOT_DIRS := boot data dev home local mnt proc root srv tmp var
 
 $(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"

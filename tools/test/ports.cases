@@ -1,0 +1,72 @@
+# The ports' tests (make test CASES=tools/test/ports.cases), for a
+# configuration whose CONFIG_IMAGE_PORTS has these ports.
+
+== the ports: packages in /local, their commands in /bin
+$ ls /local/var/db/pkg | cat
+^bmake$
+^lua$
+^onetrue-awk$
+^sqlite$
+^xz$
+$ cat /local/var/db/pkg/lua/+MANIFEST | head -n 2
+^name lua$
+^version 5\.4\.7$
+
+== Lua (lang/lua)
+$ lua -v
+^Lua 5\.4\.7
+$ lua -e 'print(2^10, string.format("%5.2f", math.pi), os.getenv("HOME"))'
+^1024\.0\s+ 3\.14\s+/root$
+$ echo 'print(io.read("l"):upper())' > /tmp/t.lua; echo hello | lua /tmp/t.lua
+^HELLO$
+# (os.execute and io.popen start programs with posix_spawn)
+$ lua -e 'print(os.execute("true")); print(io.popen("echo spawned"):read("l"))'
+^true\s+exit\s+0$
+^spawned$
+$ lua -e 'print(package.path)'
+^/local/share/lua/5\.4/\?\.lua;
+
+== bmake (devel/bmake): commands spawned, jobs in parallel
+$ mkdir -p /tmp/bm && cd /tmp/bm && printf 'V != echo shell\nall: a b\n\t@echo all $(V) $(.MAKE.OS)\na:\n\t@echo a; echo again\nb:\n\techo b > b.out\n' > Makefile
+$ cd /tmp/bm && bmake
+^a$
+^again$
+^echo b > b\.out$
+^all shell Inix$
+$ cd /tmp/bm && cat b.out && bmake -j2 -B a b 2>&1 | sort
+^b$
+^a$
+^again$
+$ printf 'all:\n\tfalse\n' > /tmp/bm/bad.mk; bmake -f /tmp/bm/bad.mk; echo status $?
+^\*\*\* Error code 1
+^status 1$
+# (Its own makefiles, in /local/share/mk, are found.)
+$ printf '.include <bsd.own.mk>\nall:\n\t@echo $(.MAKE.MAKEFILES:M*own.mk)\n' | bmake -f -
+^/local/share/mk/
+
+== awk (lang/onetrue-awk)
+$ printf '3 apples\n5 pears\n2 apples\n' | awk '{ n[$2] += $1 } END { for (k in n) print k, n[k] | "sort" }'
+^apples 5$
+^pears 5$
+$ awk 'BEGIN { printf "%d %.3f %s\n", 2^10, atan2(0, -1), toupper(substr("inix", 1, 2)); system("echo spawned") }'
+^1024 3\.142 IN$
+^spawned$
+$ echo a:b:c | awk -F: -v OFS=- '{ $1 = $1; print; print NF }'
+^a-b-c$
+^3$
+
+== xz (archivers/xz)
+$ seq 1 20000 > /tmp/n; xz -k /tmp/n && ls /tmp/n.xz && xz -t /tmp/n.xz && echo tested
+^/tmp/n\.xz$
+^tested$
+$ xzcat /tmp/n.xz | cmp - /tmp/n && echo same; unxz -c /tmp/n.xz | tail -n 1
+^same$
+^20000$
+
+== SQLite (databases/sqlite)
+$ sqlite3 /tmp/t.db "create table t(n integer, s text); insert into t values (1, 'one'), (2, 'two'), (3, 'three');"
+$ sqlite3 -list /tmp/t.db "select count(*), sum(n), group_concat(s, '+') from t;"
+^3\|6\|one\+two\+three$
+$ sqlite3 -list /tmp/t.db 'pragma integrity_check; select sqlite_version();'
+^ok$
+^3\.55\.0$

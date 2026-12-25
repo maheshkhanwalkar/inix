@@ -16,6 +16,13 @@ mount -b /data/root /root
 mount -b /data/tmp /tmp
 mount -b /data/var /var
 
+# The ports' packages, in /local (ports/README.md), with their commands
+# in /bin too.
+if [ -d /data/local ]; then
+	mount -b /data/local /local
+	mount -a /local/bin /bin
+fi
+
 # The system's log (syslogd(8), /etc/syslog.conf) and jobs at times
 # (cron(8), /etc/crontab and users' crontabs).  The log first, for cron's.
 syslogd &
