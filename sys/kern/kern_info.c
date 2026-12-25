@@ -30,7 +30,7 @@ long sys_sysinfo(struct trap_frame *f)
 	vm_phys_stats(&st);
 	si.uptime_ns = nanouptime();
 	si.boot_time = boot_info.boot_time;
-	si.boot_time_ns = boottime_ns();
+	si.boot_time_ns = realtime_base(si.uptime_ns);
 	si.mem_total = st.total_pages * PAGE_SIZE;
 	si.mem_free = st.free_pages * PAGE_SIZE;
 	for (unsigned i = 0; i < cpu_count; i++)
@@ -90,6 +90,7 @@ long sys_reboot(struct trap_frame *f)
 		return -EINVAL;
 	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" :
 	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
+	clock_shutdown();
 	cpu_halt_others();
 	cpu_reboot(how);
 }

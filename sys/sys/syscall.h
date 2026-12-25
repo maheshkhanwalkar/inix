@@ -83,7 +83,9 @@
 #define SYS_cputime         72   /* (CPUTIME_*) -> ns of CPU time */
 #define SYS_rlimit          73   /* (resource, const struct krlimit *new, struct krlimit *old) */
 #define SYS_domain_info     74   /* (struct domain_info *): our domain's limits */
-#define SYS_MAXSYSCALL      75
+#define SYS_realtime        75   /* () -> the time of day, ns since 1970 (<sys/clock.h>) */
+#define SYS_clock_adjust    76   /* (CLOCK_*, ns, struct clock_state *): change it (SPAWN_CLOCK) */
+#define SYS_MAXSYSCALL      77
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

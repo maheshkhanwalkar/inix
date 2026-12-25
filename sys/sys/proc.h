@@ -98,6 +98,7 @@ struct thread {
 #define P_STOPNOTE 0x10             /* a stop not yet reported by SYS_wait */
 #define P_CONTNOTE 0x20             /* a continue not yet reported by SYS_wait */
 #define P_WAITED   0x40             /* its exit was reported by SYS_waitpid */
+#define P_CLOCK    0x80             /* may change the time of day (SPAWN_CLOCK) */
 
 /* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
 struct proc_watch {

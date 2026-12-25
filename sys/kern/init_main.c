@@ -85,7 +85,7 @@ static void start_init(void)
 		panic("cannot find %s in the initrd", CONFIG_INIT_PATH);
 
 	rlimit_init(&proc0);            /* (init gets them) */
-	struct proc *p = proc_create("init", P_DRIVER);
+	struct proc *p = proc_create("init", P_DRIVER | P_CLOCK);
 	if (!p)
 		panic("cannot create init");
 	p->p_pgid = p->p_pid;           /* the first process group */

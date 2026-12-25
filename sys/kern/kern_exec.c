@@ -138,7 +138,9 @@ long sys_spawn(struct trap_frame *f)
 		strlcpy(name, "?", sizeof(name));
 	if ((a.flags & SPAWN_DRIVER) && !(curproc->p_flags & P_DRIVER))
 		return -EPERM;
-	if ((a.flags & SPAWN_DRIVER) && (a.flags & SPAWN_ISOLATE))
+	if ((a.flags & SPAWN_CLOCK) && !(curproc->p_flags & P_CLOCK))
+		return -EPERM;
+	if ((a.flags & (SPAWN_DRIVER | SPAWN_CLOCK)) && (a.flags & SPAWN_ISOLATE))
 		return -EINVAL;
 	/* By default, ours if we run less urgently than usual (nice), else the usual. */
 	int prio = a.priority ? a.priority :
@@ -167,7 +169,8 @@ long sys_spawn(struct trap_frame *f)
 		if (!(objs[i] = handle_get(curproc, handles[i], KOBJ_NONE, &badges[i])))
 			return -EBADF;
 
-	struct proc *p = proc_create(name, a.flags & SPAWN_DRIVER ? P_DRIVER : 0);
+	struct proc *p = proc_create(name, (a.flags & SPAWN_DRIVER ? P_DRIVER : 0) |
+				     (a.flags & SPAWN_CLOCK ? P_CLOCK : 0));
 	if (!p)
 		return -ENOMEM;
 	if (a.flags & SPAWN_SETPGID)

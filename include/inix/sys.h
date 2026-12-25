@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <inix/sys/clock.h>
 #include <inix/sys/devres.h>
 #include <inix/sys/futex.h>
 #include <inix/sys/ipc.h>
@@ -216,6 +217,13 @@ static inline long sys_rlimit(int resource, const struct krlimit *new, struct kr
 /* Our process domain's limits, and what it has (<sys/rlimit.h>). */
 static inline long sys_domain_info(struct domain_info *di)
 { return __inix_syscall1(SYS_domain_info, (long)di); }
+
+/* The time of day, ns since 1970 (<inix/sys/clock.h>). */
+static inline int64_t sys_realtime(void)
+{ return __inix_syscall0(SYS_realtime); }
+/* Change it (CLOCK_*; the time server's alone), and/or get the clock's state. */
+static inline long sys_clock_adjust(int op, int64_t ns, struct clock_state *st)
+{ return __inix_syscall3(SYS_clock_adjust, op, ns, (long)st); }
 
 /* Namespaces (share/doc/namespaces.md): say which handle is ours; the VFS asks. */
 static inline long sys_proc_setns(int h)

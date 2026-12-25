@@ -208,6 +208,18 @@ The time of day starts as the loader's, from the firmware, in whole
 seconds.  For the first seconds the kernel watches the CMOS clock for
 the start of a second, and corrects the time of day from it.
 
+The kernel keeps the time of day (`realtime`), but changes it only as
+the time server tells it (`clock_adjust`, `<sys/clock.h>`): timed alone
+may, a right init gives it (`SPAWN_CLOCK`), and decides for everyone
+else (see [userland.md](userland.md)).  The clock steps, or slews: runs
+500 ppm fast or slow until the change is made up, as a function of
+`nanouptime`, so it needs no ticking and never goes back.  Timers set
+for a time of day move when the clock steps.  As BSD's kernels do, the
+kernel writes the time to the hardware clock (`resettodr`): the CMOS
+clock on amd64, QEMU virt's PL031 on arm64.  It does so when the clock
+steps, every half hour while timed says it is synchronized, and at
+reboot if it was ever set.
+
 `sys/kern/kern_clock.c` also runs the timed events:
 
 - sleeping threads;
@@ -265,7 +277,7 @@ errno.
 | devices | `devres_create`, `devres_info`, `vm_map_phys`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |
 | credentials | `getcred`, `setcred` |
 | signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack` |
-| time | `clock`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
+| time | `clock`, `realtime`, `clock_adjust`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
 | other | `futex`, `getrandom`, `sysinfo`, `klog_read`, `reboot`, `debug_write` |
 
 User code calls them through `<inix/sys.h>`, thin wrappers that return

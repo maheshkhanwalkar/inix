@@ -13,6 +13,8 @@
 #define SPAWN_SETPGID     0x2   /* put the child in process group 'pgid' */
 #define SPAWN_ISOLATE     0x4   /* in a new process domain, nested in ours
 				   (<sys/proc.h>): it sees only its own */
+#define SPAWN_CLOCK       0x8   /* may change the time of day (<sys/clock.h>);
+				   requires it ourselves */
 #define SPAWN_MAX_HANDLES 64
 #define SPAWN_MAX_STARTUP (64 * 1024)
 

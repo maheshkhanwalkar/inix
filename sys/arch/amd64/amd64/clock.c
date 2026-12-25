@@ -18,6 +18,9 @@
  * from.  So for the first seconds the clock interrupt also watches the
  * CMOS clock's seconds, and when they change, which is a second's very
  * start, takes the time of day then as exact (to a tick).
+ *
+ * The CMOS clock (an MC146818's registers) is the hardware clock that
+ * the kernel keeps (resettodr), in UTC.
  */
 #include <sys/boot.h>
 #include <sys/cpu.h>
@@ -28,6 +31,7 @@
 #include <dev/acpi/acpivar.h>
 #include <machine/cpufunc.h>
 #include <machine/intr.h>
+#include <lib/libkern/libkern.h>
 
 #define PIT_HZ        1193182
 #define CALIBRATE_MS  20
@@ -47,6 +51,7 @@ static uint64_t armed[MAX_CPUS];        /* when its timer goes off */
 static int64_t boot_ns;             /* the time of day at nanouptime 0, ns since 1970 */
 static bool rtc_watch;              /* waiting for the CMOS clock's next second */
 static int rtc_first;               /* ... from this one */
+static uint8_t rtc_century;         /* its century's register (the FADT's), 0: none */
 
 #define RTC_WATCH_NS    3000000000ull   /* (no change in this long: no CMOS clock) */
 
@@ -61,6 +66,12 @@ static uint8_t cmos(uint8_t reg)
 {
 	outb(0x70, reg);
 	return inb(0x71);
+}
+
+static void cmos_write(uint8_t reg, uint8_t v)
+{
+	outb(0x70, reg);
+	outb(0x71, v);
 }
 
 /* The CMOS clock's seconds, or -1 while it updates them. */
@@ -147,6 +158,90 @@ static void clock_intr(void *arg)
 	arm(wake < next_tick[id] ? wake : next_tick[id]);
 }
 
+bool rtc_present(void)
+{
+	return true;
+}
+
+static uint8_t bcd(int v)
+{
+	return (uint8_t)((v / 10) << 4 | v % 10);
+}
+
+/* The CMOS clock's registers: sec, min, hour, day, month, year, century. */
+static void cmos_read_all(uint8_t r[7])
+{
+	static const uint8_t reg[6] = { 0x00, 0x02, 0x04, 0x07, 0x08, 0x09 };
+	for (int i = 0; i < 6; i++)
+		r[i] = cmos(reg[i]);
+	r[6] = rtc_century ? cmos(rtc_century) : 0;
+}
+
+/*
+ * Read the CMOS clock: outside its updates (UIP, bit 7 of register A),
+ * and the same twice running, so that no update came in between.
+ */
+int64_t rtc_gettime(void)
+{
+	uint8_t r[7], again[7];
+	int tries = 0;
+	do {
+		for (int spins = 0; (cmos(0x0a) & 0x80) && spins < 100000; spins++)
+			continue;
+		cmos_read_all(r);
+		cmos_read_all(again);
+	} while (memcmp(r, again, sizeof(r)) != 0 && ++tries < 10);
+
+	uint8_t b = cmos(0x0b);
+	bool pm = !(b & 0x02) && (r[2] & 0x80);
+	r[2] &= 0x7f;
+	if (!(b & 0x04))
+		for (int i = 0; i < 7; i++)
+			r[i] = (r[i] >> 4) * 10 + (r[i] & 0x0f);
+	struct clock_ymdhms dt = {
+		.dt_year = (rtc_century && r[6] ? r[6] * 100 : 2000) + r[5],
+		.dt_mon = r[4], .dt_day = r[3],
+		.dt_hour = !(b & 0x02) ? r[2] % 12 + (pm ? 12 : 0) : r[2],
+		.dt_min = r[1], .dt_sec = r[0],
+	};
+	if (dt.dt_mon < 1 || dt.dt_mon > 12 || dt.dt_day < 1 || dt.dt_day > 31 ||
+	    dt.dt_hour > 23 || dt.dt_min > 59 || dt.dt_sec > 59)
+		return 0;
+	return clock_ymdhms_to_secs(&dt);
+}
+
+/*
+ * Set the CMOS clock: in binary or BCD, 24 or 12 hours, as its register
+ * B says, with updates held (SET) meanwhile.
+ */
+void rtc_settime(int64_t secs)
+{
+	struct clock_ymdhms dt;
+	clock_secs_to_ymdhms(secs, &dt);
+
+	uint8_t b = cmos(0x0b), pm = 0;
+	bool binary = b & 0x04;
+	int hour = dt.dt_hour;
+	if (!(b & 0x02)) {                  /* 12 hours: 12, 1..11, and bit 7 for p.m. */
+		pm = hour >= 12 ? 0x80 : 0;
+		hour = hour % 12 ? hour % 12 : 12;
+	}
+#define V(x) (binary ? (uint8_t)(x) : bcd(x))
+	cmos_write(0x0b, b | 0x80);
+	cmos_write(0x00, V(dt.dt_sec));
+	cmos_write(0x02, V(dt.dt_min));
+	cmos_write(0x04, V(hour) | pm);
+	cmos_write(0x06, V(dt.dt_wday + 1));
+	cmos_write(0x07, V(dt.dt_day));
+	cmos_write(0x08, V(dt.dt_mon));
+	cmos_write(0x09, V(dt.dt_year % 100));
+	if (rtc_century)
+		cmos_write(rtc_century, V(dt.dt_year / 100));
+	cmos_write(0x0b, b & ~0x80);
+#undef V
+	rtc_watch = false;                  /* (its seconds now say nothing of boot) */
+}
+
 void clock_wakeup_at(uint64_t deadline)
 {
 	if (deadline < armed[this_cpu()->id])
@@ -208,6 +303,8 @@ void clock_init(void)
 		printf("clock: warning: TSC may drift with CPU power states\n");
 
 	boot_ns = boot_info.boot_time * 1000000000;
+	if (fadt && fadt->hdr.length > offsetof(struct acpi_fadt, century))
+		rtc_century = fadt->century;
 	rtc_first = -1;
 	rtc_watch = boot_info.boot_time != 0;
 	intr_set_handler(VEC_TIMER, clock_intr, NULL);

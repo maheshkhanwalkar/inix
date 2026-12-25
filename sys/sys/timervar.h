@@ -19,6 +19,8 @@ struct ktimer {
 	uint64_t t_interval;            /* ... and then every so often (ns), 0: once */
 	int t_id;                       /* the timer's id, -1: ITIMER_REAL (SIGALRM) */
 	bool t_realtime;                /* on CLOCK_REALTIME (absolute times) */
+	bool t_abs;                     /* ... and set for a time of day: it moves
+					   when the clock steps */
 	int t_notify;                   /* SIGEV_* */
 	int t_signo;
 	int t_tid;                      /* SIGEV_THREAD_ID: the thread */

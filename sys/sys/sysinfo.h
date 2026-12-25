@@ -16,8 +16,8 @@ struct sys_sysinfo {
 	char sysname[16];
 	char release[16];
 	char machine[16];
-	int64_t boot_time_ns;   /* the same in ns, more exact: the time of day is
-				   boot_time_ns + uptime_ns */
+	int64_t boot_time_ns;   /* the time of day less uptime_ns: boot_time in ns,
+				   more exact, and moved as the clock was set */
 	uint32_t iommu;         /* what confines devices' DMA: IOMMU_* */
 	uint32_t pad;
 };
