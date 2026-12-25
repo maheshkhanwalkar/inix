@@ -37,7 +37,7 @@ struct proc_info {
 	uint32_t uid, gid;
 	int32_t pgid;
 	uint32_t domain;        /* its process domain (0: the system's) */
-	uint32_t pad;
+	uint32_t prio;          /* its first thread's priority (0 is the most urgent) */
 	uint64_t cpu_ns;        /* CPU time it has had */
 	uint64_t resident;      /* bytes of it in memory: pages touched (demand zero) */
 };

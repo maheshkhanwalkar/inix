@@ -423,6 +423,8 @@ static long proc_info(const struct domain *d, pid_t after, void *upi)
 		.cpu_ns = proc_runtime(best),
 		.resident = best->p_vmspace ? best->p_vmspace->vs_resident : 0,
 	};
+	struct thread *td = LIST_FIRST(&best->p_threads);
+	pi.prio = td ? td->td_prio : 0;
 	strlcpy(pi.name, best->p_name, sizeof(pi.name));
 	return copyout(&pi, upi, sizeof(pi)) ? -EFAULT : best->p_pid;
 }

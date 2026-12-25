@@ -8,7 +8,8 @@ directory for each process, named by its id, and in each:
 	          memory: anonymous memory gets its pages when touched),
 	          state (running, stopped, exiting or zombie), domain (its
 	          process domain) and cputime (the CPU time it has had,
-	          in ms); anyone may read it
+	          in ms) and priority (0 the most urgent, 16 the
+	          usual, 30 the least: see nice(1)); anyone may read it
 	ns        its namespace's mount table, as mount(8) lists it; only
 	          its user (and root) may read it
 	ctl       write kill, stop, cont, term, int, hup or "signal N" to

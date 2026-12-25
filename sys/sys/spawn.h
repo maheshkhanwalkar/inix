@@ -34,7 +34,7 @@ struct spawn_args {
 	const int *handles;
 	int nhandles;
 	unsigned flags;
-	int priority;           /* 0 = default */
+	int priority;           /* 0 = default: ours if it is less urgent than DEFAULT, else DEFAULT */
 	int pgid;               /* SPAWN_SETPGID: 0 = a new group (the child's pid),
 				   else an existing group; otherwise ours */
 	const struct cred *cred;   /* the child's credentials (root only); NULL: ours */

@@ -140,7 +140,9 @@ long sys_spawn(struct trap_frame *f)
 		return -EPERM;
 	if ((a.flags & SPAWN_DRIVER) && (a.flags & SPAWN_ISOLATE))
 		return -EINVAL;
-	int prio = a.priority ? a.priority : PRIO_DEFAULT;
+	/* By default, ours if we run less urgently than usual (nice), else the usual. */
+	int prio = a.priority ? a.priority :
+		   curthread->td_prio > PRIO_DEFAULT ? curthread->td_prio : PRIO_DEFAULT;
 	if (prio < 1 || prio >= NPRIO - 1 || (prio < PRIO_DEFAULT && !(curproc->p_flags & P_DRIVER)))
 		return -EPERM;
 
