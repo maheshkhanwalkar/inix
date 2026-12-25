@@ -406,7 +406,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	st = systab;
 	bs = systab->boot_services;
 	bs->set_watchdog_timer(0, 0, 0, NULL);
-	banner();
 
 	/* Bootinfo lives in its own pages so the kernel can keep it. */
 	uint64_t bi_phys;
@@ -420,6 +419,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bi->bootinfo_size = bi_pages * PAGE_SIZE;
 	bi->mem_map = (uint64_t)ranges;   /* identity mapped: virtual == physical */
 
+	/*
+	 * Pick the display mode first: changing it clears the screen, and the
+	 * banner and any loader messages should stay visible.
+	 */
+	setup_framebuffer(&bi->fb);
+	banner();
+
 	/* Kernel and initial ramdisk. */
 	EFI_FILE_PROTOCOL *root = open_boot_volume(image, bi->boot_part);
 	uint64_t ksize, kfile_phys, kvbase;
@@ -432,7 +438,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	    (unsigned long)bi->kernel_size / 1024, (unsigned long)bi->kernel_phys,
 	    (unsigned long)bi->initrd_size / 1024);
 
-	setup_framebuffer(&bi->fb);
 	bi->acpi_rsdp = find_rsdp();
 	bi->boot_time = boot_time();
 
