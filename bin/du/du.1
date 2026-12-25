@@ -1,0 +1,20 @@
+.brief the disk space files take
+.usage du [-a | -s] [-chkx] [-d depth] [file ...]
+.args file...
+du prints the space each directory under the files (. if none) takes,
+with all below it, in KiB.  A file with several links counts once.
+.opt -a
+Each file too, not only directories.
+.opt -s
+Only a total for each file named.
+.opt -c
+A grand total at the end.
+.opt -h
+In K, M and G, to be read by people.
+.opt -k
+In KiB (the default).
+.opt -d depth
+Directories no deeper than depth below the files named.
+.opt -x
+Stay on the file system each file named is on.
+.see df(1) ls(1)

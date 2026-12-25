@@ -1,0 +1,12 @@
+.brief set the size of files
+.usage truncate [-c] -s [+|-]size file ...
+.args file...
+truncate makes each file size bytes long, cutting it short or
+extending it with zeros (which take no space where the file system
+allows holes).  A file that does not exist is made, empty, first.
+The size may end in K, M, G or T (powers of 1024).
+.opt -s size
+The size; +size adds to the file's, -size takes away.
+.opt -c
+Do not make files that do not exist.
+.see dd(1)

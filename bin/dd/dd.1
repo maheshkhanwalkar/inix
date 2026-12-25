@@ -1,0 +1,27 @@
+.brief copy, a block at a time
+.usage dd [if=file] [of=file] [bs=n] [ibs=n] [obs=n] [count=n] [skip=n] [seek=n] [conv=list] [status=none|progress]
+.args file
+dd copies from if (standard input) to of (standard output) in blocks:
+it reads ibs bytes at a time and writes obs.  At the end it reports
+the whole and partial blocks read and written, and the bytes copied,
+on standard error.  Sizes are bytes, or end in K, M or G (powers of
+1024) or b (512); 2x512 is a product.  Disks are files too:
+	dd if=/srv/blk/sd0 of=/tmp/mbr bs=512 count=1
+.opt bs=n
+Both block sizes (512 if not given).
+.opt ibs=n, obs=n
+The input and output block sizes.
+.opt count=n
+Copy only n input blocks.
+.opt skip=n
+Skip n input blocks first.
+.opt seek=n
+Skip n output blocks first.
+.opt conv=notrunc,sync,noerror,fsync
+notrunc: do not truncate the output; sync: pad short input blocks with
+zeros; noerror: go on after a read error; fsync: sync the output at
+the end.
+.opt status=none|progress
+none: no report at the end; progress: the bytes copied so far, as it
+goes.
+.see cp(1) cat(1) truncate(1)
