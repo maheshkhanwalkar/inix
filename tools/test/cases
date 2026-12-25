@@ -662,3 +662,19 @@ $ date 0101; date -a 1; ntpdate 10.0.2.2:12300
 $ exit
 $ cp /tmp/timed.conf /etc/timed.conf; rm /tmp/timed.conf
 
+== the log: syslogd, logger (/etc/syslog.conf)
+$ logger -t test hello from the test; logger -t tagged -i -p daemon.warning a warning; sleep 1; tail -n 2 /var/log/messages
+^[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8} [^ ]+ test: hello from the test$
+ tagged\[[0-9]+\]: a warning$
+$ logger -t test -p auth.notice secret; sleep 1; grep -c secret /var/log/messages; tail -n 1 /var/log/authlog
+^0$
+ test: secret$
+$ printf 'one\ntwo\n' | logger -t lines; sleep 1; tail -n 2 /var/log/messages
+ lines: one$
+ lines: two$
+# (a file moved aside is made again)
+$ mv /var/log/messages /tmp/messages; kill -HUP $(pgrep syslogd); sleep 1; logger -t test after; sleep 1; cat /var/log/messages
+ test: after$
+$ logger -p nonsense.x hi; rm /tmp/messages
+^logger: nonsense.x: not a priority$
+

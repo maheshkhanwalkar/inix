@@ -49,8 +49,9 @@ The default one:
 1. sets the keymap;
 2. mounts the boot disk's EFI system partition at `/boot` and its data
    partition at `/data`;
-3. binds `/data/etc`, `/data/home`, `/data/root` and `/data/tmp` over
-   the read-only initrd's directories.
+3. binds `/data/etc`, `/data/home`, `/data/root`, `/data/tmp` and
+   `/data/var` over the read-only initrd's directories;
+4. starts syslogd, the system's log, in the background.
 
 Without a data partition, `/etc` stays the initrd's: read-only, but
 root can still log in.
@@ -130,6 +131,7 @@ asks for one with `startup_handle("name")`.
 | pci | `servers/pci` | the PCI configuration space | below |
 | authd | `servers/authd` | `/etc/shadow`; logging in, passwords, sudo | below |
 | timed | `servers/timed` | the time of day: setting it, and keeping it by NTP | below |
+| syslogd | `sbin/syslogd` | the system's log | below |
 
 File system servers other than tarfs aren't started by init: `mount`
 starts them (`/sbin/ext2fs`, `/sbin/msdosfs`), and they exit when they
@@ -240,3 +242,11 @@ answers, the kernel writes the time to the hardware clock every half
 hour.  The asking has threads of its own, so that a slow server keeps
 no one waiting to set the clock.
 
+### syslogd
+
+**syslogd** (`sbin/syslogd`) keeps the log.  musl's `syslog` sends each
+message as a datagram to the local socket `/dev/log`, a name the local
+server keeps (there is no file).  syslogd writes it to the files
+`/etc/syslog.conf` names for its facility and level, in `/var/log`.
+
+/etc/rc starts syslogd, after `/var` is there.

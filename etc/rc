@@ -14,3 +14,7 @@ mount -b /data/etc /etc
 mount -b /data/home /home
 mount -b /data/root /root
 mount -b /data/tmp /tmp
+mount -b /data/var /var
+
+# The system's log (syslogd(8), /etc/syslog.conf).
+syslogd &

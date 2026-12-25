@@ -1,0 +1,17 @@
+.brief put messages in the system's log
+.usage logger [-is] [-f file] [-p priority] [-t tag] [message ...]
+logger sends a message to the system's log (syslogd(8)): its
+arguments, or else each line of the file or of its standard input.
+	logger -p daemon.notice backup done
+.opt -f file
+Log the lines of this file.
+.opt -i
+Put our process id after the tag.
+.opt -p priority
+The message's facility and level, as facility.level or a level alone
+(syslog.conf(5)); user.notice by default.
+.opt -s
+Write the message to standard error too.
+.opt -t tag
+Begin the message with this tag; the default is our login name.
+.see syslogd(8) syslog.conf(5)

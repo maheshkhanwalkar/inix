@@ -44,3 +44,6 @@ sbin/groupdel_SRCS := sbin/groupdel/groupdel.c sbin/accounts/db.c
 PROGS-$(CONFIG_SRV_INET) += sbin/ntpdate
 sbin/ntpdate_SRCS := sbin/ntpdate/ntpdate.c
 
+# The log.
+PROGS += sbin/syslogd
+sbin/syslogd_SRCS := sbin/syslogd/syslogd.c

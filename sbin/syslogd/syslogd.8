@@ -1,0 +1,19 @@
+.brief the system's log
+.usage syslogd [-f config] [-p socket]
+syslogd keeps the system's log.  Programs log with syslog(3) (logger(1)
+from the shell), which sends each message to the local socket
+/dev/log; syslogd writes it, after the time and the host's name, to
+the files /etc/syslog.conf names for its facility and level
+(syslog.conf(5)), making them as needed (mode 0640).
+	Dec 25 12:00:00 inix cron[32]: (root) CMD (sync)
+The time is syslogd's own, in the local time zone.  Control characters
+in a message are shown as ^X.
+
+SIGHUP has syslogd read its configuration again and open the files
+afresh: after moving a file aside, the next message makes a new one.
+SIGTERM ends it.  /etc/rc starts it, in the background.
+.opt -f config
+Read this configuration instead of /etc/syslog.conf.
+.opt -p socket
+Take messages at this local socket instead of /dev/log.
+.see syslog.conf(5) logger(1) cron(8)
