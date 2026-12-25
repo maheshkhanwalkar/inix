@@ -203,12 +203,18 @@ static bool identify(struct port *p)
 	return p->sectors && p->sector_size >= 512 && p->sector_size <= BUF_SIZE;
 }
 
+/*
+ * Bring up the port's disk, if it has one.  The device's signature (a
+ * disk's, or ATAPI's...) comes in its first FIS, so it is known only
+ * once the port receives FISes: firmware with an AHCI driver has done
+ * that already, other firmware (arm64's) leaves it to us.
+ */
 static struct port *port_init(struct hba *hba, int num)
 {
 	volatile uint8_t *regs = hba->regs + PORT_BASE(num);
 
-	if ((rd(regs, PX_SSTS) & 0xf) != SSTS_DET_OK || rd(regs, PX_SIG) != SIG_ATA)
-		return NULL;
+	if ((rd(regs, PX_SSTS) & 0xf) != SSTS_DET_OK)
+		return NULL;                    /* nothing there */
 
 	struct port *p = calloc(1, sizeof(*p));
 	uint64_t phys;
@@ -236,6 +242,12 @@ static struct port *port_init(struct hba *hba, int num)
 	wr(regs, PX_IS, 0xffffffff);
 	wr(regs, PX_IE, IE_DHRE | IS_ERRORS);
 	wr(regs, PX_CMD, rd(regs, PX_CMD) | CMD_FRE);
+	wait_reg(regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS);
+	if (rd(regs, PX_SIG) != SIG_ATA) {
+		port_stop(p);                   /* not a disk (its page is lost) */
+		free(p);
+		return NULL;
+	}
 	wr(regs, PX_CMD, rd(regs, PX_CMD) | CMD_ST);
 
 	if (!identify(p))
