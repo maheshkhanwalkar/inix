@@ -1,4 +1,6 @@
 .brief list block devices
 .usage lsblk
-lsblk lists the disks and partitions the drivers registered (/srv/blk/...), with their sizes.
+lsblk lists the disks and partitions the drivers registered (/srv/blk/...), with their sizes:
+sd0, sd0p1, ... on SATA, nvme0n1, nvme0n1p1, ... on NVMe.  The disk the
+system booted from is listed again as boot, bootp1, ...
 .see mount(8) df(1)

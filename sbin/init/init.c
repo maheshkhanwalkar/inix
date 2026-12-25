@@ -19,6 +19,7 @@
  *   pty       pseudo-terminals
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
+ *   nvme      NVMe disks, likewise
  *   e1000     Ethernet controllers, registered as nic/...
  *   switch    a virtual switch on each, its port for us registered as
  *             net/... (others are jails', jail(8))
@@ -72,7 +73,9 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 		return -ENOENT;
 	int r = ep ? spawn_server(image, len, argv, opts, ep)
 		   : spawn_image(image, len, argv, NULL, opts);
-	if (r < 0)
+	/* (A driver that ends before announcing found nothing to drive.) */
+	bool nothing = r == -ECHILD && opts && (opts->flags & SPAWN_DRIVER);
+	if (r < 0 && !nothing)
 		printf("init: cannot start %s: %s\n", path, strerror(-r));
 	return r;
 }
@@ -293,9 +296,15 @@ static void boot(void *arg)
 	start_driver("sbin/pci", 0, pci_res, nitems(pci_res), &pci);
 
 	/* Disk drivers register their disks; they announce once that is done. */
-	struct spawn_handle to_pci = { "pci", sys_handle_dup(pci, 0) };
-	if (start_driver("sbin/ahci", SPAWN_DRIVER, &to_pci, 1, &disks) >= 0)
-		sys_handle_close(disks);
+	struct spawn_handle to_pci = { "pci", -1 };
+	static const char *const disk_drivers[] = { "sbin/ahci", "sbin/nvme" };
+	for (size_t i = 0; i < nitems(disk_drivers); i++) {
+		if (!initrd_find(disk_drivers[i], &len))
+			continue;
+		to_pci.handle = sys_handle_dup(pci, 0);
+		if (start_driver(disk_drivers[i], SPAWN_DRIVER, &to_pci, 1, &disks) >= 0)
+			sys_handle_close(disks);
+	}
 	int nics;
 	if (initrd_find("sbin/e1000", &len)) {
 		to_pci.handle = sys_handle_dup(pci, 0);

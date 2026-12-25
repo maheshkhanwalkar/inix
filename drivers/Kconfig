@@ -13,8 +13,15 @@ config DRV_AHCI
 	default y
 	help
 	  Serves SATA disks on AHCI controllers, and their GPT or MBR
-	  partitions, as blk/sd0, blk/sd0p1, ...  (The disk the system
-	  booted from is also blk/boot.)
+	  partitions, as blk/sd0, blk/sd0p1, ...  (Whichever driver has the
+	  disk the system booted from also calls it blk/boot.)
+
+config DRV_NVME
+	bool "NVMe disk driver (nvme)"
+	default y
+	help
+	  Serves NVM Express namespaces, and their GPT or MBR partitions,
+	  as blk/nvme0n1, blk/nvme0n1p1, ...
 
 config DRV_E1000
 	bool "Intel Ethernet driver (e1000)"

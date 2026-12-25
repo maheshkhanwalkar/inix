@@ -50,7 +50,7 @@ knows the objects:
 | name service | only root registers names |
 | console | only root opens terminals or writes on the service handle; input comes only from the seat |
 | seat | only init makes driver and session handles; only root sets the keymap |
-| ahci | only root reads or writes block devices |
+| ahci, nvme | only root reads or writes block devices |
 | inet | only root of its own process domain reconfigures interfaces and routes (the machine's root, for the system's) |
 | switch, e1000 | only root makes ports, or uses the system's ports and the controllers; a jail's port is its holder's, and sends from its own address only |
 | init | only root sends `INIT_REBOOT` |
@@ -155,7 +155,7 @@ everything in it, its root and jails within it too.
   it, and anything else is blocked and reported.  Devices no driver
   has are blocked altogether.  Without an IOMMU (or with
   `CONFIG_IOMMU=n`) a device can write anywhere in memory, and the DMA
-  drivers (ahci, e1000) are trusted with the whole machine; the kernel
+  drivers (ahci, nvme, e1000) are trusted with the whole machine; the kernel
   says which at boot.
 
 ## Servers protect themselves

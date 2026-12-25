@@ -175,8 +175,8 @@ for memory that several processes share, use a memory object: create
 it, map it, and pass the handle (see [kernel.md](kernel.md#memory)).
 Drivers avoid copies differently:
 
-- ahci reads and writes straight from its DMA buffer, which is also
-  where the IPC copies data to and from;
+- the disk drivers read and write straight from their DMA buffers,
+  which are also where the IPC copies data to and from;
 - e1000 leaves received frames in its ring until inet fetches them.
 
 ## Protocols
@@ -197,7 +197,7 @@ whole.  The conventions:
 | `0x01xx` | `NS_*`, `INIT_REBOOT` | the name service (init), through the VFS |
 | `0x02xx` | `FILE_*` | every server with files: read, write, stat, readdir, ioctl, poll, lock, close |
 | `0x03xx` | `VFS_*` | the VFS, and file systems behind it |
-| `0x04xx` | `BLK_*` | block devices (ahci) |
+| `0x04xx` | `BLK_*` | block devices (ahci, nvme: libblk) |
 | `0x05xx` | `CON_*` | the console |
 | `0x06xx` | `PIPE_*` | the pipe server |
 | `0x07xx` | `AUTH_*` | authd |

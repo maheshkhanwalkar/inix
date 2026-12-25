@@ -74,7 +74,7 @@ a comment saying what it does and how.
     include/inix/ Inix's own interfaces: <inix/proto.h> has every protocol
     servers/      vfs, tarfs, ext2fs, msdosfs, console, seat, pipe, local,
                   pty, inet, pci, authd
-    drivers/      ahci, e1000, i8042
+    drivers/      ahci, nvme, e1000, i8042
     sbin/, bin/   commands, one directory each, with the manual page
     etc/          the root file system's configuration
     share/        the build system (mk), documentation (doc), keymaps,
@@ -86,7 +86,7 @@ a comment saying what it does and how.
 
 This is a hobby system, and it has gaps:
 
-- **Hardware:** AHCI disks and Intel e1000 Ethernet only (no NVMe, no
+- **Hardware:** AHCI and NVMe disks and Intel e1000 Ethernet only (no
   virtio, no USB).  The IOMMU (VT-d, AMD-Vi) confines devices' DMA, but
   without one a driver that uses DMA can reach all of memory through
   its device.

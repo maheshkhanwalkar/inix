@@ -49,8 +49,8 @@ requests to"; everything below the kernel line runs in user mode.
    |  path requests, name lookups           reads and writes go straight
    v                                        to the file's own server
   vfs  ------------->  tarfs  (/, the initrd)
-   |   ------------->  ext2fs (/data)  -----> ahci  (disks: blk/...)
-   |   ------------->  msdosfs (/boot) -----> ahci
+   |   ------------->  ext2fs (/data)  -----> ahci, nvme  (disks: blk/...)
+   |   ------------->  msdosfs (/boot) -----> ahci, nvme
    |   ------------->  init's name service (/srv)
    |
   pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> switch --> e1000 (nic/...)
@@ -68,7 +68,7 @@ requests to"; everything below the kernel line runs in user mode.
 - **File systems** (tarfs, ext2fs, msdosfs) serve files.  Opening one
   gives you a handle to the file system itself, so later reads and
   writes skip the VFS.
-- **Drivers** (ahci, e1000, i8042) own devices, through the device
+- **Drivers** (ahci, nvme, e1000, i8042) own devices, through the device
   resources init or pci gave them.
 - **Other servers** each own one kind of object: pipes, local
   sockets, pseudo-terminals, TCP/IP sockets, terminals, input.
@@ -132,7 +132,7 @@ possibly another file system.  See [filesystems.md](filesystems.md).
    name service.  The boot thread starts the servers, each from the
    initrd, and waits for each to announce itself before going on:
    console, seat, i8042, vfs and tarfs (the root), then `/srv`, devfs
-   (`/dev`) and procfs (`/proc`), then pipe, local, pty, pci, ahci,
+   (`/dev`) and procfs (`/proc`), then pipe, local, pty, pci, ahci, nvme,
    e1000, inet and authd.  From the VFS
    on, every process gets the system namespace.
 4. **/etc/rc** sets the keymap and mounts the boot disk's partitions:

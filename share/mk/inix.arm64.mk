@@ -20,12 +20,9 @@ EFIBOOT_OBJCOPY_FLAGS := -O binary
 # Userland: ordinary static, non-PIE executables.
 USER_MD_CFLAGS := -fno-pic -fno-pie -mno-outline-atomics
 
-# QEMU: virt with a GICv2 (and its v2m frame for MSI), EDK2's UEFI, and an
-# AHCI controller for the disk.  The host is not arm64, so it is emulated:
-# slower than amd64 with KVM.  EDK2's virt firmware has no AHCI driver,
-# so it boots from a copy of the EFI system partition on a virtio disk
-# (read only, made by QEMU from $(ESP_DIR)); Inix has no virtio driver,
-# and uses the disk on the AHCI controller, the same partition included.
+# QEMU: virt with a GICv2 (and its v2m frame for MSI), EDK2's UEFI, and
+# the disk on NVMe (EDK2's virt firmware has no AHCI driver).  The host
+# is not arm64, so it is emulated: slower than amd64 with KVM.
 AAVMF_CODE ?= $(firstword $(wildcard /usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw \
 	/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw \
 	/usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd))
@@ -36,14 +33,15 @@ QEMU_SMP  ?= 4
 QEMU_MEM  ?= 4G
 QEMU_CPU  ?= -cpu max,sve=off,pauth=off
 QEMU_NET  ?= -nic user,model=e1000e
-QEMU_TEST_DEVICES ?=
+# The tests also get their disk (TEST_DISK) on AHCI.
+QEMU_TEST_DEVICES ?= -drive file=$(TEST_DISK),format=raw,if=none,id=disk1 \
+	-device ahci,id=ahci -device ide-hd,drive=disk1,bus=ahci.0
 QEMU_FLAGS = -machine virt,gic-version=2 $(QEMU_CPU) -smp $(QEMU_SMP) -m $(QEMU_MEM) \
 	$(QEMU_NET) -device ramfb \
 	-drive if=pflash,format=raw,readonly=on,file=$(AAVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/AAVMF_VARS.fd \
 	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
-	-device ahci,id=ahci -device ide-hd,drive=disk0,bus=ahci.0 \
-	-drive file=fat:$(ESP_DIR),format=raw,if=virtio,readonly=on \
+	-device nvme,serial=inix0,drive=disk0,bootindex=0 \
 	-serial stdio $(QEMU_EXTRA)
 
 $(O)/AAVMF_VARS.fd:

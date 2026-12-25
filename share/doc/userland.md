@@ -32,7 +32,7 @@ endpoint, or dies.  Each gets exactly the handles it needs:
 | 9 | local | | `local` |
 | 10 | pty | | `pty` |
 | 11 | pci | `config`, `memory`, `io`, `msi` | |
-| 12 | ahci | `pci`; driver rights | `blk/sd0`, `blk/sd0p1`, ... |
+| 12 | ahci, nvme | `pci`; driver rights | `blk/sd0`, `blk/nvme0n1p1`, `blk/boot`, ... |
 | 13 | e1000 | `pci`; driver rights | `nic/en0`, ... |
 | 14 | switch | | `switch`, `net/en0`, ... |
 | 15 | inet | | `inet` |
@@ -176,7 +176,8 @@ memory, which root may not do.
 
 | Driver | Source | What it does |
 |---|---|---|
-| ahci | `drivers/ahci` | SATA disks on AHCI controllers.  Each disk and each partition (GPT, or MBR primary partitions) is a block device: a badge, registered as `blk/sd0`, `blk/sd0p1`, ...  One request at a time, through each controller's 64 KiB DMA buffer, which the IPC copies to and from directly (with one controller).  Completion by MSI, or polled.  Only root may open a block device. |
+| ahci | `drivers/ahci` | SATA disks on AHCI controllers.  Each disk and each partition (GPT, or MBR primary partitions) is a block device (libblk): a badge, registered as `blk/sd0`, `blk/sd0p1`, ..., and the boot disk as `blk/boot` too.  One request at a time, through each controller's 64 KiB DMA buffer, which the IPC copies to and from directly (with one controller).  Completion by MSI, or polled.  Only root may open a block device. |
+| nvme | `drivers/nvme` | NVM Express namespaces, as `blk/nvme0n1`, `blk/nvme0n1p1`, ... (libblk, as ahci).  An admin and one I/O queue pair; one command at a time, through the controller's 64 KiB DMA buffer and a fixed list of its pages.  Completion by MSI or MSI-X (the pci server programs MSI-X's first vector), or polled. |
 | e1000 | `drivers/e1000` | Intel 82574L (QEMU's `e1000e`, by MSI) and 8254x (QEMU's `e1000`, polled at each tick), registered as `nic/en0`, ... (for the switch, which registers `net/en0`).  Received frames stay in the receive ring until inet fetches them (`NET_RECV`), many per call. |
 | i8042 | `drivers/i8042` | The PS/2 keyboard and mouse.  Scan codes become USB HID key codes, and the mouse's packets (with the IntelliMouse wheel) become motion and button events.  Both go to the seat, a batch per interrupt. |
 

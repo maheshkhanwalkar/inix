@@ -36,6 +36,15 @@ endif
 	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners \
 		$(or $(call unquote,$(CONFIG_IMAGE_DATA_FS)),ext4)
 
+# A second disk for the tests, on the machine's other kind of controller
+# (QEMU_TEST_DEVICES): a FAT partition of its own, with a file on it.
+TEST_DISK := $(O)/test-disk.img
+$(TEST_DISK): tools/mkimage.sh
+	@echo "  IMAGE   $@"
+	$(Q)mkdir -p $(O)/test-disk
+	$(Q)echo "the test disk" > $(O)/test-disk/hello.txt
+	$(Q)tools/mkimage.sh $@ 33 $(O)/test-disk
+
 .PHONY: image run test
 image: $(IMAGE)
 all: $(IMAGE)
@@ -48,7 +57,7 @@ run: $(IMAGE) $(QEMU_DEPS)
 # $(O)/test.log.  A restart (a crash, say) ends QEMU, as powering off does.
 # CASES chooses another file of cases.
 CASES ?= tools/test/cases
-test: $(IMAGE) $(QEMU_DEPS)
+test: $(IMAGE) $(TEST_DISK) $(QEMU_DEPS)
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) -display none \
 		-snapshot -no-reboot

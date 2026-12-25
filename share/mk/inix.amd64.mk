@@ -42,14 +42,17 @@ QEMU_IOMMU_none  :=
 ifeq ($(origin QEMU_IOMMU_$(IOMMU)),undefined)
 $(error IOMMU must be amd, intel or none)
 endif
-# edu: QEMU's teaching device, whose DMA engine the tests aim (iommutest).
-QEMU_TEST_DEVICES ?= -device edu,dma_mask=0xffffffffffff
+# The tests get edu, QEMU's teaching device, whose DMA engine they aim
+# (iommutest), and their disk (TEST_DISK) on NVMe.
+QEMU_TEST_DEVICES ?= -device edu,dma_mask=0xffffffffffff \
+	-drive file=$(TEST_DISK),format=raw,if=none,id=disk1 \
+	-device nvme,serial=inix1,drive=disk1
 QEMU_FLAGS = -machine q35 $(QEMU_IOMMU_$(IOMMU)) $(QEMU_ACCEL) -smp $(QEMU_SMP) \
 	-m $(QEMU_MEM) $(QEMU_NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/OVMF_VARS.fd \
 	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
-	-device ide-hd,drive=disk0,bus=ide.0 \
+	-device ide-hd,drive=disk0,bus=ide.0,bootindex=0 \
 	-serial stdio $(QEMU_EXTRA)
 
 $(O)/OVMF_VARS.fd:

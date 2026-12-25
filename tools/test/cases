@@ -157,9 +157,24 @@ $ lsblk
 ^boot 
 ^bootp1
 ^bootp2
-^sd0
-^sd0p1
-^sd0p2
+
+== the boot disk on SATA (ahci), the test disk on NVMe (nvme) [amd64]
+$ lsblk
+^boot +130 .* QEMU HARDDISK
+^nvme0n1 +35 .* QEMU NVMe Ctrl
+^sd0 +130 .* QEMU HARDDISK
+$ mount -t msdosfs blk/nvme0n1p1 /mnt && cat /mnt/hello.txt && echo on nvme > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
+^the test disk$
+^on nvme$
+
+== the boot disk on NVMe (nvme), the test disk on SATA (ahci) [arm64]
+$ lsblk
+^boot +130 .* QEMU NVMe Ctrl
+^nvme0n1 +130 .* QEMU NVMe Ctrl
+^sd0 +35 .* QEMU HARDDISK
+$ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
+^the test disk$
+^on sata$
 
 == files on ext4
 $ mkdir /tmp/t && echo one > /tmp/t/a && cat /tmp/t/a

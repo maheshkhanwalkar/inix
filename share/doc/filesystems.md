@@ -32,7 +32,7 @@ The VFS keeps mount tables, one per namespace (see
 [namespaces.md](namespaces.md)).  An entry is one of:
 
 - **a file system**: a handle to its server, and a description for
-  listings (`ext2fs blk/sd0p2`);
+  listings (`ext2fs blk/bootp2`);
 - **a bind**: a directory of another entry, shown again at another
   path.  `mount -b /data/home /home` shows `/data/home` at `/home`.  A
   bind forwards to the file system under it, with its directory put in
@@ -78,9 +78,9 @@ waiting on it, so that a server of theirs that never answers can't
 take every thread.
 
 **Mounting** (`VFS_MOUNT`) takes a path, a description and a handle to
-a file system server.  `mount -t ext2fs blk/sd0p2 /data`:
+a file system server.  `mount -t ext2fs blk/bootp2 /data`:
 
-1. starts `/sbin/ext2fs blk/sd0p2` with `spawnv_server`;
+1. starts `/sbin/ext2fs blk/bootp2` with `spawnv_server`;
 2. waits for it to announce itself;
 3. sends its handle to the VFS.
 
@@ -255,8 +255,17 @@ crash is replayed at mount, as jbd2 replays it, checksums included.
 
 ## Block devices
 
-ahci serves each disk and each partition as a block device, a badge
-on its endpoint, registered in `/srv/blk`.  The protocol is `BLK_INFO`
-(sector count and size), `BLK_READ`, `BLK_WRITE` and `BLK_SYNC` (flush
-the disk's cache).  Only root may use a block device.  `lsblk` lists
-them.
+The disk drivers (ahci, nvme) serve each disk and each partition as a
+block device, a badge on their endpoint, registered in `/srv/blk`:
+`sd0`, `sd0p1`, ... for SATA, `nvme0n1`, `nvme0n1p1`, ... for NVMe
+namespaces.  The protocol is `BLK_INFO` (sector count and size),
+`BLK_READ`, `BLK_WRITE` and `BLK_SYNC` (flush the disk's cache).  Only
+root may use a block device.  `lsblk` lists them.  libblk does all of
+this, and the partition tables; a driver only moves sectors.
+
+The disk the system booted from is also `blk/boot`, and its partitions
+`blk/bootp1`, ...: the loader finds the GPT partition it was loaded
+from in its UEFI device path, and passes its unique GUID on (through
+the kernel, to drivers' `SYS_bootinfo`).  `/etc/rc` mounts those,
+whichever controller the disk is on.  (A copy of the disk has the same
+GUIDs: with both attached, `blk/boot` is whichever was registered last.)

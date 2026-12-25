@@ -48,7 +48,7 @@ directly.  The options:
 | `Kconfig` | architecture, toolchain (GCC or Clang, a cross prefix), optimization flags, debug info, `-Werror` |
 | `sys/Kconfig` | SMP and the CPU limit (64), the clock rate (100 Hz), the time slice (5 ticks), the thread limit (4096), the user stack size (256 KiB), init's path, assertions (`DIAGNOSTIC`), the kernel log size, the serial and framebuffer consoles |
 | `sys/stand/efiboot/Kconfig` | the preferred screen size (1920x1080) |
-| `drivers/Kconfig` | i8042 (keyboard and mouse), ahci (SATA), e1000 (Ethernet) |
+| `drivers/Kconfig` | i8042 (keyboard and mouse), ahci (SATA), nvme (NVMe), e1000 (Ethernet) |
 | `servers/Kconfig` | msdosfs, ext2fs, inet, pty, pipe, local |
 | `share/Kconfig` | the sizes of the EFI system partition and of the data partition, and the data partition's file system (ext4) |
 
@@ -154,11 +154,13 @@ It uses KVM if `/dev/kvm` is there.  The variables `QEMU_SMP`,
     make run QEMU_NET="-nic user,model=e1000e,hostfwd=tcp::8080-:80"
 
 On arm64, `make run` starts a `virt` machine with a GICv2 (and its v2m
-frame, for MSI), EDK2's firmware, 4 CPUs and 4 GiB, an AHCI controller
-for the disk, the same network card, and a `ramfb` display.  EDK2's
-firmware for `virt` has no AHCI driver, so QEMU also gives it a copy of
-the EFI system partition, read only, on a virtio disk, to boot from;
-Inix itself has no virtio driver and uses the AHCI disk.
+frame, for MSI), EDK2's firmware, 4 CPUs and 4 GiB, the disk on NVMe
+(EDK2's firmware for `virt` has no AHCI driver), the same network card,
+and a `ramfb` display.
+
+`make test` gives each machine a second, small disk on the other kind of
+controller (NVMe on amd64, AHCI on arm64), so both disk drivers are
+tried on both.
 
 The system comes up at a login prompt both in QEMU's window (the
 framebuffer console's four terminals, Alt-F1 to Alt-F4) and on your

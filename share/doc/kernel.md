@@ -297,7 +297,7 @@ objects for a range of one kind:
   Where an IOMMU confines that function, the memory is mapped for it,
   and nothing else is: having the resource is permission enough.
   Without one, the device could reach all of memory, so only a process
-  with driver rights may, and the DMA drivers (ahci, e1000) are trusted
+  with driver rights may, and the DMA drivers (ahci, nvme, e1000) are trusted
   with the whole machine.  See IOMMUs, below.
 
 ### IOMMUs
