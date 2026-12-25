@@ -292,6 +292,14 @@ namespaces.  The protocol is `BLK_INFO` (sector count and size),
 root may use a block device.  `lsblk` lists them.  libblk does all of
 this, and the partition tables; a driver only moves sectors.
 
+Each block device is also a file, for programs (`dd`, `gpt`, `mkfs.*`,
+`fsck.*`) to open as `/srv/blk/<name>`: `FILE_READ` and `FILE_WRITE` at
+any byte offset (a write that covers part of a sector reads the sector
+first; a read returns up to one transfer), `FILE_STAT` (`S_IFBLK`, the
+size, and the sector size as `st_blksize`) and `FILE_SYNC`.  Nothing
+stops writing to a mounted partition behind its file system server:
+as elsewhere, that is root's to avoid.
+
 The disk the system booted from is also `blk/boot`, and its partitions
 `blk/bootp1`, ...: the loader finds the GPT partition it was loaded
 from in its UEFI device path, and passes its unique GUID on (through

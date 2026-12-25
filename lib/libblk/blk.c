@@ -7,10 +7,16 @@
  * The disk holding the partition the loader came from (the kernel says
  * which, by its GPT GUID) is also blk/boot, and its partitions
  * blk/bootp1, ..., whatever controller it is on.
+ *
+ * Each device is a file as well (FILE_READ, FILE_WRITE, FILE_STAT,
+ * FILE_SYNC), in bytes at any offset, so that programs can open
+ * /srv/blk/<name> and use read, write and lseek on it (dd, mkfs, fsck).
+ * A write that covers part of a sector reads the sector first.
  */
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <inix/blkdev.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -30,6 +36,9 @@ struct blkdev {
 
 static struct blkdev devices[MAX_DEVICES];
 static int ndevices;
+
+/* A write's data, while the disk's buffer is read into for a partial sector. */
+static uint8_t write_data[BLK_BUF_SIZE];
 
 static void add_device(struct blk_disk *d, uint64_t start, uint64_t count, const char *name,
 		       const char *desc)
@@ -111,6 +120,80 @@ static bool caller_is_root(uint64_t token)
 	return sys_ipc_cred(token, &cr) >= 0 && cred_is_root(&cr);
 }
 
+/*
+ * FILE_READ: from byte off, as much of len as one transfer covers (a
+ * shorter read than asked, which readers go on from).
+ */
+static long file_read(struct blkdev *b, uint64_t off, uint64_t len, struct ipc_msg *m)
+{
+	struct blk_disk *d = b->disk;
+	uint64_t ss = d->sector_size, size = b->count * ss;
+	if (off >= size || len == 0) {
+		m->slen = 0;                    /* (the end of the device) */
+		return 0;
+	}
+	uint64_t skip = off % ss, room = d->max_sectors * ss - skip;
+	if (len > room)
+		len = room;
+	if (len > size - off)
+		len = size - off;
+	uint64_t count = (skip + len + ss - 1) / ss;
+	if (d->transfer(d, b->start + off / ss, count, false) < 0)
+		return -EIO;
+	m->sbuf = d->buf + skip;
+	m->slen = len;
+	return 0;
+}
+
+/* FILE_WRITE: len bytes at off, in as many transfers as it takes; returns the bytes written. */
+static long file_write(struct blkdev *b, uint64_t off, const uint8_t *data, uint64_t len)
+{
+	struct blk_disk *d = b->disk;
+	uint64_t ss = d->sector_size, size = b->count * ss;
+	if (off == (uint64_t)-1 || off >= size)
+		return len ? -ENOSPC : 0;
+	if (len > size - off)
+		len = size - off;               /* (what fits; the next write fails) */
+	if (data == d->buf) {
+		memcpy(write_data, data, len);  /* (it is about to be read into) */
+		data = write_data;
+	}
+	uint64_t done = 0;
+	while (done < len) {
+		uint64_t pos = off + done, skip = pos % ss;
+		uint64_t n = len - done, room = d->max_sectors * ss - skip;
+		if (n > room)
+			n = room;
+		uint64_t count = (skip + n + ss - 1) / ss, lba = b->start + pos / ss;
+		/* Part of a sector: the rest of it as it is on the disk. */
+		if ((skip || n % ss) && d->transfer(d, lba, count, false) < 0)
+			return -EIO;
+		memcpy(d->buf + skip, data + done, n);
+		if (d->transfer(d, lba, count, true) < 0) {
+			if (!done)
+				return -EIO;
+			break;                  /* (what was written, then the error) */
+		}
+		done += n;
+	}
+	return done;
+}
+
+static long file_stat(struct blkdev *b, struct ipc_msg *m)
+{
+	static struct io_stat st;
+	memset(&st, 0, sizeof(st));
+	st.ino = b - devices + 1;
+	st.mode = S_IFBLK | 0600;
+	st.nlink = 1;
+	st.size = b->count * b->disk->sector_size;
+	st.blksize = b->disk->sector_size;
+	st.blocks = st.size / 512;
+	m->sbuf = &st;
+	m->slen = sizeof(st);
+	return 0;
+}
+
 static long blk_request(struct blkdev *b, const struct ipc_msg *req, const void *buf,
 			struct ipc_msg *m)
 {
@@ -143,7 +226,18 @@ static long blk_request(struct blkdev *b, const struct ipc_msg *req, const void 
 		return 0;
 	}
 	case BLK_SYNC:
+	case FILE_SYNC:
 		return d->flush ? d->flush(d) : 0;
+	case FILE_READ:
+		return file_read(b, req->w[0], req->w[1], m);
+	case FILE_WRITE:
+		return file_write(b, req->w[0], buf, req->rlen);
+	case FILE_STAT:
+		return file_stat(b, m);
+	case FILE_CLOSE:
+		return 0;
+	case FILE_IOCTL:
+		return -ENOTTY;
 	default:
 		return -ENOSYS;
 	}
@@ -154,7 +248,9 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	if (req->badge < 2 || req->badge - 2 >= (uint64_t)ndevices)
 		return -EBADF;
-	if (IPC_LABEL(req->tag) != BLK_INFO && !caller_is_root(req->token))
+	unsigned label = IPC_LABEL(req->tag);
+	if (label != BLK_INFO && label != FILE_STAT && label != FILE_CLOSE &&
+	    !caller_is_root(req->token))
 		return -EPERM;
 	return blk_request(&devices[req->badge - 2], req, buf, reply);
 }
