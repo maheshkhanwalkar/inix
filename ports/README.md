@@ -52,11 +52,13 @@ itself, from the source tree's copy in `/data/src/ports`:
     sh /data/src/ports/Mk/port.sh package lang/lua
     sh /data/src/ports/Mk/port.sh install lang/lua
 
-Inix's `fetch` speaks HTTP only, and distfiles are mostly on HTTPS:
+Distfiles come from their sites, by HTTP or HTTPS (Inix's `fetch`,
+checking certificates against `/etc/ssl/cert.pem`).  If set,
 `MASTER_SITE_OVERRIDE` names a mirror of them, by file name, that
-`port.sh` tries first.  The tests use the host's `build/distfiles`, which
-`tools/test/run.py` serves at `http://10.0.2.2:8800/`.  Building LLVM
-itself on Inix would want CMake and Ninja, which are not ported yet.
+`port.sh` tries first: the tests use the host's `build/distfiles`, which
+`tools/test/run.py` serves at `http://10.0.2.2:8800/`, so that they need
+no Internet.  Building LLVM itself on Inix would want CMake and Ninja,
+which are not ported yet.
 
 ## A recipe
 

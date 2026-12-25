@@ -65,9 +65,17 @@ run: $(IMAGE) $(QEMU_DEPS)
 # disk image is left as it was (-snapshot).  The console output is in
 # $(O)/test.log.  A restart (a crash, say) ends QEMU, as powering off does.
 # CASES chooses another file of cases.
+# The tests' TLS certificates (fetch's HTTPS), made with the host's
+# openssl once for every configuration, as the distfiles are kept: runs
+# side by side serve the same port.  Their keys stay out of the tree.
+TEST_TLS ?= build/test-tls
+$(TEST_TLS)/server.pem: tools/test/mkcerts.sh
+	@echo "  GEN     $(TEST_TLS)"
+	$(Q)mkdir -p $(dir $(TEST_TLS)) && sh tools/test/mkcerts.sh $(TEST_TLS)
+
 CASES ?= tools/test/cases
-test: $(IMAGE) $(TEST_DISK) $(QEMU_DEPS)
+test: $(IMAGE) $(TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
-		--distfiles $(abspath $(PORTS_DISTDIR)) \
+		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) -display none \
 		-snapshot -no-reboot

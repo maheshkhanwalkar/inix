@@ -304,6 +304,28 @@ $ netstat | grep 777 | grep -c LISTEN
 $ netstat | grep -c udp
 ^0$
 
+== fetch: HTTP, and HTTPS with LibreSSL (run.py's servers, a test CA)
+$ fetch http://10.0.2.2:8880/hello
+^hello$
+$ fetch -q -o /tmp/ca.pem http://10.0.2.2:8880/ca.pem; head -n 1 /tmp/ca.pem
+^-----BEGIN CERTIFICATE-----$
+$ SSL_CA_CERT_FILE=/tmp/ca.pem fetch https://10.0.2.2:8443/moved
+^fetch: redirected to /hello$
+^hello over TLS$
+# Not trusted: only the test CA signs the server's certificate.
+$ fetch https://10.0.2.2:8443/hello; echo status $?
+^fetch: 10.0.2.2: .*certificate
+^status 1$
+$ SSL_CA_CERT_FILE=/tmp/ca.pem fetch https://10.0.2.2:8443/short > /dev/null; echo status $?
+^fetch: 10.0.2.2: the answer ended after 6 of its 100 bytes$
+^status 1$
+$ fetch https://10.0.2.2:8880/hello; echo status $?
+^fetch: 10.0.2.2:
+^status 1$
+$ head -n 1 /etc/ssl/cert.pem; grep -c 'BEGIN CERT' /etc/ssl/cert.pem; rm /tmp/ca.pem
+^# \$OpenBSD: cert.pem
+^1[0-9][0-9]$
+
 == IPv6: addresses and routes
 $ ifconfig en0
 inet6 fe80::5054:ff:fe12:3456%en0 prefixlen 64$

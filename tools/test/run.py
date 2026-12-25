@@ -3,7 +3,7 @@
 Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
-    run.py [--log FILE] [--monitor SOCK] [--machine NAME] [--distfiles DIR]
+    run.py [--log FILE] [--monitor SOCK] [--machine NAME] [--distfiles DIR] [--tls DIR]
            CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
@@ -34,7 +34,9 @@ The cases have NTP servers on the host, which QEMU's user network shows
 the machine at 10.0.2.2: on port 12300 with our time, and on the ports
 of NTP_PORTS with our time and an offset.  With --distfiles, the
 files of DIR (the ports' distfiles) are served by HTTP, on port
-DISTFILES_PORT.
+DISTFILES_PORT.  With --tls DIR, the answers of WebTestHandler, for
+fetch, are served by HTTP and HTTPS on WEB_PORTS, with DIR's certificate
+(which tools/test/mkcerts.sh makes).
 
 Exits 0 if every case passes.
 """
@@ -44,6 +46,7 @@ import http.server
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -57,6 +60,7 @@ PROMPT = re.compile(r'\n[^\n]*@inix:[^\n]*[#$] ')
 ANSI = re.compile(r'\x1b\[[0-9;=?]*[A-Za-z]')
 NTP_PORTS = {12300: 0.0, 12301: 3600.0, 12302: 0.05}    # port: offset (s)
 DISTFILES_PORT = 8800
+WEB_PORTS = {8880: False, 8443: True}                    # port: over TLS
 NTP_EPOCH = 2208988800  # 1970 less 1900, in seconds
 
 
@@ -110,6 +114,58 @@ def http_server(port, directory):
     except OSError as e:
         print('warning: no HTTP server on port %d: %s' % (port, e))
         return
+    server.serve_forever()
+
+
+class WebTestHandler(http.server.BaseHTTPRequestHandler):
+    """The answers fetch's cases want, by HTTP and HTTPS alike."""
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body, headers=(), length=None):
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(body) if length is None else length))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == '/ca.pem':                  # what to trust, by HTTP
+            with open(os.path.join(self.server.tls_dir, 'ca.pem'), 'rb') as f:
+                self.answer(200, f.read())
+        elif self.path == '/hello':
+            self.answer(200, b'hello over TLS\n' if self.server.tls else b'hello\n')
+        elif self.path == '/moved':
+            self.answer(302, b'', [('Location', '/hello')])
+        elif self.path == '/short':                 # cut short
+            self.answer(200, b'short\n', length=100)
+            self.close_connection = True
+        else:
+            self.answer(404, b'')
+
+
+class WebTestServer(SharedHTTPServer):
+    def handle_error(self, request, client_address):
+        pass                # (a handshake refused, as the cases want)
+
+
+def web_server(port, tls, tls_dir):
+    """Serve WebTestHandler's answers on port, over TLS if tls, with
+    tls_dir's certificate for 10.0.2.2."""
+    try:
+        server = WebTestServer(('127.0.0.1', port), WebTestHandler)
+    except OSError as e:
+        print('warning: no HTTP%s server on port %d: %s' % ('S' if tls else '', port, e))
+        return
+    server.tls, server.tls_dir = tls, tls_dir
+    if tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(os.path.join(tls_dir, 'server.pem'), os.path.join(tls_dir, 'server.key'))
+        # (The handshake in the request's thread, at its first read.)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True,
+                                        do_handshake_on_connect=False)
     server.serve_forever()
 
 
@@ -284,7 +340,7 @@ def check(out, expected):
 
 def main():
     args = sys.argv[1:]
-    log = monitor = machine = distfiles = None
+    log = monitor = machine = distfiles = tls_dir = None
     while args and args[0].startswith('--'):
         opt = args.pop(0)
         if opt == '--log':
@@ -295,6 +351,8 @@ def main():
             machine = args.pop(0)
         elif opt == '--distfiles':
             distfiles = args.pop(0)
+        elif opt == '--tls':
+            tls_dir = args.pop(0)
         else:
             break
     if len(args) < 3 or args[1] != '--':
@@ -307,6 +365,9 @@ def main():
 
     for port, offset in NTP_PORTS.items():
         threading.Thread(target=ntp_server, args=(port, offset), daemon=True).start()
+    if tls_dir:
+        for port, tls in WEB_PORTS.items():
+            threading.Thread(target=web_server, args=(port, tls, tls_dir), daemon=True).start()
     if distfiles:
         threading.Thread(target=http_server, args=(DISTFILES_PORT, distfiles), daemon=True).start()
     con = Console(qemu, log, monitor)

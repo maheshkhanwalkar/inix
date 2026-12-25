@@ -17,6 +17,8 @@ bin/test_SRCS := bin/test/main.c bin/test/test.c
 bin/printf_SRCS := bin/printf/main.c bin/printf/printf.c
 bin/sh_LIBS := libman
 bin/man_LIBS := libman
+bin/fetch_LIBS := libtls libssl libcrypto
+bin/fetch_CFLAGS := -I$(LIBRESSL)/include
 
 # One program under several names (the initrd has no links).
 PROGS += bin/gzip bin/gunzip bin/zcat bin/pgrep bin/pkill
