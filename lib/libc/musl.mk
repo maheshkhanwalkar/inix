@@ -131,11 +131,13 @@ $(MUSL_O)/obj/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS_LIBC) -c $< -o $@
 
-# (The objects are named in a file: as arguments they are too long for a command.)
+# (The objects are named in a file: as arguments they are too long for a
+# command.  make writes it before the recipe runs, so it goes where the
+# objects already are.)
 $(LIBC_A): $(LIBC_OBJS)
 	@mkdir -p $(dir $@)
 	@echo "  AR      $@"
-	$(file >$@.objs,$^)
-	$(Q)rm -f $@.new && $(AR) rcs $@.new @$@.objs && mv $@.new $@ && rm $@.objs
+	$(file >$(MUSL_O)/libc.objs,$^)
+	$(Q)rm -f $@.new && $(AR) rcs $@.new @$(MUSL_O)/libc.objs && mv $@.new $@
 
 -include $(LIBC_OBJS:.o=.d)
