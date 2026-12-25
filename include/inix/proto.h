@@ -337,7 +337,8 @@ struct io_dirent {
 #define PCI_BAR         0x0a03  /* w0: BAR index -> w3: a device resource for it
 				   (memory or I/O ports), w1: address, w2: size */
 #define PCI_MSI         0x0a04  /* w3: endpoint, w0: bits: deliver the function's
-				   interrupt there as a notification, through MSI */
+				   interrupt there as a notification, through MSI
+				   (or MSI-X's first vector) */
 #define PCI_RELEASE     0x0a05  /* give the function back */
 #define PCI_DEVICE      0x0a06  /* -> w3: a device resource naming the function
 				   (DEVRES_PCI), for vm_alloc_dma */

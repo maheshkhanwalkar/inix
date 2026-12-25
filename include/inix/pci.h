@@ -31,6 +31,7 @@ struct pci_dev {
 #define PCI_CAP_PTR       0x34
 
 #define PCI_CAP_MSI       0x05
+#define PCI_CAP_MSIX      0x11
 
 /*
  * Take the next function after *d with the given class, subclass and
@@ -63,8 +64,9 @@ volatile void *pci_map_bar(const struct pci_dev *d, int i, int cache, uint64_t *
 
 /*
  * Route the function's interrupt to notification 'bits' on endpoint ep
- * through MSI, and disable its legacy interrupt line.  Returns 0, or a
- * negative errno if the function has no MSI (or no vector was free).
+ * through MSI (or MSI-X's first vector, for a function without MSI), and
+ * disable its legacy interrupt line.  Returns 0, or a negative errno if
+ * the function has neither (or no vector was free).
  */
 int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits);
 

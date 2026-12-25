@@ -11,7 +11,8 @@
  *               memory (ECAM)
  *   "memory"    physical memory, to make resources for memory BARs
  *   "io"        the I/O ports devices may use, for I/O BARs
- *   "msi"       the right to allocate message signalled interrupts
+ *   "msi"       the right to allocate message signalled interrupts (MSI,
+ *               or MSI-X's first vector)
  *   "devices"   PCI functions (segment 0), to name a driver's function
  *               for DMA memory (PCI_DEVICE)
  *
@@ -324,17 +325,64 @@ static unsigned find_cap(const struct func *f, uint8_t id)
 	return 0;
 }
 
-/* Route the function's interrupt to (ep, bits) through MSI. */
+/*
+ * MSI-X: the messages are in a table in one of the function's memory
+ * BARs.  We program its first entry and leave the others masked, as
+ * they are from reset: the driver gets one interrupt, as with MSI.  (The
+ * driver maps that BAR too, and could rewrite the entry: making the
+ * device write elsewhere, which it can do anyway with its DMA.)
+ */
+#define MSIX_ENABLE     0x8000          /* (message control) */
+#define MSIX_MASK_ALL   0x4000
+
+static long enable_msix(const struct func *f, unsigned cap, const uint64_t msg[2])
+{
+	uint16_t ctl = cfg_read(f, cap + 2, 2);
+	uint32_t where = cfg_read(f, cap + 4, 4);       /* BIR in bits 2:0, offset above */
+	bool io;
+	uint64_t base, size, off = where & ~7u;
+	if (bar(f, where & 7, &io, &base, &size) < 0 || io || off + 16 > size)
+		return -ENODEV;
+
+	/* The entry's page (two, if it straddles them). */
+	uint64_t page = (base + off) & ~0xfffull, in = (base + off) & 0xfff;
+	size_t len = in + 16 > 4096 ? 8192 : 4096;
+	long va = sys_vm_map_phys(memory, page, len, MAP_UNCACHED);
+	if (va < 0)
+		return va;
+	volatile uint32_t *entry = (volatile uint32_t *)(va + in);
+
+	/* Enabled, with the function's vectors masked while the entry changes. */
+	cfg_write(f, PCI_COMMAND, 2, cfg_read(f, PCI_COMMAND, 2) | PCI_CMD_MEMORY);
+	cfg_write(f, cap + 2, 2, ctl | MSIX_ENABLE | MSIX_MASK_ALL);
+	entry[0] = (uint32_t)msg[0];
+	entry[1] = msg[0] >> 32;
+	entry[2] = msg[1];
+	entry[3] = 0;                           /* vector control: unmasked */
+	(void)entry[3];                         /* (written before the mask goes) */
+	cfg_write(f, cap + 2, 2, (ctl | MSIX_ENABLE) & ~MSIX_MASK_ALL);
+	sys_vm_free((void *)va, len);
+	return 0;
+}
+
+/* Route the function's interrupt to (ep, bits) through MSI, or MSI-X. */
 static long enable_msi(const struct func *f, int ep, uint64_t bits)
 {
 	unsigned cap = find_cap(f, PCI_CAP_MSI);
-	if (!cap)
+	unsigned xcap = cap ? 0 : find_cap(f, PCI_CAP_MSIX);
+	if (!cap && !xcap)
 		return -ENODEV;
 
 	uint64_t msg[2];
 	long r = sys_irq_bind_msi(msi, ep, bits, msg);
 	if (r < 0)
 		return r;
+	if (xcap) {
+		if ((r = enable_msix(f, xcap, msg)) < 0)
+			return r;
+		cfg_write(f, PCI_COMMAND, 2, cfg_read(f, PCI_COMMAND, 2) | PCI_CMD_INTX_OFF);
+		return 0;
+	}
 	/* Message address and data; the layout depends on 64-bit support. */
 	uint16_t ctl = cfg_read(f, cap + 2, 2);
 	cfg_write(f, cap + 4, 4, (uint32_t)msg[0]);
