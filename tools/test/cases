@@ -524,6 +524,17 @@ $ echo /tmp/fd/*.h
 ^/tmp/fd/z.h$
 $ rm /tmp/fd/a/x.c /tmp/fd/a/b/y.c /tmp/fd/z.h /tmp/fd/l; rmdir /tmp/fd/a/b /tmp/fd/a /tmp/fd
 
+== env
+$ env -i A=1 B=two env
+^A=1$
+^B=two$
+$ X=outer env -u HOME X=inner sh -c 'echo $X ${HOME:-none}; exit 3'; echo status $?
+^inner none$
+^status 3$
+$ env no-such-command; echo status $?
+^env: no-such-command: No such file or directory$
+^status 127$
+
 == more (not to a terminal: a copy)
 $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2 | grep -c '^/tmp/m'
 ^one$
