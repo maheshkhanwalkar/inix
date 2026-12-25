@@ -159,17 +159,24 @@ then:
 - read its function's configuration;
 - write the command register and the function-specific registers only;
 - get device resources for its BARs (`PCI_BAR`);
-- get an MSI vector bound to its endpoint (`PCI_MSI`).
+- get an MSI vector bound to its endpoint (`PCI_MSI`);
+- get a device resource naming the function (`PCI_DEVICE`), with which
+  it gets DMA memory for it (libpci's `pci_dma_alloc`).
 
 So a PCI driver needs nothing but a handle to pci: no device rights of
 its own beyond DMA.  A function stays its driver's until released.
 Drivers aren't restarted.
 
+pci is also at `/srv/pci`, so that root can run a driver (or a test)
+by hand.  Through it only root may take a function, and only one whose
+DMA an IOMMU confines: any other could be made to write anywhere in
+memory, which root may not do.
+
 ### Drivers
 
 | Driver | Source | What it does |
 |---|---|---|
-| ahci | `drivers/ahci` | SATA disks on AHCI controllers.  Each disk and each partition (GPT, or MBR primary partitions) is a block device: a badge, registered as `blk/sd0`, `blk/sd0p1`, ...  One request at a time, through one 64 KiB DMA buffer, which the IPC copies to and from directly.  Completion by MSI, or polled.  Only root may open a block device. |
+| ahci | `drivers/ahci` | SATA disks on AHCI controllers.  Each disk and each partition (GPT, or MBR primary partitions) is a block device: a badge, registered as `blk/sd0`, `blk/sd0p1`, ...  One request at a time, through each controller's 64 KiB DMA buffer, which the IPC copies to and from directly (with one controller).  Completion by MSI, or polled.  Only root may open a block device. |
 | e1000 | `drivers/e1000` | Intel 82574L (QEMU's `e1000e`, by MSI) and 8254x (QEMU's `e1000`, polled at each tick), registered as `nic/en0`, ... (for the switch, which registers `net/en0`).  Received frames stay in the receive ring until inet fetches them (`NET_RECV`), many per call. |
 | i8042 | `drivers/i8042` | The PS/2 keyboard and mouse.  Scan codes become USB HID key codes, and the mouse's packets (with the IntelliMouse wheel) become motion and button events.  Both go to the seat, a batch per interrupt. |
 

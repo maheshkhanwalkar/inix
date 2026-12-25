@@ -18,7 +18,14 @@ struct sys_sysinfo {
 	char machine[16];
 	int64_t boot_time_ns;   /* the same in ns, more exact: the time of day is
 				   boot_time_ns + uptime_ns */
+	uint32_t iommu;         /* what confines devices' DMA: IOMMU_* */
+	uint32_t pad;
 };
+
+/* What confines devices' DMA (struct sys_sysinfo's iommu). */
+#define IOMMU_NONE  0
+#define IOMMU_VTD   1                   /* Intel VT-d */
+#define IOMMU_AMDVI 2                   /* AMD-Vi */
 
 struct proc_info {
 	int32_t pid;

@@ -30,6 +30,7 @@ kern-y += sys/vm/vm_phys.c
 kern-y += sys/vm/vm_syscalls.c
 
 kern-y += sys/dev/acpi/acpi.c
+kern-$(CONFIG_IOMMU) += sys/dev/iommu/iommu.c
 
 kern-$(CONFIG_FB_CONSOLE) += sys/dev/fbcon.c
 kern-$(CONFIG_FB_CONSOLE) += sys/dev/wsfont/spleen8x16.c

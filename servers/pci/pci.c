@@ -11,6 +11,8 @@
  *   "memory"    physical memory, to make resources for memory BARs
  *   "io"        the I/O ports devices may use, for I/O BARs
  *   "msi"       the right to allocate message signalled interrupts
+ *   "devices"   PCI functions (segment 0), to name a driver's function
+ *               for DMA memory (PCI_DEVICE)
  *
  * Configuration space goes through the legacy mechanism #1 ports: write
  * the function's address to CONFIG_ADDRESS (0xcf8), then access the
@@ -22,6 +24,12 @@
  * A driver keeps its function until it releases it (PCI_RELEASE), and
  * a driver that dies keeps it: drivers are not restarted.  Badges carry
  * a generation, so a handle from before a release is no good after.
+ *
+ * Drivers get our service handle from init.  We are also at /srv/pci,
+ * so that root may run a driver by hand (or a test aim a device), but
+ * through that handle only root of the machine may take a function,
+ * and only one whose DMA an IOMMU confines: any other device could be
+ * made to write anywhere in memory, which root may not do.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -31,15 +39,17 @@
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/sys/ucred.h>
 #include <machine/pio.h>
 
-static int memory, io_space, msi;      /* our resources (above) */
+static int memory, io_space, msi, devices;     /* our resources (above) */
 
 #define CONFIG_ADDRESS 0xcf8
 #define CONFIG_DATA    0xcfc
 
 #define MAX_FUNCS   64
 #define BADGE_FUNC  2                   /* + index, + generation << 16 */
+#define BADGE_SRV   (1ull << 63)        /* /srv/pci's */
 
 struct func {
 	uint8_t bus, dev, fn;
@@ -127,12 +137,28 @@ static bool matches(const struct func *f, int64_t class, int64_t subclass, int64
 	       (progif < 0 || f->progif == progif);
 }
 
-/* Give the first unclaimed function from w[3] on that matches, as a handle in w[3]. */
-static long find(int ep, const struct ipc_msg *req, struct ipc_msg *reply)
+/* Does an IOMMU confine the function's DMA? */
+static bool confined(const struct func *f)
+{
+	struct devres_info di;
+	long h = sys_devres_create(devices, (uint32_t)f->bus << 8 | f->dev << 3 | f->fn, 1);
+	bool yes = h >= 0 && sys_devres_info(h, &di) == 0 && (di.flags & DEVRES_CONFINED);
+	if (h >= 0)
+		sys_handle_close(h);
+	return yes;
+}
+
+/*
+ * Give the first unclaimed function from w[3] on that matches, as a
+ * handle in w[3]; only one whose DMA is confined, if 'confined_only'.
+ */
+static long find(int ep, const struct ipc_msg *req, struct ipc_msg *reply, bool confined_only)
 {
 	for (uint64_t i = req->w[3]; i < (uint64_t)nfuncs; i++) {
 		struct func *f = &funcs[i];
 		if (f->claimed || !matches(f, req->w[0], req->w[1], req->w[2]))
+			continue;
+		if (confined_only && !confined(f))
 			continue;
 		long h = sys_handle_dup(ep, BADGE_FUNC + i + ((uint64_t)++f->gen << 16));
 		if (h < 0)
@@ -263,7 +289,15 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	uint64_t i = (req->badge & 0xffff) - BADGE_FUNC;
 
 	if (req->badge == BADGE_SERVICE)
-		return IPC_LABEL(req->tag) == PCI_FIND ? find(endpoint, req, reply) : -ENOSYS;
+		return IPC_LABEL(req->tag) == PCI_FIND ? find(endpoint, req, reply, false) : -ENOSYS;
+	if (req->badge == BADGE_SRV) {
+		struct cred cr;
+		if (IPC_LABEL(req->tag) != PCI_FIND)
+			return -ENOSYS;
+		if (sys_ipc_cred(req->token, &cr) < 0 || !cred_is_root(&cr))
+			return -EPERM;
+		return find(endpoint, req, reply, true);
+	}
 	if (req->badge < BADGE_FUNC || i >= (uint64_t)nfuncs)
 		return -EBADF;
 	struct func *f = &funcs[i];
@@ -288,6 +322,14 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		if (!(req->tag & IPC_TAG_HANDLE))
 			return -EINVAL;
 		return enable_msi(f, req->w[3], req->w[0]);  /* (the loop closes w[3]) */
+	case PCI_DEVICE: {
+		long h = sys_devres_create(devices, (uint32_t)f->bus << 8 | f->dev << 3 | f->fn, 1);
+		if (h < 0)
+			return h;
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[3] = h;
+		return 0;
+	}
 	case PCI_RELEASE:
 		f->claimed = false;
 		return 0;
@@ -301,6 +343,7 @@ int main(void)
 	memory = startup_handle("memory");
 	io_space = startup_handle("io");
 	msi = startup_handle("msi");
+	devices = startup_handle("devices");
 	if (sys_ioport_enable(startup_handle("config")) < 0) {
 		printf("pci: no access to the configuration space\n");
 		return 1;
@@ -309,5 +352,10 @@ int main(void)
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		return 1;
+	long srv = sys_handle_dup(endpoint, BADGE_SRV);
+	if (srv >= 0) {
+		ns_register("pci", srv);
+		sys_handle_close(srv);
+	}
 	server_run(endpoint, NULL, 0, request);
 }

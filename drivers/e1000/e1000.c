@@ -99,6 +99,7 @@ struct tx_desc {
 #define NOTIFY_IRQ  1                   /* bit n for NIC n (MSI or polling) */
 
 struct nic {
+	struct pci_dev pci;
 	volatile uint32_t *regs;
 	struct rx_desc *rx;
 	struct tx_desc *tx;
@@ -126,17 +127,17 @@ static const uint16_t supported[] = {
 	0x10d3,         /* 82574L (QEMU e1000e) */
 };
 
-/* DMA memory: returns the virtual address, the physical one in *pa. */
-static void *dma(size_t size, uint64_t *pa)
+/* DMA memory for the NIC: returns the virtual address, the physical one in *pa. */
+static void *dma(struct nic *n, size_t size, uint64_t *pa)
 {
-	long va = sys_vm_alloc_dma(size, pa);
-	return va < 0 ? NULL : (void *)va;
+	return pci_dma_alloc(&n->pci, size, pa);
 }
 
 static bool nic_init(struct nic *n, const struct pci_dev *dev)
 {
 	uint64_t pa;
 
+	n->pci = *dev;
 	n->regs = pci_map_bar(dev, 0, MAP_UNCACHED, NULL);
 	if (!n->regs)
 		return false;
@@ -162,13 +163,13 @@ static bool nic_init(struct nic *n, const struct pci_dev *dev)
 		wr(n, REG_MTA + 4 * i, 0);
 
 	/* Receive ring, with a buffer for every descriptor. */
-	if (!(n->rx = dma(NRX * sizeof(struct rx_desc), &pa)))
+	if (!(n->rx = dma(n, NRX * sizeof(struct rx_desc), &pa)))
 		return false;
 	wr(n, REG_RDBAL, pa);
 	wr(n, REG_RDBAH, pa >> 32);
 	wr(n, REG_RDLEN, NRX * sizeof(struct rx_desc));
 	uint64_t bufpa;
-	if (!(n->rxbuf = dma(NRX * BUF_SIZE, &bufpa)))
+	if (!(n->rxbuf = dma(n, NRX * BUF_SIZE, &bufpa)))
 		return false;
 	for (int i = 0; i < NRX; i++)
 		n->rx[i] = (struct rx_desc){ .addr = bufpa + (uint64_t)i * BUF_SIZE };
@@ -181,12 +182,12 @@ static bool nic_init(struct nic *n, const struct pci_dev *dev)
 	wr(n, REG_RCTL, RCTL_EN | RCTL_MPE | RCTL_BAM | RCTL_SECRC);
 
 	/* Transmit ring. */
-	if (!(n->tx = dma(NTX * sizeof(struct tx_desc), &pa)))
+	if (!(n->tx = dma(n, NTX * sizeof(struct tx_desc), &pa)))
 		return false;
 	wr(n, REG_TDBAL, pa);
 	wr(n, REG_TDBAH, pa >> 32);
 	wr(n, REG_TDLEN, NTX * sizeof(struct tx_desc));
-	if (!(n->txbuf = dma(NTX * BUF_SIZE, &bufpa)))
+	if (!(n->txbuf = dma(n, NTX * BUF_SIZE, &bufpa)))
 		return false;
 	for (int i = 0; i < NTX; i++)
 		n->tx[i] = (struct tx_desc){ .addr = bufpa + (uint64_t)i * BUF_SIZE,

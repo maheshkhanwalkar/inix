@@ -1,5 +1,6 @@
 /* User address space regions (see vm_map.h). */
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/kmem.h>
 #include <sys/memobj.h>
 #include <sys/proc.h>
@@ -117,8 +118,11 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 		va = pa ? va + PAGE_SIZE : pmap_next(vs->vs_pmap, va, r->r_end);
 	}
 	pmap_update(vs->vs_pmap);
-	if (r->r_type == VMR_DMA)
+	if (r->r_type == VMR_DMA) {
+		/* The device first: it must not reach the pages once they are someone else's. */
+		iommu_unmap(r->r_dev, r->r_phys, r->r_end - r->r_start);
 		vm_phys_free(r->r_phys, r->r_order);
+	}
 	if (r->r_type == VMR_SHARED && r->r_obj)
 		kobj_unref(&r->r_obj->mo_kobj);    /* may free the pages */
 	if (r->r_type != VMR_PHYS)
@@ -169,7 +173,7 @@ int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 	return 0;
 }
 
-int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
+int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, uint32_t dev, paddr_t *pa)
 {
 	size = ALIGN_UP(size, PAGE_SIZE);
 	int err = charge(vs, size);
@@ -178,13 +182,19 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa)
 	unsigned order = vm_phys_order(size);
 	paddr_t phys = vm_phys_alloc_zeroed(order);
 	struct vm_region *r = phys ? region_insert(vs, addr, size) : NULL;
+	if (r && (err = iommu_map(dev, phys, size)) < 0 && err != -ENODEV) {
+		TAILQ_REMOVE(&vs->vs_regions, r, r_link);
+		kmem_free(r, sizeof(*r));
+		r = NULL;
+	}
 	if (!r) {
 		if (phys)
 			vm_phys_free(phys, order);
 		if (vs->vs_domain)
 			domain_uncharge_mem(vs->vs_domain, size);
-		return phys ? -EINVAL : -ENOMEM;
+		return !phys || err ? -ENOMEM : -EINVAL;
 	}
+	r->r_dev = dev;
 	r->r_type = VMR_DMA;
 	r->r_prot = r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE;
 	r->r_phys = phys;

@@ -60,8 +60,9 @@ static inline long sys_vm_free(void *addr, size_t size)
 static inline long sys_vm_map_phys(int res, uint64_t paddr, size_t size, int cache)
 { return __inix_syscall4(SYS_vm_map_phys, res, paddr, size, cache); }
 
-static inline long sys_vm_alloc_dma(size_t size, uint64_t *paddr)
-{ return __inix_syscall2(SYS_vm_alloc_dma, size, (long)paddr); }
+/* DMA memory for the PCI function a DEVRES_PCI resource names (see <inix/pci.h>). */
+static inline long sys_vm_alloc_dma(int device, size_t size, uint64_t *paddr)
+{ return __inix_syscall3(SYS_vm_alloc_dma, device, size, (long)paddr); }
 
 /* Memory objects (<sys/memobj.h>): shared memory. */
 static inline long sys_memobj_create(size_t size)

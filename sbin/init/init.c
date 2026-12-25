@@ -275,7 +275,7 @@ static void boot(void *arg)
 	/*
 	 * The pci server needs no device privileges, only its resources:
 	 * the configuration ports, memory and I/O space for the drivers'
-	 * registers, and MSI.
+	 * registers, MSI, and the PCI functions, for drivers' DMA memory.
 	 */
 	int pci = -1;
 	struct spawn_handle pci_res[] = {
@@ -283,6 +283,7 @@ static void boot(void *arg)
 		{ "memory", sys_handle_dup(DEVRES_ROOT_MEM, 0) },
 		{ "io", devres(DEVRES_ROOT_PORT, 0x1000, 0xf000) },
 		{ "msi", devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1) },
+		{ "devices", devres(DEVRES_ROOT_PCI, 0, 0x10000) },
 	};
 	start_driver("sbin/pci", 0, pci_res, nitems(pci_res), &pci);
 

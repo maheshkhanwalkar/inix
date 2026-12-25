@@ -6,6 +6,7 @@
 #include <sys/boot.h>
 #include <sys/cons.h>
 #include <sys/devres.h>
+#include <sys/iommu.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
@@ -139,6 +140,7 @@ void kmain(struct bootinfo *bi)
 #ifdef CONFIG_SMP
 	cpu_boot_secondary_processors();
 #endif
+	iommu_init();                   /* (before any driver: init starts them) */
 
 	start_init();
 

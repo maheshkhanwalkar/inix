@@ -2,15 +2,16 @@
 #include <inix/ipc.h>
 #include <inix/pci.h>
 #include <inix/proto.h>
+#include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 
-/* The server, from init. */
+/* The server: from init (drivers), or /srv/pci (root, by hand). */
 static int server(void)
 {
 	static int h;
-	if (!h)
-		h = startup_handle("pci");
+	if (h <= 0 && (h = startup_handle("pci")) < 0)
+		h = ns_lookup("pci", false);
 	return h;
 }
 
@@ -80,10 +81,25 @@ int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits)
 	return ipc_rpc(d->handle, &m);
 }
 
+void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa)
+{
+	if (!d->dma) {
+		struct ipc_msg m = { .tag = PCI_DEVICE };
+		if (ipc_rpc(d->handle, &m) < 0 || !(m.tag & IPC_TAG_HANDLE))
+			return NULL;
+		d->dma = m.w[3];
+	}
+	long va = sys_vm_alloc_dma(d->dma, size, pa);
+	return va < 0 ? NULL : (void *)va;
+}
+
 void pci_release(struct pci_dev *d)
 {
 	struct ipc_msg m = { .tag = PCI_RELEASE };
 	ipc_rpc(d->handle, &m);
 	sys_handle_close(d->handle);
+	if (d->dma > 0)
+		sys_handle_close(d->dma);
 	d->handle = -1;
+	d->dma = 0;
 }

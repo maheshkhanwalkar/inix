@@ -5,6 +5,7 @@
 #include <sys/boot.h>
 #include <sys/devres.h>
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/proc.h>
 #include <sys/sysproto.h>
 #include <sys/systm.h>
@@ -66,18 +67,28 @@ long sys_vm_map_phys(struct trap_frame *f)
 	return err ? err : (long)addr;
 }
 
+/*
+ * (device, size, paddr_t *out): DMA memory for the PCI function the
+ * device resource names.  Where an IOMMU confines the device, the
+ * resource is permission enough: the device reaches this memory and no
+ * other.  Where none does, the device could reach anything, and so
+ * driver rights are needed too.
+ */
 long sys_vm_alloc_dma(struct trap_frame *f)
 {
 	vaddr_t addr = 0;
 	paddr_t pa;
+	uint32_t dev;
 
-	if (!(curproc->p_flags & P_DRIVER))
-		return -EPERM;
-	int err = vm_map_dma(curproc->p_vmspace, &addr, frame_arg(f, 0), &pa);
+	int err = devres_pci_function(frame_arg(f, 0), &dev);
 	if (err)
 		return err;
-	if (copyout(&pa, (void *)frame_arg(f, 1), sizeof(pa))) {
-		vm_unmap(curproc->p_vmspace, addr, frame_arg(f, 0));
+	if (!iommu_confines(dev) && !(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+	if ((err = vm_map_dma(curproc->p_vmspace, &addr, frame_arg(f, 1), dev, &pa)))
+		return err;
+	if (copyout(&pa, (void *)frame_arg(f, 2), sizeof(pa))) {
+		vm_unmap(curproc->p_vmspace, addr, frame_arg(f, 1));
 		return -EFAULT;
 	}
 	return addr;

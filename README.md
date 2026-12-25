@@ -83,8 +83,9 @@ a comment saying what it does and how.
 This is a hobby system, and it has gaps:
 
 - **Hardware:** AHCI disks and Intel e1000 Ethernet only (no NVMe, no
-  virtio, no USB), and no IOMMU, so a driver that uses DMA can reach all
-  of memory through its device.
+  virtio, no USB).  The IOMMU (VT-d, AMD-Vi) confines devices' DMA, but
+  without one a driver that uses DMA can reach all of memory through
+  its device.
 - **Kernel:** a big kernel lock, and no preemption in the kernel.
 - **Processes:** no `fork` or `exec` (`posix_spawn` makes processes),
   and no set-user-id programs (authd does what they are mostly for).

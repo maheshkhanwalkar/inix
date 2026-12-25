@@ -339,6 +339,8 @@ struct io_dirent {
 #define PCI_MSI         0x0a04  /* w3: endpoint, w0: bits: deliver the function's
 				   interrupt there as a notification, through MSI */
 #define PCI_RELEASE     0x0a05  /* give the function back */
+#define PCI_DEVICE      0x0a06  /* -> w3: a device resource naming the function
+				   (DEVRES_PCI), for vm_alloc_dma */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */

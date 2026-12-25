@@ -157,4 +157,128 @@ struct acpi_fadt {
 #define PM1_SLP_TYP_SHIFT   10
 #define PM1_SLP_EN          (1u << 13)
 
+/*
+ * DMAR: Intel's DMA remapping units (VT-d specification, chapter 8).
+ * Remapping structures follow the header, each starting with its type
+ * and length.
+ */
+struct acpi_dmar {
+	struct acpi_table_header hdr;
+	uint8_t host_addr_width;    /* - 1 */
+	uint8_t flags;              /* DMAR_* */
+	uint8_t reserved[10];
+} __packed;
+
+#define DMAR_INTR_REMAP     0x1
+#define DMAR_PLATFORM_OPT_IN 0x4    /* firmware protected DMA at boot */
+
+struct dmar_entry {
+	uint16_t type;              /* DMAR_DRHD, ... */
+	uint16_t length;
+} __packed;
+
+#define DMAR_DRHD 0                 /* a remapping unit */
+#define DMAR_RMRR 1                 /* memory devices go on using */
+
+struct dmar_drhd {
+	struct dmar_entry h;
+	uint8_t flags;              /* bit 0: covers every device not in another's scope */
+	uint8_t size;               /* (3.x) of its registers: 2^size pages */
+	uint16_t segment;
+	uint64_t base;              /* its registers */
+	/* device scopes follow */
+} __packed;
+
+#define DRHD_INCLUDE_PCI_ALL 0x1
+
+struct dmar_rmrr {
+	struct dmar_entry h;
+	uint16_t reserved;
+	uint16_t segment;
+	uint64_t base;
+	uint64_t limit;             /* the last byte */
+	/* device scopes follow */
+} __packed;
+
+/* A device scope: a device found by its path of (device, function) from a bus. */
+struct dmar_scope {
+	uint8_t type;               /* DMAR_SCOPE_* */
+	uint8_t length;
+	uint16_t reserved;
+	uint8_t enum_id;
+	uint8_t start_bus;
+	/* (device, function) pairs follow */
+} __packed;
+
+#define DMAR_SCOPE_ENDPOINT 1       /* a PCI endpoint */
+#define DMAR_SCOPE_BRIDGE   2       /* a bridge, and every device below it */
+
+/*
+ * IVRS: AMD's I/O virtualisation reporting structure (AMD IOMMU
+ * specification, 5.2).  Blocks follow the header: IVHDs describing the
+ * IOMMUs and the devices they cover, IVMDs memory devices go on using.
+ */
+struct acpi_ivrs {
+	struct acpi_table_header hdr;
+	uint32_t iv_info;
+	uint64_t reserved;
+} __packed;
+
+struct ivrs_block {
+	uint8_t type;               /* IVHD_TYPE_*, IVMD_TYPE_* */
+	uint8_t flags;
+	uint16_t length;
+	uint16_t devid;
+} __packed;
+
+#define IVHD_TYPE_10 0x10           /* the first kind of IVHD */
+#define IVHD_TYPE_11 0x11           /* with the extended features */
+#define IVHD_TYPE_40 0x40           /* ... and ACPI devices */
+#define IVMD_TYPE_ALL    0x20       /* memory every device uses */
+#define IVMD_TYPE_SELECT 0x21       /* ... one device */
+#define IVMD_TYPE_RANGE  0x22       /* ... devices devid to aux */
+
+struct ivhd {
+	struct ivrs_block h;        /* devid: the IOMMU's own */
+	uint16_t cap_offset;
+	uint64_t base;              /* its registers */
+	uint16_t segment;
+	uint16_t info;
+	uint32_t attr;
+	/* types 11h, 40h: */
+	uint64_t efr;               /* its extended feature register */
+	uint64_t reserved;
+	/* device entries follow: at 24 bytes for type 10h, 40 otherwise */
+} __packed;
+
+#define IVHD_FLAG_HT_TUN    0x01
+#define IVHD_FLAG_PASS_PW   0x02
+#define IVHD_FLAG_RES_PASS_PW 0x04
+#define IVHD_FLAG_ISOC      0x08
+
+/* IVHD device entries: types below 64 are 4 bytes, below 128 are 8. */
+#define IVHD_DEV_ALL        1
+#define IVHD_DEV_SELECT     2
+#define IVHD_DEV_RANGE      3       /* starts a range ... */
+#define IVHD_DEV_RANGE_END  4       /* ... this ends it */
+#define IVHD_DEV_ALIAS      0x42    /* a device, and the id its DMA comes with */
+#define IVHD_DEV_ALIAS_RANGE 0x43   /* a range starts, all with that alias */
+#define IVHD_DEV_EXT        0x46
+#define IVHD_DEV_EXT_RANGE  0x47
+#define IVHD_DEV_SPECIAL    0x48    /* an IOAPIC or HPET */
+#define IVHD_DEV_ACPI       0xf0    /* an ACPI device: 22 bytes and its UID */
+
+struct ivmd {
+	struct ivrs_block h;        /* devid: the device, or the first of a range */
+	uint16_t aux;               /* the last of the range */
+	uint64_t reserved;
+	uint64_t start;
+	uint64_t length;
+} __packed;
+
+#define IVMD_FLAG_UNITY 0x1         /* map it, at the same address */
+#define IVMD_FLAG_IR    0x2         /* readable */
+#define IVMD_FLAG_IW    0x4         /* writable */
+#define IVMD_FLAG_EXCL  0x8         /* an exclusion range (we map it as unity) */
+
 #endif

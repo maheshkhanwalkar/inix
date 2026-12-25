@@ -1,11 +1,13 @@
 /*
  * Device resources (see <sys/devres.h>): ranges of physical addresses,
- * I/O ports or interrupt lines, held through handles.  The calls that
- * reach devices (vm_map_phys, ioport_enable, irq_bind, irq_bind_msi)
- * take one and check that it covers what they are asked for.
+ * I/O ports, interrupt lines or PCI functions, held through handles.
+ * The calls that reach devices (vm_map_phys, ioport_enable, irq_bind,
+ * irq_bind_msi, vm_alloc_dma) take one and check that it covers what
+ * they are asked for.
  */
 #include <sys/devres.h>
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/kmem.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
@@ -66,12 +68,24 @@ int devres_check(int h, int type, uint64_t base, uint64_t size)
 	return r->dr_type == type && size && covers(r, base, size) ? 0 : -EPERM;
 }
 
+int devres_pci_function(int h, uint32_t *dev)
+{
+	struct devres *r = get(h);
+	if (!r)
+		return -EBADF;
+	if (r->dr_type != DEVRES_PCI || r->dr_size != 1)
+		return -EPERM;
+	*dev = r->dr_base;
+	return 0;
+}
+
 void devres_give_roots(struct proc *p)
 {
 	static const struct { int type, handle; uint64_t size; } roots[] = {
 		{ DEVRES_MEM, DEVRES_ROOT_MEM, UINT64_MAX },
 		{ DEVRES_PORT, DEVRES_ROOT_PORT, 0x10000 },
 		{ DEVRES_IRQ, DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI + 1 },
+		{ DEVRES_PCI, DEVRES_ROOT_PCI, 1ull << 32 },
 	};
 	for (size_t i = 0; i < ARRAY_SIZE(roots); i++) {
 		struct devres *r = devres_alloc(roots[i].type, 0, roots[i].size);
@@ -106,6 +120,8 @@ long sys_devres_info(struct trap_frame *f)
 	if (!r)
 		return -EBADF;
 	struct devres_info di = { .type = r->dr_type, .base = r->dr_base, .size = r->dr_size };
+	if (r->dr_type == DEVRES_PCI && r->dr_size == 1 && iommu_confines(r->dr_base))
+		di.flags |= DEVRES_CONFINED;
 	return copyout(&di, (void *)frame_arg(f, 1), sizeof(di)) ? -EFAULT : 0;
 }
 

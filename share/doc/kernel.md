@@ -59,9 +59,10 @@ The loader passes a `struct bootinfo` (`sys/sys/bootinfo.h`) with:
 6. sets up threads, futexes and the scheduler;
 7. wakes the other CPUs (INIT-SIPI-SIPI, through the real-mode
    trampoline in `mptramp.S`);
-8. loads init from the initrd, with driver rights and device resources
+8. turns the IOMMUs on, blocking every device's DMA (see IOMMUs);
+9. loads init from the initrd, with driver rights and device resources
    for the whole machine;
-9. becomes the boot CPU's idle thread.
+10. becomes the boot CPU's idle thread.
 
 The kernel's own messages go to a ring buffer, which `dmesg` reads
 (`SYS_klog_read`), and to the serial line and framebuffer.  Once the
@@ -268,6 +269,7 @@ objects for a range of one kind:
 | `DEVRES_MEM` | `vm_map_phys` | memory-mapped registers, a framebuffer |
 | `DEVRES_PORT` | `ioport_enable` | I/O ports |
 | `DEVRES_IRQ` | `irq_bind`, `irq_bind_msi` | interrupt lines, or MSI vectors |
+| `DEVRES_PCI` | `vm_alloc_dma` | PCI functions (`segment << 16 \| requester id`), for their DMA |
 
 - **Where they come from.**  The kernel gives init one resource of each
   kind covering everything.  Whoever holds a resource can make a
@@ -283,11 +285,44 @@ objects for a range of one kind:
 - **Interrupts.**  An interrupt becomes a notification on the endpoint
   the driver bound it to: a message, received like any other.
 - **Driver rights.**  The `SPAWN_DRIVER` flag gives a process the right
-  to DMA memory (`vm_alloc_dma`) and the boot information.  Only a
-  process that has these rights can pass them on.
-- **DMA.**  Devices can still write anywhere by DMA, since there is no
-  IOMMU support.  The DMA drivers (ahci, e1000) are trusted with the
-  whole machine.
+  to DMA memory without an IOMMU (below) and the boot information.
+  Only a process that has these rights can pass them on.
+- **DMA.**  `vm_alloc_dma` gives DMA memory for one PCI function,
+  named by a `DEVRES_PCI` device resource (which pci gives its driver).
+  Where an IOMMU confines that function, the memory is mapped for it,
+  and nothing else is: having the resource is permission enough.
+  Without one, the device could reach all of memory, so only a process
+  with driver rights may, and the DMA drivers (ahci, e1000) are trusted
+  with the whole machine.  See IOMMUs, below.
+
+### IOMMUs
+
+An IOMMU translates each DMA address a device sends through page
+tables of its own, chosen by the device's requester id.  The kernel
+drives Intel's VT-d (`sys/arch/amd64/amd64/dmar.c`, from ACPI's DMAR
+table) and AMD's AMD-Vi (`amdvi.c`, from IVRS); `sys/dev/iommu/iommu.c`
+does the rest.
+
+- **Blocked by default.**  At boot, before init, every unit is turned
+  on with no device given anything: a device's DMA is blocked until
+  its driver gets DMA memory for it.  Only the memory the firmware says
+  devices go on using (RMRR, IVMD: a framebuffer being scanned out, USB
+  keyboards it emulates) is mapped for them first.
+- **Identity mapped.**  A device's domain maps its DMA memory at its
+  own physical address, so drivers give devices physical addresses
+  with or without an IOMMU.  Memory freed is unmapped, and the unit's
+  caches flushed, before the pages are used again.
+- **Aliases.**  Devices behind a PCIe-to-PCI or conventional bridge
+  can send DMA under the bridge's requester id; they share a domain.
+- **Faults** are read 10 times a second (`hardclock`) and reported:
+  `iommu: ...: device 00:04.0: blocked DMA read at 0x100000`.
+- **What is confined** is said at boot, as is any device a unit does
+  not cover.  `sysinfo`'s `iommu` says which kind, if any.
+- **Off.**  `CONFIG_IOMMU=n` builds a kernel without them, for firmware
+  whose tables are wrong; the drivers then need driver rights for DMA.
+
+Only PCI segment 0 is supported, there is no interrupt remapping, and
+a domain lives as long as the system does.
 
 ## Credentials
 

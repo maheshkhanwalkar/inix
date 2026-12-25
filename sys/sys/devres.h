@@ -8,6 +8,10 @@
  *   DEVRES_PORT   I/O ports, for ioport_enable (machines that have them)
  *   DEVRES_IRQ    interrupt lines, for irq_bind; DEVRES_IRQ_MSI stands
  *                 for message signalled interrupts, for irq_bind_msi
+ *   DEVRES_PCI    PCI functions, numbered segment << 16 | bus << 8 |
+ *                 device << 3 | function, for vm_alloc_dma: DMA memory
+ *                 is for one device, which an IOMMU lets reach it (and
+ *                 nothing else)
  *
  * Holding a handle to one is the permission: there are no device
  * privileges besides.  The kernel gives init one resource of each kind
@@ -23,6 +27,7 @@
 #define DEVRES_MEM      1
 #define DEVRES_PORT     2
 #define DEVRES_IRQ      3
+#define DEVRES_PCI      4
 
 /* Interrupt lines are 0..15 (ISA); this one means "MSI vectors". */
 #define DEVRES_IRQ_MSI  16
@@ -31,14 +36,18 @@
 #define DEVRES_ROOT_MEM  1
 #define DEVRES_ROOT_PORT 2
 #define DEVRES_ROOT_IRQ  3
+#define DEVRES_ROOT_PCI  4
 
 /* What SYS_devres_info tells about a resource. */
 struct devres_info {
 	uint32_t type;          /* DEVRES_* */
-	uint32_t reserved;
+	uint32_t flags;         /* DEVRES_CONFINED */
 	uint64_t base;
 	uint64_t size;
 };
+
+/* A PCI function (DEVRES_PCI, one) whose DMA an IOMMU confines. */
+#define DEVRES_CONFINED 0x1
 
 #ifdef _KERNEL
 #include <sys/kobj.h>
@@ -61,6 +70,8 @@ void devres_free(struct kobj *o);
  * [base, base + size): returns 0, -EBADF or -EPERM.
  */
 int devres_check(int h, int type, uint64_t base, uint64_t size);
+/* The PCI function handle h names (a DEVRES_PCI of one): 0, -EBADF or -EPERM. */
+int devres_pci_function(int h, uint32_t *dev);
 #endif
 
 #endif

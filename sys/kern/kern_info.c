@@ -6,6 +6,7 @@
 #include <sys/cons.h>
 #include <sys/cpu.h>
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/kernel.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
@@ -37,6 +38,7 @@ long sys_sysinfo(struct trap_frame *f)
 	si.nprocs = nprocs;
 	si.nthreads = nthreads;
 	si.hz = hz;
+	si.iommu = iommu_kind();
 	strlcpy(si.sysname, INIX_NAME, sizeof(si.sysname));
 	strlcpy(si.release, INIX_VERSION, sizeof(si.release));
 	strlcpy(si.machine, CONFIG_ARCH, sizeof(si.machine));

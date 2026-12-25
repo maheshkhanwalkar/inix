@@ -36,6 +36,15 @@ config USER_STACK_KB
 	range 16 16384
 	default 256
 
+config IOMMU
+	bool "Confine devices' DMA with the IOMMU (VT-d, AMD-Vi)"
+	default y
+	help
+	  Turn on the IOMMU, if the machine has one, so that each device
+	  reaches by DMA only the memory given to its driver, and DMA
+	  drivers are no longer trusted with the whole machine.  Turn it
+	  off only for firmware whose DMAR or IVRS table is wrong.
+
 config INIT_PATH
 	string "Path of the first process in the initrd"
 	default "sbin/init"

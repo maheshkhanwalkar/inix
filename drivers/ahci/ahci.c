@@ -33,9 +33,12 @@
 #define TIMEOUT_NS  10000000000ull     /* 10 s for any command */
 
 struct hba {
+	struct pci_dev pci;
 	volatile uint8_t *regs;
 	int irq_ep;                     /* MSI notifications; -1: poll */
 	bool s64a;
+	uint8_t *buf;                   /* DMA buffer for its transfers */
+	uint64_t buf_phys;
 };
 
 struct port {
@@ -60,10 +63,8 @@ struct blkdev {
 static struct blkdev devices[MAX_DEVICES];
 static int ndevices;
 static int ndisks;
-
-/* The DMA buffer shared by all transfers. */
-static uint8_t *dma_buf;
-static uint64_t dma_phys;
+static struct hba *hbas[4];             /* (the first few: see main) */
+static int nhbas;
 
 static inline uint32_t rd(volatile uint8_t *base, unsigned reg)
 {
@@ -91,8 +92,8 @@ static bool wait_reg(volatile uint8_t *base, unsigned reg, uint32_t mask, uint32
 /* ---------------------------------------------------------- commands */
 
 /*
- * Run an ATA command on a port, transferring 'bytes' to or from the DMA
- * buffer.  Returns 0 or -EIO.
+ * Run an ATA command on a port, transferring 'bytes' to or from its
+ * controller's DMA buffer.  Returns 0 or -EIO.
  */
 static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count,
 		       size_t bytes, bool write)
@@ -115,7 +116,7 @@ static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count
 	fis->count_hi = count >> 8;
 
 	t->prdt[0] = (struct ahci_prd){
-		.dba = (uint32_t)dma_phys, .dbau = dma_phys >> 32,
+		.dba = (uint32_t)p->hba->buf_phys, .dbau = p->hba->buf_phys >> 32,
 		.dbc = (bytes ? bytes - 1 : 0) | (1u << 31),
 	};
 	struct ahci_cmd_header *h = &p->cmdlist[0];
@@ -188,7 +189,7 @@ static bool identify(struct port *p)
 {
 	if (ata_command(p, ATA_IDENTIFY, 0, 0, 512, false) < 0)
 		return false;
-	const uint16_t *id = (const uint16_t *)dma_buf;
+	const uint16_t *id = (const uint16_t *)p->hba->buf;
 	ata_string(p->model, id + 27, 20);
 	if (id[83] & (1u << 10))                        /* 48-bit LBA */
 		p->sectors = id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32 |
@@ -212,8 +213,8 @@ static struct port *port_init(struct hba *hba, int num)
 	struct port *p = calloc(1, sizeof(*p));
 	uint64_t phys;
 	/* One page: the command list (1 KiB), received FISes, the command table. */
-	uint8_t *mem = (uint8_t *)sys_vm_alloc_dma(4096, &phys);
-	if (!p || (long)mem < 0)
+	uint8_t *mem = pci_dma_alloc(&hba->pci, 4096, &phys);
+	if (!p || !mem)
 		goto fail;
 	if (phys >> 32 && !hba->s64a)
 		goto fail;
@@ -264,7 +265,7 @@ static int read_sector(void *ctx, uint64_t lba, void *buf)
 	struct port *p = ctx;
 	if (transfer(p, lba, 1, false) < 0)
 		return -EIO;
-	memcpy(buf, dma_buf, p->sector_size);
+	memcpy(buf, p->hba->buf, p->sector_size);
 	return 0;
 }
 
@@ -294,6 +295,11 @@ static void hba_init(const struct pci_dev *dev)
 	struct hba *hba = calloc(1, sizeof(*hba));
 	if (!hba || !(hba->regs = pci_map_bar(dev, 5, MAP_UNCACHED, NULL)))
 		return;
+	hba->pci = *dev;
+	if (!(hba->buf = pci_dma_alloc(&hba->pci, BUF_SIZE, &hba->buf_phys))) {
+		printf("ahci: no DMA memory\n");
+		return;
+	}
 	pci_write16(dev, PCI_COMMAND,
 		    pci_read16(dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
 	hba->s64a = rd(hba->regs, HBA_CAP) & CAP_S64A;
@@ -308,6 +314,9 @@ static void hba_init(const struct pci_dev *dev)
 	}
 	wr(hba->regs, HBA_IS, 0xffffffff);
 	wr(hba->regs, HBA_GHC, rd(hba->regs, HBA_GHC) | GHC_IE);
+	if (nhbas < (int)(sizeof(hbas) / sizeof(hbas[0])))
+		hbas[nhbas] = hba;
+	nhbas++;
 
 	uint32_t pi = rd(hba->regs, HBA_PI);
 	for (int i = 0; i < MAX_PORTS; i++) {
@@ -331,7 +340,8 @@ static bool caller_is_root(uint64_t token)
 	return sys_ipc_cred(token, &cr) >= 0 && cred_is_root(&cr);
 }
 
-static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_msg *m)
+static long blk_request(struct blkdev *d, const struct ipc_msg *req, const void *buf,
+			struct ipc_msg *m)
 {
 	struct port *p = d->port;
 	uint64_t lba = req->w[0], count = req->w[1];
@@ -351,10 +361,12 @@ static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_
 			return -EINVAL;
 		if (write && req->rlen != count * p->sector_size)
 			return -EINVAL;
+		if (write && buf != p->hba->buf)
+			memcpy(p->hba->buf, buf, req->rlen);
 		if (transfer(p, d->start + lba, count, write) < 0)
 			return -EIO;
 		if (!write) {
-			m->sbuf = dma_buf;
+			m->sbuf = p->hba->buf;
 			m->slen = count * p->sector_size;
 		}
 		return 0;
@@ -369,23 +381,21 @@ static long blk_request(struct blkdev *d, const struct ipc_msg *req, struct ipc_
 /* Requests on a disk or partition: the badge is 2 + its index. */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	(void)buf;                      /* dma_buf: blk_request knows it */
 	if (req->badge < 2 || req->badge - 2 >= (uint64_t)ndevices)
 		return -EBADF;
 	if (IPC_LABEL(req->tag) != BLK_INFO && !caller_is_root(req->token))
 		return -EPERM;
-	return blk_request(&devices[req->badge - 2], req, reply);
+	return blk_request(&devices[req->badge - 2], req, buf, reply);
 }
 
 int main(void)
 {
+	static uint8_t buf[BUF_SIZE];
 	struct pci_dev dev = { 0 };
 	int ep = sys_endpoint_create();
 
-	long va = sys_vm_alloc_dma(BUF_SIZE, &dma_phys);
-	if (ep < 0 || va < 0)
+	if (ep < 0)
 		return 1;
-	dma_buf = (uint8_t *)va;
 
 	/* Mass storage (1), SATA (6), AHCI 1.0 (1). */
 	while (pci_find_class(1, 6, 1, &dev))
@@ -405,5 +415,10 @@ int main(void)
 	if (server_announce(ep) < 0)
 		return 1;
 
-	server_run(ep, dma_buf, BUF_SIZE, request);
+	/*
+	 * Requests come into the controller's own DMA buffer, where there is
+	 * one controller (as there mostly is), so writes go to the disk
+	 * without a copy; with more, into ours, and are copied.
+	 */
+	server_run(ep, nhbas == 1 ? hbas[0]->buf : buf, BUF_SIZE, request);
 }

@@ -46,6 +46,7 @@ struct vm_region {
 	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
 	unsigned r_order;        /* VMR_DMA: buddy order */
 	struct memobj *r_obj;    /* VMR_SHARED: the object (a reference) */
+	uint32_t r_dev;          /* VMR_DMA: the device it is for (<sys/iommu.h>) */
 };
 
 struct vmspace {
@@ -67,7 +68,11 @@ void vmspace_destroy(struct vmspace *vs);   /* frees memory, then the pmap */
 int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot);
 int vm_map_phys(struct vmspace *vs, vaddr_t *addr, paddr_t pa, size_t size,
 		int prot, int cache);
-int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, paddr_t *pa);
+/*
+ * DMA memory for device dev (<sys/iommu.h>): physically contiguous, and
+ * mapped for the device in its IOMMU, if one confines it.
+ */
+int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, uint32_t dev, paddr_t *pa);
 /*
  * Pages [first, first + size / PAGE_SIZE) of a memory object (checked by
  * the caller), never to be more accessible than maxprot.

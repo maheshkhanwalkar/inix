@@ -7,10 +7,12 @@
 #define _INIX_PCI_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct pci_dev {
 	int handle;                     /* to the server, for this function */
+	int dma;                        /* its device resource, for DMA (0: not got yet) */
 	int next;                       /* where pci_find_class goes on from */
 	uint8_t bus, dev, fn;
 	uint16_t vendor, device;
@@ -65,5 +67,13 @@ volatile void *pci_map_bar(const struct pci_dev *d, int i, int cache, uint64_t *
  * negative errno if the function has no MSI (or no vector was free).
  */
 int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits);
+
+/*
+ * DMA memory for the function to reach: zeroed and physically
+ * contiguous; returns its address, and its physical address (the one to
+ * give the device) in *pa, or NULL.  Where an IOMMU confines the device,
+ * this memory is all it can reach.
+ */
+void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa);
 
 #endif

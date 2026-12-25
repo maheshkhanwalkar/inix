@@ -147,12 +147,16 @@ everything in it, its root and jails within it too.
   gives each PCI driver its function's BARs.  User code runs at IOPL 0
   with a per-process I/O permission bitmap, so a driver can't touch
   other ports or turn interrupts off.
-- **Driver rights** (`SPAWN_DRIVER`) add the right to DMA memory and to
-  the boot information, and can only be passed on by a process that
-  has them.
-- **The gap is DMA.**  There is no IOMMU support, so a device can write
-  anywhere in memory, and the DMA drivers (ahci, e1000) are trusted
-  with the whole machine.
+- **Driver rights** (`SPAWN_DRIVER`) add the right to DMA memory
+  without an IOMMU and to the boot information, and can only be passed
+  on by a process that has them.
+- **DMA is confined by the IOMMU** (VT-d or AMD-Vi), where there is
+  one: a device's DMA reaches only the memory its driver was given for
+  it, and anything else is blocked and reported.  Devices no driver
+  has are blocked altogether.  Without an IOMMU (or with
+  `CONFIG_IOMMU=n`) a device can write anywhere in memory, and the DMA
+  drivers (ahci, e1000) are trusted with the whole machine; the kernel
+  says which at boot.
 
 ## Servers protect themselves
 
@@ -183,7 +187,8 @@ that misbehaves:
 
 ## Known gaps
 
-- DMA, as above.
+- DMA, without an IOMMU, as above.  With one, interrupts are not
+  remapped, so a device could still send an interrupt it should not.
 - Without RDRAND, `getrandom` isn't fit for cryptography (the kernel
   says so once).  The password salts come from it.
 - Local sockets' names aren't files, so a directory's permissions don't

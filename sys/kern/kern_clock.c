@@ -4,6 +4,7 @@
  */
 #include <sys/cpu.h>
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/kernel.h>
 #include <sys/kmem.h>
 #include <sys/proc.h>
@@ -19,8 +20,11 @@ volatile uint64_t ticks;
 
 void hardclock(void)
 {
-	if (this_cpu()->id == 0)
+	if (this_cpu()->id == 0) {
 		ticks++;
+		if (ticks % (hz / 10 ? hz / 10 : 1) == 0)
+			iommu_poll();   /* DMA blocked, ten times a second */
+	}
 	sched_clock();
 }
 
