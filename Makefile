@@ -23,7 +23,10 @@
 
 .DEFAULT_GOAL := all
 O       ?= build
-CONFIG  := .config
+# Another machine's configuration can sit beside this one:
+#   make CONFIG=.config.arm64 O=build/arm64 defconfig DEFCONFIG=sys/arch/arm64/conf/defconfig
+CONFIG  ?= .config
+export KCONFIG_CONFIG := $(CONFIG)
 KCONFIG := python3 tools/kconfig/kconfig.py
 Q       := $(if $(V),,@)
 
@@ -67,6 +70,12 @@ CROSS   := $(call unquote,$(CONFIG_CROSS_COMPILE))
 # Machine dependent settings (MACHINE_ARCH, compiler flags, QEMU, ...).
 -include share/mk/inix.$(MACHINE).mk
 
+ifeq ($(CONFIG_TOOLCHAIN_LLVM),y)
+CC      := clang --target=$(MACHINE_ARCH)-unknown-elf
+LD      := ld.lld
+AR      := llvm-ar
+OBJCOPY := llvm-objcopy
+else
 ifeq ($(CONFIG_TOOLCHAIN_CLANG),y)
 CC      := clang --target=$(MACHINE_ARCH)-unknown-elf
 else
@@ -75,6 +84,9 @@ endif
 LD      := $(CROSS)ld
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
+endif
+
+CC_IS_CLANG := $(if $(findstring clang,$(CC)),y)
 
 # <machine/...> resolves to sys/arch/$(MACHINE)/include, as in BSD.
 MACHINE_LINK := $(O)/include/machine

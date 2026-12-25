@@ -15,7 +15,8 @@ EFIBOOT_MD_CFLAGS := -fpic -fvisibility=hidden -mno-red-zone -mgeneral-regs-only
 	-fno-asynchronous-unwind-tables -fcf-protection=none
 EFIBOOT_MD_SRCS    := start.S reloc.c exec.c
 EFIBOOT_NAME       := BOOTX64.EFI
-EFIBOOT_TARGET     := efi-app-x86_64
+EFIBOOT_OBJCOPY_FLAGS := -j .text -j .reloc -j .data -j .dynamic -j .rela \
+	-j .dynsym -j .dynstr -O efi-app-x86_64 --subsystem=10
 
 # Userland: ordinary static, non-PIE executables.
 USER_MD_CFLAGS := -fno-pic -fno-pie -fcf-protection=none

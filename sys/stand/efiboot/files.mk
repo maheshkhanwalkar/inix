@@ -1,7 +1,9 @@
 #
 # UEFI bootloader.  Compiled as position independent code, linked as an ELF
-# shared object and converted to a PE/COFF EFI application with objcopy.
-# Machine dependent parts live in sys/arch/$(MACHINE)/stand/efiboot.
+# shared object and converted to a PE/COFF EFI application with objcopy
+# (EFIBOOT_OBJCOPY_FLAGS: by objcopy itself, or as a flat copy of an image
+# that has its own PE header).  Machine dependent parts live in
+# sys/arch/$(MACHINE)/stand/efiboot.
 #
 EFIBOOT_MD   := sys/arch/$(MACHINE)/stand/efiboot
 EFIBOOT_SRCS := sys/stand/efiboot/efiboot.c common/lib/libc/string.c \
@@ -29,7 +31,6 @@ $(EFIBOOT_SO): $(EFIBOOT_OBJS) $(EFIBOOT_MD)/ld.script
 
 $(EFIBOOT_EFI): $(EFIBOOT_SO)
 	@echo "  EFI     $@"
-	$(Q)$(OBJCOPY) -j .text -j .reloc -j .data -j .dynamic -j .rela \
-		-j .dynsym -j .dynstr -O $(EFIBOOT_TARGET) --subsystem=10 $< $@
+	$(Q)$(OBJCOPY) $(EFIBOOT_OBJCOPY_FLAGS) $< $@
 
 all: $(EFIBOOT_EFI)

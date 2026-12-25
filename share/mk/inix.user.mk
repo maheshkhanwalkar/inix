@@ -25,7 +25,27 @@ include lib/libc/musl.mk
 USER_CFLAGS := $(filter-out -ffreestanding,$(BASE_CFLAGS)) $(USER_MD_CFLAGS) \
 	-nostdinc -Iinclude -I$(ABI_INC) -isystem $(LIBC_INC) -isystem $(shell $(CC) -print-file-name=include)
 USER_LDS    := lib/csu/$(MACHINE)/ld.script
+
+# The compiler's support routines (aarch64's 128-bit long double
+# arithmetic, ...): GCC's libgcc, or with LLVM's tools, which come with
+# none for the target, compiler-rt's builtins (contrib/compiler-rt).
+ifeq ($(CONFIG_TOOLCHAIN_LLVM),y)
+CRT_DIR    := contrib/compiler-rt/lib/builtins
+CRT_OBJS   := $(patsubst %,$(O)/crt/%.o,$(wildcard $(CRT_DIR)/*.c $(CRT_DIR)/$(MACHINE_ARCH)/*.c))
+CRT_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin -fvisibility=hidden -fomit-frame-pointer \
+	$(USER_MD_CFLAGS) -nostdinc -isystem $(shell $(CC) -print-file-name=include) -I$(CRT_DIR) -w
+USER_LIBGCC := $(O)/lib/libclang_rt.builtins.a
+$(O)/crt/%.c.o: %.c
+	@mkdir -p $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CRT_CFLAGS) -c $< -o $@
+$(USER_LIBGCC): $(CRT_OBJS)
+	@mkdir -p $(dir $@)
+	@echo "  AR      $@"
+	$(Q)rm -f $@.new && $(AR) rcs $@.new $^ && mv $@.new $@
+else
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
+endif
 USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))
 
 $(O)/user/%.c.o: %.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys
@@ -65,10 +85,10 @@ PROGS += $(PROGS-y)
 define user-prog
 $(1)_DEST ?= $(1)
 $(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(LIBC_A)
-$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS)
+$(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS) $(USER_LIBGCC)
 	@mkdir -p $$(dir $$@)
 	@echo "  LD      $$@"
-	$(Q)$(LD) -nostdlib -static -z noexecstack -T $(USER_LDS) -o $$@ \
+	$(Q)$(LD) -nostdlib -static -z noexecstack -z max-page-size=4096 -T $(USER_LDS) -o $$@ \
 		$(CRT0) $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $$($(1)_ARCHIVES) $(USER_LIBGCC)
 
 $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))

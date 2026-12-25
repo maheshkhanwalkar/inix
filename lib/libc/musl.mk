@@ -5,8 +5,8 @@
 # musl makes Linux's system calls; lib/libc/arch/$(MACHINE)/syscall_arch.h
 # turns each into a call of __syscall_dispatch, which does what Linux
 # would with Inix's system calls and servers.  As in musl's own build, a
-# file of src/<dir>/x86_64/ replaces the one of the same name in
-# src/<dir>; and a file of lib/libc/musl/<dir>/ (or <dir>/x86_64/)
+# file of src/<dir>/<arch>/ replaces the one of the same name in
+# src/<dir>; and a file of lib/libc/musl/<dir>/ (or <dir>/<arch>/)
 # replaces musl's of the same name in either, for what Inix does
 # differently (threads, process creation, start-up).
 #
@@ -20,31 +20,31 @@ LIBC_A   := $(O)/lib/libc.a
 
 # ------------------------------------------------------------- headers
 
-MUSL_ARCH_H := $(wildcard $(MUSL)/arch/x86_64/bits/*.h)
-MUSL_GEN_H  := $(filter-out $(patsubst $(MUSL)/arch/x86_64/%,$(MUSL)/arch/generic/%,$(MUSL_ARCH_H)), \
+MUSL_ARCH_H := $(wildcard $(MUSL)/arch/$(MACHINE_ARCH)/bits/*.h)
+MUSL_GEN_H  := $(filter-out $(patsubst $(MUSL)/arch/$(MACHINE_ARCH)/%,$(MUSL)/arch/generic/%,$(MUSL_ARCH_H)), \
 		$(wildcard $(MUSL)/arch/generic/bits/*.h))
 MUSL_PUB_H  := $(wildcard $(MUSL)/include/*.h $(MUSL)/include/*/*.h)
 LIBC_HEADERS := $(patsubst $(MUSL)/include/%,$(LIBC_INC)/%,$(MUSL_PUB_H)) \
-	$(patsubst $(MUSL)/arch/x86_64/%,$(LIBC_INC)/%,$(MUSL_ARCH_H)) \
+	$(patsubst $(MUSL)/arch/$(MACHINE_ARCH)/%,$(LIBC_INC)/%,$(MUSL_ARCH_H)) \
 	$(patsubst $(MUSL)/arch/generic/%,$(LIBC_INC)/%,$(MUSL_GEN_H)) \
 	$(LIBC_INC)/bits/alltypes.h $(LIBC_INC)/bits/syscall.h $(LIBC_INC)/inix/sys
 
 $(LIBC_INC)/%.h: $(MUSL)/include/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
-$(LIBC_INC)/bits/%.h: $(MUSL)/arch/x86_64/bits/%.h
+$(LIBC_INC)/bits/%.h: $(MUSL)/arch/$(MACHINE_ARCH)/bits/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 $(LIBC_INC)/bits/%.h: $(MUSL)/arch/generic/bits/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
-$(LIBC_INC)/bits/alltypes.h: $(MUSL)/arch/x86_64/bits/alltypes.h.in $(MUSL)/include/alltypes.h.in \
+$(LIBC_INC)/bits/alltypes.h: $(MUSL)/arch/$(MACHINE_ARCH)/bits/alltypes.h.in $(MUSL)/include/alltypes.h.in \
 			     $(MUSL)/tools/mkalltypes.sed
 	@mkdir -p $(dir $@)
 	@echo "  GEN     $@"
-	$(Q)sed -f $(MUSL)/tools/mkalltypes.sed $(MUSL)/arch/x86_64/bits/alltypes.h.in \
+	$(Q)sed -f $(MUSL)/tools/mkalltypes.sed $(MUSL)/arch/$(MACHINE_ARCH)/bits/alltypes.h.in \
 		$(MUSL)/include/alltypes.h.in > $@
-$(LIBC_INC)/bits/syscall.h: $(MUSL)/arch/x86_64/bits/syscall.h.in
+$(LIBC_INC)/bits/syscall.h: $(MUSL)/arch/$(MACHINE_ARCH)/bits/syscall.h.in
 	@mkdir -p $(dir $@)
 	@echo "  GEN     $@"
 	$(Q)cp $< $@ && sed -n -e s/__NR_/SYS_/p < $< >> $@
@@ -63,13 +63,14 @@ $(MUSL_O)/internal/version.h: $(MUSL)/VERSION
 # ------------------------------------------------------------- sources
 
 # What replaces what: a source's key is its path below src/ (or
-# lib/libc/musl/) without the extension and the x86_64/.
-musl-key = $(basename $(subst /x86_64/,/,$(1)))
+# lib/libc/musl/) without the extension and the <arch>/ (musl's name for it,
+# MACHINE_ARCH: x86_64, aarch64).
+musl-key = $(basename $(subst /$(MACHINE_ARCH)/,/,$(1)))
 
 MUSL_DIRS  := $(wildcard $(MUSL)/src/*) $(MUSL)/src/malloc/mallocng
 MUSL_BASE  := $(sort $(wildcard $(addsuffix /*.c,$(MUSL_DIRS))))
-MUSL_ARCH  := $(sort $(wildcard $(addsuffix /x86_64/*.[csS],$(MUSL_DIRS))))
-INIX_MUSL  := $(sort $(wildcard lib/libc/musl/*/*.[csS] lib/libc/musl/*/x86_64/*.[csS]))
+MUSL_ARCH  := $(sort $(wildcard $(addsuffix /$(MACHINE_ARCH)/*.[csS],$(MUSL_DIRS))))
+INIX_MUSL  := $(sort $(wildcard lib/libc/musl/*/*.[csS] lib/libc/musl/*/$(MACHINE_ARCH)/*.[csS]))
 INIX_KEYS  := $(foreach f,$(INIX_MUSL),$(call musl-key,$(f:lib/libc/musl/%=%)))
 ARCH_KEYS  := $(foreach f,$(MUSL_ARCH),$(call musl-key,$(f:$(MUSL)/src/%=%)))
 MUSL_SRCS  := $(foreach f,$(MUSL_BASE),$(if $(filter $(call musl-key,$(f:$(MUSL)/src/%=%)), \
@@ -87,16 +88,18 @@ LIBC_OBJS := $(patsubst %,$(MUSL_O)/obj/%.o,$(LIBC_SRCS))
 # musl's own flags (from its configure), for its sources.
 MUSL_CFLAGS := -std=c99 -nostdinc -ffreestanding -fexcess-precision=standard \
 	-frounding-math -fno-strict-aliasing -Wa,--noexecstack -D_XOPEN_SOURCE=700 \
-	-Ilib/libc/arch/$(MACHINE) -I$(MUSL)/arch/x86_64 -I$(MUSL)/arch/generic \
+	-Ilib/libc/arch/$(MACHINE) -I$(MUSL)/arch/$(MACHINE_ARCH) -I$(MUSL)/arch/generic \
 	-I$(MUSL_O)/internal -I$(MUSL)/src/include -I$(MUSL)/src/internal \
 	-I$(LIBC_INC) -I$(MUSL)/include \
 	-O2 -pipe -fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables \
 	-ffunction-sections -fdata-sections $(USER_MD_CFLAGS) \
 	-Wno-pointer-to-int-cast -Werror=implicit-function-declaration -Werror=implicit-int \
 	-Werror=pointer-sign -Werror=pointer-arith -Werror=int-conversion \
-	-Werror=incompatible-pointer-types -Werror=discarded-qualifiers -MMD -MP
+	-Werror=incompatible-pointer-types -MMD -MP \
+	-Werror=$(if $(CC_IS_CLANG),incompatible-pointer-types-discards-qualifiers,discarded-qualifiers)
 MUSL_NOSSP  := -fno-stack-protector
-MUSL_MEMOPS := -fno-tree-loop-distribute-patterns
+# (Clang has no way to keep it from turning loops into calls of memcpy...)
+MUSL_MEMOPS := $(if $(CC_IS_CLANG),,-fno-tree-loop-distribute-patterns)
 
 # Inix's sources see musl's internals too, and the Inix headers.
 # (musl's headers as system headers: its warnings are not ours.  Inix's
@@ -128,9 +131,11 @@ $(MUSL_O)/obj/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS_LIBC) -c $< -o $@
 
+# (The objects are named in a file: as arguments they are too long for a command.)
 $(LIBC_A): $(LIBC_OBJS)
 	@mkdir -p $(dir $@)
 	@echo "  AR      $@"
-	$(Q)rm -f $@.new && $(AR) rcs $@.new $^ && mv $@.new $@
+	$(file >$@.objs,$^)
+	$(Q)rm -f $@.new && $(AR) rcs $@.new @$@.objs && mv $@.new $@ && rm $@.objs
 
 -include $(LIBC_OBJS:.o=.d)
