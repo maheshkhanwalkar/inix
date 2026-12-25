@@ -227,6 +227,23 @@ Each prints one line per check, `ok` or `FAIL`, and ends with
 | `vfstest` | the VFS while a file system hangs |
 | `nstest` | namespaces, `/srv`, and becoming someone |
 
+### The benchmark
+
+`/tests/benchtest` is not a test case: it times the basic operations
+and prints what each costs.  It covers:
+
+- system calls;
+- IPC round trips;
+- calls through the servers (devfs, the VFS, pipes);
+- page faults and mappings;
+- spawning;
+- file throughput on `/data` (ext2fs) and `/boot` (msdosfs).
+
+Run it in `make run` on an otherwise idle system.  Try it with
+`QEMU_SMP=1` too: there the cost of waking another processor drops
+out.  Under KVM that cost is several microseconds, much more than on
+real hardware.
+
 ### Running some of the cases
 
 To run a few cases rather than all of them, write them to a file of
