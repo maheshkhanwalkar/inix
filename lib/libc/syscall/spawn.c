@@ -207,6 +207,60 @@ int __read_file(const char *path, void **data, size_t *len)
 	return r;
 }
 
+/*
+ * A script: "#!interpreter [argument]" on its first line.  The
+ * interpreter runs with the argument (if any), the script's path, and
+ * the arguments after argv[0].  (An interpreter may not be a script.)
+ */
+static int spawn_script(const char *path, const char *image, size_t len, char *const argv[],
+			char *const envp[], const struct spawn_opts *opts)
+{
+	char line[256];
+	size_t n = 0;
+	for (size_t i = 2; i < len && image[i] != '\n' && n < sizeof(line) - 1; i++)
+		line[n++] = image[i];
+	line[n] = '\0';
+	char *interp = line + strspn(line, " \t");
+	char *end = interp + strcspn(interp, " \t");
+	char *arg = NULL;
+	if (*end) {
+		*end++ = '\0';
+		arg = end + strspn(end, " \t");
+		size_t al = strlen(arg);
+		while (al && (arg[al - 1] == ' ' || arg[al - 1] == '\t' || arg[al - 1] == '\r'))
+			arg[--al] = '\0';
+		if (!*arg)
+			arg = NULL;
+	}
+	if (!*interp)
+		return -ENOEXEC;
+	int argc = 0;
+	while (argv[argc])
+		argc++;
+	char **nargv = malloc((argc + 3) * sizeof(char *));
+	if (!nargv)
+		return -ENOMEM;
+	int k = 0;
+	nargv[k++] = interp;
+	if (arg)
+		nargv[k++] = arg;
+	nargv[k++] = (char *)path;
+	for (int i = 1; i < argc; i++)
+		nargv[k++] = argv[i];
+	nargv[k] = NULL;
+
+	void *iimage;
+	size_t ilen;
+	long r = __read_file(interp, &iimage, &ilen);
+	if (r == 0) {
+		r = ilen >= 2 && memcmp(iimage, "#!", 2) == 0 ? -ENOEXEC
+			: spawn_image(iimage, ilen, nargv, envp, opts);
+		free(iimage);
+	}
+	free(nargv);
+	return r;
+}
+
 int spawnve(const char *path, char *const argv[], char *const envp[],
 	    const struct spawn_opts *opts)
 {
@@ -217,7 +271,10 @@ int spawnve(const char *path, char *const argv[], char *const envp[],
 		r = __read_file(path, &image, &len);
 	if (r < 0)
 		return r;
-	r = spawn_image(image, len, argv, envp, opts);
+	if (len >= 2 && memcmp(image, "#!", 2) == 0)
+		r = spawn_script(path, image, len, argv, envp, opts);
+	else
+		r = spawn_image(image, len, argv, envp, opts);
 	free(image);
 	return r;
 }
