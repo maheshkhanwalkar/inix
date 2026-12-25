@@ -495,6 +495,23 @@ $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2
 ^ *2 *$
 $ rm /tmp/m1 /tmp/m2
 
+== vi (keys from a pipe)
+$ printf 'one two\nthree\nfour\n' >/tmp/v; printf 'ddpcwONE\033:%%s/r/R/g\n:wq\n' | vi /tmp/v; cat /tmp/v
+^thRee$
+^ONE two$
+^fouR$
+$ printf 'Gdd:q\n' | vi /tmp/v; echo $?; printf 'Gddu:x\n' | vi /tmp/v; wc -l </tmp/v
+^1$
+^ *3 *$
+$ printf 'ixyz\033:w /tmp/v2\n:q\n' | vi; cat /tmp/v2; rm /tmp/v /tmp/v2
+^xyz$
+
+== vi (on the terminal)
+$ vi /tmp/vt<Enter>ihello<Enter>world<Esc>kA!<Esc>:wq<Enter>
+$ cat /tmp/vt; rm /tmp/vt
+^hello!$
+^world$
+
 == shell history
 $ echo remembered
 ^remembered$

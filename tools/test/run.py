@@ -21,7 +21,9 @@ A cases file is a list of cases:
 The expected lines of a command must each match (re.search) a line of
 what it printed, in order.  <Tab> in a command types a Tab, for the
 shell's completion: what it printed then starts with what the completion
-listed, if anything.  Lines starting with # are comments.  After
+listed, if anything.  <Esc> types an Escape, and <Enter> ends the line
+there: what follows is typed at once, for the program the line starts
+(vi file<Enter>ihello<Esc>:wq).  Lines starting with # are comments.  After
 the last case the system is powered off, which must go cleanly.  A
 case for other machines than --machine's (amd64, arm64) is skipped.
 
@@ -131,7 +133,7 @@ class Console:
             echo = self.wait(r'[^\n]*\n', start)
         else:
             self.type_serial(command + '\r')
-            echo = self.wait(re.escape(command) + r'[^\n]*\n', start)
+            echo = self.wait(re.escape(command.split('\r')[0]) + r'[^\n]*\n', start)
         if not echo:
             return None
         m = self.wait(PROMPT.pattern, echo.end() - 1)
@@ -191,7 +193,8 @@ def parse(path):
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
         elif line[:2] in ('$ ', '% ', '! '):
-            cases[-1][2].append((line[2:].replace('<Tab>', '\t'), line[0], []))
+            command = line[2:].replace('<Tab>', '\t').replace('<Esc>', '\x1b')
+            cases[-1][2].append((command.replace('<Enter>', '\r'), line[0], []))
         elif not cases[-1][2]:
             sys.exit('%s:%d: expected a command' % (path, n))
         else:

@@ -89,6 +89,14 @@ options and arguments are (`.opt -u user`, `.args command`), which
 `man` shows and the shell completes from.  `man 5 man` describes the
 format.
 
+## Editing files
+
+`vi file` edits a file on the screen.  It has the commands most used of
+other vi editors: motions (`w`, `b`, `f`, `G`, `/pattern`), operators
+with them (`dw`, `c$`, `y3j`, `dd`), `p`, `u` and `^R` to undo and redo,
+`.` to repeat, and `:w`, `:q`, `:wq`, `:s/re/text/g`.  `man vi` lists
+them all.
+
 ## The file system
 
 | Path | What it is |

@@ -1,0 +1,56 @@
+.brief the screen editor
+.usage vi [+line | +/pattern] [file]
+.args file
+vi edits a file on the terminal's screen, as other vi editors do, for
+the commands they share.  It starts in normal mode, where keys are
+commands; i, a, o and the others go to insert mode, where they are
+text, until Escape.  A count before a command repeats it (3dd, 5j).
+With input that is not a terminal it takes the input as keys and
+draws nothing: printf 'ihello\\033:wq\\n' | vi file.
+.opt +line
+Start at that line (+ alone: the last).
+.opt +/pattern
+Start at the first line matching the pattern.
+.sh MOVING
+	h j k l, arrows    left, down, up, right
+	w b e, W B E       to the next word, back, to its end (W: words
+	                   between blanks)
+	0 ^ $              the line's start, first non-blank, end
+	f t F T c, ; ,     to (before) the next (last) c on the line;
+	                   again, back
+	gg G, nG           the first line, the last, line n
+	H M L              the screen's top, middle, bottom
+	^F ^B ^D ^U        a screen forward, back; half a screen
+	/re ? re, n N      search forward, back; again, the other way
+.sh CHANGING
+	i a I A o O        insert before, after, at the start, at the end,
+	                   on a new line below, above
+	x X                delete the character (before)
+	d c y motion       delete, change, copy (yank) to where it goes:
+	                   dw, c$, y3j; doubled, whole lines: dd, cc, yy
+	< > motion         indent, dedent lines by a tab (<<, >>)
+	D C Y S s          d$, c$, yy, cc, and change a character
+	p P                put what was deleted or copied after, before
+	r c, ~             replace a character with c; swap its case
+	J                  join the next line to this one
+	u ^R               undo, redo (each change; again for more)
+	.                  repeat the last change
+In insert mode, Backspace, ^W (a word) and the arrows work as well, and
+a new line keeps the indent of the one before.
+.sh EX COMMANDS
+Typed after :, with Enter.  A range is a line (5, . the cursor's, $
+the last, +n -n from there), two (1,5), or % for all of them.
+	:w [file], :w!     write (the range, to file)
+	:q, :q!            quit; without writing changes
+	:wq, :x, ZZ        write and quit (:x and ZZ: if changed)
+	:e[!] file         edit another file
+	:r file            read a file in after the line
+	:n                 go to line n
+	:[range]d          delete lines
+	:[range]s/re/text/[g]
+	                   replace re (& in text: what it matched, \\1: a
+	                   group), g: every one on the line
+	:set nu, :set nonu line numbers
+	:!command          run a command
+Patterns are POSIX basic regular expressions, as grep's.
+.see more(1) grep(1) sh(1)
