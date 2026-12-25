@@ -136,12 +136,16 @@ static int e_lookup(const char *path, struct fs_node **np)
 	return *np ? 0 : r;
 }
 
+/*
+ * The last user of an inode unlinked while open lets it go.  That user
+ * is an open file being closed, or the unlink itself: never a request
+ * running beside others (which reach inodes by their paths), so the
+ * release, which modifies, runs alone (<inix/fs.h>).
+ */
 static void e_put(struct fs_node *n)
 {
-	if (--n->refs > 0)
+	if (!node_put(n))
 		return;
-	node_unlist(n);
-	/* Unlinked while open: it goes now. */
 	if (n->in.links_count == 0 && !readonly && inode_release(n) == 0)
 		e_sync();
 	free(n);
@@ -795,6 +799,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: ext2fs [-r] device\n");
 		return 2;
 	}
+	csum_init();
 	if ((r = bdev_open(&dev, device)) < 0 || (r = mount_fs(&readonly)) < 0) {
 		fprintf(stderr, "ext2fs: %s: %s\n", device,
 			r == -EINVAL ? "not an ext2, ext3 or ext4 file system" : strerror(-r));

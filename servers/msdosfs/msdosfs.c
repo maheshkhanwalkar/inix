@@ -20,6 +20,7 @@
  * clusters.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,11 +94,19 @@ struct fs_node {
 	uint64_t entry;                 /* byte offset of its 8.3 entry; 0: root */
 	struct dirent83 de;             /* a copy of the entry */
 	bool unlinked;                  /* removed while in use: free at last put */
-	uint32_t cur_index, cur_cluster;/* a position in the chain (0: none) */
+	uint32_t cur_index, cur_cluster;/* a position in the chain (0: none; pos_lock) */
 };
 
+/*
+ * Lookups and reads may run in several threads at once (<inix/fs.h>):
+ * the list of nodes and their counts are under nodes_lock, and each
+ * node's remembered position in its chain under pos_lock.  The rest of
+ * a node only changes in requests that run alone.
+ */
 static struct fs_node root_node = { .refs = 1, .de = { .attr = ATTR_DIR } };
 static struct fs_node *nodes;
+static pthread_mutex_t nodes_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t pos_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* A directory entry as found by dir_next. */
 struct entry {
@@ -780,6 +789,7 @@ static int dir_empty(uint32_t dir)
 
 /* -------------------------------------------------------------- nodes */
 
+/* (nodes_lock held) */
 static struct fs_node *node_find(uint64_t entry)
 {
 	for (struct fs_node *n = nodes; n; n = n->next)
@@ -790,18 +800,18 @@ static struct fs_node *node_find(uint64_t entry)
 
 static struct fs_node *node_get(const struct entry *e)
 {
+	pthread_mutex_lock(&nodes_lock);
 	struct fs_node *n = node_find(e->off);
 	if (n) {
 		n->refs++;
-		return n;
+	} else if ((n = calloc(1, sizeof(*n)))) {
+		n->refs = 1;
+		n->entry = e->off;
+		n->de = e->de;
+		n->next = nodes;
+		nodes = n;
 	}
-	if (!(n = calloc(1, sizeof(*n))))
-		return NULL;
-	n->refs = 1;
-	n->entry = e->off;
-	n->de = e->de;
-	n->next = nodes;
-	nodes = n;
+	pthread_mutex_unlock(&nodes_lock);
 	return n;
 }
 
@@ -816,12 +826,12 @@ static int node_update(struct fs_node *n)
 /* Free a removed file's clusters now, or when its last user is done. */
 static int release_entry(const struct entry *e)
 {
+	pthread_mutex_lock(&nodes_lock);
 	struct fs_node *n = node_find(e->off);
-	if (n) {
+	if (n)
 		n->unlinked = true;
-		return 0;
-	}
-	return chain_free(entry_first(&e->de));
+	pthread_mutex_unlock(&nodes_lock);
+	return n ? 0 : chain_free(entry_first(&e->de));
 }
 
 /*
@@ -839,12 +849,15 @@ static int file_cluster(struct fs_node *n, uint32_t idx, bool alloc, uint32_t *o
 		if ((r = cluster_alloc(0, &c)) < 0)
 			return r;
 		set_entry_first(&n->de, c);
+		pthread_mutex_lock(&pos_lock);
 		n->cur_cluster = 0;
+		pthread_mutex_unlock(&pos_lock);
 	}
-	if (n->cur_cluster && n->cur_index <= idx) {
-		i = n->cur_index;
-		c = n->cur_cluster;
-	} else {
+	pthread_mutex_lock(&pos_lock);
+	i = n->cur_index;
+	c = n->cur_cluster;
+	pthread_mutex_unlock(&pos_lock);
+	if (!c || i > idx) {
 		i = 0;
 		c = entry_first(&n->de);
 	}
@@ -861,8 +874,10 @@ static int file_cluster(struct fs_node *n, uint32_t idx, bool alloc, uint32_t *o
 		c = next;
 		i++;
 	}
+	pthread_mutex_lock(&pos_lock);
 	n->cur_index = i;
 	n->cur_cluster = c;
+	pthread_mutex_unlock(&pos_lock);
 	*out = c;
 	return 0;
 }
@@ -903,8 +918,7 @@ static int m_lookup(const char *path, struct fs_node **np)
 		return -ENOMEM;
 	int r = resolve(path, e, NULL);
 	if (r == 1) {
-		root_node.refs++;
-		*np = &root_node;
+		*np = &root_node;       /* (never freed: not counted) */
 		r = 0;
 	} else if (r == 0) {
 		*np = node_get(e);
@@ -914,16 +928,27 @@ static int m_lookup(const char *path, struct fs_node **np)
 	return r;
 }
 
+/*
+ * The last user of a file removed while in use frees its clusters: an
+ * open file being closed, or the removal itself, which run alone.
+ */
 static void m_put(struct fs_node *n)
 {
-	if (n == &root_node || --n->refs > 0)
+	if (n == &root_node)
 		return;
-	for (struct fs_node **p = &nodes; *p; p = &(*p)->next) {
-		if (*p == n) {
-			*p = n->next;
-			break;
+	pthread_mutex_lock(&nodes_lock);
+	bool last = --n->refs == 0;
+	if (last) {
+		for (struct fs_node **p = &nodes; *p; p = &(*p)->next) {
+			if (*p == n) {
+				*p = n->next;
+				break;
+			}
 		}
 	}
+	pthread_mutex_unlock(&nodes_lock);
+	if (!last)
+		return;
 	if (n->unlinked && chain_free(entry_first(&n->de)) == 0)
 		bflush();
 	free(n);
@@ -1035,7 +1060,9 @@ static int m_truncate(struct fs_node *n, off_t len)
 		if (next && ((r = fat_set(last, 0x0fffffff)) < 0 || (r = chain_free(next)) < 0))
 			return r;
 	}
+	pthread_mutex_lock(&pos_lock);
 	n->cur_cluster = 0;
+	pthread_mutex_unlock(&pos_lock);
 	n->de.size = len;
 	fat_now(&n->de.mdate, &n->de.mtime);
 	return node_update(n);

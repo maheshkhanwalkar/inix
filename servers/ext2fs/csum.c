@@ -13,38 +13,38 @@
 #include <string.h>
 #include "ext2fs.h"
 
+static uint32_t crc32c_table[256];
+static uint16_t crc16_table[256];
+
+/* The tables, made once at start (then only read, by any thread). */
+void csum_init(void)
+{
+	for (uint32_t i = 0; i < 256; i++) {
+		uint32_t c = i;
+		uint16_t d = i;
+		for (int k = 0; k < 8; k++) {
+			c = c & 1 ? c >> 1 ^ 0x82f63b78 : c >> 1;
+			d = d & 1 ? d >> 1 ^ 0xa001 : d >> 1;
+		}
+		crc32c_table[i] = c;
+		crc16_table[i] = d;
+	}
+}
+
 uint32_t crc32c(uint32_t crc, const void *buf, size_t len)
 {
-	static uint32_t table[256];
-	if (!table[1]) {
-		for (uint32_t i = 0; i < 256; i++) {
-			uint32_t c = i;
-			for (int k = 0; k < 8; k++)
-				c = c & 1 ? c >> 1 ^ 0x82f63b78 : c >> 1;
-			table[i] = c;
-		}
-	}
 	const uint8_t *p = buf;
 	while (len--)
-		crc = table[(crc ^ *p++) & 0xff] ^ crc >> 8;
+		crc = crc32c_table[(crc ^ *p++) & 0xff] ^ crc >> 8;
 	return crc;
 }
 
 uint32_t crc16(uint32_t crc, const void *buf, size_t len)
 {
-	static uint16_t table[256];
-	if (!table[1]) {
-		for (uint32_t i = 0; i < 256; i++) {
-			uint16_t c = i;
-			for (int k = 0; k < 8; k++)
-				c = c & 1 ? c >> 1 ^ 0xa001 : c >> 1;
-			table[i] = c;
-		}
-	}
 	const uint8_t *p = buf;
 	crc &= 0xffff;
 	while (len--)
-		crc = table[(crc ^ *p++) & 0xff] ^ crc >> 8;
+		crc = crc16_table[(crc ^ *p++) & 0xff] ^ crc >> 8;
 	return crc;
 }
 

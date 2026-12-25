@@ -195,6 +195,7 @@ static inline bool has_compat(uint32_t f) { return sb.feature_compat & f; }
 uint32_t now(void);
 
 /* csum.c */
+void csum_init(void);                   /* (before any other thread runs) */
 uint32_t crc32c(uint32_t crc, const void *buf, size_t len);    /* raw: no final xor */
 uint32_t crc16(uint32_t crc, const void *buf, size_t len);
 uint32_t super_csum(const struct ext2_super *s);
@@ -230,6 +231,7 @@ int inode_write(struct fs_node *n);
 struct fs_node *node_get(uint32_t ino, int *err);
 struct fs_node *node_new(uint32_t ino);
 void node_unlist(struct fs_node *n);
+bool node_put(struct fs_node *n);
 uint64_t isize(const struct ext2_inode *in);
 void set_isize(struct ext2_inode *in, uint64_t size);
 void iblocks_add(struct fs_node *n, int64_t blocks);

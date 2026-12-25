@@ -72,12 +72,12 @@ static int dir_block(struct fs_node *dir, uint64_t pos, struct buf **b)
 		return r;
 	if (!(*b = bread(pblk, &r)))
 		return r;
-	if (!(*b)->checked && !dir_block_csum_ok(dir, (*b)->data)) {
+	if (!bchecked(*b) && !dir_block_csum_ok(dir, (*b)->data)) {
 		brelse(*b);
 		*b = NULL;
 		return -EIO;
 	}
-	(*b)->checked = true;           /* (our own changes keep the checksum right) */
+	bset_checked(*b);               /* (our own changes keep the checksum right) */
 	return 0;
 }
 

@@ -8,11 +8,19 @@
  * checksum) is kept, and the checksum covers it.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ext2fs.h"
 
+/*
+ * The inodes in use, each with a count of its users.  Lookups may run in
+ * several threads at once (<inix/fs.h>), so the list and the counts are
+ * under nodes_lock; a node's inode is only changed by requests that run
+ * alone.
+ */
 static struct fs_node *nodes;
+static pthread_mutex_t nodes_lock = PTHREAD_MUTEX_INITIALIZER;
 
 uint64_t isize(const struct ext2_inode *in)
 {
@@ -65,12 +73,15 @@ static void node_list(struct fs_node *n)
 struct fs_node *node_new(uint32_t ino)
 {
 	struct fs_node *n = node_alloc(ino);
-	if (n)
+	if (n) {
+		pthread_mutex_lock(&nodes_lock);
 		node_list(n);
+		pthread_mutex_unlock(&nodes_lock);
+	}
 	return n;
 }
 
-void node_unlist(struct fs_node *n)
+static void unlist_locked(struct fs_node *n)
 {
 	for (struct fs_node **p = &nodes; *p; p = &(*p)->next) {
 		if (*p == n) {
@@ -80,15 +91,47 @@ void node_unlist(struct fs_node *n)
 	}
 }
 
-struct fs_node *node_get(uint32_t ino, int *err)
+void node_unlist(struct fs_node *n)
+{
+	pthread_mutex_lock(&nodes_lock);
+	unlist_locked(n);
+	pthread_mutex_unlock(&nodes_lock);
+}
+
+/* The listed node of an inode, counted, or NULL. */
+static struct fs_node *node_find(uint32_t ino)
 {
 	struct fs_node *n;
-	for (n = nodes; n; n = n->next) {
-		if (n->ino == ino) {
-			n->refs++;
-			return n;
-		}
-	}
+	pthread_mutex_lock(&nodes_lock);
+	for (n = nodes; n && n->ino != ino; n = n->next)
+		;
+	if (n)
+		n->refs++;
+	pthread_mutex_unlock(&nodes_lock);
+	return n;
+}
+
+/* One user fewer: true for the last, whose node is then unlisted. */
+bool node_put(struct fs_node *n)
+{
+	pthread_mutex_lock(&nodes_lock);
+	bool last = --n->refs == 0;
+	if (last)
+		unlist_locked(n);
+	pthread_mutex_unlock(&nodes_lock);
+	return last;
+}
+
+/*
+ * The node of an inode, counted: the one in use, or one read now.  The
+ * read is done unlocked, so another thread may list the same inode
+ * meanwhile; then that one is used.
+ */
+struct fs_node *node_get(uint32_t ino, int *err)
+{
+	struct fs_node *n = node_find(ino), *other;
+	if (n)
+		return n;
 	if (ino == 0 || ino > sb.inodes_count) {
 		*err = -EIO;
 		return NULL;
@@ -106,8 +149,17 @@ struct fs_node *node_get(uint32_t ino, int *err)
 		*err = -EIO;
 		return NULL;
 	}
-	node_list(n);
-	return n;
+	pthread_mutex_lock(&nodes_lock);
+	for (other = nodes; other && other->ino != ino; other = other->next)
+		;
+	if (other)
+		other->refs++;
+	else
+		node_list(n);
+	pthread_mutex_unlock(&nodes_lock);
+	if (other)
+		free(n);
+	return other ? other : n;
 }
 
 /*
