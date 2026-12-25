@@ -68,5 +68,6 @@ run: $(IMAGE) $(QEMU_DEPS)
 CASES ?= tools/test/cases
 test: $(IMAGE) $(TEST_DISK) $(QEMU_DEPS)
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
+		--distfiles $(abspath $(PORTS_DISTDIR)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) -display none \
 		-snapshot -no-reboot

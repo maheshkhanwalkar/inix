@@ -3,7 +3,8 @@
 Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
-    run.py [--log FILE] [--monitor SOCK] [--machine NAME] CASES -- QEMU ARGS...
+    run.py [--log FILE] [--monitor SOCK] [--machine NAME] [--distfiles DIR]
+           CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
 reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
@@ -11,7 +12,9 @@ on that socket so a case can also type on the PS/2 keyboard (sendkey).
 
 A cases file is a list of cases:
 
-    == name [machine ...]   the machines it is for, if not every one
+    == name [machine ...] (N s)     the machines it is for, if not
+                            every one; N: seconds a command may take, if
+                            not TIMEOUT (both optional)
     $ command               typed on the serial line
     % command               typed on the keyboard
     expected                a regular expression
@@ -29,11 +32,15 @@ case for other machines than --machine's (amd64, arm64) is skipped.
 
 The cases have NTP servers on the host, which QEMU's user network shows
 the machine at 10.0.2.2: on port 12300 with our time, and on the ports
-of NTP_PORTS with our time and an offset.
+of NTP_PORTS with our time and an offset.  With --distfiles, the
+files of DIR (the ports' distfiles) are served by HTTP, on port
+DISTFILES_PORT.
 
 Exits 0 if every case passes.
 """
 import codecs
+import functools
+import http.server
 import os
 import re
 import socket
@@ -49,6 +56,7 @@ TIMEOUT = 30            # seconds, for a command
 PROMPT = re.compile(r'\n[^\n]*@inix:[^\n]*[#$] ')
 ANSI = re.compile(r'\x1b\[[0-9;=?]*[A-Za-z]')
 NTP_PORTS = {12300: 0.0, 12301: 3600.0, 12302: 0.05}    # port: offset (s)
+DISTFILES_PORT = 8800
 NTP_EPOCH = 2208988800  # 1970 less 1900, in seconds
 
 
@@ -80,6 +88,29 @@ def ntp_server(port, offset):
             ntp_time(received) + req[40:48] + ntp_time(received) + \
             ntp_time(time.time() + offset)
         s.sendto(reply, peer)
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    """Files, without a line printed for each request."""
+
+    def log_message(self, *args):
+        pass
+
+
+class SharedHTTPServer(http.server.ThreadingHTTPServer):
+    # (Another run beside us may serve the port too: either answers.)
+    allow_reuse_port = True
+
+
+def http_server(port, directory):
+    """Serve directory's files on port."""
+    handler = functools.partial(QuietHandler, directory=directory)
+    try:
+        server = SharedHTTPServer(('127.0.0.1', port), handler)
+    except OSError as e:
+        print('warning: no HTTP server on port %d: %s' % (port, e))
+        return
+    server.serve_forever()
 
 
 class Console:
@@ -153,7 +184,7 @@ class Console:
             sock.sendall((command + '\n').encode())
             time.sleep(0.2)
 
-    def run(self, command, keyboard=False):
+    def run(self, command, keyboard=False, timeout=TIMEOUT):
         """Type a command line; what it printed, or None if no prompt came back.
 
         The shell draws the line again as it is typed (and below any
@@ -172,7 +203,7 @@ class Console:
             echo = self.wait(re.escape(command.split('\r')[0]) + r'[^\n]*\n', start)
         if not echo:
             return None
-        m = self.wait(PROMPT.pattern, echo.end() - 1)
+        m = self.wait(PROMPT.pattern, echo.end() - 1, timeout)
         if not m:
             return None
         return self.text[echo.end():m.start()].split('\n')
@@ -216,25 +247,26 @@ def qcode(c):
 
 
 def parse(path):
-    """The cases: [(name, machines, [(command, how, [expected])])]."""
+    """The cases: [(name, machines, timeout, [(command, how, [expected])])]."""
     cases = []
     for n, line in enumerate(open(path), 1):
         line = line.rstrip('\n')
         if not line.strip() or line.startswith('#'):
             continue
         if line.startswith('== '):
-            m = re.match(r'(.*?)\s*\[([\w ]+)\]$', line[3:].strip())
-            name, machines = (m.group(1), m.group(2).split()) if m else (line[3:].strip(), None)
-            cases.append((name, machines, []))
+            m = re.match(r'(.*?)\s*(?:\[([\w ]+)\])?\s*(?:\((\d+) s\))?$', line[3:].strip())
+            machines = m.group(2).split() if m.group(2) else None
+            timeout = int(m.group(3)) if m.group(3) else TIMEOUT
+            cases.append((m.group(1), machines, timeout, []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
         elif line[:2] in ('$ ', '% ', '! '):
             command = line[2:].replace('<Tab>', '\t').replace('<Esc>', '\x1b')
-            cases[-1][2].append((command.replace('<Enter>', '\r'), line[0], []))
-        elif not cases[-1][2]:
+            cases[-1][3].append((command.replace('<Enter>', '\r'), line[0], []))
+        elif not cases[-1][3]:
             sys.exit('%s:%d: expected a command' % (path, n))
         else:
-            cases[-1][2][-1][2].append(line)
+            cases[-1][3][-1][2].append(line)
     return cases
 
 
@@ -252,7 +284,7 @@ def check(out, expected):
 
 def main():
     args = sys.argv[1:]
-    log = monitor = machine = None
+    log = monitor = machine = distfiles = None
     while args and args[0].startswith('--'):
         opt = args.pop(0)
         if opt == '--log':
@@ -261,6 +293,8 @@ def main():
             monitor = args.pop(0)
         elif opt == '--machine':
             machine = args.pop(0)
+        elif opt == '--distfiles':
+            distfiles = args.pop(0)
         else:
             break
     if len(args) < 3 or args[1] != '--':
@@ -273,6 +307,8 @@ def main():
 
     for port, offset in NTP_PORTS.items():
         threading.Thread(target=ntp_server, args=(port, offset), daemon=True).start()
+    if distfiles:
+        threading.Thread(target=http_server, args=(DISTFILES_PORT, distfiles), daemon=True).start()
     con = Console(qemu, log, monitor)
     failed = skipped = 0
     try:
@@ -290,7 +326,7 @@ def main():
         # line, and the prompt the shell draws again below it.
         con.wait(r'from DHCP[^\n]*\n[^\n]*@inix:[^\n]*[#$] ', timeout=20)
 
-        for name, machines, commands in cases:
+        for name, machines, timeout, commands in cases:
             if machines and machine and machine not in machines:
                 print('skip %s (on %s only)' % (name, ', '.join(machines)))
                 skipped += 1
@@ -303,7 +339,7 @@ def main():
                 if how == '!':
                     con.monitor_command(command)
                     continue
-                out = con.run(command, how == '%')
+                out = con.run(command, how == '%', timeout)
                 if out is None:
                     why = '"%s" did not finish' % command
                     break
