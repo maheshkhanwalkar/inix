@@ -1,0 +1,17 @@
+.brief show or change your jobs at times
+.usage crontab [-u user] file
+.usage crontab [-u user] -e | -l | -r
+.args file
+crontab installs the file (- for the standard input) as your crontab
+(crontab(5)), for cron(8) to run: after checking it, so that a bad line
+changes nothing.
+	crontab -l > jobs; echo '0 3 * * * backup' >> jobs; crontab jobs
+.opt -e
+Edit your crontab with $VISUAL, $EDITOR or vi, then install it.
+.opt -l
+Print your crontab.
+.opt -r
+Remove your crontab.
+.opt -u user
+The user's crontab, not yours: only root may.
+.see crontab(5) cron(8)

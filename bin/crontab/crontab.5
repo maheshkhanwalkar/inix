@@ -1,0 +1,24 @@
+.brief the jobs cron runs, and when
+.usage /etc/crontab, crontab -e
+A crontab has a line for each job: when, five fields, and the command
+(in /etc/crontab, the user to run it as comes before the command):
+	# minute  hour  day of the month  month  day of the week  command
+	30        3     *                 *      *                backup
+	*/15      9-17  *                 *      mon-fri          check-mail
+	0         0     1                 jan    *                echo new year
+	@daily                                                    rotate-logs
+The job runs in each minute every field takes.  A field is * (any) or
+a list, separated by commas, of numbers and ranges (a-b), each with a
+step if wanted (/n: every nth); months (1 to 12) and days of the week
+(0 to 7, Sunday being 0 or 7) may be named by their first three
+letters.  When both days are given (neither is *), either will do.
+Minutes run from 0 to 59, hours 0 to 23, days of the month 1 to 31.
+
+Instead of the five fields: @reboot (when cron starts), @hourly,
+@daily or @midnight, @weekly, @monthly, and @yearly or @annually.
+
+A line NAME=value sets an environment variable for the jobs after it.
+In a command, a % ends it, and what follows is its standard input,
+each further % a new line (\% is a %).  Lines starting with # are
+comments.
+.see crontab(1) cron(8)

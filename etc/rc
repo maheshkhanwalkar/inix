@@ -16,5 +16,7 @@ mount -b /data/root /root
 mount -b /data/tmp /tmp
 mount -b /data/var /var
 
-# The system's log (syslogd(8), /etc/syslog.conf).
+# The system's log (syslogd(8), /etc/syslog.conf) and jobs at times
+# (cron(8), /etc/crontab and users' crontabs).  The log first, for cron's.
 syslogd &
+cron &

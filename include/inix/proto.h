@@ -268,6 +268,15 @@ struct io_dirent {
 #define TIME_FORCE_STEP 2       /* ... step, however small the offset */
 
 /*
+ * cron (/srv/cron): users' crontabs (crontab(5)), which cron keeps in
+ * /var/cron/tabs.  Each user may read and change their own, and the
+ * machine's root anyone's.  The user is named first in the bulk data.
+ */
+#define CRON_GET        0x1000  /* bulk: user -> bulk: the crontab (ENOENT: none) */
+#define CRON_PUT        0x1001  /* bulk: "user\0crontab" -> w1: the first bad line (EINVAL) */
+#define CRON_REMOVE     0x1002  /* bulk: user */
+
+/*
  * Network interfaces.  Ethernet drivers register each controller as
  * nic/en0, ...; the switch (servers/switch) attaches to them and
  * registers a port of its own for each as net/en0, ..., with the

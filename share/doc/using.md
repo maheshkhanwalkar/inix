@@ -112,10 +112,10 @@ The usual tools work on text in pipelines and scripts: `grep`, `sed`,
 |---|---|
 | `/bin`, `/sbin` | commands, from the initrd (read-only) |
 | `/share/man`, `/share/keymaps` | manual pages, keymaps |
-| `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd`, `timed.conf`, `syslog.conf` (the data partition's, bound over the initrd's) |
+| `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd`, `timed.conf`, `syslog.conf`, `crontab` (the data partition's, bound over the initrd's) |
 | `/home`, `/root` | the data partition's |
 | `/tmp` | your own: `$HOME/tmp`, bound there when you log in |
-| `/var` | the data partition's: `/var/log` (the log, syslogd(8)) |
+| `/var` | the data partition's: `/var/log` (the log, syslogd(8)), `/var/cron` (crontabs) |
 | `/dev` | `null`, `zero`, `random`, ..., and `tty`, your terminal |
 | `/proc` | the processes: `cat /proc/$$/status`, `cat /proc/$$/ns`, `echo stop > /proc/N/ctl` |
 | `/data` | the data partition itself (ext4), with the system's source in `/data/src` |
@@ -191,6 +191,8 @@ localtime`), or `$TZ`.  The clock is kept by NTP (`/etc/timed.conf`):
     ntpdate -q pool.ntp.org
     date 202701010000   # as root; timed sets it, and the hardware clock
 
-The log:
+The log, and jobs at times:
 
     logger hello; tail /var/log/messages
+    crontab -e          # then a line such as: */5 * * * * date
+    tail /var/log/cron  # what the jobs did

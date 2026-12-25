@@ -10,7 +10,7 @@ DATA_MIB := $(or $(CONFIG_IMAGE_DATA_MB),0)
 # The data partition gets share/data, a copy of the source tree and the
 # directories /etc/rc shows in the root: etc (the initrd's, but writable),
 # home (one directory for each user in etc/passwd from uid 1000 up, nobody
-# aside), root, tmp and var (var/log, for syslogd).
+# aside), root, tmp and var (var/log for syslogd, var/cron for cron).
 # Everything on it is root's except the homes.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib sbin servers share sys tools
 
@@ -25,12 +25,14 @@ ifneq ($(DATA_MIB),0)
 	$(Q)mkdir -p $(DATA_DIR)/src
 	$(Q)cp -r share/data/. $(DATA_DIR)/
 	$(Q)cp -r $(SRC_DIRS) $(DATA_DIR)/src/
-	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp $(DATA_DIR)/var/log
+	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp $(DATA_DIR)/var/log \
+		$(DATA_DIR)/var/cron/tabs
 	$(Q)cp -r etc $(DATA_DIR)/etc
 	$(Q)chmod 600 $(DATA_DIR)/etc/shadow
 	$(Q)chmod 440 $(DATA_DIR)/etc/sudoers
 	$(Q)chmod 700 $(DATA_DIR)/root
 	$(Q)chmod 1777 $(DATA_DIR)/tmp
+	$(Q)chmod 700 $(DATA_DIR)/var/cron/tabs
 	$(Q)awk -F: '$$3 >= 1000 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/data.owners
 	$(Q)while read home owner; do mkdir -p $(DATA_DIR)$$home; done < $(O)/data.owners
 endif

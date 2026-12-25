@@ -1,0 +1,28 @@
+.brief run jobs at times
+.usage cron
+cron runs the jobs of the crontabs (crontab(5)) when they are due: the
+system's, /etc/crontab, and each user's, which they change with
+crontab(1).  It reads them again each minute, so a change counts from
+the next one.  /etc/rc starts it, in the background.
+
+A job runs as its user, with /bin/sh -c, in their home directory, with
+HOME, LOGNAME, USER, SHELL and PATH set and the crontab's settings, in
+the system's namespace (as sudo's commands run) and with cron's
+resource limits, not those of limits(5).  What it writes goes to the
+log, a line at a time (facility cron: /var/log/cron), after its user:
+	cron[32]: (bob) CMD (backup)
+	cron[32]: (bob) 12 files saved
+and so does its exit status, if not 0.
+
+Each minute is run once.  When the clock is set forward, the minutes
+skipped are run, up to an hour of them (beyond that, only the present
+one).  When it is set back, jobs that run often (their minute or hour
+"*") go on as ever, but jobs at a set time are not run again until the
+clock is past where it was, unless it went back more than 3 hours.
+@reboot jobs run when cron starts.
+
+The users' crontabs are kept in /var/cron/tabs.  As Inix has no
+set-user-id programs, crontab(1) asks cron to change them, at
+/srv/cron, and cron lets each user change their own, and the
+machine's root anyone's.
+.see crontab(1) crontab(5) syslogd(8)

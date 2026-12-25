@@ -51,7 +51,8 @@ The default one:
    partition at `/data`;
 3. binds `/data/etc`, `/data/home`, `/data/root`, `/data/tmp` and
    `/data/var` over the read-only initrd's directories;
-4. starts syslogd, the system's log, in the background.
+4. starts syslogd, the system's log, and cron, which runs jobs at
+   times, in the background.
 
 Without a data partition, `/etc` stays the initrd's: read-only, but
 root can still log in.
@@ -132,6 +133,7 @@ asks for one with `startup_handle("name")`.
 | authd | `servers/authd` | `/etc/shadow`; logging in, passwords, sudo | below |
 | timed | `servers/timed` | the time of day: setting it, and keeping it by NTP | below |
 | syslogd | `sbin/syslogd` | the system's log | below |
+| cron | `sbin/cron` | jobs at times, and users' crontabs | below |
 
 File system servers other than tarfs aren't started by init: `mount`
 starts them (`/sbin/ext2fs`, `/sbin/msdosfs`), and they exit when they
@@ -242,11 +244,17 @@ answers, the kernel writes the time to the hardware clock every half
 hour.  The asking has threads of its own, so that a slow server keeps
 no one waiting to set the clock.
 
-### syslogd
+### syslogd and cron
 
 **syslogd** (`sbin/syslogd`) keeps the log.  musl's `syslog` sends each
 message as a datagram to the local socket `/dev/log`, a name the local
 server keeps (there is no file).  syslogd writes it to the files
 `/etc/syslog.conf` names for its facility and level, in `/var/log`.
 
-/etc/rc starts syslogd, after `/var` is there.
+**cron** (`sbin/cron`) runs the jobs of `/etc/crontab` and of users'
+crontabs in `/var/cron/tabs`.  Like authd, it does for users what a
+set-user-id program would: `crontab` asks it, at `/srv/cron`
+(`CRON_*`), to change a crontab, and it lets each user change their
+own and the machine's root anyone's.  A job runs as its user, in the
+system's namespace (as sudo's commands do), and its output goes to the
+log.  /etc/rc starts syslogd and cron, after `/var` is there.

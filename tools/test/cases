@@ -678,3 +678,45 @@ $ mv /var/log/messages /tmp/messages; kill -HUP $(pgrep syslogd); sleep 1; logge
 $ logger -p nonsense.x hi; rm /tmp/messages
 ^logger: nonsense.x: not a priority$
 
+== jobs at times: cron, crontab (/etc/crontab, users' crontabs)
+$ crontab -l
+^crontab: no crontab for root$
+$ echo nonsense | crontab -
+^crontab: \(standard input\), line 1: not a job or a setting$
+$ printf '*/5 1-3,7 1 jan-mar mon-fri echo a\n@hourly echo b\nX=y\n0 0 * * 7 echo c\n' | crontab -; crontab -l | wc -l
+^ *4 *$
+$ printf 'MSG=ran\n* * * * * echo $MSG as $(whoami) in $(pwd); echo to stderr >&2; cat%%first%%second\n' | crontab -; crontab -l
+^MSG=ran$
+^\* \* \* \* \* echo \$MSG
+$ cp /etc/crontab /tmp/crontab; echo '* * * * * user echo system job' >> /etc/crontab
+$ su user
+$ crontab -l; echo '* * * * * echo $(whoami) too; exit 3' | crontab -; crontab -u root -l
+^crontab: no crontab for user$
+^crontab: root: Operation not permitted$
+$ exit
+# The clock an hour forward until cron has run a minute there (the next
+# minute: within 75 s), then back: jobs that run every minute go on.
+$ ntpdate -b 10.0.2.2:12301 > /dev/null; for i in $(seq 15); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
+^waited$
+$ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
+^waited$
+$ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
+^waited$
+$ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; ntpdate -b 10.0.2.2:12300 > /dev/null; sleep 2; grep -c 'ran as' /var/log/cron
+^1$
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; echo waited
+^waited$
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; echo waited
+^waited$
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; sleep 2; grep -o '(root).*' /var/log/cron
+^\(root\) CMD \(echo \$MSG
+^\(root\) ran as root in /root$
+^\(root\) to stderr$
+^\(root\) first$
+^\(root\) second$
+$ grep -o '(user) system job$' /var/log/cron; grep -o '(user) user too$' /var/log/cron; grep -o '(user) echo.*: exit status 3$' /var/log/cron
+^\(user\) system job$
+^\(user\) user too$
+^\(user\) echo \$\(whoami\) too; exit 3: exit status 3$
+$ crontab -r; crontab -u user -r; crontab -l; cp /tmp/crontab /etc/crontab; rm /tmp/crontab
+^crontab: no crontab for root$
