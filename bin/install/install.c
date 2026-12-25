@@ -78,6 +78,20 @@ static void set_owner(const char *path)
 		err(1, "%s", path);
 }
 
+/*
+ * After mkdir fails: is the directory there anyway?  (Not only EEXIST:
+ * a mount point says EBUSY.)
+ */
+static bool exists_as_dir(const char *path)
+{
+	struct stat st;
+	int e = errno;
+	bool dir = stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+
+	errno = e;
+	return dir;
+}
+
 /* mkdir -p, the last with mode and owner. */
 static void make_dir(const char *path)
 {
@@ -88,7 +102,7 @@ static void make_dir(const char *path)
 		s = strchr(s, '/');
 		if (s)
 			*s = '\0';
-		if (mkdir(p, s ? 0755 : mode) < 0 && errno != EEXIST)
+		if (mkdir(p, s ? 0755 : mode) < 0 && !exists_as_dir(p))
 			err(1, "%s", p);
 		if (!s)
 			break;

@@ -126,6 +126,8 @@ install -d -m 700 inst/a/b
 install -m 600 lines other inst/a/b
 install lines inst/prog
 check 'install -d' 'drwx------' "$(ls -ld inst/a/b | cut -c1-10)"
+# (Its parents from /: /tmp, a mount point, says EBUSY to mkdir.)
+check 'install -d /' 0 "$(install -d "$dir/inst/abs"; echo $?)"
 check 'install -m' '-rw-------|-rw-------|' "$(ls -l inst/a/b | grep -v '^total' | cut -c1-10 | tr '\n' '|')"
 check install '-rwxr-xr-x' "$(ls -l inst/prog | cut -c1-10)"
 check 'install copy' "$(flat cat lines)" "$(flat cat inst/a/b/lines)"
