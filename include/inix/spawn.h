@@ -38,6 +38,8 @@ struct spawn_opts {
 	int nfds;
 	int ns;                         /* its namespace (a VFS handle); 0: ours */
 	const struct domain_limits *limits;     /* SPAWN_ISOLATE: the new domain's; NULL: none */
+	unsigned long long sigign;      /* signals it starts ignoring (bit sig - 1); 0: none */
+	unsigned long long sigmask;     /* and blocking */
 };
 
 /*

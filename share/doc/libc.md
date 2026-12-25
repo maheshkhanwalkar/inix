@@ -108,6 +108,12 @@ directory.
 - **Credentials and process group.**  The child gets the parent's
   credentials, or `spawn_opts.cred` (root only), and its process group
   (`SPAWN_SETPGID` for a new one).
+- **Signals.**  A child starts with every signal at its default and
+  none blocked, unless `spawn_opts.sigign` and `sigmask` name some
+  (the startup block carries them).  `posix_spawn` passes what exec
+  would keep: the signals we ignore, less `POSIX_SPAWN_SETSIGDEF`'s,
+  and our mask or `POSIX_SPAWN_SETSIGMASK`'s.  The shell passes those
+  `trap ''` ignores, and `nohup` SIGHUP.
 - **Start-up.**  `lib/csu/amd64/crt0.S` passes the startup block to
   `__libc_start` (`start.c`).  This lays out what a Linux process finds
   on its stack (argv, envp, the auxiliary vector) for musl's

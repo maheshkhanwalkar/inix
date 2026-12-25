@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <string.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
@@ -49,6 +50,17 @@ static int start_main(int argc, char **argv, char **envp)
 		}
 		if (block->cwd && strlen((const char *)block + block->cwd) < PATH_MAX)
 			strcpy(__cwd, (const char *)block + block->cwd);
+		/* The signals our parent ignores or blocks for us. */
+		sigset_t mask;
+		sigemptyset(&mask);
+		for (int sig = 1; sig <= 64 && sig < _NSIG; sig++) {
+			if (block->sigign & (1ull << (sig - 1)))
+				signal(sig, SIG_IGN);
+			if (block->sigmask & (1ull << (sig - 1)))
+				sigaddset(&mask, sig);
+		}
+		if (block->sigmask)
+			sigprocmask(SIG_SETMASK, &mask, NULL);
 	} else {
 		/* No startup block (the first process): log to the kernel. */
 		for (int fd = 0; fd < 3; fd++)

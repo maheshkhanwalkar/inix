@@ -162,6 +162,8 @@ check 'set -e, if' ok "$(sh -c 'set -e; if false; then :; fi; false || true; ech
 check 'set -u' 1 "$(sh -c 'set -u; echo $nonesuch' 2>/dev/null; echo $?)"
 check 'eval' 'a b' "$(eval 'echo "$x"')"
 check 'trap EXIT' bye "$(sh -c 'trap "echo bye" EXIT; true')"
+check "trap ''" alive "$(sh -c "trap '' TERM; kill \$\$; echo alive")"
+check "trap '' to commands" alive "$(sh -c "trap '' TERM; sh -c 'kill \$\$; echo alive'")"
 check '& and wait' done "$( (sleep 0; echo done) & wait)"
 sleep 5 &
 kill $!

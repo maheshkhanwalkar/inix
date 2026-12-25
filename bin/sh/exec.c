@@ -338,7 +338,8 @@ static int spawn_external(struct strv *argv, struct strv *assigns, int *pgid, in
 	char **env = var_env(assigns->v, assigns->n);
 	int pid = 0;
 	struct spawn_opts opts = { .flags = interactive ? SPAWN_SETPGID : 0,
-				   .pgid = pgid ? *pgid : 0, .pid = &pid };
+				   .pgid = pgid ? *pgid : 0, .pid = &pid,
+				   .sigign = ignored_signals() };
 	fflush(stdout);
 	fflush(stderr);
 	int proc = spawnve(path, argv->v, env, &opts);
@@ -481,7 +482,8 @@ int spawn_sub(const char *text, int in, int out, int *pgid)
 	fflush(stderr);
 	int pid = 0;
 	struct spawn_opts opts = { .flags = interactive && pgid ? SPAWN_SETPGID : 0,
-				   .pgid = pgid ? *pgid : 0, .pid = &pid };
+				   .pgid = pgid ? *pgid : 0, .pid = &pid,
+				   .sigign = ignored_signals() };
 	int proc = spawnv(SH_PATH, argv, &opts);
 	restore_fds(&sv);
 	free(state);

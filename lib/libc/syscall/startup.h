@@ -18,7 +18,7 @@
 
 #include <stdint.h>
 
-#define STARTUP_MAGIC 0x33505453u   /* "STP3" */
+#define STARTUP_MAGIC 0x34505453u   /* "STP4" */
 
 struct startup_hdr {
 	uint32_t magic;
@@ -27,6 +27,9 @@ struct startup_hdr {
 	uint32_t nfds;
 	uint32_t nhandles;
 	uint32_t cwd;           /* offset of the working directory */
+	uint32_t pad;
+	uint64_t sigign;        /* signals to ignore (bit sig - 1), as exec keeps them */
+	uint64_t sigmask;       /* signals to block */
 };
 
 /*

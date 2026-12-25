@@ -86,6 +86,19 @@ static void default_action(int sig)
 	sigaction(sig, &sa, NULL);
 }
 
+/*
+ * The signals trap '' ignores, which the commands we start ignore too
+ * (as exec would leave them); not those we ignore only for ourselves.
+ */
+unsigned long long ignored_signals(void)
+{
+	unsigned long long set = 0;
+	for (int sig = 1; sig < NSIG && sig <= 64; sig++)
+		if (traps[sig] && !*traps[sig])
+			set |= 1ull << (sig - 1);
+	return set;
+}
+
 /* Run the traps of the signals that came since the last time. */
 void run_traps(void)
 {
@@ -134,7 +147,7 @@ int trap_builtin(int argc, char **argv)
 		return 2;
 	const char *action = argv[i];
 	bool reset = strcmp(action, "-") == 0;
-	if (strspn(action, "0123456789") == strlen(action))
+	if (*action && strspn(action, "0123456789") == strlen(action))
 		reset = true;           /* (all operands are conditions) */
 	else
 		i++;

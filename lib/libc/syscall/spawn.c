@@ -12,6 +12,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,7 +137,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 
 	struct startup_hdr *h = (struct startup_hdr *)block;
 	*h = (struct startup_hdr){ .magic = STARTUP_MAGIC, .argc = argc, .envc = envc,
-				   .nfds = nfds, .nhandles = nnamed };
+				   .nfds = nfds, .nhandles = nnamed, .sigign = opts->sigign,
+				   .sigmask = opts->sigmask };
 	memcpy(h + 1, fds, nfds * sizeof(fds[0]));
 	struct startup_handle *sh = (struct startup_handle *)(block + named_at);
 	size_t pos = str_at;
@@ -371,12 +374,33 @@ static long path_from(const char *dir, const char *path, char *out)
 	return abspath(AT_FDCWD, tmp, out);
 }
 
+/* posix_spawn's signals for the child: see below. */
+static void spawn_signals(const posix_spawnattr_t *attr, struct spawn_opts *opts)
+{
+	sigset_t mask;
+	if (attr && (attr->__flags & POSIX_SPAWN_SETSIGMASK))
+		mask = attr->__mask;
+	else
+		pthread_sigmask(SIG_BLOCK, NULL, &mask);
+	for (int sig = 1; sig <= 64 && sig < _NSIG; sig++) {
+		struct sigaction sa;
+		uint64_t bit = 1ull << (sig - 1);
+		if (sigismember(&mask, sig) == 1)
+			opts->sigmask |= bit;
+		if (attr && (attr->__flags & POSIX_SPAWN_SETSIGDEF) && sigismember(&attr->__def, sig) == 1)
+			continue;
+		if (sigaction(sig, NULL, &sa) == 0 && sa.sa_handler == SIG_IGN)
+			opts->sigign |= bit;
+	}
+}
+
 /*
  * posix_spawn: the file actions are done on a copy of our descriptor
  * table, which becomes the child's, less the descriptors then marked
  * close-on-exec; those it opens are opened here.
- * Of the attributes, the process group is kept; the child starts with
- * no signal blocked or caught anyway.
+ * Of the attributes, the process group and the signals are kept: the
+ * child ignores what we ignore, less POSIX_SPAWN_SETSIGDEF's, and blocks
+ * what we block, or POSIX_SPAWN_SETSIGMASK's (exec's rules).
  */
 int __inix_posix_spawn(pid_t *res, const char *path, const posix_spawn_file_actions_t *fa,
 		       const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
@@ -473,6 +497,7 @@ int __inix_posix_spawn(pid_t *res, const char *path, const posix_spawn_file_acti
 			opts.flags |= SPAWN_SETPGID;
 			opts.pgid = attr->__pgrp;
 		}
+		spawn_signals(attr, &opts);
 		r = search ? spawn_search(path, argv, envp, &opts) : spawnve(path, argv, envp, &opts);
 	}
 	/* (The files are not needed any more once the child has its handles.) */

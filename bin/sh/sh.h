@@ -184,6 +184,7 @@ int printf_main(int argc, char **argv); /* bin/printf/printf.c */
 /* sh.c */
 void sh_exit(int status) __attribute__((noreturn));
 void run_traps(void);
+unsigned long long ignored_signals(void);
 int trap_builtin(int argc, char **argv);
 int run_file(const char *path, bool must_exist);
 extern volatile int pending_signals;
