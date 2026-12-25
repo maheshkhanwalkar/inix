@@ -16,7 +16,7 @@ set -eu
 dir=$1
 days=36500
 
-# Made aside, then renamed into place: a make beside us may be at it too.
+# Made aside, then renamed into place: a run beside us may be using them.
 tmp=$(mktemp -d "${dir%/}.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -35,4 +35,8 @@ rm -f ca.key ca.srl server.csr server.ext
 chmod 644 ca.pem server.pem
 
 cd - >/dev/null
-mv -T "$tmp" "$dir" 2>/dev/null || [ -f "$dir/server.pem" ]
+mv -T "$tmp" "$dir" 2>/dev/null && exit 0
+# Made before (by an older mkcerts.sh): replaced, in two renames.
+old=$(mktemp -d "${dir%/}.old.XXXXXX")
+mv -T "$dir" "$old" && mv -T "$tmp" "$dir"
+rm -rf "$old"
