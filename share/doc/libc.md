@@ -40,7 +40,9 @@ kernel, servers
   - `reboot`, `getpass`, `openpty`;
   - `if_nametoindex`;
   - the resolver's fallback name servers;
-  - `__tz.c`, so `/etc/localtime` may be a POSIX TZ string.
+  - `__tz.c`, so `/etc/localtime` may be a POSIX TZ string, and a
+    changed zone file is read again (looked at each half second), so
+    that programs that run on follow a new time zone.
 - **Inix's own functions** are in `lib/libc/inix` and declared in
   `<inix/...>`:
   - the name service and the server loop (`<inix/server.h>`);

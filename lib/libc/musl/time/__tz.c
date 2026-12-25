@@ -1,6 +1,10 @@
 /*
  * musl's, but a zone file may also be text: one POSIX TZ string, as
  * /etc/localtime is on Inix ("UTC0", "NZST-12NZDT,M9.5.0,M4.1.0/3").
+ * And so that programs that run on (cron, syslogd) follow a change,
+ * the zone file is looked at again, when asked the local time half a
+ * second or more since it last was, and read again if its inode, size
+ * or time has changed (tzset(8) renames a new file over the old).
  */
 #include "time_impl.h"
 #include <stdint.h>
@@ -8,7 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <ctype.h>
+#include <fcntl.h>
 #include "libc.h"
 #include "lock.h"
 #include "fork_impl.h"
@@ -39,6 +45,40 @@ static size_t map_size;
 static char old_tz_buf[32];
 static char *old_tz = old_tz_buf;
 static size_t old_tz_size = sizeof old_tz_buf;
+
+/* The zone file read ("" if none), and it then (st_ino 0: not there). */
+static char zone_file[PATH_MAX];
+static struct stat zone_st;
+static long long checked_ns;            /* CLOCK_MONOTONIC */
+#define CHECK_NS 500000000LL
+
+/* Note the zone file before it is read (so a change meanwhile is seen later). */
+static void zone_file_seen(const char *path)
+{
+	size_t l = strlen(path);
+	if (l >= sizeof zone_file) {
+		zone_file[0] = 0;
+		return;
+	}
+	memcpy(zone_file, path, l+1);
+	if (__fstatat(AT_FDCWD, path, &zone_st, 0)) zone_st.st_ino = 0;
+}
+
+/* Has the zone file changed since read?  Looked at each CHECK_NS only. */
+static int zone_file_changed(void)
+{
+	struct timespec ts;
+	struct stat st;
+	if (!zone_file[0]) return 0;
+	__clock_gettime(CLOCK_MONOTONIC, &ts);
+	long long now = ts.tv_sec * 1000000000LL + ts.tv_nsec;
+	if (now - checked_ns < CHECK_NS) return 0;
+	checked_ns = now;
+	if (__fstatat(AT_FDCWD, zone_file, &st, 0)) return zone_st.st_ino != 0;
+	return st.st_ino != zone_st.st_ino || st.st_dev != zone_st.st_dev ||
+	       st.st_size != zone_st.st_size || st.st_mtim.tv_sec != zone_st.st_mtim.tv_sec ||
+	       st.st_mtim.tv_nsec != zone_st.st_mtim.tv_nsec;
+}
 
 static volatile int lock[1];
 volatile int *const __timezone_lockptr = lock;
@@ -140,7 +180,8 @@ static void do_tzset()
 	if (!s) s = "/etc/localtime";
 	if (!*s) s = __utc;
 
-	if (old_tz && !strcmp(s, old_tz)) return;
+	if (old_tz && !strcmp(s, old_tz) && !zone_file_changed()) return;
+	zone_file[0] = 0;
 
 	for (i=0; i<5; i++) r0[i] = r1[i] = 0;
 
@@ -176,8 +217,10 @@ static void do_tzset()
 	if (!posix_form) {
 		if (*s == ':') s++;
 		if (*s == '/' || *s == '.') {
-			if (!libc.secure || !strcmp(s, "/etc/localtime"))
+			if (!libc.secure || !strcmp(s, "/etc/localtime")) {
+				zone_file_seen(s);
 				map = __map_file(s, &map_size);
+			}
 		} else {
 			size_t l = strlen(s);
 			if (l <= NAME_MAX && !strchr(s, '.')) {
@@ -186,8 +229,10 @@ static void do_tzset()
 				for (try=search; !map && *try; try+=l+1) {
 					l = strlen(try);
 					memcpy(pathname-l, try, l);
+					zone_file_seen(pathname-l);
 					map = __map_file(pathname-l, &map_size);
 				}
+				if (!map) zone_file[0] = 0;
 			}
 		}
 		if (!map) s = __utc;
