@@ -694,15 +694,20 @@ static void find_word(const char *buf, size_t pos, struct word *w)
 	w->kind = word_cmd ? W_COMMAND : word_redirect ? W_FILE : W_ARG;
 }
 
-/* File names: those in the word's directory that start as it ends ('/' after directories). */
-static void complete_files(const char *t, bool dirs_only, struct cands *c)
+/*
+ * File names: those in the word's directory that start as it ends ('/'
+ * after directories); the directory is under root, if not NULL (and the
+ * names are without it).
+ */
+static void complete_files_in(const char *root, const char *t, bool dirs_only, struct cands *c)
 {
 	const char *slash = strrchr(t, '/');
 	const char *base = slash ? slash + 1 : t;
 	size_t dlen = base - t, blen = strlen(base);
-	char dir[PATH_MAX];
+	char dir[PATH_MAX], path[PATH_MAX];
 	snprintf(dir, sizeof(dir), "%.*s", (int)dlen, t);
-	DIR *d = opendir(dlen ? dir : ".");
+	snprintf(path, sizeof(path), "%s%s", root ? root : "", dlen ? dir : root ? "" : ".");
+	DIR *d = opendir(path);
 	if (!d)
 		return;
 	struct dirent *e;
@@ -715,7 +720,9 @@ static void complete_files(const char *t, bool dirs_only, struct cands *c)
 			continue;           /* (too long to be a path) */
 		bool is_dir = e->d_type == DT_DIR;
 		struct stat st;
-		if ((e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) && stat(full, &st) == 0)
+		char at[PATH_MAX];
+		snprintf(at, sizeof(at), "%s%s", root ? root : "", full);
+		if ((e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) && stat(at, &st) == 0)
 			is_dir = S_ISDIR(st.st_mode);
 		if (dirs_only && !is_dir)
 			continue;
@@ -725,6 +732,11 @@ static void complete_files(const char *t, bool dirs_only, struct cands *c)
 	}
 	closedir(d);
 	cand_sort(c);
+}
+
+static void complete_files(const char *t, bool dirs_only, struct cands *c)
+{
+	complete_files_in(NULL, t, dirs_only, c);
 }
 
 static void complete_commands(const char *t, struct cands *c)
@@ -820,6 +832,8 @@ static void complete_kind(const char *kind, const char *t, int section, struct c
 		for (int i = 0; inet_iflist(i, &ifc) == 0; i++)
 			if (strncmp(ifc.name, t, tl) == 0)
 				cand_add(c, ifc.name);
+	} else if (strcmp(kind, "zone") == 0) {
+		complete_files_in("/share/zoneinfo/", t, false, c);
 	} else if (strcmp(kind, "disk") == 0) {
 		for (int i = 0; ns_list(i, s, sizeof(s)) == 0; i++)
 			if (strncmp(s, "blk/", 4) == 0 && strncmp(s, t, tl) == 0)

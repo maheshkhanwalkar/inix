@@ -25,6 +25,9 @@ PROGS += sbin/keymap
 sbin/keymap_SRCS := sbin/keymap/keymap.c
 sbin/keymap_LIBS := libkbd
 
+PROGS += sbin/tzset
+sbin/tzset_SRCS := sbin/tzset/tzset.c
+
 # Disks: partitions, file systems and their checks.
 PROGS += sbin/gpt sbin/mkfs.ext2 sbin/fsck.ext2 sbin/mkfs.fat sbin/fsck.fat
 sbin/gpt_SRCS := sbin/gpt/gpt.c

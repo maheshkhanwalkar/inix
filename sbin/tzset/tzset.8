@@ -1,0 +1,25 @@
+.brief show or set the time zone
+.usage tzset [zone | rule | file]
+.usage tzset -l [area]
+.args zone
+tzset sets the system's time zone, /etc/localtime (localtime(5)), to
+one of:
+	a zone      a name in /share/zoneinfo: Europe/Berlin, Asia/Kolkata
+	a rule      a POSIX TZ rule: CET-1CEST,M3.5.0,M10.5.0/3
+	a file      a path (starting with / or .): a rule, or compiled
+	            zoneinfo, which is copied
+A rule is checked first.  Programs follow the change at once, cron and
+syslogd too: /etc/localtime is replaced whole.  tzset then shows the
+local time.  Only root may set the time zone.
+
+Without an operand, tzset shows the time zone's rule and the local
+time.
+
+The clock itself keeps UTC (and so does the hardware clock): the time
+zone only says how times are shown.  TZ, if set, overrides
+/etc/localtime for a program and those it starts, and may also be a
+zone: TZ=Asia/Tokyo date.
+.opt -l
+List the zones, with their rules; of an area only, if one is named
+(America, Europe, ...).
+.see localtime(5) date(1)

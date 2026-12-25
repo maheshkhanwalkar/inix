@@ -185,7 +185,13 @@ The keyboard:
     keymap de           # German, with AltGr and dead keys
 
 The time zone is `/etc/localtime`, a POSIX TZ string (`man 5
-localtime`), or `$TZ`.  The clock is kept by NTP (`/etc/timed.conf`):
+localtime`), or `$TZ`; `tzset` sets it, by a zone's name or a rule:
+
+    tzset -l Europe     # the zones of /share/zoneinfo, with their rules
+    tzset Europe/Berlin # as root; running programs follow at once
+    TZ=Asia/Tokyo date  # another zone, for one command
+
+The clock is kept by NTP (`/etc/timed.conf`):
 
     ntpdate             # how the clock is kept
     ntpdate -q pool.ntp.org

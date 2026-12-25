@@ -1,8 +1,10 @@
 .brief the local time zone
 .usage /etc/localtime
 /etc/localtime says the time zone, as a POSIX rule on one line (or it
-is a compiled zoneinfo file, whose last line is the rule).  The TZ
-variable, if set, says it instead; TZ=:file reads the rule from file.
+is a compiled zoneinfo file, whose last line is the rule); tzset(8)
+sets it, by a zone's name or a rule.  The TZ variable, if set, says it
+instead: a rule, a zone (TZ=Europe/Berlin, from /share/zoneinfo), or
+TZ=:file, which reads the rule from file.
 	std offset [dst [offset] [,start[/time],end[/time]]]
 std and dst are the names of standard and summer time, of three
 letters or more, or anything in <> ("<+0530>").  An offset is
@@ -24,4 +26,4 @@ a second whether /etc/localtime has changed (its inode, size or time),
 so programs that run for long follow a change at once.
 (Write a new file and rename it over the old: one edited in place, to
 the same size in the same second, looks the same.)
-.see date(1)
+.see tzset(8) date(1)

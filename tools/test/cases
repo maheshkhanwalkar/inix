@@ -445,6 +445,8 @@ $ man 5 pass<Tab>| head -n 1
 ^PASSWD\(5\)
 $ kill -s CON<Tab>$$; echo still here
 ^still here$
+$ tzset -l Asia/Kol<Tab>
+^Asia/Kolkata +IST-5:30$
 
 == job control
 $ sleep 30 &
@@ -720,3 +722,33 @@ $ grep -o '(user) system job$' /var/log/cron; grep -o '(user) user too$' /var/lo
 ^\(user\) echo \$\(whoami\) too; exit 3: exit status 3$
 $ crontab -r; crontab -u user -r; crontab -l; cp /tmp/crontab /etc/crontab; rm /tmp/crontab
 ^crontab: no crontab for root$
+
+== the time zone: tzset, zones by name, and a change that running programs follow
+$ cp /etc/localtime /tmp/localtime; tzset
+^UTC0$
+^... ... .. ..:..:.. UTC 20..$
+$ tzset Asia/Kolkata; tzset | head -n 1
+^... ... .. ..:..:.. IST 20..$
+^IST-5:30$
+# (syslogd, started before, stamps its lines in the new zone: 30 minutes off UTC)
+$ sleep 1; a=$(date +%H:%M); logger -t tztest hello; sleep 1; b=$(date +%H:%M); grep tztest /var/log/messages | grep -cE " ($a|$b):"
+^1$
+$ tzset 'EST5EDT,M3.2.0,M11.1.0'; cat /etc/localtime
+^... ... .. ..:..:.. E[SD]T 20..$
+^EST5EDT,M3.2.0,M11.1.0$
+$ echo '<+0545>-5:45' > /tmp/zone; tzset /tmp/zone; TZ=Asia/Tokyo date +%Z
+^... ... .. ..:..:.. \+0545 20..$
+^JST$
+$ tzset -l Europe | grep Berlin; tzset -l America/Argentina
+^Europe/Berlin +CET-1CEST,M3\.5\.0,M10\.5\.0/3$
+^America/Argentina/Buenos_Aires +<-03>3$
+$ tzset Mars/Olympus; tzset 'EST5EDT,M13.2.0,M11.1.0'; tzset -l Mars
+^tzset: Mars/Olympus: neither a zone \(tzset -l\) nor a rule \(localtime\(5\)\)$
+^tzset: EST5EDT,M13\.2\.0,M11\.1\.0: neither a zone
+^tzset: Mars: no such area$
+$ su user
+$ tzset UTC
+^tzset: only root may set the time zone$
+$ exit
+$ cp /tmp/localtime /etc/localtime; rm /tmp/localtime /tmp/zone; date +%Z
+^UTC$

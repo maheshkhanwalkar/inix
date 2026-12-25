@@ -129,6 +129,15 @@ $(DESTDIR)/share/keymaps/%: share/keymaps/%
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(KEYMAPS))
 
+# Time zones by name (tzset(8), TZ=Europe/Berlin), in /share/zoneinfo:
+# each a POSIX rule, the last line of tzdata's compiled file (2026f's;
+# refresh with tail -n 1 /usr/share/zoneinfo/NAME).
+ZONES := $(shell find share/zoneinfo -type f)
+$(DESTDIR)/share/zoneinfo/%: share/zoneinfo/%
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+INSTALLED += $(addprefix $(DESTDIR)/,$(ZONES))
+
 ROOT_DIRS := boot data dev home mnt proc root srv tmp var
 
 $(INITRD): $(INSTALLED)
