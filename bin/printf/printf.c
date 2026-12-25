@@ -244,6 +244,11 @@ static void format_once(const char *f)
 
 int printf_main(int argc, char **argv)
 {
+	/* "--" ends the options, of which there are none: printf -- '-x'. */
+	if (argc > 1 && strcmp(argv[1], "--") == 0) {
+		argv++;
+		argc--;
+	}
 	if (argc < 2) {
 		fprintf(stderr, "usage: printf format [arg...]\n");
 		return 2;
