@@ -9,8 +9,15 @@
  * zeroed), which is fine: a new inode is written whole.
  *
  * Bitmaps and descriptors change in the cache and in gds[]; their
- * checksums are brought up to date when they are written back, at the
- * end of each request (groups_write).
+ * checksums are brought up to date when they are written back, at each
+ * commit (groups_write).
+ *
+ * A block freed is only marked free at the next commit.  File data goes
+ * to the disk directly, ahead of the commit that records its blocks, so
+ * a block given to another file before the freeing is committed could
+ * have that file's data written into it while, should the system stop
+ * before the commit, the old file still has it.  So until then nothing
+ * else may have it: block_free notes it, and groups_write frees it.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -19,6 +26,10 @@
 #include "ext2fs.h"
 
 static bool *gd_dirty, *bbm_dirty, *ibm_dirty;  /* descriptor, block and inode bitmap */
+
+static struct run { uint64_t start, count; } *freed;    /* since the last commit */
+static size_t nfreed, freed_cap;
+static uint64_t freed_blocks;
 
 uint64_t gd_block_bitmap(const struct ext2_gd *g)
 {
@@ -207,10 +218,43 @@ int block_alloc(uint64_t goal, uint64_t *out)
 	return -ENOSPC;
 }
 
+/* Note a block freed (see the top), a run at a time. */
 int block_free(uint64_t blk)
 {
 	if (blk < sb.first_data_block || blk >= nblocks)
 		return -EIO;
+	struct run *last = nfreed ? &freed[nfreed - 1] : NULL;
+	if (last && blk == last->start + last->count) {
+		last->count++;
+	} else {
+		if (nfreed == freed_cap) {
+			size_t cap = freed_cap ? 2 * freed_cap : 64;
+			struct run *f = realloc(freed, cap * sizeof(*f));
+			if (!f)
+				return -ENOMEM;
+			freed = f;
+			freed_cap = cap;
+		}
+		freed[nfreed++] = (struct run){ blk, 1 };
+	}
+	freed_blocks++;
+	/*
+	 * Forget what the cache holds of it: a dirty copy (of a map block,
+	 * say) written later would land on whatever the block holds by then.
+	 */
+	binval(blk, 1);
+	return 0;
+}
+
+/* Blocks freed and not yet committed: to be counted as free. */
+uint64_t blocks_freed(void)
+{
+	return freed_blocks;
+}
+
+/* Mark a block free in its bitmap. */
+static int block_release(uint64_t blk)
+{
 	uint32_t g = (blk - sb.first_data_block) / sb.blocks_per_group;
 	uint32_t bit = (blk - sb.first_data_block) % sb.blocks_per_group;
 	int err = -EIO;
@@ -227,12 +271,6 @@ int block_free(uint64_t blk)
 		group_changed(g);
 	}
 	brelse(b);
-	/*
-	 * Forget what the cache holds of it: a dirty copy (of a map block,
-	 * say) written later would land on whatever the block holds then,
-	 * such as file data, which goes to the disk directly.
-	 */
-	binval(blk, 1);
 	return 0;
 }
 
@@ -341,10 +379,19 @@ int super_write(void)
 	return bcache_io(1024, &sb, sizeof(sb), true);
 }
 
-/* Bring the bitmaps' and descriptors' checksums up to date, and write them. */
+/*
+ * For a commit: free the blocks freed since the last, bring the bitmaps'
+ * and descriptors' checksums up to date, and write them.
+ */
 int groups_write(void)
 {
 	int r;
+	for (; nfreed > 0; nfreed--) {
+		struct run *f = &freed[nfreed - 1];
+		for (; f->count > 0; f->count--, freed_blocks--)
+			if ((r = block_release(f->start + f->count - 1)) < 0)
+				return r;
+	}
 	for (uint32_t g = 0; g < ngroups; g++) {
 		struct ext2_gd *gd = &gds[g];
 		struct buf *b;

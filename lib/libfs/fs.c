@@ -24,12 +24,20 @@
  * waiting writer in before new readers.  The open file table, which
  * opens add to while others look, has a lock of its own; what a request
  * builds its answer in is its thread's.
+ *
+ * Commits.  A modifying request leaves its changes in memory (the block
+ * cache, the file system's own tables) and marks the file system dirty.
+ * A thread of their own commits them (ops->sync) COMMIT_SECONDS after
+ * the first, running alone, so a commit holds whole requests; so do one
+ * asked for by the file system (ops->sync_due), and fsync and sync,
+ * which also flush the disk's cache (bsync).
  */
 #include <errno.h>
 #include <sys/epoll.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -95,6 +103,82 @@ static void rw_exit(bool alone)
 	if (alone || --fs_lock.readers == 0)
 		pthread_cond_broadcast(&fs_lock.cv);
 	pthread_mutex_unlock(&fs_lock.m);
+}
+
+/* ------------------------------------------------------------ commits */
+
+static struct {
+	pthread_mutex_t m;
+	pthread_cond_t cv;              /* signalled when it becomes dirty */
+	bool dirty;                     /* changed since the last commit */
+	bool each;                      /* no committer thread: commit every change */
+} commit = { .m = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+
+static void set_dirty(bool dirty)
+{
+	pthread_mutex_lock(&commit.m);
+	if (dirty && !commit.dirty)
+		pthread_cond_signal(&commit.cv);
+	commit.dirty = dirty;
+	pthread_mutex_unlock(&commit.m);
+}
+
+/* Commit what changed (running alone). */
+static int commit_now(void)
+{
+	if (!ops->sync)
+		return 0;
+	set_dirty(false);
+	int r = ops->sync();
+	if (r < 0)
+		set_dirty(true);        /* (try again later) */
+	return r;
+}
+
+/* After a request that may have changed something (running alone). */
+static void changed(void)
+{
+	if (!ops->sync)
+		return;
+	set_dirty(true);
+	if (commit.each || (ops->sync_due && ops->sync_due()))
+		commit_now();
+}
+
+/*
+ * fsync and sync: everything on the medium (running alone).  Not if the
+ * commit failed: what it left dirty must not go in place unjournaled.
+ */
+static int sync_all(void)
+{
+	int r = commit_now();
+	return r < 0 ? r : bsync();
+}
+
+/*
+ * The committer: once something changes, wait COMMIT_SECONDS and commit
+ * whatever has by then (unless a sync did meanwhile).
+ */
+static void committer(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		pthread_mutex_lock(&commit.m);
+		while (!commit.dirty)
+			pthread_cond_wait(&commit.cv, &commit.m);
+		pthread_mutex_unlock(&commit.m);
+		struct timespec ts = { COMMIT_SECONDS, 0 };
+		while (nanosleep(&ts, &ts) < 0)
+			;
+		rw_enter(true);
+		pthread_mutex_lock(&commit.m);
+		bool dirty = commit.dirty;
+		pthread_mutex_unlock(&commit.m);
+		int r = dirty ? commit_now() : 0;
+		rw_exit(true);
+		if (r < 0)
+			fprintf(stderr, "fs: commit: %s\n", strerror(-r));
+	}
 }
 
 bool fs_dirbuf_add(struct fs_dirbuf *b, uint64_t ino, unsigned type,
@@ -703,7 +787,7 @@ static long file_request(const struct open_file *f, const struct ipc_msg *req, c
 			return -EBADF;
 		return ops->truncate ? ops->truncate(f->node, req->w[0]) : -EROFS;
 	case FILE_SYNC:
-		return bsync();
+		return sync_all();
 	case FILE_LOCK: {
 		/* A process's locks need the access they are for; an open file's do not. */
 		int32_t pid = caller_pid(req);
@@ -745,7 +829,8 @@ static void released(void)
 			continue;               /* (a failed open's) */
 		if (ops->stat(f.node, &st) == 0)
 			lock_drop(st.st_ino, LOCK_FILE_OWNER | badge);
-		put(f.node);
+		put(f.node);            /* (the last of a file unlinked while open frees it) */
+		changed();
 	}
 }
 
@@ -769,10 +854,8 @@ static bool modifies(const struct ipc_msg *req)
 static long do_unmount(const struct ipc_msg *req, struct ipc_msg *reply)
 {
 	long r = open_files() && req->w[0] != 1 ? -EBUSY : ops->unmount ? ops->unmount() : 0;
-	if (r == 0 && ops->sync)
-		r = ops->sync();
 	if (r == 0)
-		r = bsync();
+		r = sync_all();
 	if (r == 0) {
 		reply->w[0] = 0;
 		ipc_reply(req->token, reply);
@@ -824,11 +907,8 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		r = file_request(&f, req, buf, reply);
 	else
 		r = -EBADF;
-	if (ops->sync && modifies(req)) {
-		int err = ops->sync();
-		if (err < 0 && r >= 0)
-			r = err;
-	}
+	if (modifies(req))
+		changed();
 	return r;
 }
 
@@ -893,6 +973,8 @@ void fs_serve(const struct fs_ops *fs_ops)
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		exit(1);
+	if (ops->sync && thread_create(committer, NULL, 0) < 0)
+		commit.each = true;
 	worker(NULL);
 	exit(1);                /* (no memory for even one) */
 }

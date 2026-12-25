@@ -15,14 +15,17 @@
  * (v2, v3) a transaction whose descriptor or commit block is bad ends
  * the log, and a block whose copy is bad is not replayed.
  *
- * Writing, each request's changes are one transaction, done at once
- * (libfs syncs after every request): the dirty metadata blocks, kept
+ * Writing, a transaction is the changes of the requests since the last
+ * commit, which libfs asks for between requests: a few seconds after a
+ * change, on fsync and sync, and as soon as the transaction would fill
+ * half the log (journal_nearly_full).  The dirty metadata blocks, kept
  * in the cache until then, go to the start of the log, then the commit
  * block, then their places, and the log is marked empty again, with
  * the disk's cache flushed between the steps so that each is on the
  * medium before the next begins.  File data is written before (straight
- * to the disk, during the request), as ext4's ordered mode has it.  So
- * the log holds at most one transaction, which also makes revoking
+ * to the disk, during the requests), as ext4's ordered mode has it; a
+ * block freed is not reused before the commit that frees it (group.c).
+ * So the log holds at most one transaction, which also makes revoking
  * unnecessary: an emptied log replays nothing over blocks reused since.
  */
 #include <errno.h>
@@ -420,6 +423,23 @@ static int log_blocks(uint32_t at, struct buf **b, unsigned k, uint8_t *desc, ui
 	return jio(at, desc, true);
 }
 
+/* The descriptor blocks for n blocks, and the commit block. */
+static unsigned overhead(unsigned n)
+{
+	unsigned per_desc = (bs - 12 - (csums() ? 4 : 0) - 16) / tag_size();
+	return (n + per_desc - 1) / per_desc + 1;
+}
+
+/*
+ * Would a commit now fill more than half the log?  Then it is due: the
+ * next request's changes must still fit with what is there.
+ */
+bool journal_nearly_full(void)
+{
+	unsigned n = bdirty_count();
+	return n + overhead(n) > (jend - jfirst) / 2;
+}
+
 /* Commit the dirty blocks as one transaction, and write them in place. */
 int journal_commit(void)
 {
@@ -432,8 +452,7 @@ int journal_commit(void)
 	if (n == 0)
 		return 0;
 	unsigned per_desc = (bs - 12 - (csums() ? 4 : 0) - 16) / tag_size();
-	unsigned ndesc = (n + per_desc - 1) / per_desc;
-	if (ndesc + n + 1 > jend - jfirst) {
+	if (n + overhead(n) > jend - jfirst) {
 		if (!warned)
 			fprintf(stderr, "ext2fs: a change too large for the journal: not journaled\n");
 		warned = true;

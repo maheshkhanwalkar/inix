@@ -358,7 +358,9 @@ static long force_unmount(const char *path)
  * what they show in the mount table, so going backwards takes them
  * first; passes go on while they free something.  The unmounts are
  * forced: files still open do not stop them.  /srv is ours, and we are
- * busy here: it stays, with nothing to write back.
+ * busy here: it stays, with nothing to write back.  The root stays too,
+ * but writes everything back (fsync of it: not VFS_SYNC, which would ask
+ * /srv too, which we, here, cannot answer).
  */
 long shutdown_system(unsigned how)
 {
@@ -377,6 +379,11 @@ long shutdown_system(unsigned how)
 			if (strcmp(paths[i], "/") != 0 && strcmp(paths[i], "/srv") != 0 &&
 			    force_unmount(paths[i]) == 0)
 				progress = true;
+	}
+	int fd = open("/", O_RDONLY);
+	if (fd >= 0) {
+		fsync(fd);
+		close(fd);
 	}
 	n = vfs >= 0 ? list_mounts(paths) : 0;
 	for (int i = 0; i < n; i++)

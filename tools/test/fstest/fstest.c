@@ -9,12 +9,15 @@
  * extents), a sparse file of a block every other block written out of
  * order (thousands of extents: the extent tree grows and splits),
  * truncations, symbolic links short and long, hard links, renames
- * across directories.  At the end it removes everything, and the file
- * system must have as many free blocks and inodes as before.  Prints
- * "fstest: N failed".
+ * across directories; threads making, writing, reading and listing at
+ * once; the file system filled, and filled again as soon as emptied
+ * (blocks freed must be had again before their commit).  At the end it
+ * removes everything, and the file system must have as many free blocks
+ * and inodes as before.  Prints "fstest: N failed".
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -209,6 +212,95 @@ static void links(void)
 	check("link counts", stat(path("b"), &st) == 0 && st.st_nlink == 3);
 }
 
+/*
+ * Threads at once, each with a file of its own in one directory: write
+ * it, read it back, stat it, and list the directory, over and over.
+ */
+#define THREADS 4
+#define ROUNDS 40
+
+static void *worker(void *arg)
+{
+	long id = (long)arg;
+	char name[300], buf[8192], back[8192];
+	long bad = 0;
+
+	snprintf(name, sizeof(name), "%s/t/f%ld", top, id);
+	for (int round = 0; round < ROUNDS && !bad; round++) {
+		size_t len = 1000 + round * 150 + id * 7;
+		for (size_t i = 0; i < len; i++)
+			buf[i] = (char)(id * 31 + round + i);
+		int fd = open(name, O_RDWR | O_CREAT | O_TRUNC, 0644);
+		struct stat st;
+		if (fd < 0 || write(fd, buf, len) != (ssize_t)len ||
+		    pread(fd, back, len, 0) != (ssize_t)len || memcmp(buf, back, len) != 0 ||
+		    fstat(fd, &st) < 0 || st.st_size != (off_t)len)
+			bad = 1 + round;
+		if (fd >= 0)
+			close(fd);
+		char dir[300];
+		snprintf(dir, sizeof(dir), "%s/t", top);
+		DIR *d = opendir(dir);
+		int seen = 0;
+		struct dirent *e;
+		while (d && (e = readdir(d)))
+			seen += e->d_name[0] == 'f';
+		if (d)
+			closedir(d);
+		if (seen < 1 || seen > THREADS)
+			bad = 1000 + round;
+	}
+	return (void *)bad;
+}
+
+static void threads(void)
+{
+	pthread_t t[THREADS];
+	bool ok = mkdir(path("t"), 0755) == 0;
+	for (long i = 0; i < THREADS && ok; i++)
+		ok = pthread_create(&t[i], NULL, worker, (void *)i) == 0;
+	for (long i = 0; i < THREADS && ok; i++) {
+		void *r;
+		pthread_join(t[i], &r);
+		if (r) {
+			printf("thread %ld went wrong (at %ld)\n", i, (long)r);
+			ok = false;
+		}
+	}
+	check("threads at once", ok);
+}
+
+/* Write a file until the file system is full; its length, or -1. */
+static long long fill(const char *name)
+{
+	static char buf[65536];
+	long long len = 0;
+	memset(buf, 0x5a, sizeof(buf));
+	int fd = open(path(name), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0)
+		return -1;
+	for (;;) {
+		ssize_t n = write(fd, buf, sizeof(buf));
+		if (n <= 0)
+			break;
+		len += n;
+	}
+	bool full = errno == ENOSPC;
+	return close(fd) == 0 && full ? len : -1;
+}
+
+static void full(void)
+{
+	long long first = fill("full1");
+	check("filled", first > 0 && unlink(path("full1")) == 0);
+	long long again = fill("full2");
+	/* (Allow for blocks of the directory and of the file's map.) */
+	check("filled again at once", again > 0 && again + 64 * (long long)bsize >= first);
+	int fd = open(top, O_RDONLY);
+	check("emptied, and synced", unlink(path("full2")) == 0 && fd >= 0 && fsync(fd) == 0);
+	close(fd);
+}
+
 /* Remove what is under 'dir' (a path from top), and it. */
 static void remove_tree(const char *dir)
 {
@@ -254,6 +346,9 @@ int main(int argc, char **argv)
 	big();
 	sparse();
 	links();
+	threads();
+	if (!keep)
+		full();
 	if (keep) {
 		printf("fstest: %d failed (kept %s)\n", failures, top);
 		return failures != 0;

@@ -75,10 +75,16 @@ struct fs_ops {
 	/* The access and modification times (seconds; libfs fills in "now" and "unchanged"). */
 	int (*utimes)(struct fs_node *node, time_t atime, time_t mtime);
 	/*
-	 * Write back what is modified.  Called after every request that
-	 * modifies something, so that answered requests are on the disk.
+	 * Write back what is modified: a commit, after which the disk holds
+	 * the file system as the requests answered so far left it.  libfs
+	 * calls it between requests, never during one: within COMMIT_SECONDS
+	 * of a change, when sync_due says so, on fsync and sync (followed by
+	 * bsync), and before unmounting.  Until then a change is in memory
+	 * only, as on other systems.
 	 */
 	int (*sync)(void);
+	/* Optional: is a commit due now, after a modifying request? (a journal filling up) */
+	bool (*sync_due)(void);
 	/*
 	 * Optional: sizes and counts (libfs sets ST_RDONLY without write,
 	 * and the rest is 0 without statfs).
@@ -97,6 +103,8 @@ struct fs_ops {
  */
 struct cred;
 const struct cred *fs_caller(void);
+
+#define COMMIT_SECONDS 5               /* the longest a change waits for its commit */
 
 /* Announce ourselves to our parent and serve forever. */
 void fs_serve(const struct fs_ops *ops) __attribute__((noreturn));

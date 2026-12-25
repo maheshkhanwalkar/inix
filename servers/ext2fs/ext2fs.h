@@ -8,7 +8,7 @@
  *   extent.c   extent trees (ext4)
  *   dir.c      directories
  *   journal.c  the journal (ext3, ext4): recovery, and a transaction
- *              for each request
+ *              for each commit
  *   ext2fs.c   paths, the file system operations and mounting
  */
 #ifndef _EXT2FS_H_
@@ -217,11 +217,12 @@ uint64_t gd_inode_bitmap(const struct ext2_gd *g);
 uint64_t gd_inode_table(const struct ext2_gd *g);
 int groups_load(void);
 int block_alloc(uint64_t goal, uint64_t *out);
-int block_free(uint64_t blk);
+int block_free(uint64_t blk);           /* (free from the next commit) */
+uint64_t blocks_freed(void);
 int inode_alloc(uint32_t dir_ino, bool is_dir, uint32_t *out);
 int inode_free(uint32_t ino, bool is_dir);
 uint64_t free_blocks_count(void);
-int groups_write(void);                 /* descriptors and superblock, into the cache */
+int groups_write(void);                 /* for a commit: descriptors, superblock, frees */
 int super_write(void);
 
 /* inode.c */
@@ -269,5 +270,6 @@ extern bool journaling;                 /* each sync is a transaction */
 int journal_recover(void);
 int journal_open(void);
 int journal_commit(void);
+bool journal_nearly_full(void);
 
 #endif

@@ -949,8 +949,8 @@ static void m_put(struct fs_node *n)
 	pthread_mutex_unlock(&nodes_lock);
 	if (!last)
 		return;
-	if (n->unlinked && chain_free(entry_first(&n->de)) == 0)
-		bflush();
+	if (n->unlinked)
+		chain_free(entry_first(&n->de));
 	free(n);
 }
 

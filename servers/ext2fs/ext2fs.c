@@ -24,11 +24,16 @@
  *   refused     features it cannot read (inline data, encryption,
  *               meta_bg, ...)
  * A journal that needs recovery is replayed at mount.  With a journal,
- * each request's changes are one transaction (journal.c).
+ * each commit (libfs makes them every few seconds, and on fsync and
+ * sync) is one transaction (journal.c).
  *
  * Metadata (bitmaps, inodes, directories, map blocks) goes through the
  * block cache in file system blocks; file data is transferred directly,
  * in runs of contiguous blocks.
+ *
+ * Lookups and reads run in several threads at once, and the rest alone
+ * (<inix/fs.h>): the list of inodes in use is locked (inode.c), and
+ * nothing else the looking operations reach changes.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -64,6 +69,20 @@ uint32_t now(void)
 
 static int e_sync(void);
 static void e_put(struct fs_node *n);
+
+/*
+ * Blocks freed are not reused before the commit that frees them
+ * (group.c).  When space is short and some are waiting, a request that
+ * may allocate commits first, at its start, so that it does not fail
+ * for want of them: no request takes more than a few hundred blocks
+ * (its bulk data is at most 64 KiB).
+ */
+#define LOW_SPACE 1024
+
+static int make_room(void)
+{
+	return blocks_freed() && free_blocks_count() < LOW_SPACE ? e_sync() : 0;
+}
 
 /* ------------------------------------------------------------- paths */
 
@@ -146,8 +165,8 @@ static void e_put(struct fs_node *n)
 {
 	if (!node_put(n))
 		return;
-	if (n->in.links_count == 0 && !readonly && inode_release(n) == 0)
-		e_sync();
+	if (n->in.links_count == 0 && !readonly)
+		inode_release(n);
 	free(n);
 }
 
@@ -253,6 +272,8 @@ static ssize_t e_write(struct fs_node *n, off_t off, const void *buf, size_t len
 		return -EINVAL;
 	if (off < 0 || (uint64_t)off + len > max_size(n))
 		return -EFBIG;
+	if ((r = make_room()) < 0)
+		return r;
 	/*
 	 * Writing past the end leaves a hole, which reads as zeros; but the
 	 * rest of the old last block may hold what was cut off it.
@@ -329,7 +350,10 @@ static int make_node(const char *path, uint16_t mode, uid_t uid, gid_t gid,
 	size_t len;
 	uint32_t ino = 0;
 	struct entry e;
-	int r = resolve_parent(path, &dir, &name, &len);
+	int r = make_room();
+	if (r < 0)
+		return r;
+	r = resolve_parent(path, &dir, &name, &len);
 
 	if (r < 0)
 		return r;
@@ -426,9 +450,10 @@ static int e_link(const char *from, const char *to)
 	size_t len;
 	struct entry e;
 	uint32_t ino;
-	int r = resolve(from, &ino);
-
-	if (r < 0 || !(n = node_get(ino, &r)))
+	int r = make_room();
+	if (r < 0 || (r = resolve(from, &ino)) < 0)
+		return r;
+	if (!(n = node_get(ino, &r)))
 		return r;
 	if (n->in.links_count >= LINK_MAX_COUNT)
 		r = -EMLINK;
@@ -513,6 +538,8 @@ static int e_rename(const char *from, const char *to)
 
 	if (strncmp(to, from, flen) == 0 && to[flen] == '/')
 		return -EINVAL;                 /* a directory into itself */
+	if ((r = make_room()) < 0)
+		return r;
 	if ((r = resolve_parent(from, &sdir, &sname, &slen)) < 0)
 		return r;
 	if ((r = resolve_parent(to, &ddir, &dname, &dlen)) < 0)
@@ -599,7 +626,7 @@ static int e_utimes(struct fs_node *n, time_t atime, time_t mtime)
 static int e_statfs(struct statvfs *sv)
 {
 	bool is64 = has_incompat(INCOMPAT_64BIT);
-	uint64_t free = free_blocks_count();
+	uint64_t free = free_blocks_count() + blocks_freed();      /* (free from the next commit) */
 	uint64_t reserved = sb.r_blocks_count_lo | (is64 ? (uint64_t)sb.r_blocks_count_hi << 32 : 0);
 
 	sv->f_bsize = sv->f_frsize = bs;
@@ -618,6 +645,12 @@ static int e_sync(void)
 	if (r < 0)
 		return r;
 	return journaling ? journal_commit() : bflush();
+}
+
+/* A transaction about to outgrow the journal is committed at once. */
+static bool e_sync_due(void)
+{
+	return journaling && journal_nearly_full();
 }
 
 /* Mark the file system cleanly unmounted (the final sync writes it). */
@@ -787,7 +820,7 @@ static struct fs_ops ext2fs_ops = {
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
 	.rename = e_rename, .symlink = e_symlink, .link = e_link, .statfs = e_statfs,
 	.chmod = e_chmod, .chown = e_chown, .utimes = e_utimes, .sync = e_sync,
-	.unmount = e_unmount,
+	.sync_due = e_sync_due, .unmount = e_unmount,
 };
 
 int main(int argc, char **argv)
@@ -821,6 +854,7 @@ int main(int argc, char **argv)
 		ext2fs_ops.chown = NULL;
 		ext2fs_ops.utimes = NULL;
 		ext2fs_ops.sync = NULL;
+		ext2fs_ops.sync_due = NULL;
 		ext2fs_ops.unmount = NULL;
 	}
 	fs_serve(&ext2fs_ops);

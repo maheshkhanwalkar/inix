@@ -124,7 +124,10 @@ type of its own:
   `symlink`, `link`, `chmod`, `chown`, `utimes`, `statfs`, `unmount`:
   optional.  Leaving one out makes it fail with `EROFS`, `EPERM` or
   `ENOSYS`;
-- `sync`: write back what changed.
+- `sync`: write back what changed (a commit), and `sync_due`: is one
+  due now?  Both optional;
+- `concurrent`: a flag, set if lookups and reads may run in several
+  threads at once (below).
 
 It then calls `fs_serve(&ops)`.  libfs does the rest.
 
@@ -146,9 +149,27 @@ It then calls `fs_serve(&ops)`.  libfs does the rest.
 - **Links.**  libfs finds symbolic links on each path and answers
   `FS_FOLLOW` for them, so operations only see paths without links on
   the way.
-- **Durability.**  After every request that changes something, libfs
-  calls the file system's `sync`, so an answered request is on the
-  disk.
+- **Commits.**  A request that changes something leaves the change in
+  memory and marks the file system dirty.  A thread of libfs's calls
+  `sync` `COMMIT_SECONDS` (5) after the first change, between requests,
+  so a commit holds whole requests.  So does `fsync`, and `sync(2)`,
+  which the VFS passes on as `FILE_SYNC` to every file system the
+  namespace sees (`VFS_SYNC`); both then flush the disk's cache.  A
+  file system may ask for a commit sooner (`sync_due`: ext2fs, when its
+  journal would be half full).  Unmounting commits, and init's shutdown
+  unmounts everything and syncs the root.  So, as on other systems, a
+  crash loses up to the last few seconds of changes, and an
+  application that must not lose one calls `fsync`.
+- **Threads.**  A file system that sets `concurrent` (ext2fs, msdosfs)
+  is served by a pool of up to 8 threads, grown as the VFS's is, so
+  that a request waiting for the disk does not hold up the others.
+  Lookups, `stat`, `read` and `readdir` run together; anything that
+  changes something, or uses a table that those do not lock (file
+  locks, `statfs`, sync, unmount, the kernel's notifications), runs
+  alone, with nothing else under way.  A readers-writer lock that lets
+  a waiting writer in first keeps them apart.  The file system locks
+  whatever its looking operations change themselves: its table of nodes
+  in use, say.  Other file systems are served one request at a time.
 - **`O_CREAT` cleanup.**  An open with `O_CREAT` that fails after
   creating the file removes it again.
 - **Locks** (`FILE_LOCK`, `lib/libfs/lock.c`): POSIX record locks,
@@ -161,13 +182,16 @@ It then calls `fs_serve(&ops)`.  libfs does the rest.
 **The block cache** (`<inix/bcache.h>`, `lib/libfs/bcache.c`) is a hash
 table of buffers by block number, with an LRU list of those nobody
 holds.  The calls are `bread`, `bget`, `bdirty`, `brelse`, `bflush` and
-`bsync`.  It is a fixed set of buffers, except that a journalling file
-system may keep dirty blocks until its commit, and the cache grows for
-them.  File data mostly bypasses the cache: `bdirect_io` transfers runs
-of contiguous blocks straight between the disk and the request's
-buffer.
+`bsync`.  It starts with a fixed set of buffers, and grows when all are
+held: by dirty blocks a journalling file system keeps until its commit,
+or by threads holding them all at once.  File data mostly bypasses the
+cache: `bdirect_io` transfers runs of contiguous blocks straight
+between the disk and the request's buffer.
 
-File system servers are single-threaded, so the cache has no locking.
+Several threads may use the cache: its table, list and counts are under
+a lock.  A block being read in is in the table already, marked busy, so
+a second thread wanting it waits for that read, not the disk, and
+others carry on.
 
 ## devfs
 
@@ -239,8 +263,8 @@ Its parts (`servers/ext2fs/ext2fs.h`):
 | `csum.c` | CRC32C on all metadata (metadata_csum), CRC16 on group descriptors (uninit_bg) |
 | `journal.c` | the JBD2 journal |
 
-**The journal.**  With a journal, each request's changes are one
-transaction, committed before the request is answered:
+**The journal.**  With a journal, the changes of the requests since
+the last commit are one transaction (see Commits, above):
 
 1. File data is written first, straight to the disk, as in ext4's
    ordered mode.
@@ -250,7 +274,12 @@ transaction, committed before the request is answered:
 4. The log is marked empty.
 
 The disk's cache is flushed between the steps.  The log holds at most
-one transaction, so no revoke records are needed.  A journal left by a
+one transaction, so no revoke records are needed.  A block freed is not
+used again until the commit that frees it: file data goes to the disk
+ahead of its commit, and must not land in a block that a crash would
+give back to the file it was freed from.  When space runs short, a
+request that may allocate commits first, so that waiting frees are had
+again.  A journal left by a
 crash is replayed at mount, as jbd2 replays it, checksums included.
 
 ## Block devices
