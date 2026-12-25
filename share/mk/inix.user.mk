@@ -97,7 +97,7 @@ $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 	$(Q)$(OBJCOPY) --strip-debug $$< $$@
 INSTALLED += $(DESTDIR)/$$($(1)_DEST)
 endef
-INSTALLED :=
+INSTALLED := $(addprefix $(DESTDIR)/tests/,$(TEST_SCRIPTS))
 $(foreach p,$(PROGS),$(eval $(call user-prog,$(p))))
 
 # Configuration files and directories of the root file system.

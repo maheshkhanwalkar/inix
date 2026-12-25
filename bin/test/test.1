@@ -1,0 +1,29 @@
+.brief check files, compare strings and numbers
+.usage test expression
+.usage [ expression ]
+.args file...
+test exits 0 if the expression is true, 1 if it is false, and 2 if it
+is not an expression.  [ is the same, with a ] after the expression.
+The shell has both as builtins.
+.sh FILES
+	-e file   it exists              -f file   a regular file
+	-d file   a directory            -L file   a symbolic link (-h too)
+	-b -c -p -S file                 a block or character device, a
+	                                 pipe, a socket
+	-r -w -x file                    readable, writable, executable
+	-s file   not empty              -u -g file  set-user (group) id
+	-O -G file                       owned by our user (group)
+	a -nt b   newer than b           a -ot b   older than b
+	a -ef b   the same file
+	-t fd     the descriptor is a terminal
+.sh STRINGS AND NUMBERS
+	s         not empty              -n s      not empty
+	-z s      empty                  a = b     equal (== too)
+	a != b    not equal              a < b, a > b  ordered (quote them)
+	a -eq b   equal numbers          -ne -lt -le -gt -ge  the others
+.sh COMBINING
+	! e       not                    e -a e    and
+	e -o e    or                     ( e )     grouping (quote them)
+With up to four arguments their number decides what they mean, as POSIX
+says (so [ -n ] is true: "-n" is not empty).
+.see sh(1)

@@ -1,0 +1,21 @@
+.brief formatted output
+.usage printf format [arg ...]
+printf writes the format, with each conversion in it replaced by the
+next argument.  It goes through the format again while arguments are
+left.  The shell has it as a builtin.
+.sh CONVERSIONS
+	%s        a string               %b        a string with escapes
+	%d %i     a number               %u %o %x %X  unsigned: decimal,
+	                                 octal, hexadecimal
+	%c        a string's first character
+	%f %e %g  a floating-point number (%F %E %G %a %A too)
+	%%        a %
+Between the % and the letter may come flags (- + space # 0), a width
+and a .precision, as in C; * takes either from an argument.  A missing
+argument is empty (0 for numbers); a number may be written 'c, the code
+of the character c.
+.sh ESCAPES
+	\n newline   \t tab   \\ backslash   \a \b \f \r \v \e
+	\" \'        quotes   \NNN          the character in octal
+In a %b argument, \0NNN is octal and \c ends all output.
+.see echo(1) sh(1)

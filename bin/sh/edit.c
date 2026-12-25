@@ -451,6 +451,12 @@ void edit_remember(const char *line)
 
 int edit_history(int argc, char **argv)
 {
+	static bool loaded;
+	if (!*hist_path && !loaded) {
+		/* A subshell (history | grep ...): the history so far is in the file. */
+		loaded = true;
+		edit_init();
+	}
 	if (argc == 2 && strcmp(argv[1], "-c") == 0) {
 		for (int i = 0; i < nhistory; i++)
 			free(history[i]);
@@ -1185,6 +1191,8 @@ static int search(struct line *l)
 
 /* ---------------------------------------------------------------- lines */
 
+bool edit_interrupted;
+
 /* Without a terminal to draw on. */
 static char *plain_line(const char *prompt)
 {
@@ -1195,6 +1203,7 @@ static char *plain_line(const char *prompt)
 	if (!fgets(buf, sizeof(buf), stdin)) {
 		if (ferror(stdin) && errno == EINTR) {
 			clearerr(stdin);        /* ^C: a new prompt */
+			edit_interrupted = true;
 			return strcpy(buf, "");
 		}
 		return NULL;
@@ -1245,6 +1254,7 @@ char *edit_line(const char *prompt)
 	int hist = nhistory;
 	char *result = l.buf;
 
+	edit_interrupted = false;
 	fflush(stdout);
 	fflush(stderr);
 	if (!isatty(0) || set_raw() < 0)
@@ -1276,6 +1286,7 @@ char *edit_line(const char *prompt)
 			emits("^C");
 			leave(&l);
 			l.buf[0] = '\0';
+			edit_interrupted = true;
 			goto out;
 		case CTRL('d'):
 			if (l.len == 0) {

@@ -2,6 +2,8 @@
 #ifndef _SH_EDIT_H_
 #define _SH_EDIT_H_
 
+#include <stdbool.h>
+
 /* Load the history from $HOME/.sh_history. */
 void edit_init(void);
 
@@ -13,6 +15,9 @@ void edit_init(void);
  * take raw mode this is fgets on stdin.
  */
 char *edit_line(const char *prompt);
+
+/* The last edit_line ended with ^C (and gave ""). */
+extern bool edit_interrupted;
 
 /* Remember a line run (not blank ones, nor those starting with a space). */
 void edit_remember(const char *line);

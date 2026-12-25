@@ -53,6 +53,10 @@ $ sleep 1; cat /tmp/input; rm /tmp/input
 $ /tests/ptytest
 ^ptytest: 0 failed$
 
+== the shell's language (shtest)
+$ sh /tests/shtest
+^shtest: 0 failed$
+
 == processes
 $ ps
 init

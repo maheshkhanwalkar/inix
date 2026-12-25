@@ -1,6 +1,13 @@
 .brief print the arguments
-.usage echo [-n] [word ...]
+.usage echo [-neE] [word ...]
 .args file...
-echo writes its arguments, separated by spaces, and a newline.
+echo writes its arguments, separated by spaces, and a newline.  The
+shell has it as a builtin.
 .opt -n
 No newline at the end.
+.opt -e
+Backslash escapes in the words: \n \t \\ \a \b \e \f \r \v, \0NNN in
+octal, and \c, which ends the output there.
+.opt -E
+No escapes (as without either).
+.see printf(1) sh(1)

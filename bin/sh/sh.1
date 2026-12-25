@@ -1,56 +1,133 @@
 .brief the command interpreter
-.usage sh [-l]
-.usage sh -c commands
-.usage sh file
+.usage sh [-euxfnv] [-l]
+.usage sh [-euxfnv] -c commands [name [arg ...]]
+.usage sh [-euxfnv] file [arg ...]
+.usage sh -s [arg ...]
 .args file
 sh reads commands from the terminal, a file, or (with -c) its argument,
-and runs them.  A login shell (-l) shows /etc/motd first.
+and runs them.  Its language is POSIX's shell language, less aliases.
+Each command runs as soon as it has been read whole, so one can go on
+over several lines; the prompt is then "> " ($PS2).  A login shell (-l)
+shows /etc/motd and runs /etc/profile and $HOME/.profile first.
 .opt -c commands
-Run the commands and exit.
+Run the commands and exit; a name after them is $0, then $1...
 .opt -l
 A login shell.
+.opt -s
+Read commands from standard input; the arguments are $1...
+.opt -e
+Exit when a command fails (set -e).
+.opt -u
+An unset variable is an error (set -u).
+.opt -x
+Show each command before it runs (set -x).
+.opt -f
+No wildcards (set -f).
+.opt -n
+Read commands but do not run them (set -n).
+.opt -v
+Show the input as it is read (set -v).
 .sh SYNTAX
-	cmd arg 'quoted' "with $VAR"   words; $VAR ${VAR} $? $! $$
-	*.c src/?/[a-m]*               wildcards
-	cmd < in > out >> log 2> err   redirection
+	cmd arg 'quoted' "with $VAR"   words
+	cmd < in > out >> log 2> err   redirection; also <> >| <&n >&n n>&-
 	cmd > log 2>&1   cmd >&2       standard error to output, and back
-	a | b | c                      pipelines
+	cmd <<END ... END              a here-document (<<'END': no $ in it;
+	                               <<-END: leading tabs dropped)
+	a | b | c                      pipelines (! a: the status inverted)
 	a ; b   a && b   a || b        sequences and conditionals
 	cmd &                          in the background ($! is its pid)
+	( list )   { list; }           a subshell, a group
+	if a; then b; elif c; then d; else e; fi
+	while a; do b; done            until a; do b; done
+	for x in words; do a; done     (without "in words": "$@")
+	case $x in pat|pat) a ;; *) b ;; esac
+	name() { body; }               a function: $1..., return, local
 	# comment
+.sh EXPANSION
+Words are expanded when their command runs, in this order:
+	~ ~user                  a home directory
+	$x ${x} $1 ${10}         variables and parameters
+	$? $$ $! $# $@ $* $0 $-  status, pids, parameters, options
+	${#x}                    the length
+	${x:-w} ${x-w}           w if x is unset or empty (or just unset)
+	${x:=w} ${x=w}           the same, assigning w to x
+	${x:?w} ${x?w}           an error if x is unset or empty
+	${x:+w} ${x+w}           w if x is set (and not empty)
+	${x#p} ${x##p}           without the shortest (longest) prefix matching p
+	${x%p} ${x%%p}           without the shortest (longest) suffix matching p
+	$(cmd) `cmd`             the command's output
+	$((expr))                arithmetic (C's operators, on integers)
+What a variable or command substitution gives outside double quotes is
+split into words at the characters of $IFS (space, tab and newline if it
+is unset), then words with * ? or [...] are replaced by the file names
+they match (left as they are if none does).  "$@" gives each parameter
+as a word of its own.
 .sh BUILTINS
-	cd [dir]                change directory (home if none)
+	cd [dir | -]            change directory (home if none); sets $PWD
 	pwd                     print it
-	export NAME=value       set an environment variable
-	unset NAME              remove one
-	set                     list them
-	source file, . file     run a file's commands in this shell
-	history [-c]            list (or forget) the lines run
+	echo [-neE] [word...]   print the words (-e: backslash escapes)
+	printf format [arg...]  formatted output (printf(1))
+	test expr, [ expr ]     conditions (test(1))
+	read [-r] [-p prompt] [name...]
+	                        a line of input into the names ($REPLY)
+	export, readonly [name[=value]...]
+	unset [-f] name...      a variable (or function)
+	local name[=value]...   a function's own variable
+	set [-euxfnv] [-o option] [--] [arg...]
+	                        options, and $1...; alone, the variables
+	shift [n]               drop $1 (n parameters)
+	. file, source file     run a file's commands in this shell
+	eval word...            run the words as a command
+	exec [cmd]              run cmd and exit with its status; alone,
+	                        its redirections stay for the shell
+	exit [n], return [n]    leave the shell, a function
+	break [n], continue [n] leave a loop, or start its next round
+	trap [action signal...] run action on a signal or at EXIT ("": ignore
+	                        it, -: as before)
+	wait [pid | %job...]    for jobs in the background
+	kill [-signal] pid | %job...
+	getopts optstring name [arg...]
+	                        the next option of $@ (OPTIND, OPTARG)
+	type name..., command -v name...
+	                        what a name runs; command name runs it
+	                        without its function
+	umask [mode]            the file mode mask (octal)
 	jobs, fg [%n], bg [%n]  job control
 	ulimit [-HS] [-a | -tfdscnuv] [n]
 	                        show or set a resource limit (see below)
+	history [-c]            list (or forget) the lines run
+	true, false, :          succeed, fail
 	help                    a summary
-	exit [status]           leave
+.sh SUBSHELLS
+Inix has no fork: a subshell is a new sh, given the variables,
+functions and options of this one.  So are a builtin, function or
+compound command run with & or in a pipeline (but for its last command,
+in a shell without job control: "cmd | while read x; do ...; done"
+changes this shell).  A script started from a file is run with sh if
+it is not a program and has no #! line.
 .sh JOB CONTROL
 An interactive shell runs each pipeline as a job, a process group of
-its own.  ^C interrupts the job in the foreground and ^Z stops it; fg
-brings a job back to the foreground and bg continues it in the
-background.  When the terminal hangs up (its user logs out, or a
-terminal emulator closes), the shell hangs up every job (SIGHUP), and then ends.
+its own.  ^C interrupts the job in the foreground (and a loop running
+it) and ^Z stops it; fg brings a job back to the foreground and bg
+continues it in the background.  When the terminal hangs up (its user
+logs out, or a terminal emulator closes), the shell hangs up every job
+(SIGHUP), and then ends.
 .sh RESOURCE LIMITS
 ulimit shows the shell's resource limits, which its commands get, or
 sets one: -t CPU time (s), -f file size, -d data, -s stack, -c core
 files, -v memory (those in KiB), -n open files, -u threads of the user
 (-f if none is named).  It shows the soft limit unless -H, the hard
 one; it sets both unless -H or -S says one.  -a shows them all.  The
-kernel holds a process to -t, -v, -s and -u, and libc to -n; the rest are kept, not enforced.  A soft limit may go up to
-the hard one, which only root may raise.  Sessions start with the
-limits /etc/limits gives (limits(5)).
+kernel holds a process to -t, -v, -s and -u, and libc to -n; the rest
+are kept, not enforced.  A soft limit may go up to the hard one, which
+only root may raise.  Sessions start with the limits /etc/limits gives
+(limits(5)).
 .sh LINE EDITING
 Lines are edited as in readline: arrows, ^A ^E, ^W ^U ^K ^Y, Up and Down
 for the history (of lines that start as the one typed), ^R to search it.
 The history is kept in ~/.sh_history.  In grey after the cursor is a
 suggestion, from the history or the only completion: Right takes it.
+$PS1 is the prompt, if set.
 .sh COMPLETION
 Tab completes the word at the cursor: as far as the matches go alike,
 or else they are listed.  The first word of a command is completed
@@ -59,4 +136,4 @@ from the environment.  The rest come from the command's manual page:
 its options (listed with what they do), the values they take and its
 operands (files, users, signals, processes, ...).  For a command
 without a page, they are file names.
-.see man(1) more(1) man(5)
+.see test(1) printf(1) man(1) more(1) man(5)

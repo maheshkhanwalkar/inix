@@ -24,24 +24,34 @@ terminals (Alt-F1 to Alt-F4 in QEMU's window) and on the serial line
 
 ## The shell
 
-`sh` is a small shell:
+`sh` speaks POSIX's shell language, less aliases:
 
 | Feature | Syntax |
 |---|---|
 | words and quotes | `'single'`, `"double with $VAR"` |
-| variables | `$VAR`, `${VAR}`, `$?`, `$!` |
+| parameters | `$VAR`, `${VAR:-default}`, `${f%.c}`, `$1`, `"$@"`, `$?`, `$!` |
+| substitution | `$(cmd)`, `` `cmd` ``, `$((n + 1))` |
 | wildcards | `*`, `?`, `[a-m]` |
-| redirection | `< in`, `> out`, `>> log`, `2> err`, `2>&1`, `>&2` |
+| redirection | `< in`, `> out`, `>> log`, `2> err`, `2>&1`, `3>&-`, `<<EOF` |
 | pipelines | `a \| b \| c` |
-| sequences and conditionals | `a ; b`, `a && b`, `a \|\| b` |
+| sequences and conditionals | `a ; b`, `a && b`, `a \|\| b`, `! a` |
 | background | `cmd &` |
+| compound commands | `if`, `while`, `until`, `for`, `case`, `( )`, `{ }` |
+| functions | `name() { ...; }`, with `local` and `return` |
 | comments | `# ...` |
 
-The builtins are `cd`, `pwd`, `exit`, `export`, `unset`, `set`,
-`source` (`.`), `help`, `history`, `jobs`, `fg` and `bg`.  There are no
-`if`, `while` or functions: scripts are lists of commands.  `sh file`
-runs a script, `sh -c 'cmds'` runs a string, and `sh -l` is a login
-shell, which shows `/etc/motd` first.
+Among the builtins are `cd`, `read`, `echo`, `printf`, `test` (`[`),
+`set`, `export`, `trap`, `wait`, `getopts`, `eval` and `.`; `help`
+lists them and `man sh` says what each does.  `sh file` runs a script
+(so does a file with a `#!` line, or with none, run by name), `sh -c
+'cmds'` runs a string, and `sh -l` is a login shell, which shows
+`/etc/motd` and runs `/etc/profile` and `~/.profile` first.
+
+Inix has no `fork`, so a subshell (`( list )`, `$(cmd)`, a builtin or
+loop in a pipeline or in the background) is a new `sh` started with the
+variables and functions of this one.  In a script, the last command of
+a pipeline runs in the shell itself: `ls | while read f; do n=$((n +
+1)); done` counts into `n`.
 
 **Editing.**  Lines are edited as in other shells: ^A, ^E, ^W, ^U, ^K,
 ^Y and the cursor keys.
