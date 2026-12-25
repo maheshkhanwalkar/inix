@@ -206,6 +206,9 @@ check 'no #!' plain "$($t)"
 echo 'sourced=yes' > $t
 . $t
 check '.' yes "$sourced"
+# (A script is parsed as its lines come: a \ at a line's end goes on.)
+printf 'echo one \\\n\ttwo\necho thr\\\nee\n' > $t
+check 'continued lines' 'one two|three' "$(sh $t | tr '\n' '|' | sed 's/|$//')"
 rm $t
 
 echo "shtest: $failed failed"

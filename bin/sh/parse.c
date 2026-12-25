@@ -175,10 +175,12 @@ static void lex(struct parser *p)
 	for (;;) {
 		while (s[i] == ' ' || s[i] == '\t')
 			i++;
-		if (s[i] == '\\' && s[i + 1] == '\n')
-			i += 2;
-		else
+		if (s[i] != '\\' || s[i + 1] != '\n')
 			break;
+		i += 2;
+		/* (A line that ends in \ goes on in the next, if one is to come.) */
+		if (!s[i] && !p->final)
+			p->status = P_INCOMPLETE;
 	}
 	if (s[i] == '#')
 		while (s[i] && s[i] != '\n')
@@ -210,7 +212,7 @@ static void lex(struct parser *p)
 	size_t j = i;
 	while (s[j] && !is_meta(s[j])) {
 		if (s[j] == '\\') {
-			if (!s[j + 1]) {
+			if (!s[j + 1] || (s[j + 1] == '\n' && !s[j + 2] && !p->final)) {
 				p->status = P_INCOMPLETE;
 				break;
 			}
