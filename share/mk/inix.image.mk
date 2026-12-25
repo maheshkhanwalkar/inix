@@ -6,6 +6,10 @@ DATA_DIR := $(O)/data
 IMAGE    := $(O)/disk.img
 ESP_MIB  := $(or $(CONFIG_IMAGE_ESP_MB),64)
 DATA_MIB := $(or $(CONFIG_IMAGE_DATA_MB),0)
+# (Building ports on Inix wants room: LLVM, and the builds in /tmp.)
+ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
+DATA_MIB := $(shell [ $(DATA_MIB) -lt 1024 ] && echo 1024 || echo $(DATA_MIB))
+endif
 
 # The data partition gets share/data, a copy of the source tree and the
 # directories /etc/rc shows in the root: etc (the initrd's, but writable),

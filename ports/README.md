@@ -23,7 +23,8 @@ sees Inix as Linux with musl: programs are static, and configure
 scripts work with `--host`.
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
-    make host-tools             CMake and Ninja (for ports that use them)
+    make host-tools             CMake and Ninja (for ports that use them;
+                                made when such a port is built, if not there)
 
 The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
 (`category/name`, separated by spaces) into `/local`.  Their tests
@@ -44,13 +45,19 @@ again even when it is newer than its port.
 
 ## On Inix
 
-With `devel/llvm` (clang, lld and the binary tools, with Inix's C
-library and libc++) and `devel/bmake` installed, ports build on Inix
-itself, from the source tree's copy in `/data/src/ports`:
+Ports build on Inix itself, with `devel/llvm` (clang, lld and the binary
+tools, with Inix's C library and libc++) and `devel/bmake` in `/local`.
+For that, set `CONFIG_IMAGE_PORTS_BUILD` (`make menuconfig`, Disk
+image), which puts them on the disk image and makes the data partition
+big enough, and make the image.  Then, on Inix, as root:
 
-    export MAKE=bmake DISTDIR=/tmp/distfiles WRKDIRPREFIX=/tmp/work PKGDIR=/tmp/packages
-    sh /data/src/ports/Mk/port.sh package lang/lua
-    sh /data/src/ports/Mk/port.sh install lang/lua
+    port lang/lua               fetch, build, package and install it
+    port list                   the ports, and which are installed
+
+`port` (port(1)) is `Mk/port.sh` with bmake, run on the source tree's
+copy of the ports, `/data/src/ports` (or `$PORTSDIR`), where the
+distfiles, work and packages stay; it takes the same targets (`port
+build lang/lua`).
 
 Distfiles come from their sites, by HTTP or HTTPS (Inix's `fetch`,
 checking certificates against `/etc/ssl/cert.pem`).  If set,

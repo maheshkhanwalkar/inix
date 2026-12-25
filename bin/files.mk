@@ -21,6 +21,15 @@ bin/man_LIBS := libman
 bin/fetch_LIBS := libtls libssl libcrypto
 bin/fetch_CFLAGS := -I$(LIBRESSL)/include
 
+# Commands that are shell scripts (bin/NAME/NAME.sh), installed as they are.
+BIN_SCRIPTS := port
+define bin-script
+$(DESTDIR)/bin/$(1): bin/$(1)/$(1).sh
+	@mkdir -p $$(dir $$@)
+	$(Q)cp $$< $$@ && chmod 755 $$@
+endef
+$(foreach s,$(BIN_SCRIPTS),$(eval $(call bin-script,$(s))))
+
 # One program under several names (the initrd has no links).
 PROGS += bin/gzip bin/gunzip bin/zcat bin/pgrep bin/pkill
 GZIP_SRCS := bin/gzip/gzip.c bin/gzip/deflate.c bin/gzip/inflate.c

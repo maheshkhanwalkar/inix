@@ -97,19 +97,26 @@ $ echo 'int main() { try { throw std::runtime_error("thrown"); } catch (std::exc
 $ c++ -std=c++20 -O2 -o /tmp/t /tmp/t.cc && /tmp/t
 ^caught thrown$
 
-# A port built on Inix itself: its distfile from the host (run.py's
-# HTTP server, a mirror of build/distfiles), built with clang and bmake.
+# Ports built on Inix itself, with port(1): their distfiles from the
+# host (run.py's HTTP server, a mirror of build/distfiles), built with
+# clang and bmake.  lang/lua is in /local already, from the host: -f
+# builds it again, and installs it in its place.
 == a port built on Inix: lang/lua (1800 s)
-$ export MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/ DISTDIR=/tmp/distfiles WRKDIRPREFIX=/tmp/work PKGDIR=/tmp/packages MAKE=bmake
-$ sh /data/src/ports/Mk/port.sh package lang/lua > /tmp/lua.log 2>&1; echo $?; tail -n 15 /tmp/lua.log
+$ export MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/
+$ port -f lang/lua > /tmp/lua.log 2>&1; echo $?; tail -n 15 /tmp/lua.log
 ^0$
-^===> /tmp/packages/lua-5\.4\.7\.tgz$
-$ DESTBASE=/tmp/l sh /data/src/ports/Mk/port.sh install lang/lua && /tmp/l/bin/lua -e 'print(_VERSION, 6 * 7)'
+^===> /data/src/ports/packages/lua-5\.4\.7\.tgz$
+^===> installing lua-5\.4\.7 into /local$
+$ lua -e 'print(_VERSION, 6 * 7)'; port installed | grep lua
 ^Lua 5\.4\s+42$
+^lua +5\.4\.7$
+$ port list | grep -e lang/lua -e databases/sqlite
+^\* databases/sqlite +SQLite: an embedded SQL database, and its shell$
+^\* lang/lua +A small embeddable scripting language$
 
 == a port built on Inix: databases/sqlite (1800 s)
-$ sh /data/src/ports/Mk/port.sh package databases/sqlite > /tmp/sqlite.log 2>&1; echo $?; tail -n 15 /tmp/sqlite.log
+$ port package databases/sqlite > /tmp/sqlite.log 2>&1; echo $?; tail -n 15 /tmp/sqlite.log
 ^0$
-^===> /tmp/packages/sqlite-3\.55\.0\.tgz$
-$ /tmp/work/databases/sqlite/stage/local/bin/sqlite3 -list :memory: 'select 6 * 7, sqlite_version();'
+^===> /data/src/ports/packages/sqlite-3\.55\.0\.tgz$
+$ /data/src/ports/work/databases/sqlite/stage/local/bin/sqlite3 -list :memory: 'select 6 * 7, sqlite_version();'
 ^42\|3\.55\.0$

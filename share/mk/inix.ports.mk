@@ -5,7 +5,8 @@
 #
 #   make port P=lang/lua        lang/lua's package, in $(O)/packages
 #   make host-tools             CMake and Ninja, for the ports that build
-#                               with them, in build/host-tools
+#                               with them, in build/host-tools (made when
+#                               such a port is built, if not there)
 #
 # A port is packaged again when a file of its own changes; PORT_FLAGS=-f
 # makes it so anyway (after the SDK changed, say).  Distfiles are kept
@@ -17,7 +18,9 @@ PORTS_ENV      = SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 	WRKDIRPREFIX=$(abspath $(O))/ports PKGDIR=$(abspath $(PORTS_PKGDIR)) \
 	PATH="$(CURDIR)/build/host-tools/bin:$$PATH"
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
-IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
+HOST_CMAKE    := build/host-tools/bin/cmake
+IMAGE_PORTS   := $(strip $(call unquote,$(CONFIG_IMAGE_PORTS)) \
+	$(if $(filter y,$(CONFIG_IMAGE_PORTS_BUILD)),devel/llvm devel/bmake))
 
 # A port's package, and its installation in the SDK (for the ports built
 # with it: its depends, from the recipe's line), as stamps that make can
@@ -27,10 +30,11 @@ port-stamp     = $(O)/ports/$(1)/.packaged
 port-sdk-stamp = $(O)/ports/$(1)/.in-sdk
 port-deps      = $(shell sed -n 's/^depends=//p' ports/$(1)/recipe | tr -d '"')
 port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(d))
+port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_CMAKE))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
-		| $(SDK_FILES)
+		| $(SDK_FILES) $(call port-cmake,$(1))
 	$(Q)$$(PORT_SH) package $(1)
 	$(Q)touch $$@
 $(call port-sdk-stamp,$(1)): $(call port-stamp,$(1))
@@ -44,6 +48,8 @@ $(foreach p,$(PORTS),$(eval $(call port-rule,$(p))))
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools:
-	python3 -m venv build/host-tools
-	build/host-tools/bin/pip install -q cmake ninja
+host-tools: $(HOST_CMAKE)
+$(HOST_CMAKE):
+	@echo "  GEN     build/host-tools (CMake and Ninja)"
+	$(Q)python3 -m venv build/host-tools
+	$(Q)build/host-tools/bin/pip install -q cmake ninja

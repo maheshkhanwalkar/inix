@@ -557,6 +557,15 @@ $ env no-such-command; echo status $?
 ^env: no-such-command: No such file or directory$
 ^status 127$
 
+== nproc, and port without the ports' toolchain
+$ nproc
+^[1-9][0-9]*$
+$ port list | grep lang/lua
+^  lang/lua +A small embeddable scripting language$
+$ port lang/lua; echo status $?
+^port: building ports needs devel/llvm and devel/bmake in /local:
+^status 1$
+
 == more (not to a terminal: a copy)
 $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2 | grep -c '^/tmp/m'
 ^one$
