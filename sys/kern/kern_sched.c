@@ -167,13 +167,22 @@ void sched_switch(void)
 	struct cpu *c = this_cpu();
 	struct thread *old = c->ci_curthread;
 
-	/* A preempted thread goes to the back of its queue. */
-	if (old->td_state == TDS_RUNNING && old != c->idle)
-		sched_add(old);
-
-	struct thread *new = choose(c);
 	c->want_resched = false;
 	c->slice = CONFIG_SCHED_SLICE;
+	if (old->td_state == TDS_RUNNING && old != c->idle) {
+		/*
+		 * A thread that yields or used up its slice keeps the
+		 * processor unless something here is as important: else
+		 * sched_add() would send it to an idle processor, which
+		 * costs an interrupt and a wakeup for nothing.
+		 */
+		if (runq_best_prio(&c->runq) > old->td_prio)
+			return;
+		/* A preempted thread goes to the back of its queue. */
+		sched_add(old);
+	}
+
+	struct thread *new = choose(c);
 	if (new == old) {
 		old->td_state = TDS_RUNNING;
 		return;

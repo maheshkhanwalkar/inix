@@ -181,8 +181,9 @@ Only a process with driver rights may spawn above 16.
 
 A thread runs for a time slice (5 ticks) before others of its priority
 get a turn.  A more urgent thread preempts as soon as it becomes
-runnable.  Threads stay on the CPU they last ran on, and an idle CPU
-steals work from the others.  IPC often bypasses the scheduler: a call
+runnable.  A thread that yields, or whose slice runs out, keeps its
+CPU if nothing as urgent is waiting there.  Threads stay on the CPU
+they last ran on, and an idle CPU steals work from the others.  IPC often bypasses the scheduler: a call
 to a waiting server switches straight to it (see [ipc.md](ipc.md)).
 
 ## The clock
