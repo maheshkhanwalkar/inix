@@ -1,6 +1,11 @@
 .brief make directories
-.usage mkdir directory ...
-.args file...
-mkdir makes each directory, with mode 755 less the umask.  Its parent
-must exist.
-.see rmdir(1)
+.usage mkdir [-p] [-m mode] directory ...
+.args dir...
+mkdir makes each directory, with mode 777 less the umask.  Its parent
+must exist, unless -p.
+.opt -p
+Make the parents as well, as needed, and do not fail if the directory
+is there already.
+.opt -m mode
+The mode, in octal (755), whatever the umask.
+.see rmdir(1) chmod(1)

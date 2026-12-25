@@ -1,6 +1,13 @@
 .brief remove files
-.usage rm file ...
+.usage rm [-frv] file ...
 .args file...
-rm removes each name; a file goes with its last one.  Directories are
-for rmdir.
+rm removes each name; a file goes with its last one.  A directory is
+removed only with -r (or, empty, by rmdir).
+.opt -r
+Directories too, with everything in them.  Symbolic links are removed,
+not followed.  (-R is the same.)
+.opt -f
+No message, and no failure, for a file that is not there.
+.opt -v
+Print each name removed.
 .see rmdir(1) ln(1)

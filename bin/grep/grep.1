@@ -1,19 +1,49 @@
 .brief print lines that match a pattern
-.usage grep [-vicn] pattern [file ...]
+.usage grep [-EFHhilLnoqrsvwxc] [-e pattern]... [-f file] [pattern] [file ...]
 .args pattern file...
 grep prints the lines of the files (or standard input) that match the
 pattern, each after its file's name if there are several files.  The
-pattern is a basic regular expression, in part: c a character, . any,
-[abc] [a-z] [^...] a set, x* any number of x, ^ and $ the start and the
-end of the line, \c c itself.
-.opt -v
-The lines that do not match.
+pattern is a basic regular expression: c a character, . any, [abc]
+[a-z] [^...] [[:digit:]] a set, x* any number of x, x\{m,n\} m to n of
+them, ^ and $ the start and end of the line, \( \) a group and \1 what
+it matched, \c c itself.  A pattern with newlines is several, as with
+several -e: a line matches if any does.
+.opt -E
+Extended regular expressions: + ? | ( ) { } without backslashes.
+.opt -F
+Fixed strings, not regular expressions.
+.opt -e pattern
+A pattern (there may be several).
+.opt -f file
+The patterns in a file, one a line.
 .opt -i
 Ignore case.
+.opt -v
+The lines that do not match.
+.opt -w
+Only matches that are whole words.
+.opt -x
+Only matches that are whole lines.
 .opt -c
 Only count the lines, for each file.
+.opt -l
+Only the names of the files with a line that matches.
+.opt -L
+Only the names of the files without one.
 .opt -n
 Show each line's number.
+.opt -o
+Only the parts that match, each on its own line.
+.opt -q
+Print nothing: exit 0 at the first match.
+.opt -r
+Search the files in directories, and below (. if none is named).
+.opt -s
+No messages about files that cannot be read.
+.opt -H
+Each line after its file's name, even for one file.
+.opt -h
+No file names.
 .sh EXIT STATUS
-0 if a line matched, 1 if none did, 2 for an error.
-.see find(1)
+0 if a line was selected, 1 if none was, 2 for an error.
+.see sed(1) find(1)

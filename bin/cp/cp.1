@@ -1,7 +1,14 @@
 .brief copy files
-.usage cp source target
-.usage cp source ... directory
+.usage cp [-prv] source target
+.usage cp [-prv] source ... directory
 .args file...
 cp copies a file to a new name, or files into a directory, where each
-keeps its name.  It copies files, not directories.
+keeps its name.  A copy has the source's mode, less the umask.
+.opt -r
+Copy directories too, with everything in them.  Symbolic links inside
+them are copied as links.  (-R is the same.)
+.opt -p
+Keep the owner (if allowed), mode and times as well.
+.opt -v
+Print each file as it is copied.
 .see mv(1) ln(1)
