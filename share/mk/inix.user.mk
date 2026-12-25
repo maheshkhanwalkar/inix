@@ -7,11 +7,13 @@
 #   servers/vfs_SRCS := servers/vfs/vfs.c
 #   servers/vfs_DEST := sbin/vfs        (default: the program's name)
 #   servers/vfs_LIBS := libfs           (besides the C library)
+#   servers/vfs_CFLAGS := -I...         (its own, besides everyone's)
 #
 # and installed into $(DESTDIR).  A program's manual page sits beside
 # its source (bin/ls/ls.1) and is installed in /share/man/man1.  Libraries are lib/<name>, with their
-# sources listed in lib/<name>/files.mk as <name>-y.  The initrd is a
-# ustar archive of $(DESTDIR), which also gets the files in etc/.
+# sources listed in lib/<name>/files.mk as <name>-y (and flags of their
+# own as <name>_CFLAGS).  The initrd is a ustar archive of $(DESTDIR),
+# which also gets the files in etc/.
 #
 DESTDIR := $(O)/destdir
 INITRD  := $(O)/initrd.tar
@@ -67,10 +69,12 @@ $(O)/user/%.S.o: %.S $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_I
 CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
-# dropped from its list do not linger in the archive.
-LIBRARIES := libfs libpci libblk libman libkbd libtty
+# dropped from its list do not linger in the archive.  (ar keeps
+# members by file name: no two sources of a library may share one.)
+LIBRARIES := libfs libpci libblk libman libkbd libtty libcrypto libssl libtls
 define user-lib
 include lib/$(1)/files.mk
+$$(patsubst %,$(O)/user/%.o,$$($(1)-y)): USER_CFLAGS += $$($(1)_CFLAGS)
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))
 	@mkdir -p $$(dir $$@)
 	@echo "  AR      $$@"
@@ -91,6 +95,7 @@ PROGS += $(PROGS-y)
 define user-prog
 $(1)_DEST ?= $(1)
 $(1)_ARCHIVES := $(foreach l,$($(1)_LIBS),$(O)/lib/$(l).a) $(LIBC_A)
+$(patsubst %,$(O)/user/%.o,$($(1)_SRCS)): USER_CFLAGS += $$($(1)_CFLAGS)
 $(O)/user/$(1)/$(notdir $(1)): $(patsubst %,$(O)/user/%.o,$($(1)_SRCS)) $(CRT0) $$($(1)_ARCHIVES) $(USER_LDS) $(USER_LIBGCC)
 	@mkdir -p $$(dir $$@)
 	@echo "  LD      $$@"
@@ -127,6 +132,13 @@ $(call man-dest,$(1)): $(1)
 INSTALLED += $(call man-dest,$(1))
 endef
 $(foreach m,$(MAN_PAGES),$(eval $(call man-page,$(m))))
+
+# The certificate authorities TLS trusts (fetch's https), as OpenBSD's
+# /etc/ssl/cert.pem: Mozilla's, as LibreSSL comes with them.
+$(DESTDIR)/etc/ssl/cert.pem: $(LIBRESSL)/cert.pem
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+INSTALLED += $(DESTDIR)/etc/ssl/cert.pem
 
 # Keymaps (keymap(5)), in /share/keymaps.
 KEYMAPS := $(wildcard share/keymaps/*)

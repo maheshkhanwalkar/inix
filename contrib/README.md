@@ -42,3 +42,30 @@ for Linux (`clear_cache.c`, `atomic.c`, `gcc_personality_v0.c`; not
 programs never want), and the x86 80-bit and bfloat16 lists
 (`x86_80_BIT_SOURCES`, `BF16_SOURCES`). Nothing was changed;
 `share/mk/inix.user.mk` and `share/mk/inix.sdk.mk` build it.
+
+## LibreSSL
+
+`contrib/libressl` is [LibreSSL](https://www.libressl.org) 4.4.1,
+OpenBSD's TLS library: libcrypto, libssl and libtls, for `fetch`'s
+HTTPS and for programs built with the SDK. Its license (see
+`contrib/libressl/COPYING`) is ISC for LibreSSL's own code, and for the
+code from OpenSSL the OpenSSL and SSLeay licenses: BSD-style, but with
+an advertising clause, that materials advertising a product using it
+acknowledge the OpenSSL Project and Eric Young. Its `cert.pem`, which
+Inix installs as `/etc/ssl/cert.pem`, is OpenBSD's, of Mozilla's
+certificate authorities (Mozilla Public License 2.0). The release
+tarball, `libressl-4.4.1.tar.gz`, was checked against its signature (key
+fingerprint `A1EB 079B 8D3E B92B 4EBD 3139 663A F51B D5E4 D8D5`) and the
+published SHA256. Of it, only the C sources and headers of `crypto`,
+`ssl`, `tls` and `include` are kept (none of the assembly: Inix builds
+it in C alone), with `COPYING`, `VERSION`, `README.md` and `cert.pem`:
+
+    (cd libressl-4.4.1 && find crypto ssl tls include -type f \
+        \( -name '*.c' -o -name '*.h' \) -print0 |
+        tar --null -cf - -T - COPYING VERSION README.md cert.pem) |
+        tar -xf - -C contrib/libressl
+
+Nothing was changed. `lib/libcrypto`, `lib/libssl` and `lib/libtls`
+build it, with the sources and flags LibreSSL's CMake build chooses for
+`x86_64-inix-linux-musl` and `aarch64-inix-linux-musl` (configured with
+the SDK, `-DENABLE_ASM=OFF`; its `compile_commands.json`).

@@ -29,7 +29,7 @@ ifneq ($(DATA_MIB),0)
 	$(Q)cp -r $(SRC_DIRS) $(DATA_DIR)/src/
 	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp $(DATA_DIR)/var/log \
 		$(DATA_DIR)/var/cron/tabs
-	$(Q)cp -r etc $(DATA_DIR)/etc
+	$(Q)cp -r $(DESTDIR)/etc $(DATA_DIR)/etc
 	$(Q)chmod 600 $(DATA_DIR)/etc/shadow
 	$(Q)chmod 440 $(DATA_DIR)/etc/sudoers
 	$(Q)chmod 700 $(DATA_DIR)/root
