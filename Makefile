@@ -63,7 +63,8 @@ $(CONFIG_H): $(CONFIG)
 
 # ------------------------------------------------------------- toolchain
 
-unquote = $(patsubst "%",%,$(1))
+# A Kconfig string's value, without its quotes (around one word or several).
+unquote = $(patsubst "%,%,$(patsubst %",%,$(1)))
 MACHINE := $(call unquote,$(CONFIG_ARCH))
 CROSS   := $(call unquote,$(CONFIG_CROSS_COMPILE))
 
