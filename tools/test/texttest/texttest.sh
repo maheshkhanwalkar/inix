@@ -108,6 +108,28 @@ check 'diff same' 0 "$(diff lines same; echo $?)"
 printf 'one\nfive\nsix\n' > fewer
 check 'diff a d' '2,4d1|< two|< three|< four|5a3|> six|' "$(flat diff lines fewer)"
 
+# patch (a unified diff: offsets, -R, -N, a new file, a reject), install
+printf -- '--- work\n+++ work\n@@ -2,3 +2,3 @@\n two\n-three\n+3\n four\n' > d.diff
+cp lines work
+check patch 0 "$(patch -s < d.diff; echo $?)"
+check 'patch result' "$(flat cat other)" "$(flat cat work)"
+check 'patch -R' 0 "$(patch -s -R -i d.diff; echo $?)"
+check 'patch -R result' "$(flat cat lines)" "$(flat cat work)"
+(echo zero; echo again; cat lines) > work
+check 'patch offset' 'patching file work|hunk 1 applied at line 4 (offset 2)|' "$(flat patch -i d.diff)"
+check 'patch -N' 0 "$(patch -s -N -i d.diff; echo $?)"
+check 'patch reject' 1 "$(patch -s -i d.diff 2> /dev/null; echo $?)"
+check 'patch .rej' 1 "$(grep -c '^-three' work.rej)"
+printf -- '--- /dev/null\n+++ b/made/in/dir\n@@ -0,0 +1 @@\n+made\n' > new.diff
+check 'patch -p1 new file' made "$(patch -s -p1 < new.diff; cat made/in/dir)"
+install -d -m 700 inst/a/b
+install -m 600 lines other inst/a/b
+install lines inst/prog
+check 'install -d' 'drwx------' "$(ls -ld inst/a/b | cut -c1-10)"
+check 'install -m' '-rw-------|-rw-------|' "$(ls -l inst/a/b | grep -v '^total' | cut -c1-10 | tr '\n' '|')"
+check install '-rwxr-xr-x' "$(ls -l inst/prog | cut -c1-10)"
+check 'install copy' "$(flat cat lines)" "$(flat cat inst/a/b/lines)"
+
 # sed
 check 'sed s' 'One|foO|' "$(printf 'one\nfoo\n' | sed 's/o/O/2;s/^o/O/' | tr '\n' '|')"
 check 'sed g' 'f00|' "$(echo foo | sed 's/o/0/g')|"

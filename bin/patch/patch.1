@@ -1,0 +1,25 @@
+.brief apply a diff to files
+.usage patch [-CNRs] [-d dir] [-i file] [-p n]
+patch applies a unified diff (diff -u), from file or standard input, to
+the files it names: the name after +++, or after --- if only that file
+exists, less n leading components (without -p, the name's last one).
+A hunk goes where the diff says, or the nearest place its old lines are
+found; one that goes nowhere is saved in file.rej, and patch exits 1.
+A file is written whole and renamed over the old one, keeping its mode.
+A diff from /dev/null makes the file (and its directories); one to
+/dev/null removes it, once empty.
+.opt -C
+Check: say what would happen, change nothing.
+.opt -N
+Skip hunks already applied (their new lines are there).
+.opt -R
+Reverse the diff: take its new lines out, put its old ones back.
+.opt -s
+Say only what failed.
+.opt -d dir
+Change to dir first (before reading -i's file).
+.opt -i file
+Read the diff from file.
+.opt -p n
+Take n leading components from the names (git's diffs: -p1).
+.see diff(1)

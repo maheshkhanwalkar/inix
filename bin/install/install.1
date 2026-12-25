@@ -1,0 +1,23 @@
+.brief copy files into place
+.usage install [-cps] [-m mode] [-o owner] [-g group] file target
+.usage install [-cps] [-m mode] [-o owner] [-g group] file ... dir
+.usage install -d [-m mode] [-o owner] [-g group] dir ...
+.args file...
+install copies each file to target, or into dir, with mode 0755 unless
+-m gives another: it writes the copy beside the target and renames it
+over it, so that a program running is not changed under it.  With -d,
+it makes the directories, and their parents.  Makefiles use it to put
+what they built where it goes.
+.opt -m mode
+The mode: octal, or symbolic, as chmod(1) has it.
+.opt -o owner
+The owner (a name or a number).
+.opt -g group
+The group.
+.opt -p
+Keep the files' times.
+.opt -c
+Copy (as install always does; for old makefiles).
+.opt -s
+Strip programs: ignored, as the ports strip their own.
+.see cp(1) chmod(1)
