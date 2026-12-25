@@ -1,0 +1,7 @@
+.brief add a group
+.usage groupadd [-g gid] name
+.args name
+groupadd adds a group to /etc/group, with the id given or the lowest
+free one from 1000 up.  Users join it with usermod -aG.  Only root may
+add groups.
+.see groupdel(8) usermod(8) group(5)

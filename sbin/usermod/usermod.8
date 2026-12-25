@@ -1,0 +1,22 @@
+.brief change a user account
+.usage usermod [-LU] [-c comment] [-d home [-m]] [-g group] [-G group,... [-a]] [-l new-name] [-s shell] name
+.args user
+usermod changes a user's entry in /etc/passwd, and their groups in
+/etc/group.  Only root may change accounts.
+	usermod -aG wheel ann         let ann use sudo
+.opt -c comment
+Their full name.
+.opt -d dir
+Their home directory; with -m, the old one is moved there.
+.opt -s file
+Their shell.
+.opt -g group
+Their own group (a name or number).
+.opt -G group,...
+The other groups they are in; with -a, these are added to those they
+are in already.
+.opt -l new-name
+Rename them (in the groups too).
+.opt -L, -U
+Lock the account (no password matches), or unlock it.
+.see adduser(8) userdel(8) groupadd(8) groups(1) passwd(5) group(5)

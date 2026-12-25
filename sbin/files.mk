@@ -32,3 +32,10 @@ sbin/mkfs.ext2_SRCS := sbin/mkfs.ext2/mkfs.ext2.c servers/ext2fs/csum.c
 sbin/fsck.ext2_SRCS := sbin/fsck.ext2/fsck.ext2.c servers/ext2fs/csum.c
 sbin/mkfs.fat_SRCS := sbin/mkfs.fat/mkfs.fat.c
 sbin/fsck.fat_SRCS := sbin/fsck.fat/fsck.fat.c
+
+# Accounts, beside adduser: they share the databases' editing.
+PROGS += sbin/userdel sbin/usermod sbin/groupadd sbin/groupdel
+sbin/userdel_SRCS := sbin/userdel/userdel.c sbin/accounts/db.c
+sbin/usermod_SRCS := sbin/usermod/usermod.c sbin/accounts/db.c
+sbin/groupadd_SRCS := sbin/groupadd/groupadd.c sbin/accounts/db.c
+sbin/groupdel_SRCS := sbin/groupdel/groupdel.c sbin/accounts/db.c

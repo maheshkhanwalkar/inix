@@ -1,0 +1,7 @@
+.brief remove a group
+.usage groupdel name
+.args group
+groupdel removes a group from /etc/group.  A group that is some user's
+own (see usermod -g) stays, as does wheel.  Only root may remove
+groups.
+.see groupadd(8) userdel(8) group(5)

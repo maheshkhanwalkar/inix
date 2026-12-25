@@ -1,0 +1,10 @@
+.brief remove a user account
+.usage userdel [-r] name
+.args user
+userdel removes the user from /etc/passwd, /etc/shadow and the groups
+in /etc/group.  Their own group (the one adduser made, with their
+name) goes too, unless it is another user's.  Root's account cannot be
+removed, and only root may remove accounts.
+.opt -r
+Remove their home directory and everything in it, if they own it.
+.see adduser(8) usermod(8) groupdel(8)
