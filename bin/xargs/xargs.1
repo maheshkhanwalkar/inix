@@ -1,0 +1,20 @@
+.brief run a command with arguments from input
+.usage xargs [-0rt] [-n count] [-I replace] [command [arg ...]]
+.args command
+xargs reads words from standard input, separated by blanks and newlines
+(with ' " and \ quoting), and runs the command (echo if none) with its
+arguments and then as many words as fit, as often as it takes.
+find . -name '*.o' | xargs rm
+It exits 123 if a command failed, 124 if one exited 255, 125 if one
+was killed, and 126 or 127 if one could not be run.
+.opt -n count
+At most count words a command.
+.opt -I replace
+A command for each line, with replace in the arguments made the line.
+.opt -0
+Words are separated by NUL bytes, not quoted.
+.opt -r
+No command at all if there are no words.
+.opt -t
+Print each command on standard error first.
+.see find(1) sh(1)

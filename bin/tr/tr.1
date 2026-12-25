@@ -1,0 +1,18 @@
+.brief translate or delete characters
+.usage tr [-cs] set1 set2
+.usage tr -d [-cs] set1 [set2]
+.usage tr -s set1
+tr copies standard input to standard output, with each byte in set1
+replaced by the byte at that place in set2 (its last byte repeated if
+it is shorter).  A set may have ranges (a-z), escapes (\n \t \\ \NNN),
+classes ([:alpha:] [:digit:] [:alnum:] [:upper:] [:lower:] [:space:]
+[:blank:] [:punct:] [:print:] [:graph:] [:cntrl:] [:xdigit:]) and in
+set2 [c*n] (c n times; with no n, as many as it takes).
+tr a-z A-Z, tr -d '\r', tr -s ' '
+.opt -c
+The bytes not in set1, in order.
+.opt -d
+Delete the bytes of set1.
+.opt -s
+Squeeze runs of a byte of the last set to one.
+.see sed(1)

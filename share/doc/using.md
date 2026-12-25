@@ -97,6 +97,15 @@ with them (`dw`, `c$`, `y3j`, `dd`), `p`, `u` and `^R` to undo and redo,
 `.` to repeat, and `:w`, `:q`, `:wq`, `:s/re/text/g`.  `man vi` lists
 them all.
 
+The usual tools work on text in pipelines and scripts: `grep`, `sed`,
+`sort`, `uniq`, `cut`, `tr`, `head`, `tail`, `wc`, `tee`, `xargs`,
+`diff`, `cmp`, `expr`, `seq`, `basename`, `dirname`, `realpath`,
+`readlink` and `mktemp`.  For example:
+
+    cut -d: -f1,7 /etc/passwd | sort
+    grep -rl TODO /data/src | xargs grep -c TODO
+    sed -i 's/old/new/g' file
+
 ## The file system
 
 | Path | What it is |

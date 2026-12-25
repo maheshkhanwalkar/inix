@@ -1,0 +1,18 @@
+.brief leave out repeated lines
+.usage uniq [-c] [-d | -u] [-i] [-f fields] [-s chars] [input [output]]
+.args file file
+uniq prints its input without the lines that repeat the line before:
+sort | uniq leaves one of each.
+.opt -c
+Each line with how many times it came.
+.opt -d
+Only the lines that are repeated.
+.opt -u
+Only the lines that are not.
+.opt -i
+Case ignored.
+.opt -f fields
+Compare past the first fields (blanks, then the rest).
+.opt -s chars
+Compare past the first chars characters (after -f's fields).
+.see sort(1)

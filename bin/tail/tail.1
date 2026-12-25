@@ -1,0 +1,11 @@
+.brief print the last lines of files
+.usage tail [-f] [-n [+]count | -c [+]count] [file ...]
+.args file...
+tail prints the last ten lines of each file, or of standard input.
+.opt -n count
+The last count lines; with +count, from line count on.
+.opt -c count
+The last count bytes; with +count, from byte count on.
+.opt -f
+Go on printing what is added to the file, until interrupted.
+.see head(1) more(1)

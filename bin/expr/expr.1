@@ -1,0 +1,16 @@
+.brief evaluate an expression
+.usage expr expression
+expr prints the value of the expression, whose every operand and
+operator is an argument of its own: expr $n + 1.  Quote the operators
+the shell would take (expr 3 '*' 4).  From the loosest:
+	a | b      a if it is neither empty nor 0, else b
+	a & b      a if neither a nor b is empty or 0, else 0
+	a = b      1 or 0 (also != < <= > >=); as numbers if both are
+	a + b      a - b, integer arithmetic
+	a * b      a / b, a % b
+	a : re     how many characters the regular expression matches at
+	           the start of a, or what \( \) in it matched
+	( a )
+It exits 0 if the value is neither empty nor 0, 1 if it is, 2 for a bad
+expression.  The shell's $(( )) is quicker for arithmetic.
+.see sh(1) test(1)

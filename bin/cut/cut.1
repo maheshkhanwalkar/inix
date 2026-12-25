@@ -1,0 +1,18 @@
+.brief print parts of lines
+.usage cut -b list | -c list | -f list [-d delim] [-s] [file ...]
+.args file...
+cut prints the bytes, characters or fields of each line that the list
+names: numbers and ranges from 1 (3, 2-5, 4-, -3), with commas between.
+cut -d: -f1,7 /etc/passwd prints users and their shells.
+.opt -b list
+Bytes.
+.opt -c list
+Characters.
+.opt -f list
+Fields, separated by tabs, or delim.  A line without one is printed as
+it is.
+.opt -d delim
+The field separator.
+.opt -s
+Leave out lines without the separator.
+.see tr(1) sed(1)

@@ -1,0 +1,27 @@
+.brief sort lines of text
+.usage sort [-bcfnru] [-t sep] [-k key]... [-o out] [file ...]
+.args file...
+sort prints the lines of the files (or of standard input) in order.
+Lines equal by every key keep their order among themselves, unless
+compared as whole lines too, which they are unless -u.
+.opt -b
+Blanks at the start of keys are ignored.
+.opt -c
+Only check that the input is sorted: exit 1 if not.
+.opt -f
+Lower case letters as upper case.
+.opt -n
+By number (with a sign and decimals), not text.
+.opt -r
+In reverse.
+.opt -u
+Only the first of lines that compare equal.
+.opt -t sep
+Fields are separated by sep, not runs of blanks.
+.opt -k key
+The key: field[.char][,field[.char]][bfnr], from field (1 the first)
+to field, or the line's end; flags after it are for that key only.
+sort -t: -k3,3n /etc/passwd sorts by user id.
+.opt -o out
+Write to out (which may be one of the files).
+.see uniq(1)

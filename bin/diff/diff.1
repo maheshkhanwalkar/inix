@@ -1,0 +1,15 @@
+.brief the differences between two files
+.usage diff [-q] [-u | -U lines] [-b] file1 file2
+.args file file
+diff prints how the second file differs from the first: which lines
+were changed, added and deleted, as "3c3" with < the old and > the new.
+It exits 0 if they are the same, 1 if not, 2 on trouble.
+.opt -u
+Unified hunks, with three lines of context: - old, + new.
+.opt -U lines
+The same, with that many lines of context.
+.opt -q
+Only say whether they differ.
+.opt -b
+Runs of blanks compare as one, and none at a line's end.
+.see cmp(1)

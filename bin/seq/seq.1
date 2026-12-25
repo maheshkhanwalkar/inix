@@ -1,0 +1,10 @@
+.brief print a sequence of numbers
+.usage seq [-w] [-s sep] [first [step]] last
+seq prints the numbers from first (1) to last, step (1) apart, one a
+line.  With a fraction in first or step, the numbers have as many
+decimals.  for i in $(seq 10); do ...; done
+.opt -s sep
+Between the numbers, sep instead of a newline.
+.opt -w
+The numbers padded with zeros to one width.
+.see expr(1)

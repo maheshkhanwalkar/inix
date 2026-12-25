@@ -1,0 +1,10 @@
+.brief compare two files byte by byte
+.usage cmp [-l | -s] file1 file2
+.args file file
+cmp says where two files first differ, if they do.  It exits 0 if they
+are the same, 1 if not, 2 if one cannot be read.  "-" is standard input.
+.opt -l
+Every byte that differs: its offset (from 1) and the two bytes in octal.
+.opt -s
+Say nothing: just the exit status.
+.see diff(1)

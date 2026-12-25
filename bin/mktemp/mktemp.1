@@ -1,0 +1,12 @@
+.brief make a file of a new name
+.usage mktemp [-dqt] [template]
+mktemp makes a file, readable and writable only by its owner, of a name
+no file has, and prints the name.  The trailing X's of the template
+become letters and digits; without one it is $TMPDIR/tmp.XXXXXXXXXX
+($TMPDIR is /tmp if unset).  tmp=$(mktemp)
+.opt -d
+A directory instead.
+.opt -q
+No message if it fails.
+.opt -t
+The template is a name in $TMPDIR.

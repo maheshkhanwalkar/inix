@@ -1,0 +1,48 @@
+.brief the stream editor
+.usage sed [-nE] [-i[suffix]] script [file ...]
+.usage sed [-nE] [-i[suffix]] -e script ... -f file ... [file ...]
+.args file...
+sed reads the files (or standard input) a line at a time into the
+pattern space, runs the script's commands that select it, and prints
+it.  Commands are separated by newlines or ;.  A command may be given
+no address (every line), one, or two (a range, from a line selected by
+the first to one by the second); ! after them selects the other lines.
+.opt -n
+Print only what p and the like print.
+.opt -E
+Extended regular expressions (as grep -E).
+.opt -i
+Edit the files in place, keeping the old ones with the suffix, if one
+is given (-i.bak).
+.opt -e script
+A piece of the script (there may be several).
+.opt -f file
+A piece of the script, from a file.
+.sh ADDRESSES
+	n         line n             $         the last line
+	/re/      a line matching re (\%re% with % any character; I after
+	          it: case ignored; // the last re used)
+	first~step  lines first, first+step, ...
+	a,+n      a and the n lines after it
+	0,/re/    from the start to the first line matching re
+.sh COMMANDS
+	{ ... }   a group             s/re/text/flags  replace (below)
+	p         print               d         delete, start the next line
+	n         print, the next line in      N   the next line added
+	P D       print, delete up to the first newline
+	a text    text after the line   i text   before it
+	c text    the line(s) become text
+	y/abc/xyz/  each a becomes x, b y and c z
+	h H       hold space = (+=) pattern space
+	g G       pattern space = (+=) hold space    x   swap them
+	= l       print the line number; the line, unambiguously
+	b label   go to :label (the end if none)   t label  if s replaced
+	r file    the file after the line   w file   the line to file
+	q [n] Q   quit (Q: without printing), exiting n
+In s's text, & is what matched, \1 to \9 what \( \) (or ( ) with -E)
+matched, and \n a newline.  Its flags: g every match, n the nth, p print
+if replaced, I case ignored, w file.
+	sed -n '/^root:/p' /etc/passwd
+	sed -i 's/old/new/g' file
+	sed '1d;$d'
+.see grep(1) tr(1) vi(1)

@@ -1,0 +1,10 @@
+.brief print where a symbolic link points
+.usage readlink [-fn] file ...
+.args file...
+readlink prints what each symbolic link holds.  It fails, quietly, for
+a file that is not one.
+.opt -f
+The file's whole path instead, with every link along it followed.
+.opt -n
+No newline after the name.
+.see realpath(1) ln(1)
