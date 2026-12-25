@@ -248,8 +248,9 @@ def main():
             print('FAIL login: no shell prompt')
             return 1
         # The Internet server says when DHCP has given an address; let
-        # that not come in the middle of a command line.
-        con.wait(r'from DHCP', timeout=20)
+        # that not come in the middle of a command line: wait for its
+        # line, and the prompt the shell draws again below it.
+        con.wait(r'from DHCP[^\n]*\n[^\n]*@inix:[^\n]*[#$] ', timeout=20)
 
         for name, machines, commands in cases:
             if machines and machine and machine not in machines:
