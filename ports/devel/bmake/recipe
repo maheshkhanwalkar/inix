@@ -18,9 +18,9 @@ do_build() {
 }
 
 do_install() {
-	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/man/man1" \
+	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/share/man/man1" \
 		"$stagedir$PREFIX/share/mk"
 	install -m 755 bmake "$stagedir$PREFIX/bin/bmake"
-	install -m 644 bmake.1 "$stagedir$PREFIX/man/man1/bmake.1"
+	install -m 644 bmake.1 "$stagedir$PREFIX/share/man/man1/bmake.1"
 	sh mk/install-mk -v -m 644 "$stagedir$PREFIX/share/mk"
 }

@@ -8,7 +8,8 @@
 # recipe (see ports/README.md), its distinfo, and patches/*.patch.  The
 # targets, each doing those before it as needed:
 #
-#   fetch       get the distfiles, into $DISTDIR
+#   fetch       get the distfiles, into $DISTDIR (from $MASTER_SITE_OVERRIDE
+#               first, if set: a mirror of them, by name)
 #   checksum    check them against distinfo
 #   extract     unpack them, into $WRKDIRPREFIX/<origin>
 #   patch       apply patches/*.patch, in order, with patch -p1
@@ -18,7 +19,8 @@
 #   package     make $PKGDIR/<name>-<version>.tgz (if not newer than the port)
 #   install     install the package into $DESTBASE (default: $LOCALBASE),
 #               registering it in $DESTBASE/var/db/pkg/<name>, in place
-#               of the one installed before (another version, say)
+#               of the one installed before (another version, say), and
+#               its run_depends first
 #   deinstall   remove the package installed in $DESTBASE
 #   clean       remove the work directory
 #   makesum     write distinfo from the distfiles fetched
@@ -59,13 +61,15 @@ if [ -n "${SDK:-}" ]; then
 	AR=$t-ar RANLIB=$t-ranlib NM=$t-nm STRIP=$t-strip OBJCOPY=$t-objcopy
 	OBJDUMP=$t-objdump READELF=$t-readelf
 	HOST_CC=${HOST_CC:-cc}		# (for programs run while building)
+	HOST_CXX=${HOST_CXX:-c++}
 	BUILD_TRIPLE=$($HOST_CC -dumpmachine)
 else
 	MODE=native
 	[ "$(uname -s)" = Inix ] || die "set SDK to build on another system (make sdk)"
 	TRIPLE=$(cc -dumpmachine)
+	BUILD_TRIPLE=$TRIPLE
 	LOCALBASE=${LOCALBASE:-$PREFIX}
-	CC=cc CXX=c++ CPP="cc -E" LD=ld AR=ar RANLIB=ranlib NM=nm STRIP=strip HOST_CC=cc
+	CC=cc CXX=c++ CPP="cc -E" LD=ld AR=ar RANLIB=ranlib NM=nm STRIP=strip HOST_CC=cc HOST_CXX=c++
 	OBJCOPY=objcopy OBJDUMP=objdump READELF=readelf
 fi
 ARCH=${TRIPLE%%-*}		# (x86_64, aarch64: the compiler's name for it)
@@ -91,7 +95,7 @@ fetch_url() {
 	if command -v curl >/dev/null 2>&1; then
 		curl -fsSL --retry 2 -o "$2" "$1"
 	else
-		fetch -o "$2" "$1"
+		fetch -q -o "$2" "$1"
 	fi
 }
 
@@ -123,14 +127,19 @@ mark() { touch "$wrkdir/.$1_done"; }
 
 distfile_name() { basename "${1%%\?*}"; }
 
+# Each distfile, from $MASTER_SITE_OVERRIDE (a mirror of distfiles, by
+# their names) if set, else from its URL.
 phase_fetch() {
 	mkdir -p "$DISTDIR"
 	for url in $distfiles; do
 		f=$(distfile_name "$url")
 		[ -f "$DISTDIR/$f" ] && continue
 		msg "fetching $f"
-		fetch_url "$url" "$DISTDIR/$f.part" && mv "$DISTDIR/$f.part" "$DISTDIR/$f" ||
-			die "$f: cannot fetch $url"
+		for u in ${MASTER_SITE_OVERRIDE:+"${MASTER_SITE_OVERRIDE%/}/$f"} "$url"; do
+			fetch_url "$u" "$DISTDIR/$f.part" && mv "$DISTDIR/$f.part" "$DISTDIR/$f" &&
+				break
+		done
+		[ -f "$DISTDIR/$f" ] || die "$f: cannot fetch $url"
 	done
 }
 
@@ -226,10 +235,10 @@ cmake_toolchain() {
 default_configure() {
 	case $style in
 	configure)
-		host=
-		[ $MODE = native ] || host="--build=$BUILD_TRIPLE --host=$TRIPLE"
+		# (Natively too: config.guess does not know Inix.)
 		(cd "$wrksrc" && env CONFIG_SITE="$PORTSDIR/Mk/config.site" $configure_env \
-			./configure $host --prefix=$PREFIX $configure_args) ;;
+			./configure --build=$BUILD_TRIPLE --host=$TRIPLE --prefix=$PREFIX \
+			$configure_args) ;;
 	cmake)
 		tc=
 		if [ $MODE = cross ]; then
@@ -338,8 +347,12 @@ phase_package() {
 	mkdir -p "$PKGDIR"
 	tarflags=
 	tar --version 2>/dev/null | grep -q GNU && tarflags="--format=pax --owner=0 --group=0 --numeric-owner"
-	(cd "$root" && tar -cf - $tarflags -C "$meta" +MANIFEST +CONTENTS -C "$root" .) |
+	# (The metadata first, beside what goes under /local: tars, Inix's
+	# among them, may take one -C.)
+	cp "$meta/+MANIFEST" "$meta/+CONTENTS" "$root/"
+	(cd "$root" && tar -cf - $tarflags +MANIFEST +CONTENTS $(ls | grep -v '^+')) |
 		gzip -9 > "$pkgfile.part"
+	rm -f "$root/+MANIFEST" "$root/+CONTENTS"
 	mv "$pkgfile.part" "$pkgfile"
 	msg "$pkgfile"
 }
@@ -368,6 +381,9 @@ phase_deinstall() {
 phase_install() {
 	phase_package
 	phase_installed && [ "$force" = no ] && return
+	for dep in $run_depends; do
+		sh "$SELF" installed "$dep" || sh "$SELF" install "$dep"
+	done
 	phase_deinstall
 	msg "installing $pkgname into $DESTBASE"
 	db=$DESTBASE/var/db/pkg/$name
@@ -388,14 +404,14 @@ while getopts f c; do
 done
 shift $((OPTIND - 1))
 [ $# -ge 2 ] || die "usage: port.sh [-f] target origin..."
-target=$1
+goal=$1
 shift
 DESTBASE=${DESTBASE:-$LOCALBASE}
 export PORTSDIR DISTDIR WRKDIRPREFIX PKGDIR SDK LOCALBASE DESTBASE JOBS
 
 for o in "$@"; do
 	load "$o"
-	case $target in
+	case $goal in
 	fetch)     phase_fetch ;;
 	checksum)  phase_checksum ;;
 	makesum)   phase_makesum ;;
@@ -410,6 +426,6 @@ for o in "$@"; do
 	deinstall) phase_deinstall ;;
 	clean)     rm -rf "$wrkdir" ;;
 	pkgname)   echo "$pkgname" ;;
-	*) die "no such target: $target" ;;
+	*) die "no such target: $goal" ;;
 	esac
 done

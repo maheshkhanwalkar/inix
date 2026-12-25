@@ -18,7 +18,7 @@ do_build() {
 }
 
 do_install() {
-	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/man/man1"
+	mkdir -p "$stagedir$PREFIX/bin" "$stagedir$PREFIX/share/man/man1"
 	install -m 755 a.out "$stagedir$PREFIX/bin/awk"
-	install -m 644 awk.1 "$stagedir$PREFIX/man/man1/awk.1"
+	install -m 644 awk.1 "$stagedir$PREFIX/share/man/man1/awk.1"
 }

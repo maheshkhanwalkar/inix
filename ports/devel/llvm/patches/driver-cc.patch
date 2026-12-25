@@ -1,0 +1,13 @@
+--- a/tools/llvm-driver/llvm-driver.cpp
++++ b/tools/llvm-driver/llvm-driver.cpp
+@@ -73,6 +73,10 @@
+     return entry##_main(Argc, Argv, MakeDriverArgs());
+ #include "LLVMDriverTools.def"
+ 
++  // Inix: cc, c++ and cpp are clang, which takes its mode from the name.
++  if (Stem == "cc" || Stem == "c++" || Stem == "cpp")
++    return clang_main(Argc, Argv, MakeDriverArgs());
++
+   if (Is("llvm") || Argv0 == Argv[0])
+     return findTool(Argc - 1, Argv + 1, Argv0);
+ 

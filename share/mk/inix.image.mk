@@ -13,7 +13,7 @@ DATA_MIB := $(or $(CONFIG_IMAGE_DATA_MB),0)
 # aside), root, tmp and var (var/log for syslogd, var/cron for cron),
 # and local, with the packages of CONFIG_IMAGE_PORTS installed in it.
 # Everything on it is root's except the homes.
-SRC_DIRS := Kconfig Makefile bin common drivers etc include lib sbin servers share sys tools
+SRC_DIRS := Kconfig Makefile bin common drivers etc include lib ports sbin servers share sys tools
 
 $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 		$(foreach p,$(IMAGE_PORTS),$(call port-stamp,$(p)))

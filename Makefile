@@ -128,4 +128,5 @@ help:
 	@sed -n '3,11p' Makefile | sed 's/^# \{0,1\}//'
 
 # Pull in compiler-generated header dependencies.
--include $(shell find $(O) -name '*.d' 2>/dev/null)
+# (Not the ports' work directories: other people's builds.)
+-include $(shell find $(O) -path $(O)/ports -prune -o -name '*.d' -type f -print 2>/dev/null)

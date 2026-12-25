@@ -1,0 +1,80 @@
+# clang and lld for Inix: compiling on Inix itself.
+name=llvm
+version=22.1.8
+comment="clang and lld, the LLVM C and C++ compiler and linker, for Inix"
+license=Apache-2.0-with-LLVM-exception
+www=https://llvm.org/
+distfiles="https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/llvm-project-$version.src.tar.xz"
+src=llvm-project-$version.src
+extract_only="$src/llvm $src/clang $src/lld $src/cmake $src/third-party $src/libunwind/include"
+wrksrc=$src/llvm
+style=cmake
+depends=devel/libcxx
+run_depends=devel/libcxx
+
+# One static program, llvm, that is clang, lld and LLVM's binary tools
+# by the name it is run as (LLVM_TOOL_LLVM_DRIVER_BUILD), for Inix's
+# machine alone (patches/driver-cc.patch: cc, c++ and cpp too; and
+# with BINUTILS_SYMLINKS, ar, nm, strip, ...).  The driver tools Inix
+# has no use for are left out.
+# Cross, the TableGens are built for the host first (the NATIVE build),
+# with the host's compiler.  Clang reads its options from
+# /local/etc/clang/<triple>.cfg: run through /bin (a union of
+# /local/bin), it cannot tell it lives in /local/bin.
+case $ARCH in
+x86_64) targets=X86 ;;
+aarch64) targets=AArch64 ;;
+esac
+clangv=${version%%.*}
+cmake_args="-DLLVM_ENABLE_PROJECTS=clang;lld -DLLVM_TARGETS_TO_BUILD=$targets \
+	-DLLVM_HOST_TRIPLE=$TRIPLE -DLLVM_DEFAULT_TARGET_TRIPLE=$TRIPLE \
+	-DLLVM_TOOL_LLVM_DRIVER_BUILD=ON -DLLVM_INSTALL_BINUTILS_SYMLINKS=ON \
+	-DLLVM_ENABLE_PIC=OFF \
+	-DLLVM_ENABLE_PLUGINS=OFF -DCLANG_PLUGIN_SUPPORT=OFF \
+	-DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+	-DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF \
+	-DLLVM_ENABLE_CURL=OFF -DLLVM_ENABLE_HTTPLIB=OFF \
+	-DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+	-DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
+	-DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF \
+	-DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
+	-DCLANG_CONFIG_FILE_SYSTEM_DIR=$PREFIX/etc/clang \
+	-DLLVM_TOOL_DSYMUTIL_BUILD=OFF -DLLVM_TOOL_LLVM_CGDATA_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_DEBUGINFOD_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_DEBUGINFOD_FIND_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_DWP_BUILD=OFF -DLLVM_TOOL_LLVM_GSYMUTIL_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_IFS_BUILD=OFF -DLLVM_TOOL_LLVM_LIBTOOL_DARWIN_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_LIPO_BUILD=OFF -DLLVM_TOOL_LLVM_ML_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_MT_BUILD=OFF -DLLVM_TOOL_LLVM_RC_BUILD=OFF \
+	-DLLVM_TOOL_LLVM_SYMBOLIZER_BUILD=OFF -DLLVM_TOOL_SANCOV_BUILD=OFF \
+	-DCLANG_TOOL_CLANG_INSTALLAPI_BUILD=OFF \
+	-DCLANG_TOOL_CLANG_SCAN_DEPS_BUILD=OFF"
+[ $MODE = native ] || cmake_args="$cmake_args \
+	-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=$HOST_CC;-DCMAKE_CXX_COMPILER=$HOST_CXX"
+
+# Just the multi-call program and clang's headers.
+make_target="llvm-driver clang-resource-headers"
+do_build() {
+	cmake --build "$builddir" -j "$JOBS" --target $make_target
+}
+
+# The program, by each name; clang's headers and runtime; and what it
+# builds against: the SDK's configuration, made relative to
+# /local/etc/clang, and Inix's C library (the sysroot) that this was
+# built with.
+do_install() {
+	bin=$stagedir$PREFIX/bin
+	res=$stagedir$PREFIX/lib/clang/$clangv
+	mkdir -p "$bin" "$res/lib" "$stagedir$PREFIX/etc/clang"
+	install -m 755 "$builddir/bin/llvm" "$bin/llvm"
+	for t in clang clang++ cc c++ cpp ld.lld ld ar ranlib nm objcopy \
+	    strip objdump readelf size c++filt; do
+		ln -s llvm "$bin/$t"
+	done
+	cp -R "$builddir/lib/clang/$clangv/include" "$res/"
+	cp -R "$LOCALBASE"/lib/clang/*/lib/"$TRIPLE" "$res/lib/"
+	cp -R "$LOCALBASE/sysroot" "$stagedir$PREFIX/"
+	cfg=$stagedir$PREFIX/etc/clang/$TRIPLE.cfg
+	sed 's|<CFGDIR>/\.\.|<CFGDIR>/../..|' "$LOCALBASE/bin/$TRIPLE.cfg" > "$cfg"
+	echo "-resource-dir=<CFGDIR>/../../lib/clang/$clangv" >> "$cfg"
+}

@@ -19,15 +19,26 @@ PORTS_ENV      = SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
 
-# A port's package, as a stamp that make can date.
-port-stamp = $(O)/ports/$(1)/.packaged
+# A port's package, and its installation in the SDK (for the ports built
+# with it: its depends, from the recipe's line), as stamps that make can
+# date.  Through make, a port's depends are packaged and installed one at
+# a time, before it is configured.
+port-stamp     = $(O)/ports/$(1)/.packaged
+port-sdk-stamp = $(O)/ports/$(1)/.in-sdk
+port-deps      = $(shell sed -n 's/^depends=//p' ports/$(1)/recipe | tr -d '"')
+port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(d))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
-		ports/Mk/config.site | $(SDK_FILES)
+		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
+		| $(SDK_FILES)
 	$(Q)$$(PORT_SH) package $(1)
 	$(Q)touch $$@
+$(call port-sdk-stamp,$(1)): $(call port-stamp,$(1))
+	$(Q)$$(PORT_SH) install $(1)
+	$(Q)touch $$@
 endef
-$(foreach p,$(sort $(IMAGE_PORTS) $(P)),$(eval $(call port-rule,$(p))))
+PORTS := $(sort $(foreach p,$(IMAGE_PORTS) $(P),$(p) $(call port-closure,$(p))))
+$(foreach p,$(PORTS),$(eval $(call port-rule,$(p))))
 
 .PHONY: port host-tools
 port: $(if $(P),$(call port-stamp,$(P)))

@@ -4,6 +4,8 @@
 == the ports: packages in /local, their commands in /bin
 $ ls /local/var/db/pkg | cat
 ^bmake$
+^libcxx$
+^llvm$
 ^lua$
 ^onetrue-awk$
 ^sqlite$
@@ -70,3 +72,39 @@ $ sqlite3 -list /tmp/t.db "select count(*), sum(n), group_concat(s, '+') from t;
 $ sqlite3 -list /tmp/t.db 'pragma integrity_check; select sqlite_version();'
 ^ok$
 ^3\.55\.0$
+
+== clang on Inix: C (devel/llvm) (120 s)
+$ cc --version | head -n 2
+^clang version 22\.1\.8
+^Target: (x86_64|aarch64)-inix-linux-musl$
+$ echo '#include <stdio.h>' > /tmp/hello.c; echo 'int main(void) { puts("hello, inix"); return 0; }' >> /tmp/hello.c
+$ cc -O2 -Wall -o /tmp/hello /tmp/hello.c && /tmp/hello
+^hello, inix$
+$ cc -c -o /tmp/hello.o /tmp/hello.c && ld.lld --version && clang -o /tmp/hello2 /tmp/hello.o && /tmp/hello2
+^LLD 22\.1\.8
+^hello, inix$
+$ ar rc /tmp/libh.a /tmp/hello.o && nm /tmp/libh.a | grep main
+^[0-9a-f]+ T main$
+
+== clang on Inix: C++ (devel/llvm, devel/libcxx) (120 s)
+$ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.cc
+$ echo 'int main() { try { throw std::runtime_error("thrown"); } catch (std::exception &e) { std::cout << "caught " << e.what() << std::endl; } }' >> /tmp/t.cc
+$ c++ -std=c++20 -O2 -o /tmp/t /tmp/t.cc && /tmp/t
+^caught thrown$
+
+# A port built on Inix itself: its distfile from the host (run.py's
+# HTTP server, a mirror of build/distfiles), built with clang and bmake.
+== a port built on Inix: lang/lua (1800 s)
+$ export MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/ DISTDIR=/tmp/distfiles WRKDIRPREFIX=/tmp/work PKGDIR=/tmp/packages MAKE=bmake
+$ sh /data/src/ports/Mk/port.sh package lang/lua > /tmp/lua.log 2>&1; echo $?; tail -n 15 /tmp/lua.log
+^0$
+^===> /tmp/packages/lua-5\.4\.7\.tgz$
+$ DESTBASE=/tmp/l sh /data/src/ports/Mk/port.sh install lang/lua && /tmp/l/bin/lua -e 'print(_VERSION, 6 * 7)'
+^Lua 5\.4\s+42$
+
+== a port built on Inix: databases/sqlite (1800 s)
+$ sh /data/src/ports/Mk/port.sh package databases/sqlite > /tmp/sqlite.log 2>&1; echo $?; tail -n 15 /tmp/sqlite.log
+^0$
+^===> /tmp/packages/sqlite-3\.55\.0\.tgz$
+$ /tmp/work/databases/sqlite/stage/local/bin/sqlite3 -list :memory: 'select 6 * 7, sqlite_version();'
+^42\|3\.55\.0$

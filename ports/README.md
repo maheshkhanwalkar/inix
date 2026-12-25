@@ -42,6 +42,22 @@ those before it as needed), and `clean`, `makesum` (writing
 `distinfo`), `installed` and `pkgname`.  `-f` builds the package
 again even when it is newer than its port.
 
+## On Inix
+
+With `devel/llvm` (clang, lld and the binary tools, with Inix's C
+library and libc++) and `devel/bmake` installed, ports build on Inix
+itself, from the source tree's copy in `/data/src/ports`:
+
+    export MAKE=bmake DISTDIR=/tmp/distfiles WRKDIRPREFIX=/tmp/work PKGDIR=/tmp/packages
+    sh /data/src/ports/Mk/port.sh package lang/lua
+    sh /data/src/ports/Mk/port.sh install lang/lua
+
+Inix's `fetch` speaks HTTP only, and distfiles are mostly on HTTPS:
+`MASTER_SITE_OVERRIDE` names a mirror of them, by file name, that
+`port.sh` tries first.  The tests use the host's `build/distfiles`, which
+`tools/test/run.py` serves at `http://10.0.2.2:8800/`.  Building LLVM
+itself on Inix would want CMake and Ninja, which are not ported yet.
+
 ## A recipe
 
     name=xz
@@ -65,7 +81,7 @@ Its variables:
 | `configure_args`, `configure_env` | for `./configure` |
 | `cmake_args` | for `cmake` |
 | `make_args`, `make_target`, `install_target` | for `make` |
-| `depends` | ports it is built with, installed first into the SDK |
+| `depends` | ports it is built with, installed first into the SDK (on one line: make reads it) |
 | `run_depends` | ports it needs installed to run |
 
 A recipe can define the functions `post_patch`, `pre_configure`,
@@ -74,7 +90,8 @@ A recipe can define the functions `post_patch`, `pre_configure`,
 in the source directory and install into `$stagedir$PREFIX`.  These are
 set for them: `CC`, `CXX`, `AR`, `RANLIB` and the other tools, `CFLAGS`,
 `MAKE`, `JOBS`, `PREFIX` (`/local`), `ARCH` (x86_64, aarch64: the
-compiler's name), `MACHINE` (amd64, arm64: Inix's) and `HOST_CC`.
+compiler's name), `MACHINE` (amd64, arm64: Inix's), and `HOST_CC` and
+`HOST_CXX` (the build machine's compilers, for programs run while building).
 
 Configure scripts are given `Mk/config.site`: what they cannot find out
 when cross-compiling, and what they would get wrong (there is no `fork`).

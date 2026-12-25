@@ -1,0 +1,51 @@
+--- a/autosetup/jimsh0.c
++++ b/autosetup/jimsh0.c
+@@ -5703,6 +5703,9 @@
+ #include <errno.h>
+ #include <signal.h>
+ #include <sys/stat.h>
++#ifdef __inix__
++#include <spawn.h>
++#endif
+ 
+ struct WaitInfoTable;
+ 
+@@ -6568,6 +6571,38 @@
+             Jim_SetResultFormatted(interp, "couldn't exec \"%s\"", arg_array[0]);
+             goto error;
+         }
++#elif defined(__inix__)
++        /* Inix has no fork: the child is spawned, with the descriptors
++         * that the child below sets up for itself. */
++        {
++            posix_spawn_file_actions_t fa;
++            int fds[] = { inputId, outputId, errorId,
++                outPipePtr ? *outPipePtr : -1, errFilePtr ? *errFilePtr : -1,
++                pipeIds[0], lastOutputId };
++            int k, e;
++
++            posix_spawn_file_actions_init(&fa);
++            if (inputId != -1 && inputId != fileno(stdin))
++                posix_spawn_file_actions_adddup2(&fa, inputId, fileno(stdin));
++            if (outputId != -1 && outputId != fileno(stdout))
++                posix_spawn_file_actions_adddup2(&fa, outputId, fileno(stdout));
++            if (errorId != -1 && errorId != fileno(stderr))
++                posix_spawn_file_actions_adddup2(&fa, errorId, fileno(stderr));
++            for (k = 0; k < (int)(sizeof(fds) / sizeof(fds[0])); k++) {
++                int dup = 0, m;
++                for (m = 0; m < k; m++)
++                    dup |= fds[m] == fds[k];
++                if (fds[k] > 2 && !dup)
++                    posix_spawn_file_actions_addclose(&fa, fds[k]);
++            }
++            e = posix_spawnp(&phandle, arg_array[0], &fa, NULL, arg_array, Jim_GetEnviron());
++            posix_spawn_file_actions_destroy(&fa);
++            if (e != 0) {
++                Jim_SetResultFormatted(interp, "couldn't exec \"%s\"", arg_array[0]);
++                Jim_Free(arg_array);
++                goto error;
++            }
++        }
+ #else
+         int argv0_len = strlen(arg_array[0]);
+ 
