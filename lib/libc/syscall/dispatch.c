@@ -25,6 +25,77 @@
 
 #define P(x)    ((void *)(x))
 
+/*
+ * Linux's older calls that newer architectures (aarch64: asm-generic)
+ * never had, so that musl never makes them there: numbers no call has.
+ */
+#ifndef SYS_dup2
+#define SYS_dup2 (-1)
+#endif
+#ifndef SYS_pipe
+#define SYS_pipe (-2)
+#endif
+#ifndef SYS_open
+#define SYS_open (-3)
+#endif
+#ifndef SYS_creat
+#define SYS_creat (-4)
+#endif
+#ifndef SYS_stat
+#define SYS_stat (-5)
+#endif
+#ifndef SYS_lstat
+#define SYS_lstat (-6)
+#endif
+#ifndef SYS_readlink
+#define SYS_readlink (-7)
+#endif
+#ifndef SYS_access
+#define SYS_access (-8)
+#endif
+#ifndef SYS_chmod
+#define SYS_chmod (-9)
+#endif
+#ifndef SYS_chown
+#define SYS_chown (-10)
+#endif
+#ifndef SYS_lchown
+#define SYS_lchown (-11)
+#endif
+#ifndef SYS_mkdir
+#define SYS_mkdir (-12)
+#endif
+#ifndef SYS_rmdir
+#define SYS_rmdir (-13)
+#endif
+#ifndef SYS_unlink
+#define SYS_unlink (-14)
+#endif
+#ifndef SYS_rename
+#define SYS_rename (-15)
+#endif
+#ifndef SYS_link
+#define SYS_link (-16)
+#endif
+#ifndef SYS_symlink
+#define SYS_symlink (-17)
+#endif
+#ifndef SYS_pause
+#define SYS_pause (-18)
+#endif
+#ifndef SYS_epoll_create
+#define SYS_epoll_create (-19)
+#endif
+#ifndef SYS_epoll_wait
+#define SYS_epoll_wait (-20)
+#endif
+#ifndef SYS_poll
+#define SYS_poll (-21)
+#endif
+#ifndef SYS_select
+#define SYS_select (-22)
+#endif
+
 /* For Inix's own functions (lib/libc/inix/libc.h): errno from a result. */
 long __seterr(long r)
 {

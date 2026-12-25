@@ -7,19 +7,22 @@
  * its interrupt through us, so it needs no rights of its own beyond a
  * handle to us; we hold device resources from init:
  *
- *   "config"    the configuration ports, 0xcf8 to 0xcff
+ *   "config"    configuration space: the ports 0xcf8 to 0xcff, or its
+ *               memory (ECAM)
  *   "memory"    physical memory, to make resources for memory BARs
  *   "io"        the I/O ports devices may use, for I/O BARs
  *   "msi"       the right to allocate message signalled interrupts
  *   "devices"   PCI functions (segment 0), to name a driver's function
  *               for DMA memory (PCI_DEVICE)
  *
- * Configuration space goes through the legacy mechanism #1 ports: write
- * the function's address to CONFIG_ADDRESS (0xcf8), then access the
- * register through CONFIG_DATA (0xcfc).  It reaches the first 256 bytes
- * of every function, which is all the drivers here need.  Only this
- * server uses those ports, one request at a time, so the two steps never
- * mix.
+ * Configuration space is what the "config" resource is: memory mapped
+ * (ECAM: each function's 4 KiB at bus << 20 | device << 15 | function
+ * << 12, from bus 0), or on a PC the legacy mechanism #1 ports:
+ * write the function's address to CONFIG_ADDRESS (0xcf8), then access
+ * the register through CONFIG_DATA (0xcfc).  Those reach the first 256
+ * bytes of every function, which is all the drivers here need.  Only
+ * this server uses those ports, one request at a time, so the two steps
+ * never mix.
  *
  * A driver keeps its function until it releases it (PCI_RELEASE), and
  * a driver that dies keeps it: drivers are not restarted.  Badges carry
@@ -40,7 +43,9 @@
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/sys/ucred.h>
+#if defined(__x86_64__)
 #include <machine/pio.h>
+#endif
 
 static int memory, io_space, msi, devices;     /* our resources (above) */
 
@@ -64,14 +69,38 @@ static int nfuncs;
 
 /* ------------------------------------------------- configuration space */
 
+static volatile uint8_t *ecam;          /* its memory, mapped; NULL: the ports */
+static unsigned nbuses = 256;
+
+/* Where register reg of f is (ECAM). */
+static volatile void *ecam_reg(const struct func *f, unsigned reg)
+{
+	return ecam + ((uint32_t)f->bus << 20 | (uint32_t)f->dev << 15 | (uint32_t)f->fn << 12 |
+		       reg);
+}
+
+#if defined(__x86_64__)
 static void select_reg(const struct func *f, unsigned reg)
 {
 	outl(CONFIG_ADDRESS, 0x80000000u | (uint32_t)f->bus << 16 | (uint32_t)f->dev << 11 |
 			     (uint32_t)f->fn << 8 | (reg & 0xfc));
 }
+#endif
 
 static uint32_t cfg_read(const struct func *f, unsigned reg, unsigned width)
 {
+	if (ecam) {
+		volatile void *p = ecam_reg(f, reg);
+		switch (width) {
+		case 1:
+			return *(volatile uint8_t *)p;
+		case 2:
+			return *(volatile uint16_t *)p;
+		default:
+			return *(volatile uint32_t *)p;
+		}
+	}
+#if defined(__x86_64__)
 	select_reg(f, reg);
 	switch (width) {
 	case 1:
@@ -81,10 +110,29 @@ static uint32_t cfg_read(const struct func *f, unsigned reg, unsigned width)
 	default:
 		return inl(CONFIG_DATA);
 	}
+#else
+	return ~0u;
+#endif
 }
 
 static void cfg_write(const struct func *f, unsigned reg, unsigned width, uint32_t v)
 {
+	if (ecam) {
+		volatile void *p = ecam_reg(f, reg);
+		switch (width) {
+		case 1:
+			*(volatile uint8_t *)p = v;
+			break;
+		case 2:
+			*(volatile uint16_t *)p = v;
+			break;
+		default:
+			*(volatile uint32_t *)p = v;
+			break;
+		}
+		return;
+	}
+#if defined(__x86_64__)
 	select_reg(f, reg);
 	switch (width) {
 	case 1:
@@ -97,12 +145,33 @@ static void cfg_write(const struct func *f, unsigned reg, unsigned width, uint32
 		outl(CONFIG_DATA, v);
 		break;
 	}
+#endif
+}
+
+/* Reach configuration space (the "config" resource); false if we cannot. */
+static bool config_init(void)
+{
+	int config = startup_handle("config");
+	struct devres_info di;
+	if (sys_devres_info(config, &di) < 0)
+		return false;
+	if (di.type == DEVRES_MEM) {
+		nbuses = di.size >> 20 < 256 ? di.size >> 20 : 256;
+		long va = sys_vm_map_phys(config, di.base, (uint64_t)nbuses << 20, MAP_UNCACHED);
+		ecam = (volatile uint8_t *)va;
+		return va >= 0 && nbuses > 0;
+	}
+#if defined(__x86_64__)
+	return sys_ioport_enable(config) == 0;
+#else
+	return false;
+#endif
 }
 
 /* Note every function there is (header type 0 only: no bridges). */
 static void scan(void)
 {
-	for (unsigned bus = 0; bus < 256; bus++) {
+	for (unsigned bus = 0; bus < nbuses; bus++) {
 		for (unsigned dev = 0; dev < 32; dev++) {
 			for (unsigned fn = 0; fn < 8 && nfuncs < MAX_FUNCS; fn++) {
 				struct func f = { .bus = bus, .dev = dev, .fn = fn };
@@ -344,7 +413,7 @@ int main(void)
 	io_space = startup_handle("io");
 	msi = startup_handle("msi");
 	devices = startup_handle("devices");
-	if (sys_ioport_enable(startup_handle("config")) < 0) {
+	if (!config_init()) {
 		printf("pci: no access to the configuration space\n");
 		return 1;
 	}

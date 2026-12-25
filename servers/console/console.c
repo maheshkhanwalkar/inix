@@ -9,7 +9,9 @@
  * seat's own Ctrl-Alt-F1...) switch.  When the seat shows a terminal
  * of no session's, the console leaves the screen alone.  Terminal 0 is
  * also copied to the first serial port, and takes its input; without a
- * framebuffer it is the only one.  A handle's badge
+ * framebuffer it is the only one.  (The serial port is the machine's, as
+ * the kernel tells: a PC's 16550 at I/O ports, or ARM's PL011, memory
+ * mapped.)  A handle's badge
  * says which terminal it is (CON_OPEN gives one); each speaks the file
  * protocol.
  *
@@ -36,11 +38,12 @@
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#if defined(__x86_64__)
 #include <machine/pio.h>
+#endif
 #include "vt.h"
 
-/* The serial port (COM1); the kernel has set its speed. */
-#define COM1        0x3f8
+/* A 16550 serial port (COM1, at I/O ports); the firmware has set its speed. */
 #define COM_RBR     0       /* receive buffer */
 #define COM_THR     0       /* transmit holding */
 #define COM_IER     1       /* interrupt enable */
@@ -49,7 +52,15 @@
 #define LSR_DR      0x01    /* data ready */
 #define LSR_THRE    0x20    /* transmitter empty */
 #define MCR_OUT2    0x08    /* routes the UART interrupt to the PIC/IOAPIC */
-#define IRQ_COM1    4
+
+/* A PL011 (32-bit registers); the firmware has set its speed. */
+#define UART_DR     (0x00 / 4)      /* data */
+#define UART_FR     (0x18 / 4)      /* flags */
+#define  FR_RXFE    0x10            /* receive FIFO empty */
+#define  FR_TXFF    0x20            /* transmit FIFO full */
+#define UART_IMSC   (0x38 / 4)      /* interrupt mask set */
+#define  INT_RX     0x10            /* data received */
+#define  INT_RT     0x40            /* receive timeout: data waiting */
 
 #define NOTIFY_SERIAL 0x1
 #define NOTIFY_SEAT   0x2
@@ -71,14 +82,84 @@ static int seat = -1;                   /* our session of the seat */
 static struct kbd kbd;                  /* the keyboard */
 static struct kbd_map keymap;           /* the seat's (SEAT_GET_KEYMAP) */
 
-/* ---------------------------------------------------------------- output */
+/* ---------------------------------------------------------- serial port */
+
+static uint32_t serial_type;            /* SERIAL_*, from sys_bootinfo */
+#if defined(__x86_64__)
+static uint16_t com;                    /* 16550: its I/O ports */
+#endif
+static volatile uint32_t *pl011;        /* PL011: its registers */
 
 static void serial_putc(char c)
 {
-	while (!(inb(COM1 + COM_LSR) & LSR_THRE))
-		;
-	outb(COM1 + COM_THR, c);
+	switch (serial_type) {
+#if defined(__x86_64__)
+	case SERIAL_16550:
+		while (!(inb(com + COM_LSR) & LSR_THRE))
+			;
+		outb(com + COM_THR, c);
+		break;
+#endif
+	case SERIAL_PL011:
+		while (pl011[UART_FR] & FR_TXFF)
+			;
+		pl011[UART_DR] = (uint8_t)c;
+		break;
+	}
 }
+
+/* The next character received, or -1. */
+static int serial_getc(void)
+{
+	switch (serial_type) {
+#if defined(__x86_64__)
+	case SERIAL_16550:
+		return inb(com + COM_LSR) & LSR_DR ? inb(com + COM_RBR) : -1;
+#endif
+	case SERIAL_PL011:
+		return pl011[UART_FR] & FR_RXFE ? -1 : (int)(pl011[UART_DR] & 0xff);
+	}
+	return -1;
+}
+
+/* Reach the port (with the "serial" resource), false if there is none. */
+static bool serial_init(const struct sys_bootinfo *bi)
+{
+	serial_type = bi->serial_type;
+	switch (serial_type) {
+#if defined(__x86_64__)
+	case SERIAL_16550:
+		com = bi->serial_base;
+		return sys_ioport_enable(startup_handle("serial")) == 0;
+#endif
+	case SERIAL_PL011: {
+		long va = sys_vm_map_phys(startup_handle("serial"), bi->serial_base, 4096,
+					  MAP_UNCACHED);
+		pl011 = (volatile uint32_t *)va;
+		return va >= 0;
+	}
+	}
+	serial_type = SERIAL_NONE;
+	return false;
+}
+
+/* Have the port interrupt when data comes in. */
+static void serial_enable_input(void)
+{
+	switch (serial_type) {
+#if defined(__x86_64__)
+	case SERIAL_16550:
+		outb(com + COM_MCR, inb(com + COM_MCR) | MCR_OUT2);
+		outb(com + COM_IER, 0x01);      /* data available */
+		break;
+#endif
+	case SERIAL_PL011:
+		pl011[UART_IMSC] |= INT_RX | INT_RT;
+		break;
+	}
+}
+
+/* ---------------------------------------------------------------- output */
 
 static void output(struct term *t, const char *buf, size_t len)
 {
@@ -109,10 +190,9 @@ static void echo(struct ldisc *ld, const char *s, size_t len)
 
 static void serial_input(void)
 {
-	while (inb(COM1 + COM_LSR) & LSR_DR)
-	{
-		char c = inb(COM1 + COM_RBR);
-		ldisc_input(&terms[0].ld, &c, 1);
+	for (int c; (c = serial_getc()) >= 0;) {
+		char ch = c;
+		ldisc_input(&terms[0].ld, &ch, 1);
 	}
 }
 
@@ -284,20 +364,18 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 }
 
 /* With a framebuffer, NTERMS terminals on it; terminal 0 shows what the kernel has said. */
-static void init_framebuffer(void)
+static void init_framebuffer(const struct sys_bootinfo *bi)
 {
-	struct sys_bootinfo bi;
-
-	if (sys_bootinfo(&bi) < 0 || !bi.fb_phys || bi.fb_pitch < bi.fb_width * 4)
+	if (!bi->fb_phys || bi->fb_pitch < bi->fb_width * 4)
 		return;     /* no framebuffer (or not 32 bits per pixel): serial only */
-	long va = sys_vm_map_phys(startup_handle("framebuffer"), bi.fb_phys, bi.fb_size,
+	long va = sys_vm_map_phys(startup_handle("framebuffer"), bi->fb_phys, bi->fb_size,
 				  MAP_WRITE_COMBINE);
 	if (va < 0)
 		return;
 	struct fb fb = {
-		.base = (uint8_t *)va, .width = bi.fb_width, .height = bi.fb_height,
-		.pitch = bi.fb_pitch, .red_shift = bi.fb_red_shift,
-		.green_shift = bi.fb_green_shift, .blue_shift = bi.fb_blue_shift,
+		.base = (uint8_t *)va, .width = bi->fb_width, .height = bi->fb_height,
+		.pitch = bi->fb_pitch, .red_shift = bi->fb_red_shift,
+		.green_shift = bi->fb_green_shift, .blue_shift = bi->fb_blue_shift,
 	};
 	if (vt_init(&fb) < 0)
 		return;
@@ -330,14 +408,17 @@ int main(void)
 		ldisc_init(&terms[i].ld, echo, &terms[i], i, 80, 25);
 
 	/* init gives us device resources: "serial", "irq" and "framebuffer". */
-	if (sys_ioport_enable(startup_handle("serial")) < 0)
-		return 1;
-	init_framebuffer();
+	struct sys_bootinfo bi = { 0 };
+	sys_bootinfo(&bi);
+	bool serial = serial_init(&bi);
+	init_framebuffer(&bi);
+	if (!serial && !terms[0].vt)
+		return 1;               /* (nowhere to write) */
 
 	/* Serial input interrupts. */
-	if (sys_irq_bind(startup_handle("irq"), IRQ_COM1, endpoint, NOTIFY_SERIAL) == 0) {
-		outb(COM1 + COM_MCR, inb(COM1 + COM_MCR) | MCR_OUT2);
-		outb(COM1 + COM_IER, 0x01);     /* data available */
+	if (serial && sys_irq_bind(startup_handle("irq"), bi.serial_irq, endpoint,
+				   NOTIFY_SERIAL) == 0) {
+		serial_enable_input();
 		serial_input();
 	}
 	server_announce(endpoint);

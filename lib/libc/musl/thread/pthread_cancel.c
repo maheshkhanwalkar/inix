@@ -61,6 +61,17 @@ static void _sigaddset(sigset_t *set, int sig)
 extern hidden const char __cp_begin[1], __cp_end[1], __cp_cancel[1];
 extern hidden _Thread_local int __inix_in_cp;
 
+/* The system call instruction at pc, its length, and the result register. */
+#if defined(__x86_64__)
+#define AT_SYSCALL(pc)      (*(const uint16_t *)(pc) == 0x050f)     /* syscall */
+#define SYSCALL_LEN         2
+#define SYSCALL_RESULT(uc)  ((uc)->uc_mcontext.gregs[REG_RAX])
+#elif defined(__aarch64__)
+#define AT_SYSCALL(pc)      (*(const uint32_t *)(pc) == 0xd4000001) /* svc #0 */
+#define SYSCALL_LEN         4
+#define SYSCALL_RESULT(uc)  ((uc)->uc_mcontext.regs[0])
+#endif
+
 static void cancel_handler(int sig, siginfo_t *si, void *ctx)
 {
 	pthread_t self = __pthread_self();
@@ -85,9 +96,9 @@ static void cancel_handler(int sig, siginfo_t *si, void *ctx)
 		return;
 	}
 
-	if (__inix_in_cp && *(const uint16_t *)pc == 0x050f) {   /* syscall */
-		uc->uc_mcontext.MC_PC = pc + 2;
-		uc->uc_mcontext.gregs[REG_RAX] = -EINTR;
+	if (__inix_in_cp && AT_SYSCALL(pc)) {
+		uc->uc_mcontext.MC_PC = pc + SYSCALL_LEN;
+		SYSCALL_RESULT(uc) = -EINTR;
 		return;
 	}
 

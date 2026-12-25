@@ -232,8 +232,10 @@ static void boot(void *arg)
 	struct sys_bootinfo bi = { 0 };
 	sys_bootinfo(&bi);
 	struct spawn_handle con[] = {
-		{ "irq", devres(DEVRES_ROOT_IRQ, 4, 1) },
-		{ "serial", devres(DEVRES_ROOT_PORT, 0x3f8, 8) },
+		{ "irq", devres(DEVRES_ROOT_IRQ, bi.serial_irq, 1) },
+		{ "serial", bi.serial_type == SERIAL_PL011 ?
+			    devres(DEVRES_ROOT_MEM, bi.serial_base, 4096) :
+			    devres(DEVRES_ROOT_PORT, bi.serial_base, 8) },
 		{ "framebuffer", bi.fb_phys ? devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) : 0 },
 	};
 	if (start_driver("sbin/console", SPAWN_DRIVER, con, bi.fb_phys ? 3 : 2, &console) >= 0) {
@@ -274,12 +276,15 @@ static void boot(void *arg)
 
 	/*
 	 * The pci server needs no device privileges, only its resources:
-	 * the configuration ports, memory and I/O space for the drivers'
-	 * registers, MSI, and the PCI functions, for drivers' DMA memory.
+	 * configuration space (memory mapped, or the ports), memory and I/O
+	 * space for the drivers' registers, MSI, and the PCI functions, for
+	 * drivers' DMA memory.
 	 */
 	int pci = -1;
 	struct spawn_handle pci_res[] = {
-		{ "config", devres(DEVRES_ROOT_PORT, 0xcf8, 8) },
+		{ "config", bi.pci_ecam ? devres(DEVRES_ROOT_MEM, bi.pci_ecam,
+						 (uint64_t)bi.pci_buses << 20) :
+					  devres(DEVRES_ROOT_PORT, 0xcf8, 8) },
 		{ "memory", sys_handle_dup(DEVRES_ROOT_MEM, 0) },
 		{ "io", devres(DEVRES_ROOT_PORT, 0x1000, 0xf000) },
 		{ "msi", devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1) },
