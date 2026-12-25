@@ -12,6 +12,11 @@ On Fedora:
     dnf install gcc binutils python3 qemu-system-x86 edk2-ovmf \
         parted dosfstools mtools e2fsprogs
 
+For arm64 (below), Clang with LLVM's linker and tools, and QEMU's
+aarch64 machines and firmware too:
+
+    dnf install clang lld llvm qemu-system-aarch64 edk2-aarch64
+
 Building as root isn't needed: the image is made without mounting
 anything (`tools/mkimage.sh`).
 
@@ -50,6 +55,21 @@ directly.  The options:
 A server or driver that is configured out is left out of the initrd,
 and init skips it.
 
+### arm64
+
+Inix also runs on arm64 machines with UEFI and ACPI, such as QEMU's
+`virt`, built with Clang and LLVM's tools (the `TOOLCHAIN_LLVM`
+choice).  Its configuration can sit beside the amd64 one, with its own
+build directory:
+
+    make CONFIG=.config.arm64 O=build/arm64 defconfig \
+        DEFCONFIG=sys/arch/arm64/conf/defconfig
+    make CONFIG=.config.arm64 O=build/arm64
+    make CONFIG=.config.arm64 O=build/arm64 run     # or test
+
+QEMU has no KVM for it on an x86 host, so it is emulated, and slow.
+The i8042 driver and the IOMMUs are amd64's and not configured.
+
 ## The build
 
 There is one, non-recursive make.  The top-level `Makefile` includes a
@@ -64,8 +84,8 @@ dependency graph:
   `drivers/files.mk`, `tools/test/files.mk`), the manual pages, and the
   initrd
 - `share/mk/inix.image.mk`: the disk image and the QEMU targets
-- `share/mk/inix.amd64.mk`: the machine's compiler flags and QEMU's
-  command line
+- `share/mk/inix.amd64.mk` (`inix.arm64.mk`): the machine's compiler
+  flags and QEMU's command line
 
 A program is declared in its directory's `files.mk`:
 
@@ -76,7 +96,9 @@ servers/vfs_DEST := sbin/vfs        # where it goes in the root (default: its na
 servers/vfs_LIBS := libfs           # libraries besides libc
 ```
 
-Programs are static executables linked at 4 MiB (`lib/csu/amd64/ld.script`).
+Programs are static executables linked at 4 MiB (`lib/csu/<machine>/ld.script`).
+With LLVM's tools, the compiler's support routines come from
+`contrib/compiler-rt` (`libclang_rt.builtins.a`); with GCC, from its libgcc.
 
 ### Pitfalls
 
@@ -131,6 +153,13 @@ It uses KVM if `/dev/kvm` is there.  The variables `QEMU_SMP`,
     make run QEMU_SMP=1 QEMU_MEM=1G
     make run QEMU_NET="-nic user,model=e1000e,hostfwd=tcp::8080-:80"
 
+On arm64, `make run` starts a `virt` machine with a GICv2 (and its v2m
+frame, for MSI), EDK2's firmware, 4 CPUs and 4 GiB, an AHCI controller
+for the disk, the same network card, and a `ramfb` display.  EDK2's
+firmware for `virt` has no AHCI driver, so QEMU also gives it a copy of
+the EFI system partition, read only, on a virtio disk, to boot from;
+Inix itself has no virtio driver and uses the AHCI disk.
+
 The system comes up at a login prompt both in QEMU's window (the
 framebuffer console's four terminals, Alt-F1 to Alt-F4) and on your
 terminal (the serial line, which is terminal 1 too).  Log in as `root`
@@ -160,6 +189,7 @@ It takes about ten minutes.  The console's output goes to
 
 ```
 == the name of a case
+== a case for some machines only [amd64]
 $ command               typed on the serial line
 expected                a regular expression (re.search), one per line
 ^exact$                 anchored, for a whole line
@@ -171,7 +201,8 @@ expected                a regular expression (re.search), one per line
 The expected lines must each match a line of the output, in order.
 `<Tab>` in a command types a Tab, for testing the shell's completion.
 A case fails at its first command whose output doesn't match.  Each
-command has 30 seconds.
+command has 30 seconds.  A case naming machines is skipped on the others
+(arm64 has no PS/2 keyboard or mouse).
 
 ### The test programs
 

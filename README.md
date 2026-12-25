@@ -5,7 +5,8 @@ kernel handles only address spaces, threads, scheduling, interrupts and
 message passing. Everything else runs as a user process: drivers, file
 systems, the file name space, pipes, sockets, TCP/IP and the console.
 
-It boots on x86-64 PCs with UEFI firmware and uses every CPU. It has:
+It boots on x86-64 PCs with UEFI firmware, and on arm64 machines with
+UEFI and ACPI such as QEMU's `virt`, and uses every CPU. It has:
 
 - a shell on a framebuffer console, with line editing and job control;
 - FAT and ext2/3/4 (with journal) on SATA disks;
@@ -33,6 +34,9 @@ Then:
     make
     make run            # boots build/disk.img in QEMU
     make test           # boots without a window and runs the tests
+
+For arm64 (with Clang, LLVM's tools and `qemu-system-aarch64`), see
+[building](share/doc/building.md#arm64).
 
 Log in as `root` (password `root`) or `user` (password `user`), in QEMU's
 window (Alt-F1 to Alt-F4 for four terminals) or on your terminal, which
@@ -65,7 +69,7 @@ a comment saying what it does and how.
 
 ## Source tree
 
-    sys/          the kernel (kern, vm, dev, arch/amd64) and the UEFI loader (stand)
+    sys/          the kernel (kern, vm, dev, arch/amd64, arch/arm64) and the UEFI loader (stand)
     lib/          libc (musl over Inix), libfs, libtty, libkbd, libman, libpci
     include/inix/ Inix's own interfaces: <inix/proto.h> has every protocol
     servers/      vfs, tarfs, ext2fs, msdosfs, console, seat, pipe, local,
@@ -75,7 +79,7 @@ a comment saying what it does and how.
     etc/          the root file system's configuration
     share/        the build system (mk), documentation (doc), keymaps,
                   manual pages, the data partition's contents
-    contrib/      musl, unchanged
+    contrib/      musl and compiler-rt's builtins, unchanged
     tools/        configuration, image building, the integration tests
 
 ## Limits
@@ -106,5 +110,8 @@ Inix is under the MIT license; see `LICENSE`.
 ## Third-party code
 
 - musl (`contrib/musl`): MIT license, see `contrib/musl/COPYRIGHT`.
+- compiler-rt's builtins (`contrib/compiler-rt`), for builds with LLVM's
+  tools: Apache License 2.0 with LLVM Exceptions, see
+  `contrib/compiler-rt/LICENSE.TXT`.
 - The console font, Spleen (`sys/dev/wsfont`): BSD 2-clause license, see
   `sys/dev/wsfont/LICENSE.spleen`.

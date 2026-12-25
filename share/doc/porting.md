@@ -1,6 +1,7 @@
 # Porting to another machine
 
-Inix runs on amd64 only, but the machine-dependent code is kept apart:
+Inix runs on amd64 and arm64 (`sys/arch/arm64`: UEFI, ACPI, a GICv2,
+the generic timer, PSCI), and the machine-dependent code is kept apart:
 
 - the kernel's machine-independent half is portable C;
 - so is all of the userland: the servers, drivers aside, know nothing
@@ -49,16 +50,30 @@ A port provides:
 - **The direct map.**  The kernel reaches physical memory through a
   mapping of all of it (`HHDM_BASE`).  A machine with a smaller virtual
   address space needs another scheme.
+- **The devices init hands out.**  `cpu_bootinfo()` tells init (by
+  `SYS_bootinfo`) where the serial console is (a 16550 at ports, or a
+  PL011 in memory) and the PCI configuration space (ports, or ECAM from
+  ACPI's MCFG); the console and pci servers go by the resources init
+  gives them.
 - **I/O ports** are amd64's.  On a machine without them,
   `ioport_enable` and the `DEVRES_PORT` resources simply aren't used.
-  The PCI server reaches configuration space through ports today, and
-  would need ECAM (memory-mapped) instead.
-- **Interrupts** reach drivers as notifications, and MSI is bound
+- **Interrupts** reach drivers as notifications: lines by the machine's
+  own numbers (ISA's, or the GIC's), below `DEVRES_IRQ_MSI`, and MSI
   through `irq_bind_msi`.  The kernel's interrupt code is the part to
-  rewrite.
+  rewrite.  The kernel has no interrupt acknowledgement for drivers, so
+  arm64 configures device lines edge-triggered.
+- **TLB shootdown.**  amd64 sends IPIs; arm64's TLB instructions reach
+  every CPU themselves, so its `pmap_update` and
+  `cpu_send_tlb_shootdown` do nothing.
 - **The Linux ABI.**  Signals, futexes and `clone` follow Linux's
   per-machine conventions so that musl fits unchanged.  Match Linux's
   definitions for the new machine (the signal frame, `sigaction`'s
   layout) and musl's `arch/<machine>` will work as it is.
 - **UEFI.**  The loader assumes UEFI firmware and its PE/COFF
-  executables.
+  executables.  Where objcopy cannot write the machine's PE files (LLVM's,
+  for arm64), the loader carries its own PE header and is copied out
+  flat (`sys/arch/arm64/stand/efiboot/start.S`).
+- **The toolchain.**  arm64 builds with Clang and LLVM's tools, whose
+  support routines (128-bit `long double`, ...) come from
+  `contrib/compiler-rt`.  Linker scripts should name every output
+  section: lld places orphans differently from GNU ld.

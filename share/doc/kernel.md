@@ -5,7 +5,7 @@ The kernel is about 9,000 lines of C and assembly:
 - `sys/kern`: the machine-independent half;
 - `sys/vm`: memory;
 - `sys/dev`: the boot consoles and ACPI;
-- `sys/arch/amd64`: the machine-dependent half.
+- `sys/arch/amd64`, `sys/arch/arm64`: the machine-dependent half.
 
 It does five things: memory, threads, interrupts, message passing, and
 the handles that name kernel objects.  Message passing has a document
@@ -71,7 +71,9 @@ framebuffer console then shows nothing but a panic.
 
 ## Memory
 
-The virtual address space on amd64 (`sys/arch/amd64/include/vmparam.h`):
+The virtual address space, the same on amd64 and arm64
+(`sys/arch/*/include/vmparam.h`; on arm64 the user half is TTBR0's and
+the kernel half TTBR1's):
 
 | Address | What |
 |---|---|
@@ -90,7 +92,8 @@ The virtual address space on amd64 (`sys/arch/amd64/include/vmparam.h`):
 - **Page tables** (`sys/arch/amd64/amd64/pmap.c`) are reached through
   the direct map.  The kernel half of every PML4 points at the same
   256 PDPT pages, made once at boot, so kernel mappings appear in
-  every address space.
+  every address space.  (arm64's kernel half has tables of its own,
+  in TTBR1, the same for every address space: `sys/arch/arm64/arm64/pmap.c`.)
 - **Address spaces** (`sys/vm/vm_map.c`) are a pmap and a sorted list
   of regions.  There are four kinds of region:
   - anonymous memory, demand-zero;
@@ -188,7 +191,9 @@ The TSC gives the time since boot (`nanouptime`), and each CPU's local
 APIC timer gives the clock interrupt (`sys/arch/amd64/amd64/clock.c`).
 Both are calibrated against the PIT at boot.  The timer is set for the
 next tick (100 Hz), or for the first sleeper's wakeup if that comes
-sooner, so sleeps end when they should.
+sooner, so sleeps end when they should.  On arm64 the generic timer does
+both: its counter is the time, and each CPU's virtual timer the clock
+interrupt (`sys/arch/arm64/arm64/clock.c`).
 
 The time of day starts as the loader's, from the firmware, in whole
 seconds.  For the first seconds the kernel watches the CMOS clock for

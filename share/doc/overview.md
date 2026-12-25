@@ -157,7 +157,7 @@ The tree follows the BSDs:
 | `sys/vm` | physical memory, address spaces, memory objects, kernel memory |
 | `sys/dev` | the early framebuffer console, ACPI, fonts |
 | `sys/sys` | kernel headers, also `<inix/sys/...>` for user code (the ABI) |
-| `sys/arch/amd64` | machine-dependent code and `<machine/...>` headers |
+| `sys/arch/amd64`, `sys/arch/arm64` | machine-dependent code and `<machine/...>` headers |
 | `sys/stand/efiboot` | the UEFI loader |
 | `common` | code shared by the kernel, the loader and libc (string functions, printf) |
 | `lib/libc` | musl over Inix's system interface (`syscall/`, `musl/`, `inix/`) |
