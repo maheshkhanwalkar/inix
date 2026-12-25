@@ -1,0 +1,153 @@
+/*
+ * iommutest: devices' DMA, confined by the IOMMU, tried with QEMU's
+ * edu device, whose DMA engine copies between memory and a buffer of
+ * its own (QEMU's docs/specs/edu.rst).
+ *
+ * We take edu through /srv/pci, as root, and get DMA memory for it
+ * without driver rights: the IOMMU confining it is permission enough.
+ * A copy to the device and back arrives; a read from memory not mapped
+ * for it is blocked, and the kernel reports it; and so is a read from
+ * memory that was the device's, once it is freed (so the IOMMU's cache
+ * of it was flushed).  Only reads go astray
+ * here: if the IOMMU let them through, nothing would be harmed.
+ *
+ * Without an IOMMU there is nothing to try, and we say so.  Prints
+ * "iommutest: N failed".
+ *
+ *   iommutest          the checks
+ *   iommutest user     (as a user) exit 0 if /srv/pci gives us nothing
+ */
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <inix/pci.h>
+#include <inix/sys.h>
+#include <sys/mman.h>
+
+#define PAGE     4096
+
+/* edu's registers (BAR 0) and buffer. */
+#define EDU_ID       0x00
+#define EDU_DMA_SRC  0x80
+#define EDU_DMA_DST  0x88
+#define EDU_DMA_LEN  0x90
+#define EDU_DMA_CMD  0x98
+#define  DMA_START   0x1
+#define  DMA_TO_RAM  0x2                /* (else from memory into its buffer) */
+#define EDU_BUF      0x40000            /* its buffer, 4 KiB, at this DMA address */
+
+#define STRAY        0x100000           /* memory the device is never given */
+
+static int failures;
+
+static void check(const char *what, bool ok)
+{
+	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok)
+		failures++;
+}
+
+static volatile uint8_t *regs;
+
+static uint64_t rd(unsigned reg) { return *(volatile uint64_t *)(regs + reg); }
+static void wr(unsigned reg, uint64_t v) { *(volatile uint64_t *)(regs + reg) = v; }
+
+/* Have edu copy len bytes from src to dst (one of them its buffer): false if it never finished. */
+static bool dma(uint64_t src, uint64_t dst, size_t len, bool to_ram)
+{
+	wr(EDU_DMA_SRC, src);
+	wr(EDU_DMA_DST, dst);
+	wr(EDU_DMA_LEN, len);
+	wr(EDU_DMA_CMD, DMA_START | (to_ram ? DMA_TO_RAM : 0));
+	for (int i = 0; i < 300 && (rd(EDU_DMA_CMD) & DMA_START); i++)
+		usleep(10000);
+	return !(rd(EDU_DMA_CMD) & DMA_START);
+}
+
+/*
+ * How many times the kernel has reported the device's DMA blocked.
+ * (Not where: QEMU's AMD-Vi leaves the address out of its events.)
+ */
+static int reports(const struct pci_dev *d)
+{
+	static char log[65536];
+	char what[64];
+	int n = 0;
+	usleep(300000);                 /* (the IOMMUs are looked at 10 times a second) */
+	long len = sys_klog_read(log, sizeof(log) - 1);
+	if (len < 0)
+		return 0;
+	log[len] = '\0';
+	snprintf(what, sizeof(what), "device %02x:%02x.%x: blocked DMA read", d->bus, d->dev, d->fn);
+	for (const char *p = log; (p = strstr(p, what)); p++)
+		n++;
+	return n;
+}
+
+/* edu, from /srv/pci; false if there is none (for us). */
+static bool find_edu(struct pci_dev *d)
+{
+	while (pci_find_class(0x00, 0xff, -1, d)) {      /* (unclassified, "other") */
+		if (d->vendor == 0x1234 && d->device == 0x11e8)
+			return true;
+		pci_release(d);
+	}
+	return false;
+}
+
+int main(int argc, char **argv)
+{
+	struct pci_dev d = { 0 };
+	struct sys_sysinfo si;
+
+	if (argc > 1 && strcmp(argv[1], "user") == 0)
+		return find_edu(&d) ? 1 : 0;
+	sys_sysinfo(&si);
+	if (si.iommu == IOMMU_NONE) {
+		printf("iommutest: no IOMMU: nothing to try\n");
+		printf("iommutest: 0 failed\n");
+		return 0;
+	}
+	printf("iommutest: %s\n", si.iommu == IOMMU_VTD ? "VT-d" : "AMD-Vi");
+	check("root takes edu through /srv/pci", find_edu(&d));
+	if (failures || !(regs = pci_map_bar(&d, 0, MAP_UNCACHED, NULL))) {
+		check("its registers", false);
+		printf("iommutest: %d failed\n", failures);
+		return 1;
+	}
+	check("it is edu", (*(volatile uint32_t *)(regs + EDU_ID) & 0xff) == 0xed);
+	pci_write16(&d, PCI_COMMAND, pci_read16(&d, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
+
+	uint64_t pa, pb;
+	uint8_t *a = pci_dma_alloc(&d, PAGE, &pa), *b = pci_dma_alloc(&d, PAGE, &pb);
+	check("DMA memory for it, without driver rights", a && b);
+	if (!a || !b) {
+		printf("iommutest: %d failed\n", failures);
+		return 1;
+	}
+
+	/* Memory it was given: there and back. */
+	for (int i = 0; i < PAGE; i++)
+		a[i] = i * 7 + 3;
+	bool done = dma(pa, EDU_BUF, PAGE, false) && dma(EDU_BUF, pb, PAGE, true);
+	check("it reaches its own memory", done && memcmp(a, b, PAGE) == 0);
+
+	/* Memory it was not. */
+	int before = reports(&d);
+	check("it is stopped reading memory not its own", dma(STRAY, EDU_BUF, 64, false));
+	int after = reports(&d);
+	check("and the kernel says so", after > before);
+
+	/* Memory that was its own, freed. */
+	munmap(b, PAGE);
+	check("memory freed is no longer its own", dma(pb, EDU_BUF, 64, false) &&
+	      reports(&d) > after);
+	done = dma(pa, EDU_BUF, 64, false);
+	memset(a, 0, PAGE);
+	check("and the rest still is", done && dma(EDU_BUF, pa, 64, true) && a[0] == 3 &&
+	      a[1] == 10);
+
+	pci_release(&d);
+	printf("iommutest: %d failed\n", failures);
+	return failures != 0;
+}

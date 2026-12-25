@@ -122,6 +122,7 @@ The root is the initrd itself, served read-only by tarfs: `/bin`,
 - OVMF as its firmware;
 - 4 CPUs and 8 GiB of memory;
 - an e1000e network card on QEMU's user-mode network;
+- an AMD IOMMU (`IOMMU=intel` for Intel's, `IOMMU=none` for none);
 - the serial line on your terminal.
 
 It uses KVM if `/dev/kvm` is there.  The variables `QEMU_SMP`,
@@ -142,7 +143,9 @@ QEMU's user-mode network puts the machine behind a NAT: it gets
 ## Testing
 
 `make test` boots the image without a window (`-display none`) and on
-a snapshot (`-snapshot`), so the image is left as it was.
+a snapshot (`-snapshot`), so the image is left as it was, with QEMU's
+`edu` device added for iommutest to aim DMA with.  Each IOMMU is worth
+a run: `make test IOMMU=intel`, `make test IOMMU=none`.
 `tools/test/run.py` then:
 
 1. waits for the login prompt;

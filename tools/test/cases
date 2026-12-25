@@ -369,6 +369,12 @@ $ echo still up; ls /tmp/sectest
 ^still up$
 No such file
 
+== devices' DMA, confined by the IOMMU (iommutest, with QEMU's edu)
+$ /tests/iommutest
+^iommutest: 0 failed$
+$ sudo -u user /tests/iommutest user; echo $?
+^0$
+
 == manual pages (man)
 $ man true
 ^TRUE\(1\)

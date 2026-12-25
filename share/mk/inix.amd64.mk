@@ -31,7 +31,20 @@ QEMU_MEM  ?= 8G
 QEMU_ACCEL ?= $(if $(wildcard /dev/kvm),-enable-kvm -cpu host,-cpu max)
 # User mode networking (NAT); add e.g. hostfwd=tcp::8080-:80 to reach the guest.
 QEMU_NET  ?= -nic user,model=e1000e
-QEMU_FLAGS = -machine q35 $(QEMU_ACCEL) -smp $(QEMU_SMP) -m $(QEMU_MEM) $(QEMU_NET) \
+# The IOMMU confining devices' DMA: amd (AMD-Vi), intel (VT-d) or none.
+# It must come before the devices it translates for.  (AMD's translates
+# QEMU's own devices only with dma-remap=on.)
+IOMMU     ?= amd
+QEMU_IOMMU_amd   := -device amd-iommu,dma-remap=on
+QEMU_IOMMU_intel := -device intel-iommu
+QEMU_IOMMU_none  :=
+ifeq ($(origin QEMU_IOMMU_$(IOMMU)),undefined)
+$(error IOMMU must be amd, intel or none)
+endif
+# edu: QEMU's teaching device, whose DMA engine the tests aim (iommutest).
+QEMU_TEST_DEVICES ?= -device edu,dma_mask=0xffffffffffff
+QEMU_FLAGS = -machine q35 $(QEMU_IOMMU_$(IOMMU)) $(QEMU_ACCEL) -smp $(QEMU_SMP) \
+	-m $(QEMU_MEM) $(QEMU_NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/OVMF_VARS.fd \
 	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
