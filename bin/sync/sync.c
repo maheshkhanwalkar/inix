@@ -1,4 +1,4 @@
-/* sync: have a file system's disk write its cache (sync file...; default "."). */
+/* sync: have file systems write what they hold back (sync [file...]; default all). */
 #include <err.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -8,11 +8,15 @@
 int main(int argc, char **argv)
 {
 	int status = 0;
-	for (int i = argc > 1 ? 1 : 0; i < argc; i++) {
-		const char *path = i ? argv[i] : ".";
-		int fd = open(path, O_RDONLY);
+
+	if (argc < 2) {
+		sync();
+		return 0;
+	}
+	for (int i = 1; i < argc; i++) {
+		int fd = open(argv[i], O_RDONLY);
 		if (fd < 0 || fsync(fd) < 0) {
-			warn("%s", path);
+			warn("%s", argv[i]);
 			status = 1;
 		}
 		if (fd >= 0)

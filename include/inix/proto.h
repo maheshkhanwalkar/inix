@@ -203,6 +203,8 @@ struct io_dirent {
 				   through to it, and its own entries shadow it */
 #define VFS_NS_NEW      0x0313  /* bulk: "path\0path..." -> w3: a new namespace with only
 				   those paths, each bound where it is in this one */
+#define VFS_SYNC        0x0314  /* write back every file system this namespace sees
+				   (FILE_SYNC to each), as sync(2) */
 
 /*
  * VFS_UTIMES's times: the time now (which whoever may write the file may

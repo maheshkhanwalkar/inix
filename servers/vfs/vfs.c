@@ -761,6 +761,37 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 	return 0;
 }
 
+/*
+ * VFS_SYNC: tell every file system ns sees to write everything back
+ * (FILE_SYNC, which a file system answers with its handle unbadged).
+ * One shown in several places, or shadowed, is merely told twice.
+ */
+static long do_sync(struct ns *ns)
+{
+	for (struct ns *s = ns; s; s = s->parent) {
+		struct mount *v[MAX_MOUNTS];
+		int n = 0;
+		pthread_mutex_lock(&lock);
+		for (int j = 0; j < MAX_MOUNTS; j++) {
+			struct mount *mp = s->mounts[j];
+			if (mp && mp->fs && !mp->file && !mp->service && !mp->unmounted) {
+				mp->refs++;
+				v[n++] = mp;
+			}
+		}
+		pthread_mutex_unlock(&lock);
+		for (int i = 0; i < n; i++) {
+			/* (A user's server holds up only its own user's sync.) */
+			if (enter(v[i])) {
+				ipc_call(v[i]->fs, &(struct ipc_msg){ .tag = FILE_SYNC });
+				leave(v[i]);
+			}
+			put(v[i]);
+		}
+	}
+	return 0;
+}
+
 /* Was 'path' an entry of a namespace nearer than 'upto'?  (The table locked.) */
 static bool shadowed(const struct ns *ns, const struct ns *upto, const char *path)
 {
@@ -1604,6 +1635,8 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 		return do_ns_fork(ns, cr, reply);
 	case VFS_NS_NEW:
 		return do_ns_new(ns, buf, req->rlen, cr, reply);
+	case VFS_SYNC:
+		return do_sync(ns);
 	case NS_REGISTER:
 	case NS_LOOKUP:
 	case NS_LIST:

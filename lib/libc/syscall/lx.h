@@ -84,6 +84,7 @@ long lx_chdir(const char *path);
 long lx_fchdir(int fd);
 long lx_getcwd(char *buf, size_t size);
 long lx_statfs(const char *path, struct statfs *sf);
+long lx_sync(void);
 long lx_fstatfs(int fd, struct statfs *sf);
 long lx_truncate(const char *path, off_t len);
 

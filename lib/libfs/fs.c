@@ -901,6 +901,8 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		return -EINVAL;                 /* we never take handles */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
 		return do_unmount(req, reply);
+	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == FILE_SYNC)
+		return sync_all();              /* (the VFS's, for sync) */
 	if (req->badge == BADGE_SERVICE)
 		r = path_request(req, buf, reply);
 	else if (file_get(req->badge, &f, false))

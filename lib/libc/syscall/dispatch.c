@@ -199,14 +199,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_statfs:        return lx_statfs(P(a), P(b));
 	case SYS_fstatfs:       return lx_fstatfs(a, P(b));
 	case SYS_truncate:      return lx_truncate(P(a), b);
-	case SYS_sync: {
-		long fd = lx_open("/", O_RDONLY, 0);
-		if (fd >= 0) {
-			lx_fsync(fd);
-			lx_close(fd);
-		}
-		return 0;
-	}
+	case SYS_sync:          return lx_sync();
 
 	/* Memory (mem.c). */
 	case SYS_mmap:          return lx_mmap(P(a), b, c, d, e, f);

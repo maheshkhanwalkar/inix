@@ -569,6 +569,15 @@ int vfs_getmount_of(int pid, int i, char *path, size_t pathlen, char *what, size
 	return 0;
 }
 
+/* sync(2): every file system the namespace sees writes everything back. */
+long lx_sync(void)
+{
+	int vfs = vfs_handle();
+	if (vfs >= 0)
+		ipc_call(vfs, &(struct ipc_msg){ .tag = VFS_SYNC });
+	return 0;
+}
+
 int vfs_unmount(const char *path)
 {
 	struct ipc_msg m;
