@@ -15,10 +15,17 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
+/*
+ * After mkdir fails: is the directory there anyway?  (Not only EEXIST:
+ * a mount point says EBUSY.)  errno stays mkdir's.
+ */
 static bool exists_as_dir(const char *path)
 {
 	struct stat st;
-	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+	int saved = errno;
+	bool dir = stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+	errno = saved;
+	return dir;
 }
 
 /* mkdir -p: each name along the path, from the top. */
@@ -35,11 +42,11 @@ static int make_parents(const char *path, mode_t mode)
 			continue;
 		*s = '\0';
 		/* (The parents get the usual mode, writable by us, as POSIX says.) */
-		if (mkdir(buf, 0777) < 0 && errno != EEXIST)
+		if (mkdir(buf, 0777) < 0 && !exists_as_dir(buf))
 			return -1;
 		*s = '/';
 	}
-	if (mkdir(buf, mode) < 0 && !(errno == EEXIST && exists_as_dir(buf)))
+	if (mkdir(buf, mode) < 0 && !exists_as_dir(buf))
 		return -1;
 	return 0;
 }
