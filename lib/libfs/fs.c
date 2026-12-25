@@ -9,14 +9,27 @@
  * badge is watched (<sys/ipc.h>): the file is open while anyone holds a
  * handle to it, and the kernel tells us when the last goes, closed or
  * with its holder killed.  (FILE_CLOSE only says that a process closes
- * a descriptor of it, which lets go of the process's locks on it.)  Permissions are checked here,
- * on path requests, with the credentials the VFS sends along; an open
- * file then allows what it was opened for, as in Unix.
+ * a descriptor of it, which lets go of the process's locks on it.)
+ * Permissions are checked here, on path requests, with the credentials
+ * the VFS sends along; an open file then allows what it was opened for,
+ * as in Unix.
+ *
+ * Threads.  A file system that says it may (ops->concurrent) is served
+ * by a pool of threads, which grows while all of them are busy, so that
+ * a request waiting for the disk does not hold up the others.  Requests
+ * that only look (lookups, stat, read, readdir) run together; the rest
+ * (those that modify, and the few that keep tables of their own here:
+ * locks, statfs, sync) run alone, with no other request under way: see
+ * runs_alone().  That is fs_lock, a readers-writer lock that lets a
+ * waiting writer in before new readers.  The open file table, which
+ * opens add to while others look, has a lock of its own; what a request
+ * builds its answer in is its thread's.
  */
 #include <errno.h>
 #include <sys/epoll.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -28,9 +41,11 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/sys/ucred.h>
+#include <inix/thread.h>
 #include "lock.h"
 
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
+#define MAX_WORKERS 8           /* threads serving requests (ops->concurrent) */
 
 struct open_file {
 	struct fs_node *node;       /* NULL: free slot */
@@ -40,9 +55,47 @@ struct open_file {
 
 static const struct fs_ops *ops;
 static int endpoint;
-static struct open_file *files;
+static struct open_file *files;         /* (files_lock) */
 static size_t nfiles;
-static const struct cred *caller;       /* (path requests': fs_caller) */
+static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
+static __thread const struct cred *caller;      /* (path requests': fs_caller) */
+
+/* ------------------------------------------------------------ fs_lock */
+
+static struct {
+	pthread_mutex_t m;
+	pthread_cond_t cv;
+	int readers;                    /* requests running together */
+	bool writer;                    /* one running alone */
+	int writers_waiting;
+} fs_lock = { .m = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+
+static void rw_enter(bool alone)
+{
+	pthread_mutex_lock(&fs_lock.m);
+	if (alone) {
+		fs_lock.writers_waiting++;
+		while (fs_lock.writer || fs_lock.readers)
+			pthread_cond_wait(&fs_lock.cv, &fs_lock.m);
+		fs_lock.writers_waiting--;
+		fs_lock.writer = true;
+	} else {
+		while (fs_lock.writer || fs_lock.writers_waiting)
+			pthread_cond_wait(&fs_lock.cv, &fs_lock.m);
+		fs_lock.readers++;
+	}
+	pthread_mutex_unlock(&fs_lock.m);
+}
+
+static void rw_exit(bool alone)
+{
+	pthread_mutex_lock(&fs_lock.m);
+	if (alone)
+		fs_lock.writer = false;
+	if (alone || --fs_lock.readers == 0)
+		pthread_cond_broadcast(&fs_lock.cv);
+	pthread_mutex_unlock(&fs_lock.m);
+}
 
 bool fs_dirbuf_add(struct fs_dirbuf *b, uint64_t ino, unsigned type,
 		   const char *name, size_t namelen)
@@ -68,46 +121,63 @@ static void put(struct fs_node *n)
 		ops->put(n);
 }
 
-static uint64_t file_badge(size_t i)
-{
-	return FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
-}
-
-/* Returns the slot of a new open file, or -errno. */
-static long file_new(struct fs_node *n, int flags)
+/* A new open file: its badge, or -errno. */
+static int64_t file_new(struct fs_node *n, int flags)
 {
 	size_t i;
+	int64_t r;
+
+	pthread_mutex_lock(&files_lock);
 	for (i = 0; i < nfiles; i++)
 		if (!files[i].node)
 			break;
 	if (i == nfiles) {
 		size_t nn = nfiles ? nfiles * 2 : 64;
 		struct open_file *f = realloc(files, nn * sizeof(*f));
-		if (!f)
-			return -ENOMEM;
+		if (!f) {
+			r = -ENOMEM;
+			goto out;
+		}
 		memset(f + nfiles, 0, (nn - nfiles) * sizeof(*f));
 		files = f;
 		nfiles = nn;
 	}
 	files[i] = (struct open_file){ n, flags, files[i].gen + 1 };
-	return i;
+	r = FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
+out:
+	pthread_mutex_unlock(&files_lock);
+	return r;
 }
 
 static size_t open_files(void)
 {
 	size_t n = 0;
+	pthread_mutex_lock(&files_lock);
 	for (size_t i = 0; i < nfiles; i++)
 		n += files[i].node != NULL;
+	pthread_mutex_unlock(&files_lock);
 	return n;
 }
 
-static struct open_file *file_get(uint64_t badge)
+/*
+ * The open file a badge reaches, copied into *f (the table may move), or
+ * false.  With 'close', it is closed too: its node is the caller's to put.
+ */
+static bool file_get(uint64_t badge, struct open_file *f, bool close)
 {
 	uint64_t i = (uint32_t)badge - (uint64_t)FIRST_BADGE;
-	if ((uint32_t)badge < FIRST_BADGE || i >= nfiles)
-		return NULL;
-	struct open_file *f = &files[i];
-	return f->node && f->gen == badge >> 32 ? f : NULL;
+	bool found = false;
+
+	pthread_mutex_lock(&files_lock);
+	if ((uint32_t)badge >= FIRST_BADGE && i < nfiles && files[i].node &&
+	    files[i].gen == badge >> 32) {
+		*f = files[i];
+		found = true;
+		if (close)
+			files[i].node = NULL;
+	}
+	pthread_mutex_unlock(&files_lock);
+	return found;
 }
 
 /* --------------------------------------------------------- permissions */
@@ -169,10 +239,10 @@ static int stat_parent(const char *path, struct stat *st)
 	return err;
 }
 
-/* Read link n's target into a static buffer (not terminated); returns its length. */
+/* Read link n's target into the thread's buffer (not terminated); returns its length. */
 static ssize_t read_link(struct fs_node *n, const struct stat *st, const char **target)
 {
-	static char buf[PATH_MAX];
+	static __thread char buf[PATH_MAX];
 
 	if (st->st_size <= 0 || st->st_size >= PATH_MAX)
 		return -ENAMETOOLONG;
@@ -320,14 +390,15 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 	    (err = ops->truncate ? ops->truncate(n, 0) : -EROFS))
 		goto fail;
 
-	long i = file_new(n, flags);
-	if (i < 0) {
-		err = i;
+	int64_t badge = file_new(n, flags);
+	if (badge < 0) {
+		err = badge;
 		goto fail;
 	}
-	int h = sys_handle_dup_watched(endpoint, file_badge(i));
+	int h = sys_handle_dup_watched(endpoint, badge);
 	if (h < 0) {
-		files[i].node = NULL;
+		struct open_file f;
+		file_get(badge, &f, true);
 		err = h;
 		goto fail;
 	}
@@ -397,7 +468,7 @@ static long do_rename(const char *from, const char *to, const struct cred *cr)
 static long do_attr(const struct ipc_msg *req, const char *path, const struct cred *cr,
 		    struct ipc_msg *reply)
 {
-	static struct io_stat io;
+	static __thread struct io_stat io;
 	struct stat st;
 	struct fs_node *n;
 	uid_t uid = req->w[0];
@@ -544,7 +615,7 @@ static long path_op(const struct ipc_msg *req, char *buf, const struct cred *cr,
 	case VFS_LINK:
 		return do_link(path, path2, cr);
 	case VFS_STATFS: {
-		static struct io_statvfs io;
+		static __thread struct io_statvfs io;
 		struct statvfs sv = { .f_namemax = 255 };
 		int err = ops->statfs ? ops->statfs(&sv) : 0;
 		if (!ops->write)
@@ -576,7 +647,7 @@ static int32_t caller_pid(const struct ipc_msg *req)
 	return sys_ipc_cred(req->token, &cr);
 }
 
-static long file_request(struct open_file *f, const struct ipc_msg *req, char *buf,
+static long file_request(const struct open_file *f, const struct ipc_msg *req, char *buf,
 			 struct ipc_msg *reply)
 {
 	struct stat st;
@@ -606,7 +677,7 @@ static long file_request(struct open_file *f, const struct ipc_msg *req, char *b
 		return ops->write(f->node, off, buf, req->rlen);
 	}
 	case FILE_STAT: {
-		static struct io_stat io;
+		static __thread struct io_stat io;
 		if ((r = ops->stat(f->node, &st)))
 			return r;
 		io = io_stat_of(&st);
@@ -669,13 +740,12 @@ static void released(void)
 	uint64_t badge;
 	struct stat st;
 	while (sys_badge_released(endpoint, &badge) == 0) {
-		struct open_file *f = file_get(badge);
-		if (!f)
+		struct open_file f;
+		if (!file_get(badge, &f, true))
 			continue;               /* (a failed open's) */
-		if (ops->stat(f->node, &st) == 0)
+		if (ops->stat(f.node, &st) == 0)
 			lock_drop(st.st_ino, LOCK_FILE_OWNER | badge);
-		put(f->node);
-		f->node = NULL;
+		put(f.node);
 	}
 }
 
@@ -711,9 +781,30 @@ static long do_unmount(const struct ipc_msg *req, struct ipc_msg *reply)
 	return r;
 }
 
-static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+/*
+ * Must the request run alone?  Those that modify; notifications (which
+ * close files and reap locks); and those using tables kept here or in
+ * the file system that looking requests do not lock: the locks
+ * (FILE_LOCK, FILE_CLOSE), statfs (which may count and remember), sync
+ * and unmount.  Everything, if the file system cannot do better.
+ */
+static bool runs_alone(const struct ipc_msg *req)
 {
-	struct open_file *f;
+	if (!ops->concurrent || modifies(req))
+		return true;
+	switch (IPC_LABEL(req->tag)) {
+	case IPC_LABEL_NOTIFY:
+	case FILE_LOCK: case FILE_CLOSE: case FILE_SYNC:
+	case VFS_STATFS: case VFS_UNMOUNT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	struct open_file f;
 	long r;
 
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
@@ -723,16 +814,14 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 			lock_reap();    /* a process holding (or waiting for) a lock died */
 		return 0;
 	}
-	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)
-		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
 	if (req->tag & IPC_TAG_HANDLE)
 		return -EINVAL;                 /* we never take handles */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
 		return do_unmount(req, reply);
 	if (req->badge == BADGE_SERVICE)
 		r = path_request(req, buf, reply);
-	else if ((f = file_get(req->badge)))
-		r = file_request(f, req, buf, reply);
+	else if (file_get(req->badge, &f, false))
+		r = file_request(&f, req, buf, reply);
 	else
 		r = -EBADF;
 	if (ops->sync && modifies(req)) {
@@ -743,13 +832,67 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	return r;
 }
 
+static int workers = 1, idle = 1;       /* (atomic) */
+
+static void worker(void *arg);
+
+/*
+ * The last idle thread has taken a request: start another, so that one
+ * is always waiting while there may be more.  (They stay: a pool as big
+ * as the busiest moment so far.)
+ */
+static void add_worker(void)
+{
+	if (__atomic_add_fetch(&workers, 1, __ATOMIC_SEQ_CST) > MAX_WORKERS) {
+		__atomic_sub_fetch(&workers, 1, __ATOMIC_SEQ_CST);
+		return;
+	}
+	__atomic_add_fetch(&idle, 1, __ATOMIC_SEQ_CST);
+	if (thread_create(worker, NULL, 0) < 0) {
+		__atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST);
+		__atomic_sub_fetch(&workers, 1, __ATOMIC_SEQ_CST);
+	}
+}
+
+static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
+{
+	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)
+		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
+	if (ops->concurrent && __atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST) == 0)
+		add_worker();
+	bool alone = runs_alone(req);
+	rw_enter(alone);
+	/*
+	 * A file closed before this request was made is closed for it: its
+	 * release notification may have gone to another thread, not yet
+	 * done.  (Only requests that run alone can tell.)
+	 */
+	if (alone && ops->concurrent && IPC_LABEL(req->tag) != IPC_LABEL_NOTIFY)
+		released();
+	long r = serve(req, buf, reply);
+	rw_exit(alone);
+	if (ops->concurrent)
+		__atomic_add_fetch(&idle, 1, __ATOMIC_SEQ_CST);
+	return r;
+}
+
+static void worker(void *arg)
+{
+	char *buf = malloc(IPC_MAX_BULK + 1);
+	if (!buf) {
+		__atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST);
+		__atomic_sub_fetch(&workers, 1, __ATOMIC_SEQ_CST);
+		return;
+	}
+	server_run(endpoint, buf, IPC_MAX_BULK, request);
+}
+
 void fs_serve(const struct fs_ops *fs_ops)
 {
-	static char buf[IPC_MAX_BULK + 1];
-
 	ops = fs_ops;
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		exit(1);
-	server_run(endpoint, buf, IPC_MAX_BULK, request);
+	worker(NULL);
+	exit(1);                /* (no memory for even one) */
 }

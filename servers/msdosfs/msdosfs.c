@@ -1361,6 +1361,7 @@ static int m_statfs(struct statvfs *sv)
 }
 
 static struct fs_ops msdosfs_ops = {
+	.concurrent = true,
 	.lookup = m_lookup, .put = m_put, .stat = m_stat, .read = m_read,
 	.readdir = m_readdir, .write = m_write, .truncate = m_truncate,
 	.create = m_create, .mkdir = m_mkdir, .unlink = m_unlink, .rmdir = m_rmdir,

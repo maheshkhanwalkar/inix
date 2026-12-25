@@ -19,6 +19,14 @@
  *
  * Optional operations may be NULL, which makes them fail with EROFS
  * (modifications), EPERM (chmod, chown, utimes) or ENOSYS.
+ *
+ * Threads.  A file system that sets 'concurrent' is served by several
+ * threads: requests that only look (lookup, put, stat, read, readdir)
+ * then run at the same time as each other, though never beside one that
+ * modifies, which runs alone, as does every other operation.  Those five
+ * must then keep whatever they change (a table of nodes in use and their
+ * counts, say) under locks of their own; the block cache has its own.
+ * Without 'concurrent', requests are served one at a time.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -78,6 +86,8 @@ struct fs_ops {
 	int (*statfs)(struct statvfs *st);
 	/* Optional: called on unmount (with no files open), before the final sync. */
 	int (*unmount)(void);
+
+	bool concurrent;                /* looking requests may run together (above) */
 };
 
 /*

@@ -781,6 +781,7 @@ static int mount_fs(bool *ro)
 }
 
 static struct fs_ops ext2fs_ops = {
+	.concurrent = true,
 	.lookup = e_lookup, .put = e_put, .stat = e_stat, .read = e_read,
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
