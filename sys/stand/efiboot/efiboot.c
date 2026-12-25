@@ -14,7 +14,6 @@
 #include <stdbool.h>
 #include <sys/bootinfo.h>
 #include <sys/exec_elf.h>
-#include <sys/version.h>
 #include "efi.h"
 #include "efiboot.h"
 #include <lib/libc/format.h>
@@ -374,29 +373,6 @@ static uint32_t build_mem_map(struct boot_mem_range *out, uint32_t cap,
 	return m;
 }
 
-/*
- * The boot banner: the Inix owl, who keeps watch while the kernel loads,
- * and the system's name.  Kept under 50 columns so it fits any console.
- */
-static void banner(void)
-{
-	static const char *const art[] = {
-		"",
-		"   /\\           /\\       ___       _",
-		"   \\ `-._____.-' /      |_ _|_ __ (_)_  __",
-		"    | .-.   .-. |        | || '_ \\| \\ \\/ /",
-		"    |( o ) ( o )|        | || | | | |>  <",
-		"    | `-' v `-' |       |___|_| |_|_/_/\\_\\",
-		"    |  \\\\   //  |",
-		"     \\  \\\\ //  /        " INIX_NAME " " INIX_VERSION " (" CONFIG_ARCH ")",
-		"      `--m-m--'         a small microkernel",
-		"",
-	};
-
-	for (unsigned i = 0; i < sizeof(art) / sizeof(art[0]); i++)
-		log("%s\n", art[i]);
-}
-
 /* ------------------------------------------------------------------ main */
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
@@ -421,10 +397,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
 	/*
 	 * Pick the display mode first: changing it clears the screen, and the
-	 * banner and any loader messages should stay visible.
+	 * loader's messages should stay visible.
 	 */
 	setup_framebuffer(&bi->fb);
-	banner();
+	log("Inix bootloader\n");
 
 	/* Kernel and initial ramdisk. */
 	EFI_FILE_PROTOCOL *root = open_boot_volume(image, bi->boot_part);

@@ -102,12 +102,37 @@ static void start_init(void)
 	sched_add(td);
 }
 
+/*
+ * The boot banner: the Inix owl, who keeps watch while the system starts,
+ * and its name.  It is the first thing in the kernel log, so a console that
+ * attaches later (the framebuffer) replays it too.  Kept under 50 columns
+ * to fit any console.
+ */
+static void print_banner(void)
+{
+	static const char *const art[] = {
+		"",
+		"   /\\           /\\       ___       _",
+		"   \\ `-._____.-' /      |_ _|_ __ (_)_  __",
+		"    | .-.   .-. |        | || '_ \\| \\ \\/ /",
+		"    |( o ) ( o )|        | || | | | |>  <",
+		"    | `-' v `-' |       |___|_| |_|_/_/\\_\\",
+		"    |  \\\\   //  |",
+		"     \\  \\\\ //  /        " INIX_NAME " " INIX_VERSION " (" CONFIG_ARCH ")",
+		"      `--m-m--'         a small microkernel",
+		"",
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(art); i++)
+		printf("%s\n", art[i]);
+}
+
 void kmain(struct bootinfo *bi)
 {
 	save_bootinfo(bi);
 	arch_early_init();
 	kernel_lock();
-	printf("%s %s (%s) booting\n", INIX_NAME, INIX_VERSION, CONFIG_ARCH);
+	print_banner();
 	if (boot_info.fb.phys)
 		printf("framebuffer: %ux%u at %#lx\n", boot_info.fb.width,
 		       boot_info.fb.height, boot_info.fb.phys);
