@@ -1,0 +1,61 @@
+/*
+ * Link the loader as a relocatable ELF shared object laid out as its PE
+ * image will be: the header (start.S) at 0, then .text, .reloc and .data
+ * (everything else), each page aligned and padded to a whole page, so
+ * that a flat copy of it (objcopy -O binary) has every byte at its RVA.
+ * ImageBase is 0, so link addresses are RVAs.
+ */
+OUTPUT_FORMAT("elf64-littleaarch64")
+ENTRY(_start)
+
+SECTIONS
+{
+	. = 0;
+	ImageBase = .;
+	.head : { KEEP(*(.text.head)) }
+
+	. = ALIGN(4096);
+	__text_start = .;
+	.text : {
+		*(.text .text.*)
+		. = ALIGN(4096);
+	}
+	__text_end = .;
+
+	.reloc : {
+		KEEP(*(.reloc))
+		. = ALIGN(4096);
+	}
+	__reloc_end = .;
+
+	.data : {
+		*(.rodata .rodata.*)
+		*(.got .got.plt)
+		*(.data .data.*)
+		*(.bss .bss.*)
+		*(COMMON)
+	}
+	.dynamic : { *(.dynamic) }
+	.rela : { *(.rela.dyn) *(.rela.data*) *(.rela.got) }
+	.dynsym : { *(.dynsym) }
+	.dynstr : { *(.dynstr) }
+	.hash : { *(.hash) }
+	.gnu.hash : { *(.gnu.hash) }
+	.pad : {
+		BYTE(0)
+		. = ALIGN(4096);
+	}
+	__data_end = .;
+
+	/DISCARD/ : { *(.eh_frame) *(.note*) *(.comment) *(.interp) }
+}
+
+/* For the PE header. */
+HIDDEN(__entry_rva = ABSOLUTE(_start));
+HIDDEN(__text_rva = ABSOLUTE(__text_start));
+HIDDEN(__text_size = ABSOLUTE(__text_end - __text_start));
+HIDDEN(__reloc_rva = ABSOLUTE(__text_end));
+HIDDEN(__reloc_size = ABSOLUTE(__reloc_end - __text_end));
+HIDDEN(__data_rva = ABSOLUTE(__reloc_end));
+HIDDEN(__data_size = ABSOLUTE(__data_end - __reloc_end));
+HIDDEN(__image_size = ABSOLUTE(__data_end));

@@ -202,10 +202,33 @@ static void interrupted(void)
 /*
  * clone_run(fn, stack, flags, arg, ptid, tls, ctid): fn(arg) in a new
  * thread on stack (musl's __clone, with our numbers).  The thread
- * starts with our registers: fn stays in r9, arg goes on its stack.
+ * starts with our registers: on amd64 fn stays in r9 and arg goes on
+ * its stack, on arm64 they stay in x10 and x11.
  */
 long clone_run(int (*fn)(void *), void *stack, unsigned long flags, void *arg,
 	       volatile uint32_t *ptid, void *tls, volatile uint32_t *ctid);
+#if defined(__aarch64__)
+__asm__(
+	".text\n"
+	"clone_run:\n"
+	"	mov x10, x0\n"                 /* fn */
+	"	mov x11, x3\n"                 /* arg */
+	"	mov x0, x2\n"                  /* flags */
+	"	and x1, x1, #-16\n"
+	"	mov x2, x4\n"                  /* ptid */
+	"	mov x3, x6\n"                  /* ctid */
+	"	mov x4, x5\n"                  /* tls */
+	"	mov x8, #" STR(SYS_clone) "\n"
+	"	svc #0\n"
+	"	cbz x0, 1f\n"
+	"	ret\n"
+	"1:	mov x29, xzr\n"
+	"	mov x0, x11\n"
+	"	blr x10\n"
+	"	mov x8, #" STR(SYS_thread_exit) "\n"
+	"	svc #0\n"
+	"	brk #1\n");
+#else
 __asm__(
 	".text\n"
 	"clone_run:\n"
@@ -229,6 +252,7 @@ __asm__(
 	"	syscall\n"
 	"	hlt\n"
 	"1:	ret\n");
+#endif
 
 /* What the cloned thread sees: its thread pointer, and its tid already stored. */
 static struct { void *self; } tls_block = { &tls_block };
@@ -237,7 +261,11 @@ static void *volatile seen_tp;
 static int cloned(void *arg)
 {
 	void *tp;
+#if defined(__aarch64__)
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+#else
 	__asm__ volatile("mov %%fs:0, %0" : "=r"(tp));
+#endif
 	seen_tp = tp;
 	seen_tid = ptid;
 	return arg == &ptid ? 0 : 1;

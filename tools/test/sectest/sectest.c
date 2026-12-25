@@ -43,9 +43,10 @@ static void check(const char *what, bool ok)
 #define LAST_PAGE 0x00007ffffffff000ul
 
 /*
- * A syscall instruction at the very end of user space returns to the
- * first non-canonical address, which sysret (on Intel) faults on in the
- * kernel.  The kernel must kill us instead.
+ * A system call instruction at the very end of user space returns to the
+ * first address past it, which sysret (on Intel) faults on in the
+ * kernel.  The kernel must kill us instead (on arm64 the return itself
+ * is fine, and the fetch there faults in user mode).
  */
 static void sysret_child(void)
 {
@@ -55,9 +56,18 @@ static void sysret_child(void)
 		printf("sectest: cannot map the last page\n");
 		_exit(2);
 	}
+#if defined(__aarch64__)
+	static const uint8_t svc[] = { 0x01, 0x00, 0x00, 0xd4 };       /* svc #0 */
+	memcpy(page + 4092, svc, 4);
+	__asm__ volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb"
+			 :: "r"(page + 4092) : "memory");
+	register long x8 __asm__("x8") = SYS_getpid;
+	__asm__ volatile("br %1" :: "r"(x8), "r"(page + 4092) : "memory");
+#else
 	page[4094] = 0x0f;      /* syscall */
 	page[4095] = 0x05;
 	__asm__ volatile("jmp *%1" :: "a"((long)SYS_getpid), "r"(page + 4094) : "memory");
+#endif
 	_exit(3);               /* (not reached) */
 }
 

@@ -3,6 +3,7 @@
 config DRV_I8042
 	bool "PS/2 keyboard and mouse driver (i8042)"
 	default y
+	depends on ARCH_AMD64
 	help
 	  The keyboard and mouse, for the seat.  Without it the console
 	  still takes input from the serial line.

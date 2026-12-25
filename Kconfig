@@ -16,27 +16,40 @@ choice
 config ARCH_AMD64
 	bool "amd64 (x86-64 PC with UEFI firmware)"
 
+config ARCH_ARM64
+	bool "arm64 (AArch64 with UEFI and ACPI, such as QEMU's virt)"
+
 endchoice
 
 config ARCH
 	string
 	default "amd64" if ARCH_AMD64
+	default "arm64" if ARCH_ARM64
 
 choice
 	prompt "Compiler"
+	default TOOLCHAIN_LLVM if ARCH_ARM64
 	default TOOLCHAIN_GCC
 
 config TOOLCHAIN_GCC
 	bool "GCC"
+	depends on ARCH_AMD64
 	help
 	  Use $(CROSS_COMPILE)gcc.  The host compiler works when the host
 	  architecture matches the target.
 
 config TOOLCHAIN_CLANG
-	bool "Clang"
+	bool "Clang, with GNU binutils"
+	depends on ARCH_AMD64
 	help
 	  Use clang, which is a cross compiler out of the box.  Linking is
 	  still done with GNU ld.
+
+config TOOLCHAIN_LLVM
+	bool "Clang, with LLVM's linker and tools"
+	help
+	  Use clang, ld.lld, llvm-ar and llvm-objcopy, all cross tools out
+	  of the box: nothing but LLVM is needed for any architecture.
 
 endchoice
 

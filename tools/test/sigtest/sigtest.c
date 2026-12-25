@@ -259,6 +259,15 @@ static bool empty(const sigset_t *set)
 			return false;
 	return true;
 }
+/* The interrupted pc in a signal's context, and a faulting store's length. */
+#if defined(__aarch64__)
+#define CTX_PC(uc)  ((uc)->uc_mcontext.pc)
+#define FAULT_LEN   4
+#else
+#define CTX_PC(uc)  ((uc)->uc_mcontext.gregs[REG_RIP])
+#define FAULT_LEN   3
+#endif
+
 static volatile int got_sig;
 static uintptr_t got_stack;   /* where the handler's frame was */
 /* What its context said (copied: the frame is gone once it returns). */
@@ -273,7 +282,7 @@ static void on_info(int sig, siginfo_t *si, void *ctx)
 	got = *si;
 	got_ctx = uc != NULL;
 	if (uc) {
-		got_rip = uc->uc_mcontext.gregs[REG_RIP];
+		got_rip = CTX_PC(uc);
 		got_mask_empty = empty(&uc->uc_sigmask);
 		got_ss_flags = uc->uc_stack.ss_flags;
 	}
@@ -290,13 +299,13 @@ static void block_usr2(int sig, siginfo_t *si, void *ctx)
 	sigaddset(&uc->uc_sigmask, SIGUSR2);
 }
 
-/* A fault's handler: note it, and skip the 3-byte instruction. */
+/* A fault's handler: note it, and skip the instruction. */
 static void skip_fault(int sig, siginfo_t *si, void *ctx)
 {
 	ucontext_t *uc = ctx;
 	got = *si;
 	got_sig = sig;
-	uc->uc_mcontext.gregs[REG_RIP] += 3;
+	CTX_PC(uc) += FAULT_LEN;
 }
 
 static volatile long thread_tid;
@@ -424,7 +433,11 @@ static void handlers(void)
 	sa = info_action(skip_fault, 0);
 	sigaction(SIGSEGV, &sa, NULL);
 	got_sig = 0;
-	__asm__ volatile("movb $0, (%%rax)" : : "a"(0x10)  : "memory");   /* 3 bytes */
+#if defined(__aarch64__)
+	__asm__ volatile("strb wzr, [%0]" : : "r"(0x10ul) : "memory");
+#else
+	__asm__ volatile("movb $0, (%%rax)" : : "a"(0x10) : "memory");    /* 3 bytes */
+#endif
 	check("a fault: SIGSEGV at the address (SEGV_MAPERR), and back",
 	      got_sig == SIGSEGV && got.si_code == SEGV_MAPERR && got.si_addr == (void *)0x10);
 }

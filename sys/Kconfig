@@ -39,6 +39,7 @@ config USER_STACK_KB
 config IOMMU
 	bool "Confine devices' DMA with the IOMMU (VT-d, AMD-Vi)"
 	default y
+	depends on ARCH_AMD64
 	help
 	  Turn on the IOMMU, if the machine has one, so that each device
 	  reaches by DMA only the memory given to its driver, and DMA
