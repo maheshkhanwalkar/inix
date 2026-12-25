@@ -168,6 +168,8 @@ typedef struct {
 	{ 0x5b1b31a1, 0x9562, 0x11d2, { 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 #define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID \
 	{ 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
+#define EFI_DEVICE_PATH_PROTOCOL_GUID \
+	{ 0x09576e91, 0x6d3f, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 #define EFI_FILE_INFO_GUID \
 	{ 0x09576e92, 0x6d3f, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 #define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID \
@@ -192,6 +194,26 @@ typedef struct {
 	int image_data_type;
 	void *unload;
 } EFI_LOADED_IMAGE_PROTOCOL;
+
+/* A device path: nodes, each starting so, up to one of type END. */
+typedef struct {
+	uint8_t type, subtype;
+	uint8_t length[2];              /* of the node, header included */
+} EFI_DEVICE_PATH_PROTOCOL;
+
+#define DP_END                  0x7f
+#define DP_MEDIA                0x04
+#define  DP_MEDIA_HARD_DRIVE    0x01
+
+/* A partition (DP_MEDIA, DP_MEDIA_HARD_DRIVE). */
+typedef struct {
+	EFI_DEVICE_PATH_PROTOCOL header;
+	uint32_t partition;
+	uint64_t start, size;
+	uint8_t signature[16];
+	uint8_t mbr_type;               /* 2: GPT */
+	uint8_t signature_type;         /* 2: signature is the partition's GUID */
+} __attribute__((packed)) HARDDRIVE_DEVICE_PATH;
 
 #define EFI_FILE_MODE_READ 1ull
 

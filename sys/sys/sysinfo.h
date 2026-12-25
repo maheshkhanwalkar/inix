@@ -68,6 +68,8 @@ struct sys_bootinfo {
 	uint64_t pci_ecam;
 	uint32_t pci_buses;             /* (from bus 0) */
 	uint32_t pad2;
+	/* The boot partition's GPT unique GUID (as on disk), or zero. */
+	uint8_t boot_part[16];
 };
 
 #define SERIAL_NONE  0

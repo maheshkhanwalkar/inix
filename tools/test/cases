@@ -151,9 +151,12 @@ No such file
 
 == mounts and disks
 $ mount
-^/boot +msdosfs blk/sd0p1
-^/data +ext2fs blk/sd0p2
+^/boot +msdosfs blk/bootp1
+^/data +ext2fs blk/bootp2
 $ lsblk
+^boot 
+^bootp1
+^bootp2
 ^sd0
 ^sd0p1
 ^sd0p2

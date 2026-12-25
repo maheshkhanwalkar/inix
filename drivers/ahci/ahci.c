@@ -3,33 +3,28 @@
  *
  * It finds AHCI controllers on the PCI bus, brings up every port with a
  * disk, and serves each disk and each of its partitions as a block
- * device, registered in the name service as blk/sd0, blk/sd0p1, ...
- * (a badge per device).  Then it announces itself, so whoever started
- * it knows the disks are there.
+ * device (libblk), blk/sd0, blk/sd0p1, ...  Then it announces itself,
+ * so whoever started it knows the disks are there.
  *
  * Requests are served one at a time, each as one ATA command in slot 0
- * of its port.  All transfers go through one 64 KiB DMA buffer, which is
- * also where write data is received and read data is replied from, so
- * data is copied only by the IPC itself.  Completion is signalled by an
- * MSI, delivered as a notification on an endpoint of its own; without
- * MSI the driver polls.
+ * of its port.  All transfers go through its controller's 64 KiB DMA
+ * buffer, which (with one controller) is also where write data is
+ * received and read data is replied from, so data is copied only by the
+ * IPC itself.  Completion is signalled by an MSI, delivered as a
+ * notification on an endpoint of its own; without MSI the driver polls.
  */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inix/blkdev.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
-#include <inix/proto.h>
-#include <inix/server.h>
 #include <inix/sys.h>
 #include "ahci.h"
-#include "part.h"
 
 #define MAX_PORTS   32
-#define MAX_DEVICES 64
-#define MAX_PARTS   16
-#define BUF_SIZE    IPC_MAX_BULK
+#define BUF_SIZE    BLK_BUF_SIZE
 #define TIMEOUT_NS  10000000000ull     /* 10 s for any command */
 
 struct hba {
@@ -42,6 +37,7 @@ struct hba {
 };
 
 struct port {
+	struct blk_disk disk;           /* (first: a disk is its port) */
 	struct hba *hba;
 	int num;
 	volatile uint8_t *regs;
@@ -52,16 +48,6 @@ struct port {
 	char model[41];
 };
 
-/* A block device: a whole disk or a partition. */
-struct blkdev {
-	struct port *port;
-	uint64_t start, count;          /* sectors */
-	char name[16];
-	char desc[64];
-};
-
-static struct blkdev devices[MAX_DEVICES];
-static int ndevices;
 static int ndisks;
 static struct hba *hbas[4];             /* (the first few: see main) */
 static int nhbas;
@@ -158,6 +144,17 @@ static int transfer(struct port *p, uint64_t lba, unsigned count, bool write)
 {
 	return ata_command(p, write ? ATA_WRITE_DMA_EXT : ATA_READ_DMA_EXT, lba, count,
 			   (size_t)count * p->sector_size, write);
+}
+
+/* (libblk's) */
+static int disk_transfer(struct blk_disk *d, uint64_t lba, unsigned count, bool write)
+{
+	return transfer((struct port *)d, lba, count, write);
+}
+
+static int disk_flush(struct blk_disk *d)
+{
+	return ata_command((struct port *)d, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false);
 }
 
 /* ------------------------------------------------------------- set-up */
@@ -259,47 +256,20 @@ fail:
 	return NULL;
 }
 
-static void add_device(struct port *p, uint64_t start, uint64_t count, const char *name,
-		       const char *desc)
-{
-	if (ndevices == MAX_DEVICES)
-		return;
-	struct blkdev *d = &devices[ndevices++];
-	d->port = p;
-	d->start = start;
-	d->count = count;
-	snprintf(d->name, sizeof(d->name), "%s", name);
-	snprintf(d->desc, sizeof(d->desc), "%s", desc);
-}
-
-static int read_sector(void *ctx, uint64_t lba, void *buf)
-{
-	struct port *p = ctx;
-	if (transfer(p, lba, 1, false) < 0)
-		return -EIO;
-	memcpy(buf, p->hba->buf, p->sector_size);
-	return 0;
-}
-
-/* Add a disk and its partitions as devices. */
+/* Serve a disk and its partitions. */
 static void add_disk(struct port *p)
 {
-	char name[16], pname[20], desc[64];
-	struct partition parts[MAX_PARTS];
+	char name[16];
 
 	snprintf(name, sizeof(name), "sd%d", ndisks++);
-	snprintf(desc, sizeof(desc), "%s", p->model);
-	add_device(p, 0, p->sectors, name, desc);
+	p->disk = (struct blk_disk){
+		.sectors = p->sectors, .sector_size = p->sector_size, .buf = p->hba->buf,
+		.transfer = disk_transfer, .flush = disk_flush,
+	};
+	snprintf(p->disk.desc, sizeof(p->disk.desc), "%s", p->model);
 	printf("ahci: %s: %s, %llu MiB (%u byte sectors)\n", name, p->model,
 	       (unsigned long long)(p->sectors * p->sector_size >> 20), p->sector_size);
-
-	int n = part_scan(read_sector, p, p->sector_size, parts, MAX_PARTS);
-	for (int i = 0; i < n; i++) {
-		if (parts[i].start + parts[i].count > p->sectors)
-			continue;                       /* beyond the disk */
-		snprintf(pname, sizeof(pname), "%sp%d", name, i + 1);
-		add_device(p, parts[i].start, parts[i].count, pname, parts[i].type);
-	}
+	blk_add_disk(&p->disk, name);
 }
 
 static void hba_init(const struct pci_dev *dev)
@@ -340,66 +310,6 @@ static void hba_init(const struct pci_dev *dev)
 	}
 }
 
-/* --------------------------------------------------------- requests */
-
-/*
- * Raw disks get round every file permission, so only root may read or
- * write them (file system servers run as root).  Anyone may look.
- */
-static bool caller_is_root(uint64_t token)
-{
-	struct cred cr;
-	return sys_ipc_cred(token, &cr) >= 0 && cred_is_root(&cr);
-}
-
-static long blk_request(struct blkdev *d, const struct ipc_msg *req, const void *buf,
-			struct ipc_msg *m)
-{
-	struct port *p = d->port;
-	uint64_t lba = req->w[0], count = req->w[1];
-
-	switch (IPC_LABEL(req->tag)) {
-	case BLK_INFO:
-		m->w[1] = d->count;
-		m->w[2] = p->sector_size;
-		m->sbuf = d->desc;
-		m->slen = strlen(d->desc);
-		return 0;
-	case BLK_READ:
-	case BLK_WRITE: {
-		bool write = IPC_LABEL(req->tag) == BLK_WRITE;
-		if (count == 0 || count > BUF_SIZE / p->sector_size || lba >= d->count ||
-		    count > d->count - lba)
-			return -EINVAL;
-		if (write && req->rlen != count * p->sector_size)
-			return -EINVAL;
-		if (write && buf != p->hba->buf)
-			memcpy(p->hba->buf, buf, req->rlen);
-		if (transfer(p, d->start + lba, count, write) < 0)
-			return -EIO;
-		if (!write) {
-			m->sbuf = p->hba->buf;
-			m->slen = count * p->sector_size;
-		}
-		return 0;
-	}
-	case BLK_SYNC:
-		return ata_command(p, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false);
-	default:
-		return -ENOSYS;
-	}
-}
-
-/* Requests on a disk or partition: the badge is 2 + its index. */
-static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
-{
-	if (req->badge < 2 || req->badge - 2 >= (uint64_t)ndevices)
-		return -EBADF;
-	if (IPC_LABEL(req->tag) != BLK_INFO && !caller_is_root(req->token))
-		return -EPERM;
-	return blk_request(&devices[req->badge - 2], req, buf, reply);
-}
-
 int main(void)
 {
 	static uint8_t buf[BUF_SIZE];
@@ -412,25 +322,11 @@ int main(void)
 	/* Mass storage (1), SATA (6), AHCI 1.0 (1). */
 	while (pci_find_class(1, 6, 1, &dev))
 		hba_init(&dev);
-	if (ndevices == 0)
-		return 1;
-
-	for (int i = 0; i < ndevices; i++) {
-		char name[32];
-		snprintf(name, sizeof(name), "blk/%s", devices[i].name);
-		int h = sys_handle_dup(ep, i + 2);
-		if (h >= 0) {
-			ns_register(name, h);
-			sys_handle_close(h);
-		}
-	}
-	if (server_announce(ep) < 0)
-		return 1;
 
 	/*
 	 * Requests come into the controller's own DMA buffer, where there is
 	 * one controller (as there mostly is), so writes go to the disk
 	 * without a copy; with more, into ours, and are copied.
 	 */
-	server_run(ep, nhbas == 1 ? hbas[0]->buf : buf, BUF_SIZE, request);
+	return blk_serve(ep, nhbas == 1 ? hbas[0]->buf : buf) < 0;
 }

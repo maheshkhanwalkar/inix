@@ -13,7 +13,8 @@ config DRV_AHCI
 	default y
 	help
 	  Serves SATA disks on AHCI controllers, and their GPT or MBR
-	  partitions, as blk/sd0, blk/sd0p1, ...
+	  partitions, as blk/sd0, blk/sd0p1, ...  (The disk the system
+	  booted from is also blk/boot.)
 
 config DRV_E1000
 	bool "Intel Ethernet driver (e1000)"

@@ -73,7 +73,34 @@ static bool guid_eq(const EFI_GUID *a, const EFI_GUID *b)
 
 /* ----------------------------------------------------------------- files */
 
-static EFI_FILE_PROTOCOL *open_boot_volume(EFI_HANDLE image)
+/*
+ * Find the GPT partition a device is, from its device path, so that the
+ * system can tell its boot disk among the others: guid gets its unique
+ * GUID, or stays zero.
+ */
+static void boot_partition(EFI_HANDLE device, uint8_t guid[16])
+{
+	static const EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+	const EFI_DEVICE_PATH_PROTOCOL *dp;
+
+	if (EFI_ERROR(bs->handle_protocol(device, &dp_guid, (void **)&dp)))
+		return;
+	for (int limit = 64; dp->type != DP_END && limit > 0; limit--) {
+		unsigned len = dp->length[0] | dp->length[1] << 8;
+		if (len < sizeof(*dp))
+			return;
+		if (dp->type == DP_MEDIA && dp->subtype == DP_MEDIA_HARD_DRIVE &&
+		    len >= sizeof(HARDDRIVE_DEVICE_PATH)) {
+			const HARDDRIVE_DEVICE_PATH *hd = (const HARDDRIVE_DEVICE_PATH *)dp;
+			if (hd->mbr_type == 2 && hd->signature_type == 2)
+				memcpy(guid, hd->signature, 16);
+			return;
+		}
+		dp = (const EFI_DEVICE_PATH_PROTOCOL *)((const uint8_t *)dp + len);
+	}
+}
+
+static EFI_FILE_PROTOCOL *open_boot_volume(EFI_HANDLE image, uint8_t boot_part[16])
 {
 	static const EFI_GUID li_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 	static const EFI_GUID fs_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
@@ -85,6 +112,7 @@ static EFI_FILE_PROTOCOL *open_boot_volume(EFI_HANDLE image)
 	s = bs->handle_protocol(image, &li_guid, (void **)&li);
 	if (EFI_ERROR(s))
 		fatal("no loaded image protocol", s);
+	boot_partition(li->device_handle, boot_part);
 	s = bs->handle_protocol(li->device_handle, &fs_guid, (void **)&fs);
 	if (EFI_ERROR(s))
 		fatal("boot device has no file system", s);
@@ -369,7 +397,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bi->mem_map = (uint64_t)ranges;   /* identity mapped: virtual == physical */
 
 	/* Kernel and initial ramdisk. */
-	EFI_FILE_PROTOCOL *root = open_boot_volume(image);
+	EFI_FILE_PROTOCOL *root = open_boot_volume(image, bi->boot_part);
 	uint64_t ksize, kfile_phys, kvbase;
 	void *kfile = read_file(root, KERNEL_PATH, &ksize, &kfile_phys, false);
 	uint64_t entry = load_kernel(kfile, ksize, &kvbase, &bi->kernel_phys, &bi->kernel_size);

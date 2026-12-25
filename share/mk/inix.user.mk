@@ -62,7 +62,7 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.
-LIBRARIES := libfs libpci libman libkbd libtty
+LIBRARIES := libfs libpci libblk libman libkbd libtty
 define user-lib
 include lib/$(1)/files.mk
 $(O)/lib/$(1).a: $$(patsubst %,$(O)/user/%.o,$$($(1)-y))

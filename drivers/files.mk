@@ -6,9 +6,9 @@ PROGS-$(CONFIG_DRV_E1000) += drivers/e1000
 drivers/i8042_SRCS := drivers/i8042/i8042.c
 drivers/i8042_DEST := sbin/i8042
 
-drivers/ahci_SRCS := drivers/ahci/ahci.c drivers/ahci/part.c
+drivers/ahci_SRCS := drivers/ahci/ahci.c
 drivers/ahci_DEST := sbin/ahci
-drivers/ahci_LIBS := libpci
+drivers/ahci_LIBS := libpci libblk
 
 drivers/e1000_SRCS := drivers/e1000/e1000.c
 drivers/e1000_DEST := sbin/e1000

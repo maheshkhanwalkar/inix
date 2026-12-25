@@ -84,7 +84,9 @@ static int scan_gpt(int (*read)(void *, uint64_t, void *), void *ctx, unsigned s
 		static const uint8_t unused[16];
 		if (memcmp(e.type, unused, 16) == 0 || e.last < e.first)
 			continue;
-		parts[n++] = (struct partition){ e.first, e.last - e.first + 1, gpt_type(e.type) };
+		parts[n] = (struct partition){ .start = e.first, .count = e.last - e.first + 1,
+					       .type = gpt_type(e.type) };
+		memcpy(parts[n++].guid, e.unique, 16);
 	}
 	return n;
 }
@@ -108,7 +110,8 @@ int part_scan(int (*read)(void *ctx, uint64_t lba, void *buf), void *ctx,
 		if (e[i].type == 0 || e[i].count == 0 ||
 		    e[i].type == 0x05 || e[i].type == 0x0f || e[i].type == 0x85)
 			continue;
-		parts[n++] = (struct partition){ e[i].lba, e[i].count, mbr_type(e[i].type) };
+		parts[n++] = (struct partition){ .start = e[i].lba, .count = e[i].count,
+						 .type = mbr_type(e[i].type) };
 	}
 out:
 	free(sector);

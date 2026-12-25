@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #define BOOTINFO_MAGIC   0x544f4f4258494e49ull   /* "INIXBOOT" */
-#define BOOTINFO_VERSION 3
+#define BOOTINFO_VERSION 4
 
 #if defined(__x86_64__) || defined(__aarch64__)
 #define BOOT_HHDM_BASE   0xffff800000000000ull
@@ -84,6 +84,11 @@ struct bootinfo {
 	struct boot_framebuffer fb;
 	int64_t boot_time;      /* seconds since 1970 (UTC) when loaded, 0 if unknown */
 	struct boot_serial serial;
+	/*
+	 * The partition the loader was loaded from: its GPT unique GUID, as
+	 * stored on disk (zero if not known, or not on a GPT disk).
+	 */
+	uint8_t boot_part[16];
 };
 
 #endif

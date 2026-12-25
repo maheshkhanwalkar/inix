@@ -7,6 +7,7 @@
 struct partition {
 	uint64_t start, count;          /* in sectors */
 	const char *type;               /* "efi", "fat", "linux", ... */
+	uint8_t guid[16];               /* GPT's unique partition GUID (MBR: zero) */
 };
 
 /*
