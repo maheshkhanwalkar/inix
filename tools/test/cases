@@ -192,6 +192,10 @@ $ sh /tests/disktest nvme0n1
 $ sh /tests/disktest sd0
 ^disktest: 0 failed$
 
+== archives and administration: gzip, tar, accounts, pgrep, nice, nohup, time, hostname, top (admintest)
+$ sh /tests/admintest
+^admintest: 0 failed$
+
 == files on ext4
 $ mkdir /tmp/t && echo one > /tmp/t/a && cat /tmp/t/a
 ^one$
