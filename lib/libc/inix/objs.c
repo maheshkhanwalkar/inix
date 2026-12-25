@@ -60,12 +60,6 @@ void objs_released(struct objs *t, void (*fn)(int slot, unsigned end))
 	}
 }
 
-long server_reply(uint64_t token, long result, const void *data, size_t len)
-{
-	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
-	return ipc_reply(token, &m);
-}
-
 bool server_waiting(uint64_t token)
 {
 	struct cred cr;

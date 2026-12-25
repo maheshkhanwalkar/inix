@@ -292,6 +292,12 @@ The rules of `server_run`:
   nothing yet, and do its work only when answered.  Before acting on
   it, check the caller is still there (`sys_ipc_cred` fails if not),
   and don't take data on behalf of a caller that has gone.
+  `server_reply(token, result, data, len)` sends such an answer.  Used
+  on the request you are handling, as code that queues every request
+  and then answers what it can often does, it holds a small answer
+  until you return.  The answer then goes with the next receive, which
+  switches straight to the caller, rather than waking another CPU for
+  it.
 - **Notifications** reach your function too, with label
   `IPC_LABEL_NOTIFY` and token 0, and get no reply.
 - **For timeouts,** use `server_run_timer` with a tick function that

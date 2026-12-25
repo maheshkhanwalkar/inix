@@ -1,5 +1,6 @@
 /* Writing servers: the server loop and start-up (see <inix/server.h>). */
 #include <errno.h>
+#include <string.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -30,6 +31,45 @@ static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, siz
 	return r;
 }
 
+/*
+ * The answer to the request fn is handling, when fn gives it with
+ * server_reply() and puts the request aside.  Sent then, the reply would
+ * make the caller runnable while we still run, and the scheduler would
+ * wake another processor for it; held until fn returns, it goes with
+ * the next receive (ipc_reply_recv), which switches straight to the
+ * caller, as for an answer fn returns.  Only small answers are held: the
+ * copy of a large one would cost more than it saves.
+ */
+#define HELD_MAX 4096
+
+static __thread struct {
+	uint64_t token;                 /* the request fn is handling (0: none) */
+	bool full;                      /* its answer is here */
+	long result;
+	size_t len;
+	char data[HELD_MAX];
+} held;
+
+/*
+ * The caller of the request being handled is waiting for certain (the
+ * kernel holds its signals back until we receive again), so a held
+ * answer can be counted as given.  Only the caller's death stops it, and
+ * then nobody is left to want it.
+ */
+long server_reply(uint64_t token, long result, const void *data, size_t len)
+{
+	if (token && token == held.token && !held.full && len <= HELD_MAX) {
+		held.full = true;
+		held.result = result;
+		held.len = len;
+		if (len)
+			memcpy(held.data, data, len);
+		return 0;
+	}
+	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
+	return ipc_reply(token, &m);
+}
+
 int server_take_handle(struct ipc_msg *req)
 {
 	if (!(req->tag & IPC_TAG_HANDLE))
@@ -57,11 +97,17 @@ void server_run_timer(int ep, void *buf, size_t max, server_fn *fn, server_tick_
 		}
 		struct ipc_msg req = m;
 		m = (struct ipc_msg){ 0 };
+		held.token = req.token;
+		held.full = false;
 		long r = fn(&req, buf, &m);
+		held.token = 0;
 		if (req.tag & IPC_TAG_HANDLE)
 			sys_handle_close(req.w[3]);     /* sent, and not taken */
 		token = req.token;
-		if (r == SERVER_DEFER || !token) {
+		if (r == SERVER_DEFER && held.full) {
+			m = (struct ipc_msg){ .w = { held.result }, .sbuf = held.data,
+					      .slen = held.len };
+		} else if (r == SERVER_DEFER || !token) {
 			token = 0;      /* answered later, or a notification */
 			m = (struct ipc_msg){ 0 };
 		} else {

@@ -135,7 +135,13 @@ int objs_find(const struct objs *t, uint64_t badge, unsigned *end);
 /* After IPC_NOTIFY_RELEASED: fn(slot, end) for each end of a thing there that went. */
 void objs_released(struct objs *t, void (*fn)(int slot, unsigned end));
 
-/* Answer a request put aside (SERVER_DEFER): result in w[0], and data. */
+/*
+ * Answer a request put aside (SERVER_DEFER): result in w[0], and data.
+ * Returns 0 once the caller has it, or the error of ipc_reply.  The
+ * answer to the request server_run is handing to fn may be held, and
+ * sent when fn returns, which is faster (see server.c): it counts as
+ * given, since that caller cannot stop waiting before then.
+ */
 long server_reply(uint64_t token, long result, const void *data, size_t len);
 /* Is the caller of a request put aside still waiting for the answer? */
 bool server_waiting(uint64_t token);
