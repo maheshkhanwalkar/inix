@@ -5,8 +5,20 @@
  * LRU list of those nobody holds: the least recently released one is
  * reused for a new block.  It is a fixed set, unless dirty blocks must
  * be kept (for a journal), when it grows as needed.
+ *
+ * Threads.  A file system may read with several threads at once (see
+ * <inix/fs.h>), so the table, the list and each buffer's reference
+ * count, dirty bit and number are under cache_lock.  A buffer being
+ * filled from the disk is in the table already, held and marked busy:
+ * a thread wanting the same block waits for it rather than reading it
+ * again, and those wanting others are not held up by the read.  Writing
+ * a dirty buffer out to reuse it is done with the lock held, which only
+ * happens without a journal (whose dirty blocks stay) and is rare.
+ * What a buffer holds is the file system's to keep consistent: only
+ * modifying requests change blocks, and they run alone.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inix/bcache.h>
@@ -90,6 +102,8 @@ static unsigned nbuckets;
 static bool keep_dirty;
 static struct buf **hash;
 static struct buf lru;                  /* list head: lru.lnext is the oldest */
+static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t filled = PTHREAD_COND_INITIALIZER;  /* a busy buffer is not */
 
 static struct buf **bucket(uint64_t blkno)
 {
@@ -171,32 +185,43 @@ static int write_buf(struct buf *b)
 	return r;
 }
 
-static struct buf *getblk(uint64_t blkno, bool read, int *err)
+static struct buf *lookup(uint64_t blkno)
+{
+	for (struct buf *b = *bucket(blkno); b; b = b->hnext)
+		if (b->blkno == blkno)
+			return b;
+	return NULL;
+}
+
+/* (cache_lock held) */
+static struct buf *getblk_locked(uint64_t blkno, bool read, int *err)
 {
 	int r = 0;
 	struct buf *b;
 
-	for (b = *bucket(blkno); b; b = b->hnext) {
-		if (b->blkno == blkno) {
-			if (b->refs++ == 0)
-				lru_remove(b);
-			if (!read) {
-				memset(b->data, 0, bsize);
-				b->checked = false;
-			}
-			return b;
+	while ((b = lookup(blkno))) {
+		if (b->busy) {
+			pthread_cond_wait(&filled, &cache_lock);
+			continue;               /* (it may have failed and gone) */
 		}
+		if (b->refs++ == 0)
+			lru_remove(b);
+		if (!read) {
+			memset(b->data, 0, bsize);
+			b->checked = false;
+		}
+		return b;
 	}
 
-	/* Reuse the oldest free buffer (not a dirty one being kept), or make one. */
+	/*
+	 * Reuse the oldest free buffer (not a dirty one being kept), or
+	 * make one: dirty blocks may be kept, and readers at once may hold
+	 * every buffer between them.
+	 */
 	for (b = lru.lnext; b != &lru; b = b->lnext)
 		if (b->refs == 0 && !(keep_dirty && b->dirty))
 			break;
 	if (b == &lru) {
-		if (!keep_dirty) {
-			r = -ENOBUFS;   /* every buffer is held: a file system bug */
-			goto fail;
-		}
 		if (!(b = new_buf())) {
 			r = -ENOMEM;
 			goto fail;
@@ -208,23 +233,40 @@ static struct buf *getblk(uint64_t blkno, bool read, int *err)
 		if (b->blkno != UINT64_MAX)
 			hash_remove(b);
 	}
-	b->blkno = UINT64_MAX;
-	if (read && (r = bdev_read(dev, blkno * spb, spb, b->data)) < 0) {
-		lru_append(b);
-		goto fail;
-	}
-	if (!read)
-		memset(b->data, 0, bsize);
 	b->checked = false;
 	b->blkno = blkno;
 	b->refs = 1;
 	b->hnext = *bucket(blkno);
 	*bucket(blkno) = b;
-	return b;
+	if (!read) {
+		memset(b->data, 0, bsize);
+		return b;
+	}
+	/* Read it without the lock, others waiting for this block only. */
+	b->busy = true;
+	pthread_mutex_unlock(&cache_lock);
+	r = bdev_read(dev, blkno * spb, spb, b->data);
+	pthread_mutex_lock(&cache_lock);
+	b->busy = false;
+	pthread_cond_broadcast(&filled);
+	if (r == 0)
+		return b;
+	hash_remove(b);
+	b->blkno = UINT64_MAX;
+	b->refs = 0;
+	lru_append(b);
 fail:
 	if (err)
 		*err = r;
 	return NULL;
+}
+
+static struct buf *getblk(uint64_t blkno, bool read, int *err)
+{
+	pthread_mutex_lock(&cache_lock);
+	struct buf *b = getblk_locked(blkno, read, err);
+	pthread_mutex_unlock(&cache_lock);
+	return b;
 }
 
 struct buf *bread(uint64_t blkno, int *err)
@@ -239,14 +281,14 @@ struct buf *bget(uint64_t blkno, int *err)
 
 void brelse(struct buf *b)
 {
+	pthread_mutex_lock(&cache_lock);
 	if (--b->refs == 0)
 		lru_append(b);
+	pthread_mutex_unlock(&cache_lock);
 }
 
-void binval(uint64_t blkno, uint64_t count)
+static void binval_locked(uint64_t blkno, uint64_t count)
 {
-	if (!bufs)
-		return;
 	for (uint64_t i = 0; i < count; i++) {
 		for (struct buf *b = *bucket(blkno + i); b; b = b->hnext) {
 			if (b->blkno == blkno + i && b->refs == 0) {
@@ -259,9 +301,30 @@ void binval(uint64_t blkno, uint64_t count)
 	}
 }
 
+void binval(uint64_t blkno, uint64_t count)
+{
+	if (!bufs)
+		return;
+	pthread_mutex_lock(&cache_lock);
+	binval_locked(blkno, count);
+	pthread_mutex_unlock(&cache_lock);
+}
+
 void bdirty(struct buf *b)
 {
+	pthread_mutex_lock(&cache_lock);
 	b->dirty = true;
+	pthread_mutex_unlock(&cache_lock);
+}
+
+bool bchecked(struct buf *b)
+{
+	return __atomic_load_n(&b->checked, __ATOMIC_ACQUIRE);
+}
+
+void bset_checked(struct buf *b)
+{
+	__atomic_store_n(&b->checked, true, __ATOMIC_RELEASE);
 }
 
 int bcache_io(uint64_t off, void *buf, size_t len, bool write)
@@ -289,15 +352,18 @@ int bcache_io(uint64_t off, void *buf, size_t len, bool write)
 	return 0;
 }
 
+/* (Each thread's: the file system's readers may be several.) */
 int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 {
-	static char tmp[IPC_MAX_BULK + 2 * MAX_SECTOR_SIZE];
+	static __thread char *tmp;
 	unsigned ss = dev->sector_size;
 	char *p = buf;
 	int r;
 
 	if (ss > MAX_SECTOR_SIZE)
 		return -EINVAL;
+	if (!tmp && !(tmp = malloc(IPC_MAX_BULK + 2 * MAX_SECTOR_SIZE)))
+		return -ENOMEM;
 	while (len > 0) {
 		/* At most a buffer's worth of whole sectors at a time. */
 		uint64_t first = off / ss;
@@ -305,7 +371,10 @@ int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 		size_t n = len < IPC_MAX_BULK - head ? len : IPC_MAX_BULK - head;
 		uint64_t count = (head + n + ss - 1) / ss;
 
-		if (!write) {
+		if (!write && !head && n == count * ss) {
+			if ((r = bdev_read(dev, first, count, p)) < 0)     /* whole sectors */
+				return r;
+		} else if (!write) {
 			if ((r = bdev_read(dev, first, count, tmp)) < 0)
 				return r;
 			memcpy(p, tmp + head, n);
@@ -329,10 +398,12 @@ int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 	return 0;
 }
 
+/* (Called by modifying requests and commits, which run alone.) */
 int bflush(void)
 {
 	int err = 0;
 
+	pthread_mutex_lock(&cache_lock);
 	for (struct buf *b = all; b; b = b->anext) {
 		if (b->dirty) {
 			int r = write_buf(b);
@@ -340,15 +411,28 @@ int bflush(void)
 				err = r;
 		}
 	}
+	pthread_mutex_unlock(&cache_lock);
 	return err;
 }
 
 struct buf *bdirty_next(struct buf *b)
 {
+	pthread_mutex_lock(&cache_lock);
 	for (b = b ? b->anext : all; b; b = b->anext)
 		if (b->dirty)
-			return b;
-	return NULL;
+			break;
+	pthread_mutex_unlock(&cache_lock);
+	return b;
+}
+
+unsigned bdirty_count(void)
+{
+	unsigned n = 0;
+	pthread_mutex_lock(&cache_lock);
+	for (struct buf *b = all; b; b = b->anext)
+		n += b->dirty;
+	pthread_mutex_unlock(&cache_lock);
+	return n;
 }
 
 int bsync(void)

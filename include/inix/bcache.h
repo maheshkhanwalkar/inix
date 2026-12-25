@@ -6,9 +6,12 @@
  * Modified buffers are marked with bdirty() and written by bflush() (or
  * when they are evicted, unless the file system keeps them for its
  * journal: bcache_keep_dirty).  libfs calls the file system's sync
- * operation after every modifying request and bsync() on an explicit
- * sync, so file systems just make their sync call bflush().  Servers are
- * single threaded, so there is no locking.
+ * operation to commit (see <inix/fs.h>), then bsync() on an explicit
+ * sync, so file systems just make their sync call bflush().
+ *
+ * The cache may be used by several threads at once (bcache.c), but a
+ * buffer's contents are the file system's to keep consistent: blocks
+ * are only modified by requests that run alone.
  */
 #ifndef _INIX_BCACHE_H_
 #define _INIX_BCACHE_H_
@@ -40,8 +43,9 @@ struct buf {
 	 * checksum, say), so that it need not again; cleared whenever the
 	 * data comes anew from the disk (or bget zeroes it).
 	 */
-	bool checked;
+	bool checked;                   /* (bchecked, bset_checked) */
 	/* Private to the cache. */
+	bool busy;                      /* being read from the disk */
 	int refs;
 	struct buf *hnext, *lprev, *lnext, *anext;
 };
@@ -54,6 +58,9 @@ struct buf *bread(uint64_t blkno, int *err);
 struct buf *bget(uint64_t blkno, int *err);
 void brelse(struct buf *b);
 void bdirty(struct buf *b);
+/* 'checked', for readers that may be several at once. */
+bool bchecked(struct buf *b);
+void bset_checked(struct buf *b);
 /*
  * Forget the cached copies of blocks [blkno, blkno + count), dirty or
  * not: call it before writing them on the device directly.
@@ -77,6 +84,7 @@ int bdirect_io(uint64_t off, void *buf, size_t len, bool write);
 void bcache_keep_dirty(bool keep);
 /* The dirty blocks, in no order: the one after b (NULL: the first), or NULL. */
 struct buf *bdirty_next(struct buf *b);
+unsigned bdirty_count(void);
 
 /* Write every dirty block to the device. */
 int bflush(void);
