@@ -113,17 +113,17 @@ $(SDK_SYSROOT)/usr/lib/lib%.a:
 	$(Q)rm -f $@ && $(SDK_AR) rcs $@
 
 # compiler-rt's builtins (contrib/compiler-rt), built by clang for the
-# target whatever compiler builds Inix.
-SDK_CRT_DIR  := contrib/compiler-rt/lib/builtins
-SDK_CRT_OBJS := $(patsubst %,$(O)/sdk-crt/%.o,$(wildcard $(SDK_CRT_DIR)/*.c \
-	$(SDK_CRT_DIR)/$(MACHINE_ARCH)/*.c))
-$(O)/sdk-crt/%.c.o: %.c
+# target whatever compiler builds Inix.  For Linux, as clang sees the
+# target, a few want the C library's headers (clear_cache.c's assert.h).
+SDK_CRT_OBJS := $(patsubst %,$(O)/sdk-crt/%.o,$(CRT_SRCS))
+$(O)/sdk-crt/%.c.o: %.c | $(SDK_SYSROOT)/usr/include/.stamp
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(SDK_CLANG) --target=$(SDK_TRIPLE) -std=c11 -O2 -ffreestanding -fno-builtin \
 		-fvisibility=hidden -fomit-frame-pointer -fno-pic \
 		$(if $(filter aarch64,$(MACHINE_ARCH)),-mno-outline-atomics) \
-		-nostdinc -isystem $(SDK_RESDIR)/include -I$(SDK_CRT_DIR) -w -c $< -o $@
+		-nostdinc -isystem $(SDK_RESDIR)/include -isystem $(SDK_SYSROOT)/usr/include \
+		-I$(CRT_DIR) -w -c $< -o $@
 $(SDK_RT)/libclang_rt.builtins.a: $(SDK_CRT_OBJS)
 	@mkdir -p $(dir $@)
 	@echo "  AR      $@"

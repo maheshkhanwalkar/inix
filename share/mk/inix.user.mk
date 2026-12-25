@@ -29,9 +29,15 @@ USER_LDS    := lib/csu/$(MACHINE)/ld.script
 # The compiler's support routines (aarch64's 128-bit long double
 # arithmetic, ...): GCC's libgcc, or with LLVM's tools, which come with
 # none for the target, compiler-rt's builtins (contrib/compiler-rt).
-ifeq ($(CONFIG_TOOLCHAIN_LLVM),y)
+# Its x86 80-bit long double routines are x86's alone.  (The SDK builds
+# CRT_SRCS too.)
 CRT_DIR    := contrib/compiler-rt/lib/builtins
-CRT_OBJS   := $(patsubst %,$(O)/crt/%.o,$(wildcard $(CRT_DIR)/*.c $(CRT_DIR)/$(MACHINE_ARCH)/*.c))
+CRT_XF     := divxc3 extendhfxf2 extendxftf2 fixxfdi fixxfti fixunsxfdi fixunsxfsi fixunsxfti \
+	floatdixf floattixf floatundixf floatuntixf mulxc3 powixf2 trunctfxf2 truncxfhf2 truncxfbf2
+CRT_SRCS   := $(filter-out $(if $(filter x86_64,$(MACHINE_ARCH)),,$(CRT_XF:%=$(CRT_DIR)/%.c)), \
+	$(wildcard $(CRT_DIR)/*.c $(CRT_DIR)/$(MACHINE_ARCH)/*.c))
+ifeq ($(CONFIG_TOOLCHAIN_LLVM),y)
+CRT_OBJS   := $(patsubst %,$(O)/crt/%.o,$(CRT_SRCS))
 CRT_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin -fvisibility=hidden -fomit-frame-pointer \
 	$(USER_MD_CFLAGS) -nostdinc -isystem $(shell $(CC) -print-file-name=include) -I$(CRT_DIR) -w
 USER_LIBGCC := $(O)/lib/libclang_rt.builtins.a

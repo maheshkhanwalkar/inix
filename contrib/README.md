@@ -36,4 +36,9 @@ its generic and 128-bit float lists (`GENERIC_SOURCES` and
 `GENERIC_TF_SOURCES` in its `CMakeLists.txt`), with `aarch64/fp_mode.c`
 for that list's `fp_mode.c`, and without `apple_versioning.c`,
 `os_version_check.c` and `trampoline_setup.c` (Apple's and PowerPC's).
-Nothing was changed; `share/mk/inix.user.mk` builds it.
+For programs built for Inix as Linux (the SDK), also what that list has
+for Linux (`clear_cache.c`, `atomic.c`, `gcc_personality_v0.c`; not
+`emutls.c`, `enable_execute_stack.c` and `eprintf.c`, which Inix's
+programs never want), and the x86 80-bit and bfloat16 lists
+(`x86_80_BIT_SOURCES`, `BF16_SOURCES`). Nothing was changed;
+`share/mk/inix.user.mk` and `share/mk/inix.sdk.mk` build it.
