@@ -1,0 +1,12 @@
+.brief change the group of files
+.usage chgrp [-hR] group file ...
+.args group file...
+chgrp gives each file to the group, a name or a number.  A file's
+owner may give it to a group they are in; root may give any file to
+any group.
+.opt -R
+Directories, and everything below them (not following symbolic
+links).
+.opt -h
+A symbolic link itself, not the file it names.
+.see chown(1) groups(1) group(5)

@@ -1,0 +1,10 @@
+.brief run a command that outlives the terminal
+.usage nohup command [argument ...]
+.args command
+nohup runs the command with SIGHUP ignored, so that it goes on when the
+terminal hangs up, and waits for it.  If standard output is a
+terminal, it goes to nohup.out instead (or $HOME/nohup.out), and so
+does standard error if it is a terminal.  nohup exits as the command
+does: 126 if it could not be run, 127 if it was not found.
+	nohup make > build.log &
+.see sh(1)

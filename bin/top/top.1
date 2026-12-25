@@ -1,0 +1,15 @@
+.brief the processes using the CPU
+.usage top [-b] [-d seconds] [-n count]
+top shows the processes using the CPU most, again every few seconds,
+under a line of totals (uptime, processes, how busy the CPUs were,
+memory).  CPU% is the time each had since the last screen, as a share
+of one CPU.  PRI is its priority (16 the usual; see nice(1)).  q
+quits.
+.opt -d seconds
+Between screens (2 by default).
+.opt -n count
+Stop after count screens.
+.opt -b
+Plain screens one after another, for a pipe or file (also when
+standard output is not a terminal).
+.see ps(1) nice(1) free(1) uptime(1)

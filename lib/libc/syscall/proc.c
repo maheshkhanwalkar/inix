@@ -7,6 +7,7 @@
  * exit, so that the kernel keeps them until then.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <sched.h>
 #include <signal.h>
@@ -245,13 +246,31 @@ long lx_setgroups(long n, const gid_t *list)
 
 /* ------------------------------------------------------ the system */
 
+/* The host's name: /etc/hostname's first line (hostname(1)), or "inix". */
+static void host_name(char *out, size_t size)
+{
+	strlcpy(out, "inix", size);
+	long fd = lx_open("/etc/hostname", O_RDONLY, 0);
+	if (fd < 0)
+		return;
+	char buf[65];
+	long n = lx_read(fd, buf, sizeof(buf) - 1);
+	lx_close(fd);
+	if (n <= 0)
+		return;
+	buf[n] = '\0';
+	buf[strcspn(buf, "\n")] = '\0';
+	if (buf[0])
+		strlcpy(out, buf, size);
+}
+
 long lx_uname(struct utsname *u)
 {
 	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	memset(u, 0, sizeof(*u));
 	strcpy(u->sysname, si.sysname);
-	strcpy(u->nodename, "inix");
+	host_name(u->nodename, sizeof(u->nodename));
 	strcpy(u->release, si.release);
 	strcpy(u->version, si.release);
 	strcpy(u->machine, si.machine);

@@ -3,7 +3,7 @@ BIN_PROGS := sh cat chmod chown cksum clear cp date df dmesg echo env false find
 	hexdump id kill ln login ls lsblk man mkdir more mv ns passwd ps rm rmdir sleep stat su sudo sync touch \
 	true uname uptime vi wc whoami \
 	basename dirname yes seq tee cmp mktemp readlink realpath tail sort uniq cut tr xargs \
-	sed diff expr dd du truncate
+	sed diff expr dd du truncate tar chgrp groups nice nohup time hostname top
 BIN_PROGS-$(CONFIG_SRV_INET) := fetch host nc netstat ping
 BIN_PROGS += $(BIN_PROGS-y)
 
@@ -17,3 +17,12 @@ bin/test_SRCS := bin/test/main.c bin/test/test.c
 bin/printf_SRCS := bin/printf/main.c bin/printf/printf.c
 bin/sh_LIBS := libman
 bin/man_LIBS := libman
+
+# One program under several names (the initrd has no links).
+PROGS += bin/gzip bin/gunzip bin/zcat bin/pgrep bin/pkill
+GZIP_SRCS := bin/gzip/gzip.c bin/gzip/deflate.c bin/gzip/inflate.c
+bin/gzip_SRCS := $(GZIP_SRCS)
+bin/gunzip_SRCS := $(GZIP_SRCS)
+bin/zcat_SRCS := $(GZIP_SRCS)
+bin/pgrep_SRCS := bin/pgrep/pgrep.c
+bin/pkill_SRCS := bin/pgrep/pgrep.c

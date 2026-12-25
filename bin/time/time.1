@@ -1,0 +1,10 @@
+.brief time a command
+.usage time [-p] command [argument ...]
+.args command
+time runs the command and then prints, on standard error, how long it
+took (real) and the CPU time it and its children had (user).  Inix
+keeps one CPU time for a process, given as user time; what servers do
+on its behalf is their time, so sys is 0.
+.opt -p
+A line each, real, user and sys, as POSIX has it.
+.see top(1)

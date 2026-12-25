@@ -1,0 +1,8 @@
+.brief show or set the system's name
+.usage hostname [-s] [name]
+.args host
+hostname prints the system's name, as uname -n does.  Root may set
+it: it is kept in /etc/hostname, so it stays across restarts.
+.opt -s
+The name up to its first dot.
+.see uname(1)

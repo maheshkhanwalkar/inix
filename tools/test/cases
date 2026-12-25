@@ -429,7 +429,7 @@ no page for nothing
 
 == completion from the manual pages
 $ uname -<Tab>
-^-a  Its name, release, machine and number of CPUs
+^-a  All of them, and the number of CPUs
 ^-r  Its release$
 ^Inix$
 $ sudo -u us<Tab>id

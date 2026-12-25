@@ -1,9 +1,14 @@
 .brief show the system's name
-.usage uname [-a | -r | -m]
-uname prints the system's name.
-.opt -a
-Its name, release, machine and number of CPUs.
+.usage uname [-amnrs]
+uname prints the system's name, or the parts asked for, in this order.
+.opt -s
+The system's name (the default).
+.opt -n
+The host's name (see hostname(1)).
 .opt -r
 Its release.
 .opt -m
 The machine it runs on.
+.opt -a
+All of them, and the number of CPUs.
+.see hostname(1)

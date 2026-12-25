@@ -1,0 +1,32 @@
+.brief make, list and extract archives
+.usage tar -c [-vz] [-f archive] [-C dir] file ...
+.usage tar -t [-vz] [-f archive] [file ...]
+.usage tar -x [-vzpkm] [-f archive] [-C dir] [file ...]
+.args file...
+tar -c puts the files, and all under directories, into an archive;
+tar -t lists it; tar -x takes the files back out, all of them or those
+named and all below them.  Without -f the archive is standard input or
+output.  The first argument may leave out its dash: tar xzf a.tgz.
+	tar czf src.tgz src
+	tar tvf src.tgz
+	tar xf src.tgz -C /tmp
+The format is POSIX ustar, with pax headers for names over 100
+characters; GNU archives are read too.  A gzip archive is noticed
+when read.  Extracting, names lose a leading /, and those with .. are
+refused.
+.opt -f file
+The archive; - for standard input or output.
+.opt -z
+Compress (or decompress) with gzip(1).
+.opt -C dir
+Change to dir first: for -c, where the names are taken from; for -x,
+where the files go.
+.opt -v
+List the files as they go, or (with -t) in full, as ls -l does.
+.opt -p
+Keep modes exactly (root always does); otherwise less the umask.
+.opt -k
+Keep files that exist; do not replace them.
+.opt -m
+Do not set modification times.
+.see gzip(1) cp(1)

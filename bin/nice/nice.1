@@ -1,0 +1,10 @@
+.brief run a command less urgently
+.usage nice [-n increment] command [argument ...]
+.args command
+nice runs the command at a lower priority, so that others get the
+CPU first, and waits for it.  The increment runs from 0 (the usual)
+to 19 (the least urgent), 10 if not given; it becomes the scheduler's
+priority 16 to 30, shown in /proc/N/status, and the command's children
+keep it.  Running more urgently than usual is for drivers and servers,
+so a negative increment is refused.
+.see top(1) procfs(4)

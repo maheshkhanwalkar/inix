@@ -1,0 +1,26 @@
+.brief compress and decompress files
+.usage gzip [-cdfkqtv1-9] [file ...]
+.usage gunzip [-cfkqtv] [file ...]
+.usage zcat [file ...]
+.args file...
+gzip compresses each file to file.gz, which keeps its mode and times,
+and removes the file; gunzip (gzip -d) does the opposite, for names
+ending in .gz or .tgz (to .tar).  With no files, or -, it works from
+standard input to standard output.  zcat (gzip -dc) writes the
+decompressed files to standard output.  A .gz holding several members
+decompresses to them all, one after another.
+.opt -c
+Write to standard output; keep the files.
+.opt -d
+Decompress.
+.opt -f
+Replace files that exist, and write compressed data to a terminal.
+.opt -k
+Keep the files.
+.opt -t
+Test: decompress, check, and write nothing.
+.opt -q, -v
+Say less, or more.
+.opt -1 ... -9
+Compress faster (1) or smaller (9); 6 if not given.
+.see tar(1)

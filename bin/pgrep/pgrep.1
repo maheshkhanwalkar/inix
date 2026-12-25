@@ -1,0 +1,25 @@
+.brief find or signal processes by name
+.usage pgrep [-lnovx] [-d delim] [-P ppid] [-u user] [pattern]
+.usage pkill [-signal] [-nvx] [-P ppid] [-u user] [pattern]
+.args pattern
+pgrep prints the ids of the processes whose names (as ps(1) shows
+them) match the pattern, an extended regular expression; pkill sends
+them SIGTERM, or the signal given (-9, -HUP, -KILL ...).  Neither
+picks itself.  They exit 0 if a process matched, 1 if none did.
+	pgrep -l sh
+	pkill -HUP -x ext2fs
+.opt -x
+The pattern must match the whole name.
+.opt -u user
+Only the user's processes.
+.opt -P pid
+Only the children of process pid.
+.opt -n, -o
+Only the newest (the highest id), or the oldest.
+.opt -v
+The processes that do not match.
+.opt -l
+With each id, the name (pgrep).
+.opt -d delim
+Between ids, delim instead of a newline (pgrep).
+.see ps(1) kill(1) procfs(4)
