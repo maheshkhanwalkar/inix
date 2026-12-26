@@ -132,6 +132,13 @@ check 'install -m' '-rw-------|-rw-------|' "$(ls -l inst/a/b | grep -v '^total'
 check install '-rwxr-xr-x' "$(ls -l inst/prog | cut -c1-10)"
 check 'install copy' "$(flat cat lines)" "$(flat cat inst/a/b/lines)"
 
+# mv's -f (automake's and libtool's) and -n
+echo a > mv1; echo b > mv2
+check 'mv -f' b "$(mv -f mv2 mv1 && cat mv1)"
+echo c > mv2
+check 'mv -n' 'b c' "$(mv -n mv2 mv1; echo $(cat mv1 mv2))"
+check 'mv -- -x' x "$(echo x > ./-x; mv -- -x mv3 && cat mv3)"
+
 # sed
 check 'sed s' 'One|foO|' "$(printf 'one\nfoo\n' | sed 's/o/O/2;s/^o/O/' | tr '\n' '|')"
 check 'sed g' 'f00|' "$(echo foo | sed 's/o/0/g')|"
