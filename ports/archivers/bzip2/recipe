@@ -1,0 +1,27 @@
+# bzip2: block-sorting compression (bzip2, bunzip2, bzcat) and libbz2.
+name=bzip2
+version=1.0.8
+comment="Block-sorting file compression (bzip2, bunzip2, bzcat) and libbz2"
+license=bzip2-1.0.6
+www=https://sourceware.org/bzip2/
+distfiles="https://sourceware.org/pub/bzip2/bzip2-$version.tar.gz"
+style=make
+
+# (Its makefile runs its tests after building, which cross they cannot;
+# and puts the pages in man/.)  The scripts (bzgrep, ...) are left out.
+make_args="CC='$CC' AR='$AR' RANLIB='$RANLIB' CFLAGS='$CFLAGS -D_FILE_OFFSET_BITS=64'"
+
+do_build() {
+	eval "$MAKE -j$JOBS $make_args libbz2.a bzip2 bzip2recover"
+}
+
+do_install() {
+	p=$stagedir$PREFIX
+	mkdir -p "$p/bin" "$p/lib" "$p/include" "$p/share/man/man1"
+	install -m 755 bzip2 bzip2recover "$p/bin/"
+	ln -s bzip2 "$p/bin/bunzip2"
+	ln -s bzip2 "$p/bin/bzcat"
+	install -m 644 libbz2.a "$p/lib/"
+	install -m 644 bzlib.h "$p/include/"
+	install -m 644 bzip2.1 "$p/share/man/man1/"
+}

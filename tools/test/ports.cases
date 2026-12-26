@@ -4,6 +4,7 @@
 == the ports: packages in /local, their commands in /bin
 $ ls /local/var/db/pkg | cat
 ^bmake$
+^bzip2$
 ^libcxx$
 ^libedit$
 ^llvm$
@@ -14,6 +15,7 @@ $ ls /local/var/db/pkg | cat
 ^sqlite$
 ^xz$
 ^zlib$
+^zstd$
 $ cat /local/var/db/pkg/lua/+MANIFEST | head -n 2
 ^name lua$
 ^version 5\.4\.7$
@@ -106,6 +108,15 @@ $ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.
 $ echo 'int main() { try { throw std::runtime_error("thrown"); } catch (std::exception &e) { std::cout << "caught " << e.what() << std::endl; } }' >> /tmp/t.cc
 $ c++ -std=c++20 -O2 -o /tmp/t /tmp/t.cc && /tmp/t
 ^caught thrown$
+
+== bzip2 and zstd (archivers/bzip2, archivers/zstd)
+$ seq 1 20000 > /tmp/n; bzip2 -k /tmp/n && bzip2 -t /tmp/n.bz2 && bzcat /tmp/n.bz2 | cmp - /tmp/n && echo bzip2 same
+^bzip2 same$
+$ zstd -q -19 /tmp/n -o /tmp/n.zst && zstd -t -q /tmp/n.zst && zstdcat /tmp/n.zst | cmp - /tmp/n && echo zstd same
+^zstd same$
+# (with threads)
+$ zstd -q -T4 -c /tmp/n | unzstd -c | tail -n 1
+^20000$
 
 == the terminal: ncurses (devel/ncurses)
 $ infocmp -1 inix | grep -E '^inix|cup=|kcuu1='
