@@ -5,6 +5,7 @@
 $ ls /local/var/db/pkg | cat
 ^bmake$
 ^bzip2$
+^curl$
 ^less$
 ^libcxx$
 ^libedit$
@@ -156,6 +157,18 @@ $ cc -o /tmp/e /tmp/e.c $(pkg-config --cflags --libs libedit) && printf 'one\ntw
 ^\[one\]$
 ^\[two\]$
 ^2$
+
+== curl (ftp/curl)
+$ curl -V | head -n 1
+^curl 8\.24\.0 .*LibreSSL.*zlib.*zstd
+$ curl -s http://10.0.2.2:8880/hello; curl -sL http://10.0.2.2:8880/moved
+^hello$
+^hello$
+$ curl -s -o /tmp/ca.pem http://10.0.2.2:8880/ca.pem; curl -s --cacert /tmp/ca.pem https://10.0.2.2:8443/hello
+^hello over TLS$
+# (not with only the system's certificates)
+$ curl -s https://10.0.2.2:8443/hello; echo status $?
+^status 60$
 
 # Ports built on Inix itself, with port(1): their distfiles from the
 # host (run.py's HTTP server, a mirror of build/distfiles), built with

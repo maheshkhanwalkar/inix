@@ -1,0 +1,17 @@
+# curl: transfers to and from URLs (HTTP, HTTPS, FTP, ...), and libcurl.
+name=curl
+version=8.24.0
+comment="curl: transfers with URLs (HTTP, HTTPS, FTP, ...), and libcurl"
+license=curl
+www=https://curl.se/
+distfiles="https://curl.se/download/curl-$version.tar.xz"
+depends="archivers/zlib archivers/zstd"
+
+# Static, with the base system's LibreSSL (in the sysroot) and its
+# certificates, zlib and zstd for compressed answers; none of the
+# libraries not ported (nghttp2, libpsl, libidn2, brotli, LDAP).
+configure_args="--disable-shared --with-openssl --with-zlib --with-zstd \
+	--with-ca-bundle=/etc/ssl/cert.pem --without-ca-path \
+	--without-libpsl --without-nghttp2 --without-libidn2 \
+	--without-brotli --without-librtmp --without-libssh2 \
+	--disable-ldap --disable-ldaps --enable-threaded-resolver"
