@@ -763,6 +763,7 @@ static void listen_input(struct socket *l, const struct ip_rcv *r, const struct 
 	l->pending++;
 	tp->irs = ntohl(th->seq);
 	tp->rcv_nxt = tp->irs + 1;
+	tp->rcv_adv = tp->rcv_nxt;              /* nothing advertised yet */
 	tp->snd_wnd = ntohs(th->win);
 	set_mss(tp, parse_mss(opt, optlen));
 	tcp_output(tp, false);                  /* SYN, ACK */
@@ -786,6 +787,7 @@ static void syn_sent_input(struct tcb *tp, const struct tcp_hdr *th, const uint8
 		return;                         /* (no simultaneous open) */
 	tp->irs = seq;
 	tp->rcv_nxt = seq + 1;
+	tp->rcv_adv = tp->rcv_nxt;
 	tp->snd_una = ack;
 	tp->snd_wnd = ntohs(th->win);
 	tp->snd_wl1 = seq;
