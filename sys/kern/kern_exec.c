@@ -81,7 +81,10 @@ int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
 /*
  * Create the main thread's stack and copy the startup block (see
  * <sys/spawn.h>) to its top.  Returns the initial stack pointer, which
- * is also where the startup block begins.
+ * is also where the startup block begins.  The block has room of its
+ * own above the stack, which keeps all of its size: a big environment
+ * leaves the program as much stack as a small one.  (Pages untouched
+ * cost nothing.)
  */
 int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 		     size_t len, uintptr_t *sp)
@@ -90,12 +93,13 @@ int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 	size_t size = want == RLIM_INFINITY ? CONFIG_USER_STACK_KB * 1024ul
 		    : ALIGN_UP(want < STACK_MIN ? STACK_MIN : want > STACK_MAX ? STACK_MAX : want,
 			       PAGE_SIZE);
+	if (len > SPAWN_MAX_STARTUP)
+		return -E2BIG;
+	size += ALIGN_UP(len, PAGE_SIZE);
 	vaddr_t base = USER_STACK_TOP - size;
 	int err = vm_map_anon(p->p_vmspace, &base, size, VM_PROT_READ | VM_PROT_WRITE);
 	if (err)
 		return err;
-	if (len > SPAWN_MAX_STARTUP)
-		return -E2BIG;
 	vaddr_t top = ALIGN_DOWN(USER_STACK_TOP - len, 16);
 	if (len && (err = vm_copy(p->p_vmspace, top, src, startup, len)))
 		return err;

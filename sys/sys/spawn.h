@@ -16,7 +16,10 @@
 #define SPAWN_CLOCK       0x8   /* may change the time of day (<sys/clock.h>);
 				   requires it ourselves */
 #define SPAWN_MAX_HANDLES 64
-#define SPAWN_MAX_STARTUP (64 * 1024)
+/* The most of argv, envp and the descriptors a process may be given: as
+ * Linux's ARG_MAX is in practice (a quarter of its 8 MiB stack), for the
+ * shells of configure scripts, whose subshells are given all their state. */
+#define SPAWN_MAX_STARTUP (2 * 1024 * 1024)
 
 /* Thread priorities (lower is more urgent); below DEFAULT needs SPAWN_DRIVER rights. */
 #define SPAWN_PRIO_DRIVER   8

@@ -146,6 +146,13 @@ rm $t
 # ------------------------------------------- status, subshells, jobs
 v=outer; (v=inner)
 check 'subshell' outer $v
+# A subshell is given all our state, as configure scripts' grows: here
+# some 170 KB (more than the 64 KiB a process was given at most).
+big=$(seq 1 30000 | tr '\n' ' ')
+check 'a big state, $(...)' ${#big} "$(echo ${#big})"
+check 'a big state, ( )' 30000 "$( (set -- $big; echo $#) )"
+check 'a big state, a pipeline' 1 "$(echo "$big" | wc -l | tr -d ' ')"
+unset big
 (exit 3)
 check 'its status' 3 $?
 false || r=or
