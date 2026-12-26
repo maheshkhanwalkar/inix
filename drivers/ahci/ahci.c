@@ -26,6 +26,7 @@
 #define MAX_PORTS   32
 #define BUF_SIZE    BLK_BUF_SIZE
 #define TIMEOUT_NS  10000000000ull     /* 10 s for any command */
+#define SLOW_NS     1000000000ull      /* a step this long is reported */
 
 struct hba {
 	struct pci_dev pci;
@@ -75,6 +76,19 @@ static bool wait_reg(volatile uint8_t *base, unsigned reg, uint32_t mask, uint32
 	return true;
 }
 
+/*
+ * Say what a port's registers hold, when something on it took long or
+ * failed: on a real machine, without a debugger, that is what there is.
+ */
+static void port_report(volatile uint8_t *regs, int num, const char *what, uint64_t since)
+{
+	printf("ahci: port %d: %s after %llu ms: TFD %#x SSTS %#x SIG %#x CMD %#x IS %#x "
+	       "SERR %#x CI %#x\n", num, what,
+	       (unsigned long long)((sys_clock() - since) / 1000000), rd(regs, PX_TFD),
+	       rd(regs, PX_SSTS), rd(regs, PX_SIG), rd(regs, PX_CMD), rd(regs, PX_IS),
+	       rd(regs, PX_SERR), rd(regs, PX_CI));
+}
+
 /* ---------------------------------------------------------- commands */
 
 /*
@@ -110,24 +124,35 @@ static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count
 	h->prdtl = bytes ? 1 : 0;
 	h->prdbc = 0;
 
-	if (!wait_reg(p->regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS))
+	uint64_t start = sys_clock();
+	if (!wait_reg(p->regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS)) {
+		port_report(p->regs, p->num, "busy before a command", start);
 		return -EIO;
+	}
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);      /* the table before the doorbell */
 	wr(p->regs, PX_CI, 1);
 
 	uint64_t end = sys_clock() + TIMEOUT_NS;
+	unsigned interrupts = 0;
+	int r;
 	for (;;) {
 		uint32_t is = rd(p->regs, PX_IS);
 		if (is) {
 			wr(p->regs, PX_IS, is);                 /* write 1 to clear */
 			wr(p->hba->regs, HBA_IS, 1u << p->num);
 		}
-		if (is & IS_ERRORS)
-			return -EIO;
-		if (!(rd(p->regs, PX_CI) & 1))
+		if (is & IS_ERRORS) {
+			r = -EIO;
 			break;
-		if (sys_clock() > end)
-			return -EIO;
+		}
+		if (!(rd(p->regs, PX_CI) & 1)) {
+			r = rd(p->regs, PX_TFD) & TFD_ERR ? -EIO : 0;
+			break;
+		}
+		if (sys_clock() > end) {
+			r = -ETIMEDOUT;
+			break;
+		}
 		if (p->hba->irq_ep >= 0) {
 			/*
 			 * Any interrupt (or a stale one) wakes us; then look
@@ -135,12 +160,20 @@ static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count
 			 * comes must not stop us for good.
 			 */
 			struct ipc_msg m = { 0 };
-			ipc_recv_until(p->hba->irq_ep, end, &m);
+			if (ipc_recv_until(p->hba->irq_ep, end, &m) >= 0)
+				interrupts++;
 		} else {
 			sys_yield();
 		}
 	}
-	return rd(p->regs, PX_TFD) & TFD_ERR ? -EIO : 0;
+	if (r < 0 || sys_clock() - start > SLOW_NS) {
+		char what[80];
+		snprintf(what, sizeof(what), "command %#x %s (%u interrupts%s)", cmd,
+			 r == 0 ? "done" : r == -ETIMEDOUT ? "timed out" : "failed", interrupts,
+			 p->hba->irq_ep < 0 ? ", polling" : "");
+		port_report(p->regs, p->num, what, start);
+	}
+	return r < 0 ? -EIO : 0;
 }
 
 /* Read or write 'count' sectors at 'lba' through the DMA buffer. */
@@ -233,8 +266,11 @@ static struct port *port_init(struct hba *hba, int num)
 	p->cmdlist[0].ctba = (uint32_t)(phys + 0x500);
 	p->cmdlist[0].ctbau = (phys + 0x500) >> 32;
 
-	if (!port_stop(p))
+	uint64_t start = sys_clock();
+	if (!port_stop(p)) {
+		port_report(regs, num, "not stopping", start);
 		goto fail;
+	}
 	wr(regs, PX_CLB, (uint32_t)phys);
 	wr(regs, PX_CLBU, phys >> 32);
 	wr(regs, PX_FB, (uint32_t)(phys + 0x400));
@@ -243,7 +279,9 @@ static struct port *port_init(struct hba *hba, int num)
 	wr(regs, PX_IS, 0xffffffff);
 	wr(regs, PX_IE, IE_DHRE | IS_ERRORS);
 	wr(regs, PX_CMD, rd(regs, PX_CMD) | CMD_FRE);
-	wait_reg(regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS);
+	start = sys_clock();
+	if (!wait_reg(regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS))
+		port_report(regs, num, "still busy", start);
 	if (rd(regs, PX_SIG) != SIG_ATA) {
 		port_stop(p);                   /* not a disk (its page is lost) */
 		free(p);
@@ -296,7 +334,6 @@ static void hba_init(const struct pci_dev *dev)
 		if (hba->irq_ep >= 0)
 			sys_handle_close(hba->irq_ep);
 		hba->irq_ep = -1;
-		printf("ahci: no MSI, polling\n");
 	}
 	wr(hba->regs, HBA_IS, 0xffffffff);
 	wr(hba->regs, HBA_GHC, rd(hba->regs, HBA_GHC) | GHC_IE);
@@ -304,7 +341,12 @@ static void hba_init(const struct pci_dev *dev)
 		hbas[nhbas] = hba;
 	nhbas++;
 
-	uint32_t pi = rd(hba->regs, HBA_PI);
+	uint32_t pi = rd(hba->regs, HBA_PI), vs = rd(hba->regs, HBA_VS);
+	/* (The version: major, minor and sub-minor digits, 1.3.1 as 0x10301.) */
+	printf("ahci: %04x:%04x, AHCI %x.%x%s%.0x, ports %#x, CAP %#x CAP2 %#x%s\n",
+	       dev->vendor, dev->device, vs >> 16, vs >> 8 & 0xff, vs & 0xff ? "." : "",
+	       vs & 0xff, pi, rd(hba->regs, HBA_CAP),
+	       rd(hba->regs, HBA_CAP2), hba->irq_ep < 0 ? ", polling" : "");
 	for (int i = 0; i < MAX_PORTS; i++) {
 		if (!(pi & (1u << i)))
 			continue;

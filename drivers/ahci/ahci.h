@@ -15,6 +15,7 @@
 #define HBA_IS          0x08            /* interrupt status, a bit per port */
 #define HBA_PI          0x0c            /* ports implemented */
 #define HBA_VS          0x10
+#define HBA_CAP2        0x24
 
 /* Port registers, at 0x100 + 0x80 * port. */
 #define PORT_BASE(p)    (0x100 + 0x80 * (p))
