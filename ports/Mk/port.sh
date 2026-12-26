@@ -191,6 +191,13 @@ untar() {
 	(cd "$wrkdir" && tar xf - $extract_only)
 }
 
+# Have the port's patches, or its files (for post_patch), changed since
+# they were applied?  Then its source is extracted and patched again.
+patches_newer() {
+	done_ patch && [ -n "$(find "$portdir/patches" "$portdir/files" \
+	    -newer "$wrkdir/.patch_done" -print 2>/dev/null | head -n 1)" ]
+}
+
 phase_extract() {
 	done_ extract && return
 	phase_checksum
@@ -477,6 +484,13 @@ esac
 
 for o in "$@"; do
 	load "$o"
+	case $goal in
+	extract|patch|configure|build|stage|package|install)
+		if patches_newer; then
+			msg "$origin's patches changed: starting again"
+			rm -rf "$wrkdir"
+		fi ;;
+	esac
 	case $goal in
 	fetch)     phase_fetch ;;
 	checksum)  phase_checksum ;;

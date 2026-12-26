@@ -14,7 +14,9 @@
 #
 PORTS_DISTDIR ?= build/distfiles
 PORTS_PKGDIR  := $(O)/packages
-PORTS_ENV      = SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
+# (Not our MAKEFLAGS: its variables, O= say, would be the ports' makes'.)
+PORTS_ENV      = MAKEFLAGS= MFLAGS= \
+	SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 	WRKDIRPREFIX=$(abspath $(O))/ports PKGDIR=$(abspath $(PORTS_PKGDIR)) \
 	PATH="$(CURDIR)/build/host-tools/bin:$$PATH"
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
@@ -42,7 +44,7 @@ $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
 		| $(SDK_FILES) $(call port-cmake,$(1))
 	$(Q)$$(PORT_SH) package $(1)
-	$(Q)touch $$@
+	$(Q)mkdir -p $$(@D) && touch $$@
 $(call port-sdk-stamp,$(1)): $(call port-stamp,$(1))
 	$(Q)$$(PORT_SH) install $(1)
 	$(Q)touch $$@

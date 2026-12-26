@@ -8,3 +8,17 @@ ac_cv_func_fork=yes
 ac_cv_func_fork_works=yes
 ac_cv_func_vfork=yes
 ac_cv_func_vfork_works=yes
+
+# musl has Linux's eventfd, signalfd, timerfd and inotify, which Inix
+# has not (each fails, ENOSYS): programs are to do without (a pipe, a
+# signal handler, a timer of their own, ...).  Some look only for the
+# header.
+ac_cv_header_sys_eventfd_h=no
+ac_cv_func_eventfd=no
+ac_cv_header_sys_signalfd_h=no
+ac_cv_func_signalfd=no
+ac_cv_header_sys_timerfd_h=no
+ac_cv_func_timerfd_create=no
+ac_cv_header_sys_inotify_h=no
+ac_cv_func_inotify_init=no
+ac_cv_func_inotify_init1=no

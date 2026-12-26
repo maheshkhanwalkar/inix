@@ -42,7 +42,10 @@ Its targets are `fetch`, `checksum`, `extract`, `patch`, `configure`,
 those before it as needed), and `clean`, `makesum` (writing
 `distinfo`), `installed` and `pkgname`; `add` and `delete` take
 package files and names, not ports.  `-f` builds the package again even
-when it is newer than its port.
+when it is newer than its port.  A port whose `patches/` or `files/`
+changed since they were applied starts again from its distfiles.  After
+other changes to its recipe, its package is only staged again: `-f`
+builds it again, and `clean` first configures it again too.
 
 ## On Inix
 
@@ -138,6 +141,9 @@ package removes the one of its name installed before.
   to spawn it (`devel/bmake`'s `patches/spawn.patch`).  `exec` without
   `fork` runs the program as a new process and ends as it does.
 - Programs are static.  There are no shared libraries, so no `dlopen`.
+- musl has Linux's `eventfd`, `signalfd`, `timerfd` and `inotify`, which
+  Inix has not (`Mk/config.site` says so to configure scripts); `epoll`
+  works.
 - File mappings are private copies: a shared, writable mapping of a file
   fails (`ENODEV`).
 - Man pages are installed in `/local/share/man`, but Inix's `man` does
