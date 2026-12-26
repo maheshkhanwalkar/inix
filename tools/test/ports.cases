@@ -6,6 +6,7 @@ $ ls /local/var/db/pkg | cat
 ^bmake$
 ^bzip2$
 ^curl$
+^git$
 ^less$
 ^libcxx$
 ^libedit$
@@ -169,6 +170,23 @@ $ curl -s -o /tmp/ca.pem http://10.0.2.2:8880/ca.pem; curl -s --cacert /tmp/ca.p
 # (not with only the system's certificates)
 $ curl -s https://10.0.2.2:8443/hello; echo status $?
 ^status 60$
+
+== Git (devel/git) (120 s)
+$ git --version
+^git version 2\.56\.1$
+$ mkdir /tmp/g && cd /tmp/g && git init -q -b main && git config user.name Inix && git config user.email inix@example.org && echo one > f && git add f && git commit -q -m first && echo two >> f && git commit -q -am second && git log --format=%s | cat
+^second$
+^first$
+$ cd /tmp/g && git diff HEAD~1 --stat | cat; git status --short | wc -l
+^ f \| 1 \+$
+^\s*0\s*$
+# (cloning spawns git-upload-pack, whose pipes are its own)
+$ git clone -q /tmp/g /tmp/g2 && cat /tmp/g2/f && git -C /tmp/g2 rev-list --count HEAD
+^one$
+^two$
+^2$
+$ git -C /tmp/g2 fsck 2>&1 | wc -l; rm -rf /tmp/g /tmp/g2
+^\s*0\s*$
 
 # Ports built on Inix itself, with port(1): their distfiles from the
 # host (run.py's HTTP server, a mirror of build/distfiles), built with

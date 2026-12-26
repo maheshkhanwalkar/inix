@@ -1,0 +1,22 @@
+# Git: distributed version control.
+name=git
+version=2.56.1
+comment="Git: distributed version control"
+license=GPL-2.0-only
+www=https://git-scm.com/
+distfiles="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$version.tar.xz"
+depends="archivers/zlib ftp/curl"
+
+# With curl for HTTP and HTTPS remotes; without Perl, Python, Tcl/Tk,
+# Rust and translations (the commands written in them are left out).  Its
+# configure cannot try these cross: Linux's answers, which are Inix's.
+# Its makefile takes the system for Linux, but there is no inotify for
+# the file system monitor.
+configure_args="--with-curl --without-expat --without-tcltk \
+	--with-openssl --with-zlib=$LOCALBASE"
+configure_env="ac_cv_iconv_omits_bom=no ac_cv_fread_reads_directories=yes \
+	ac_cv_snprintf_returns_bogus=no"
+make_args="NO_PERL=YesPlease NO_PYTHON=YesPlease NO_GETTEXT=YesPlease \
+	NO_TCLTK=YesPlease NO_RUST=YesPlease SKIP_DASHED_BUILT_INS=YesPlease \
+	INSTALL_SYMLINKS=YesPlease NO_INSTALL_HARDLINKS=YesPlease \
+	FSMONITOR_DAEMON_BACKEND= FSMONITOR_OS_SETTINGS="
