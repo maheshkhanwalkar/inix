@@ -1,0 +1,11 @@
+# libedit: line editing and history (editline, and readline's interface)
+# for interactive programs; BSD-licensed, where readline is GPL.
+name=libedit
+version=20260512-3.1
+comment="Line editing and history library (editline, readline's interface)"
+license=BSD-3-Clause
+www=https://thrysoee.dk/editline/
+distfiles="https://thrysoee.dk/editline/libedit-$version.tar.gz"
+depends=devel/ncurses
+
+configure_args="--disable-shared --disable-examples"

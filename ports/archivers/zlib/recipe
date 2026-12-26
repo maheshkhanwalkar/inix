@@ -1,0 +1,14 @@
+# zlib: the deflate compression library (libz), which most programs that
+# read or write compressed data link.
+name=zlib
+version=1.4
+comment="The zlib compression library"
+license=Zlib
+www=https://zlib.net/
+distfiles="https://github.com/madler/zlib/releases/download/v$version/zlib-$version.tar.gz"
+
+# Its configure is its own: no --host, the tools from the environment.
+do_configure() {
+	(cd "$wrksrc" && CHOST=$TRIPLE CC="$CC" AR="$AR" RANLIB="$RANLIB" \
+		CFLAGS="$CFLAGS" ./configure --static --prefix=$PREFIX)
+}

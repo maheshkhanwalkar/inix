@@ -5,11 +5,15 @@
 $ ls /local/var/db/pkg | cat
 ^bmake$
 ^libcxx$
+^libedit$
 ^llvm$
 ^lua$
+^ncurses$
 ^onetrue-awk$
+^pkgconf$
 ^sqlite$
 ^xz$
+^zlib$
 $ cat /local/var/db/pkg/lua/+MANIFEST | head -n 2
 ^name lua$
 ^version 5\.4\.7$
@@ -102,6 +106,40 @@ $ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.
 $ echo 'int main() { try { throw std::runtime_error("thrown"); } catch (std::exception &e) { std::cout << "caught " << e.what() << std::endl; } }' >> /tmp/t.cc
 $ c++ -std=c++20 -O2 -o /tmp/t /tmp/t.cc && /tmp/t
 ^caught thrown$
+
+== the terminal: ncurses (devel/ncurses)
+$ infocmp -1 inix | grep -E '^inix|cup=|kcuu1='
+^inix\|Inix console,$
+^\s+cup=\\E\[%i%p1%d;%p2%dH,$
+^\s+kcuu1=\\E\[A,$
+$ TERM=inix tput cup 4 9 | lua -e 'print((io.read("a"):gsub("\27", "ESC")))'
+^ESC\[5;10H$
+$ TERM=xterm-256color tput colors; TERM=inix tput colors
+^256$
+^8$
+
+# Built on Inix, with pkg-config's flags: zlib, ncurses and libedit.
+== libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
+$ pkg-config --version; pkg-config --cflags --libs zlib
+^3\.0\.11$
+^-I/local/include -L/local/lib -lz$
+$ printf '%s\n' '#include <stdio.h>' '#include <string.h>' '#include <zlib.h>' > /tmp/z.c
+$ echo 'int main(void) { const char *s = "squeeze squeeze squeeze"; Bytef out[100], back[100]; uLongf n = sizeof out, m = sizeof back; compress(out, &n, (const Bytef *)s, strlen(s)); uncompress(back, &m, out, n); printf("%s %.*s\n", zlibVersion(), (int)m, back); return 0; }' >> /tmp/z.c
+$ cc -o /tmp/z /tmp/z.c $(pkg-config --cflags --libs zlib) && /tmp/z
+^1\.4 squeeze squeeze squeeze$
+# (for linking statically: libedit's own libraries too)
+$ pkg-config --libs libedit
+^-L/local/lib -ledit -lncurses$
+$ printf '%s\n' '#include <curses.h>' '#include <term.h>' > /tmp/c.c
+$ echo 'int main(void) { setupterm("inix", 1, 0); printf("%d %d %s\n", tigetnum("colors"), tigetflag("am"), tigetstr("el") + 1); return 0; }' >> /tmp/c.c
+$ cc -o /tmp/c /tmp/c.c $(pkg-config --cflags --libs ncurses) && /tmp/c
+^8 1 \[K$
+$ printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <editline/readline.h>' > /tmp/e.c
+$ echo 'int main(void) { char *l; while ((l = readline("> ")) != NULL) { add_history(l); printf("[%s]\n", l); free(l); } printf("%d\n", history_length); return 0; }' >> /tmp/e.c
+$ cc -o /tmp/e /tmp/e.c $(pkg-config --cflags --libs libedit) && printf 'one\ntwo\n' | /tmp/e
+^\[one\]$
+^\[two\]$
+^2$
 
 # Ports built on Inix itself, with port(1): their distfiles from the
 # host (run.py's HTTP server, a mirror of build/distfiles), built with

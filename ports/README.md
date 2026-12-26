@@ -141,9 +141,14 @@ package removes the one of its name installed before.
   to spawn it (`devel/bmake`'s `patches/spawn.patch`).  `exec` without
   `fork` runs the program as a new process and ends as it does.
 - Programs are static.  There are no shared libraries, so no `dlopen`.
+  `devel/pkgconf`'s `pkg-config` gives the flags for linking statically
+  (with a library's own libraries) without `--static`.
 - musl has Linux's `eventfd`, `signalfd`, `timerfd` and `inotify`, which
   Inix has not (`Mk/config.site` says so to configure scripts); `epoll`
   works.
+- The console's terminal type is `inix` (`devel/ncurses` has its
+  terminfo entry): cursor movement, erasing, bold, reverse and eight
+  colours, but no scrolling regions or insertion.
 - File mappings are private copies: a shared, writable mapping of a file
   fails (`ENODEV`).
 - Man pages are installed in `/local/share/man`, but Inix's `man` does

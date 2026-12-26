@@ -1,0 +1,13 @@
+Inix links only statically: pkg-config's flags are --static's, with the
+libraries' own libraries (Libs.private, Requires.private), unless asked.
+
+--- a/libpkgconf/personality.c
++++ b/libpkgconf/personality.c
+@@ -35,6 +35,7 @@
+ 
+ static pkgconf_cross_personality_t default_personality = {
+ 	.name = "default",
++	.want_default_static = true,
+ };
+ 
+ static inline void
