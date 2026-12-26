@@ -1,5 +1,5 @@
 .brief make, list and extract archives
-.usage tar -c [-vz] [-f archive] [-C dir] file ...
+.usage tar -c [-vz] [-f archive] [-C dir] [--owner=user] [--group=group] [--numeric-owner] file ...
 .usage tar -t [-vz] [-f archive] [file ...]
 .usage tar -x [-vzpkm] [-f archive] [-C dir] [file ...]
 .args file...
@@ -29,4 +29,10 @@ Keep modes exactly (root always does); otherwise less the umask.
 Keep files that exist; do not replace them.
 .opt -m
 Do not set modification times.
+.opt --owner=user, --group=group
+Making an archive, record this owner or group, a name or number, for
+every file, in place of each file's own: packages are root's whoever
+built them.
+.opt --numeric-owner
+Making an archive, record owners by number only, without their names.
 .see gzip(1) cp(1)

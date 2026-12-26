@@ -1,7 +1,8 @@
 /*
  * tar: make, list and extract archives.
  *
- *   tar -c [-vz] [-f archive] [-C dir] file ...
+ *   tar -c [-vz] [-f archive] [-C dir] [--owner=user] [--group=group]
+ *          [--numeric-owner] file ...
  *   tar -t [-vz] [-f archive] [file ...]
  *   tar -x [-vzpkm] [-f archive] [-C dir] [file ...]
  *
@@ -17,6 +18,10 @@
  * output.  Extracting, names are made relative (a leading / and any ..
  * are refused), owners are kept if root, and modes (less the umask
  * unless -p or root) and times (unless -m).  -k keeps existing files.
+ *
+ * Making an archive, --owner and --group (names or numbers, as GNU tar's)
+ * record that owner for every file, as packages want (root's, whoever
+ * built them); --numeric-owner records numbers only, no names.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -318,6 +323,25 @@ static void add_dir(const char *path)
 	free(names);
 }
 
+/* --owner and --group: the id recorded for every file, if set. */
+static struct { bool set; unsigned id; } owner, group;
+static bool numeric_owner;
+
+/* A user's or group's name or number. */
+static void set_id(const char *opt, const char *s, bool is_group)
+{
+	char *end;
+	struct passwd *pw = is_group ? NULL : getpwnam(s);
+	struct group *gr = is_group ? getgrnam(s) : NULL;
+	unsigned id = pw ? pw->pw_uid : gr ? gr->gr_gid : (unsigned)strtoul(s, &end, 10);
+	if (!pw && !gr && (!*s || *end))
+		die(opt, is_group ? "no such group" : "no such user");
+	if (is_group)
+		group.set = true, group.id = id;
+	else
+		owner.set = true, owner.id = id;
+}
+
 static void add(const char *path)
 {
 	struct stat st;
@@ -386,16 +410,20 @@ static void add(const char *path)
 	}
 	memcpy(h.linkname, target, strlen(target) > 100 ? 100 : strlen(target));
 	octal(h.mode, sizeof(h.mode), st.st_mode & 07777);
-	octal(h.uid, sizeof(h.uid), st.st_uid);
-	octal(h.gid, sizeof(h.gid), st.st_gid);
+	uid_t uid = owner.set ? owner.id : st.st_uid;
+	gid_t gid = group.set ? group.id : st.st_gid;
+	octal(h.uid, sizeof(h.uid), uid);
+	octal(h.gid, sizeof(h.gid), gid);
 	octal(h.size, sizeof(h.size), size);
 	octal(h.mtime, sizeof(h.mtime), st.st_mtime);
-	struct passwd *pw = getpwuid(st.st_uid);
-	struct group *gr = getgrgid(st.st_gid);
-	if (pw)
-		snprintf(h.uname, sizeof(h.uname), "%s", pw->pw_name);
-	if (gr)
-		snprintf(h.gname, sizeof(h.gname), "%s", gr->gr_name);
+	if (!numeric_owner) {
+		struct passwd *pw = getpwuid(uid);
+		struct group *gr = getgrgid(gid);
+		if (pw)
+			snprintf(h.uname, sizeof(h.uname), "%s", pw->pw_name);
+		if (gr)
+			snprintf(h.gname, sizeof(h.gname), "%s", gr->gr_name);
+	}
 	finish_header(&h);
 	write_block(&h);
 	if (verbose)
@@ -811,14 +839,43 @@ static void read_archive(void)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: tar -c [-vz] [-f archive] [-C dir] file ...\n"
+	fprintf(stderr, "usage: tar -c [-vz] [-f archive] [-C dir] [--owner=user] [--group=group]\n"
+			"              [--numeric-owner] file ...\n"
 			"       tar -t [-vz] [-f archive] [file ...]\n"
 			"       tar -x [-vzpkm] [-f archive] [-C dir] [file ...]\n");
 	exit(2);
 }
 
+/*
+ * Take out the long options, before getopt sees the rest (up to a --):
+ * --owner=user, --group=group and --numeric-owner.  Returns the new argc.
+ */
+static int long_options(int argc, char **argv)
+{
+	int n = 1;
+	bool done = false;
+	for (int i = 1; i < argc; i++) {
+		char *a = argv[i];
+		if (done || strncmp(a, "--", 2) != 0 || !a[2]) {
+			done = done || strcmp(a, "--") == 0;
+			argv[n++] = a;
+		} else if (strncmp(a, "--owner=", 8) == 0) {
+			set_id("--owner", a + 8, false);
+		} else if (strncmp(a, "--group=", 8) == 0) {
+			set_id("--group", a + 8, true);
+		} else if (strcmp(a, "--numeric-owner") == 0) {
+			numeric_owner = true;
+		} else {
+			usage();
+		}
+	}
+	argv[n] = NULL;
+	return n;
+}
+
 int main(int argc, char **argv)
 {
+	argc = long_options(argc, argv);
 	/* The old form: tar xzf archive ..., the first argument's letters as options. */
 	if (argc > 1 && argv[1][0] != '-') {
 		size_t n = strlen(argv[1]);
