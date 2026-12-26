@@ -297,11 +297,27 @@ struct io_dirent {
 
 /*
  * Wireless interfaces (<inix/wlan.h>): a driver registers each as
- * wlan/wl0, ..., for scanning (and, to come, joining networks), besides
- * its nic/ name for the frames.  Anyone may ask; changes are root's.
+ * wlan/wl0, ..., besides nic/wl0, ... for the frames, which are
+ * Ethernet frames there as on any interface.  It scans and joins
+ * networks; the keys are a supplicant's work (wpa_supplicant, a port),
+ * which speaks EAPOL through WLAN_EAPOL and WLAN_EVENTS, sets the keys,
+ * and opens the port: then the link is up, and frames go through nic/.
+ * Anyone may ask WLAN_SCAN and WLAN_STATUS; the rest is root's.
  */
 #define WLAN_SCAN       0x1100  /* scan now (a few seconds) -> w1: networks, bulk: each a
 				   struct wlan_bss and its elements, padded to 4 bytes */
+#define WLAN_STATUS     0x1101  /* -> bulk: struct wlan_status */
+#define WLAN_ASSOC      0x1102  /* bulk: struct wlan_assoc and the elements for the
+				   request (a second or so): -> w1: the 802.11 status
+				   code if refused; WLAN_EV_ASSOC or _REJECT follows */
+#define WLAN_DISCONNECT 0x1103  /* w0: 802.11 reason code */
+#define WLAN_SETKEY     0x1104  /* bulk: struct wlan_key */
+#define WLAN_SETPORT    0x1105  /* w0: 1 to open the port (the link up), 0 to close it */
+#define WLAN_EAPOL      0x1106  /* w0: WLAN_TX_*, bulk: an Ethernet frame (EAPOL), sent
+				   whether the port is open or not */
+#define WLAN_ATTACH     0x1107  /* w3: endpoint, w0: bits to notify it with of events */
+#define WLAN_EVENTS     0x1108  /* -> w1: events, bulk: each a struct wlan_event and
+				   its data, padded to 4 bytes */
 
 #define SWITCH_PORT     0x0c00  /* w0: the interface's index (0: the first) -> w3: a new
 				   port, w2: its MAC; gone when its handles are (root) */

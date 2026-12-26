@@ -13,14 +13,6 @@
 
 #define SCAN_TIMEOUT_NS 15000000000ull  /* (a passive scan: some 4 s) */
 
-/* 802.11 frame types: management frames, beacons and probe responses. */
-#define FC0_TYPE_MASK       0x0c
-#define FC0_TYPE_MGT        0x00
-#define FC0_SUBTYPE_MASK    0xf0
-#define FC0_SUBTYPE_PROBE_REQ   0x40
-#define FC0_SUBTYPE_PROBE_RESP  0x50
-#define FC0_SUBTYPE_BEACON      0x80
-
 /* The rates we offer, in 500 kb/s units (0x80: basic), as probe requests list them. */
 static const uint8_t rates_2ghz[] = { 0x01, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
 				      0x32, 4, 0x30, 0x48, 0x60, 0x6c };
@@ -121,7 +113,10 @@ int iwm_scan(struct iwm_softc *sc)
 	free(req);
 	if (err)
 		return err;
-	if (!iwm_wait(sc, &sc->scan_done, SCAN_TIMEOUT_NS)) {
+	sc->scanning = true;
+	bool done = iwm_wait(sc, &sc->scan_done, SCAN_TIMEOUT_NS);
+	sc->scanning = false;
+	if (!done) {
 		printf("%s: the scan did not finish\n", sc->name);
 		return -ETIMEDOUT;
 	}
@@ -129,7 +124,7 @@ int iwm_scan(struct iwm_softc *sc)
 }
 
 /* The strongest of the antennas' signals, in dBm. */
-static int signal_dbm(const struct iwm_rx_phy_info *phy)
+int iwm_signal_dbm(const struct iwm_rx_phy_info *phy)
 {
 	uint32_t v = phy->non_cfg_phy[IWM_RX_INFO_ENERGY_ANT_ABC_IDX];
 	int a = (v & IWM_RX_INFO_ENERGY_ANT_A_MSK) >> IWM_RX_INFO_ENERGY_ANT_A_POS;
@@ -145,16 +140,23 @@ static int signal_dbm(const struct iwm_rx_phy_info *phy)
 	return max;
 }
 
-/* The channel a beacon's DS element names, or 0. */
-static unsigned ie_channel(const uint8_t *ie, size_t len)
+/* Element id among the elements (whole ones only), or NULL. */
+const uint8_t *iwm_find_ie(const uint8_t *ie, size_t len, uint8_t id)
 {
 	while (len >= 2 && ie[1] <= len - 2) {
-		if (ie[0] == WLAN_EID_DS && ie[1] >= 1)
-			return ie[2];
+		if (ie[0] == id)
+			return ie;
 		len -= 2 + ie[1];
 		ie += 2 + ie[1];
 	}
-	return 0;
+	return NULL;
+}
+
+/* The channel a beacon's DS element names, or 0. */
+static unsigned ie_channel(const uint8_t *ie, size_t len)
+{
+	const uint8_t *ds = iwm_find_ie(ie, len, WLAN_EID_DS);
+	return ds && ds[1] >= 1 ? ds[2] : 0;
 }
 
 /* How many of the elements' bytes fit in max, at an element's end. */
@@ -167,8 +169,17 @@ static size_t ie_fit(const uint8_t *ie, size_t len, size_t max)
 	return used;
 }
 
-/* A beacon or probe response heard: the network, in the table. */
-static void add_bss(struct iwm_softc *sc, const uint8_t *frame, size_t len)
+/* The network bssid, from the last scan, or NULL. */
+struct iwm_bss *iwm_scan_find(struct iwm_softc *sc, const uint8_t bssid[6])
+{
+	for (unsigned i = 0; i < sc->n_bss; i++)
+		if (memcmp(sc->bss[i].bssid, bssid, 6) == 0)
+			return &sc->bss[i];
+	return NULL;
+}
+
+/* A beacon or probe response heard (scanning): the network, in the table. */
+void iwm_scan_add(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 {
 	const struct ieee80211_frame *wh = (const void *)frame;
 	const size_t fixed = 12;        /* timestamp, beacon interval, capabilities */
@@ -177,11 +188,8 @@ static void add_bss(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 	const uint8_t *body = frame + sizeof(*wh), *ie = body + fixed;
 	size_t ie_len = len - sizeof(*wh) - fixed;
 
-	struct iwm_bss *b = NULL;
-	for (unsigned i = 0; i < sc->n_bss && !b; i++)
-		if (memcmp(sc->bss[i].bssid, wh->addr3, 6) == 0)
-			b = &sc->bss[i];
-	int16_t rssi = signal_dbm(&sc->last_phy_info);
+	struct iwm_bss *b = iwm_scan_find(sc, wh->addr3);
+	int16_t rssi = iwm_signal_dbm(&sc->last_phy_info);
 	if (!b && sc->n_bss < IWM_MAX_BSS)
 		b = &sc->bss[sc->n_bss++];
 	else if (!b) {
@@ -198,39 +206,12 @@ static void add_bss(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 	if (!b->channel)
 		b->channel = sc->last_phy_info.channel;
 	b->rssi = rssi;
+	memcpy(&b->tsf, body, 8);
+	b->rstamp = sc->last_phy_info.system_timestamp;
 	b->beacon_int = body[8] | body[9] << 8;
 	b->capinfo = body[10] | body[11] << 8;
 	b->ie_len = ie_fit(ie, ie_len, IWM_MAX_IES);
 	memcpy(b->ies, ie, b->ie_len);
-}
-
-/*
- * A frame received (the interrupt handler's): its description, the
- * frame, and its status word after it.  Only management frames that say
- * what networks there are matter, so far.
- */
-void iwm_rx_mpdu(struct iwm_softc *sc, const struct iwm_rx_packet *pkt, size_t maxlen)
-{
-	struct iwm_rx_mpdu_res_start res;
-	uint32_t status;
-
-	if (maxlen < sizeof(res))
-		return;
-	memcpy(&res, pkt->data, sizeof(res));
-	size_t len = res.byte_count;
-	if (len < sizeof(struct ieee80211_frame) || len + sizeof(status) > maxlen - sizeof(res))
-		return;
-	const uint8_t *frame = pkt->data + sizeof(res);
-	memcpy(&status, frame + len, sizeof(status));
-	if (!(status & IWM_RX_MPDU_RES_STATUS_CRC_OK) ||
-	    !(status & IWM_RX_MPDU_RES_STATUS_OVERRUN_OK) || sc->last_phy_info.cfg_phy_cnt > 20)
-		return;
-
-	uint8_t fc0 = frame[0];
-	if ((fc0 & FC0_TYPE_MASK) == FC0_TYPE_MGT &&
-	    ((fc0 & FC0_SUBTYPE_MASK) == FC0_SUBTYPE_BEACON ||
-	     (fc0 & FC0_SUBTYPE_MASK) == FC0_SUBTYPE_PROBE_RESP))
-		add_bss(sc, frame, len);
 }
 
 /*

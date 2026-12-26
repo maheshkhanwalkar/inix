@@ -25,6 +25,7 @@ drivers/usb_SRCS := drivers/usb/usb.c drivers/usb/xhci.c drivers/usb/hid.c drive
 drivers/usb_DEST := sbin/usb
 drivers/usb_LIBS := libpci libblk
 
-drivers/iwm_SRCS := drivers/iwm/iwm.c drivers/iwm/trans.c drivers/iwm/fw.c drivers/iwm/scan.c
+drivers/iwm_SRCS := drivers/iwm/iwm.c drivers/iwm/trans.c drivers/iwm/fw.c drivers/iwm/scan.c \
+	drivers/iwm/mlme.c drivers/iwm/data.c
 drivers/iwm_DEST := sbin/iwm
 drivers/iwm_LIBS := libpci

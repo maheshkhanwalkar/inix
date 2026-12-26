@@ -1,9 +1,11 @@
 /*
- * wifi: wireless interfaces (wifi(8)): scan for networks.
+ * wifi: wireless interfaces (wifi(8)): scan for networks, and say which
+ * one the interface is in.
  *
  * It asks the driver (wlan/wl0, WLAN_* in <inix/proto.h>), which
  * returns each network's information elements as they came; what they
- * say (the name, the security) is worked out here.
+ * say (the name, the security) is worked out here.  Joining is
+ * wpa_supplicant's (a port).
  */
 #include <errno.h>
 #include <stdio.h>
@@ -17,7 +19,7 @@
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wifi scan\n");
+	fprintf(stderr, "usage: wifi scan | status\n");
 	exit(2);
 }
 
@@ -142,14 +144,51 @@ static int scan(int wlan)
 	return 0;
 }
 
+static int status(int wlan)
+{
+	static const char *const states[] = {
+		[WLAN_STATE_DOWN] = "down (no firmware yet?)",
+		[WLAN_STATE_IDLE] = "in no network",
+		[WLAN_STATE_JOINING] = "joining",
+		[WLAN_STATE_ASSOCIATED] = "associated, the keys to come",
+		[WLAN_STATE_RUNNING] = "running",
+	};
+	struct wlan_status st;
+	struct ipc_msg m = { .tag = WLAN_STATUS, .rbuf = &st, .rmax = sizeof(st) };
+	long r = ipc_rpc(wlan, &m);
+	if (r < 0 || m.rlen < sizeof(st)) {
+		fprintf(stderr, "wifi: status: %s\n", strerror(r < 0 ? -r : EIO));
+		return 1;
+	}
+	const uint8_t *a = st.mac;
+	printf("wl0: %s, address %02x:%02x:%02x:%02x:%02x:%02x\n",
+	       st.state < sizeof(states) / sizeof(states[0]) ? states[st.state] : "?", a[0], a[1],
+	       a[2], a[3], a[4], a[5]);
+	if (st.state >= WLAN_STATE_JOINING) {
+		char ssid[33];
+		size_t n = st.ssid_len < 32 ? st.ssid_len : 32;
+		for (size_t i = 0; i < n; i++)
+			ssid[i] = st.ssid[i] >= 0x20 && st.ssid[i] < 0x7f ? st.ssid[i] : '?';
+		ssid[n] = 0;
+		a = st.bssid;
+		printf("network \"%s\", access point %02x:%02x:%02x:%02x:%02x:%02x, channel %u\n",
+		       ssid, a[0], a[1], a[2], a[3], a[4], a[5], st.channel);
+		printf("signal %d dBm", st.rssi);
+		if (st.rate)
+			printf(", sending at %u%s Mb/s", st.rate / 2, st.rate & 1 ? ".5" : "");
+		printf("\n");
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
-	if (argc != 2 || strcmp(argv[1], "scan") != 0)
+	if (argc != 2 || (strcmp(argv[1], "scan") != 0 && strcmp(argv[1], "status") != 0))
 		usage();
 	int wlan = ns_lookup("wlan/wl0", false);
 	if (wlan < 0) {
 		fprintf(stderr, "wifi: no wireless interface (wlan/wl0): %s\n", strerror(-wlan));
 		return 1;
 	}
-	return scan(wlan);
+	return strcmp(argv[1], "scan") == 0 ? scan(wlan) : status(wlan);
 }

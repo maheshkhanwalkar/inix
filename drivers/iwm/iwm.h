@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <inix/pci.h>
+#include <inix/wlan.h>
 #include "iwmreg.h"
 
 #define IWM_UCODE_SECT_MAX 16             /* sections in an image, at most */
@@ -43,6 +44,16 @@ enum { IWM_UCODE_TYPE_REGULAR, IWM_UCODE_TYPE_INIT, IWM_UCODE_TYPE_WOW,
 #define IWM_STATION_ID     0               /* the firmware's stations: the AP's */
 #define IWM_AUX_STA_ID     1               /* and its own, for scanning */
 
+/*
+ * Frames we send go on one queue, the station's best effort one (as
+ * OpenBSD's go on the station's four, by access category: we send no
+ * QoS frames), each slot with a buffer for its TX command and frame.
+ */
+#define IWM_TXQ_DATA       IWM_DQA_MIN_MGMT_QUEUE   /* (+ EDCA_AC_BE, 0) */
+#define IWM_TXBUF_SIZE     4096
+#define IWM_TXBUF_PAYLOAD  256              /* where the frame's body starts in it */
+#define IWM_TB0_SIZE       16               /* the first piece of a TX command */
+
 /* Physically contiguous memory the card reaches. */
 struct iwm_dma {
 	void *va;
@@ -60,6 +71,7 @@ struct iwm_rx_ring {
 struct iwm_tx_ring {
 	struct iwm_dma desc;            /* struct iwm_tfd, each */
 	struct iwm_dma cmd;             /* struct iwm_device_cmd, each (command queue) */
+	struct iwm_dma bufs;            /* IWM_TXBUF_SIZE each (IWM_TXQ_DATA) */
 	int qid;
 	int queued;                     /* sent, not answered yet */
 	int cur;                        /* the next free entry */
@@ -120,9 +132,43 @@ struct iwm_bss {
 	uint8_t channel;
 	int8_t rssi;                    /* dBm */
 	uint16_t capinfo, beacon_int;
+	uint64_t tsf;                   /* its timestamp, */
+	uint32_t rstamp;                /* and the card's time it came (µs) */
 	uint16_t ie_len;
 	uint8_t ies[IWM_MAX_IES];
 };
+
+/* A key: its bytes, and the packet numbers sent (tsc) and received (rsc, by TID). */
+struct iwm_key {
+	bool valid;
+	uint8_t index;
+	uint8_t key[16];
+	uint64_t tsc;
+	uint64_t rsc[IWM_MAX_TID_COUNT + 1];
+};
+
+/* The network joined, or being joined: its access point, from its beacon. */
+struct iwm_node {
+	uint8_t bssid[6];
+	uint8_t channel;
+	uint8_t ssid_len, ssid[32];
+	uint16_t capinfo, beacon_int, aid;
+	uint8_t dtim_period, dtim_count;
+	uint64_t tsf;
+	uint32_t rstamp;
+	uint8_t rates[16];              /* in 500 kb/s units; 0x80: basic */
+	unsigned n_rates;
+	uint8_t req_ie[256];            /* what our request said besides (RSN) */
+	unsigned req_ie_len;
+	int16_t rssi;
+	uint16_t txrate;                /* the best we use, in 500 kb/s */
+};
+
+/* Ethernet frames received, until fetched (NET_RECV). */
+#define IWM_RXQ_FRAMES  64
+#define IWM_FRAME_MAX   (1500 + 14)
+
+#define IWM_EVBUF_SIZE  16384           /* events not yet fetched, at most */
 
 struct iwm_softc {
 	const char *name;               /* "iwm0" */
@@ -130,6 +176,7 @@ struct iwm_softc {
 	volatile uint8_t *regs;
 	int irq_ep;                     /* MSI notifications */
 	bool msi;
+	bool irq_thread;                /* (iwm_irq_thread) */
 	uint32_t hw_rev;
 	const char *fw_name;            /* the file, in IWM_FW_DIR */
 
@@ -174,6 +221,35 @@ struct iwm_softc {
 	struct iwm_phy_db phy_db;
 	struct iwm_bss bss[IWM_MAX_BSS];        /* the last scan's */
 	unsigned n_bss;
+	bool scanning;
+
+	/* Joining, and the network joined (mlme.c). */
+	int state;                      /* WLAN_STATE_* */
+	struct iwm_node ni;
+	bool mac_active, binding_active, sta_active, te_active;
+	uint32_t te_uid;                /* the time event protecting the join */
+	bool lq_set;                    /* the station's rate table given */
+	unsigned ra_start, ra_frames, ra_retried;       /* (rate adaptation) */
+	volatile bool mgmt_resp;        /* the answer to our auth or assoc request came: */
+	uint16_t mgmt_status;           /* its status */
+	uint8_t resp_ie[512];           /* (assoc) the response's elements */
+	unsigned resp_ie_len;
+	bool port_open;                 /* data frames through nic/ */
+	bool leave_pending, leave_local;        /* (iwm_deferred) */
+	uint16_t leave_reason;
+	struct iwm_key ptk, gtk[4];
+
+	/* Frames received for nic/ (data.c), and events for wlan/. */
+	struct {
+		uint16_t len;
+		uint8_t data[IWM_FRAME_MAX];
+	} rxf[IWM_RXQ_FRAMES];
+	unsigned rxf_head, rxf_count;
+	int net_client, wlan_client;    /* endpoints to notify (0: none) */
+	uint64_t net_bits, wlan_bits;
+	uint8_t evbuf[IWM_EVBUF_SIZE];
+	size_t evlen;
+	unsigned nev;
 };
 
 #define IWM_FW_DIR "/local/lib/firmware/iwm"
@@ -203,6 +279,7 @@ int iwm_start_hw(struct iwm_softc *sc);
 void iwm_stop_device(struct iwm_softc *sc);
 int iwm_load_ucode_wait_alive(struct iwm_softc *sc, int type);
 void iwm_service(struct iwm_softc *sc);
+int iwm_irq_thread(struct iwm_softc *sc, int ep, uint64_t bit);
 bool iwm_wait(struct iwm_softc *sc, volatile bool *cond, uint64_t ns);
 int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *cmd);
 int iwm_send_cmd_pdu(struct iwm_softc *sc, uint32_t id, unsigned flags, uint16_t len,
@@ -210,7 +287,8 @@ int iwm_send_cmd_pdu(struct iwm_softc *sc, uint32_t id, unsigned flags, uint16_t
 void iwm_free_resp(struct iwm_softc *sc, struct iwm_host_cmd *cmd);
 int iwm_send_cmd_status(struct iwm_softc *sc, uint32_t id, uint16_t len, const void *data,
 			uint32_t *status);
-int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo);
+int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo, int tid);
+int iwm_tx(struct iwm_softc *sc, const uint8_t *frame, size_t len, const struct iwm_key *k);
 
 /* fw.c: the firmware file, the configuration memory, starting the firmware */
 int iwm_read_firmware(struct iwm_softc *sc);
@@ -223,8 +301,31 @@ uint8_t iwm_valid_rx_ant(struct iwm_softc *sc);
 
 /* scan.c: scanning, and the networks found */
 int iwm_scan(struct iwm_softc *sc);
-void iwm_rx_mpdu(struct iwm_softc *sc, const struct iwm_rx_packet *pkt, size_t maxlen);
+void iwm_scan_add(struct iwm_softc *sc, const uint8_t *frame, size_t len);
 size_t iwm_scan_results(struct iwm_softc *sc, uint8_t *buf, size_t max, unsigned *count);
+struct iwm_bss *iwm_scan_find(struct iwm_softc *sc, const uint8_t bssid[6]);
+int iwm_signal_dbm(const struct iwm_rx_phy_info *phy);
+const uint8_t *iwm_find_ie(const uint8_t *ie, size_t len, uint8_t id);
+
+/* mlme.c: joining a network, leaving it, its keys */
+int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie);
+void iwm_leave(struct iwm_softc *sc, uint16_t reason, bool local, bool tell);
+int iwm_set_key(struct iwm_softc *sc, const struct wlan_key *k);
+uint16_t iwm_rate_500k(uint32_t rate_n_flags);
+void iwm_tx_feedback(struct iwm_softc *sc, bool ok, unsigned retries);
+void iwm_rx_mgmt(struct iwm_softc *sc, const uint8_t *frame, size_t len);
+void iwm_missed_beacons(struct iwm_softc *sc, uint32_t missed);
+void iwm_deferred(struct iwm_softc *sc);
+void iwm_time_event_notif(struct iwm_softc *sc, const struct iwm_time_event_notif *n);
+
+/* data.c: frames in and out, as Ethernet frames; events */
+void iwm_rx_mpdu(struct iwm_softc *sc, const struct iwm_rx_packet *pkt, size_t maxlen);
+int iwm_send_ether(struct iwm_softc *sc, const uint8_t *frame, size_t len, bool encrypt);
+size_t iwm_recv_frames(struct iwm_softc *sc, uint8_t *buf, size_t max, uint64_t *count);
+void iwm_event(struct iwm_softc *sc, unsigned type, const void *hdr, size_t hdrlen,
+	       const void *data, size_t len, const void *data2, size_t len2);
+size_t iwm_fetch_events(struct iwm_softc *sc, uint8_t *buf, size_t max, uint64_t *count);
+void iwm_link_changed(struct iwm_softc *sc);
 
 static inline bool iwm_isset(const uint8_t *bits, unsigned i)
 {

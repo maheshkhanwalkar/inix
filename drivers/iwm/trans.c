@@ -15,8 +15,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <inix/ipc.h>
 #include <inix/sys.h>
+#include <inix/thread.h>
 #include "iwm.h"
 
 #define POLL_NS 10000000ull             /* the handler runs at least this often */
@@ -197,6 +199,9 @@ static int alloc_tx_ring(struct iwm_softc *sc, struct iwm_tx_ring *ring, int qid
 	if (qid == IWM_DQA_CMD_QUEUE || qid == IWM_CMD_QUEUE)
 		err = dma_alloc(sc, &ring->cmd,
 				IWM_TX_RING_COUNT * sizeof(struct iwm_device_cmd));
+	/* (and frames', for the queue they go on) */
+	if (!err && qid == IWM_TXQ_DATA)
+		err = dma_alloc(sc, &ring->bufs, (size_t)IWM_TX_RING_COUNT * IWM_TXBUF_SIZE);
 	return err;
 }
 
@@ -412,11 +417,6 @@ out:
 }
 
 /*
- * Wait (up to ns) for *cond, which the interrupt handler sets: running
- * it on each interrupt, and every POLL_NS (without MSI, or should an
- * interrupt not come).
- */
-/*
  * What the card has to say: interrupts, and (whether or not one was
  * seen) packets received, which the card counts in our memory.
  */
@@ -429,10 +429,52 @@ void iwm_service(struct iwm_softc *sc)
 		notif_intr(sc);
 }
 
+/*
+ * Interrupts (MSI notifications on irq_ep) come to a thread of their own,
+ * which only counts them, for iwm_wait, and passes them on to the
+ * driver's endpoint, for between requests: the card is the main
+ * thread's alone.
+ */
+static volatile uint32_t irq_count;
+static int irq_notify_ep;
+static uint64_t irq_notify_bit;
+
+static void irq_thread(void *arg)
+{
+	struct iwm_softc *sc = arg;
+	for (;;) {
+		struct ipc_msg m = { 0 };
+		if (ipc_recv(sc->irq_ep, &m) < 0)
+			continue;
+		__atomic_add_fetch(&irq_count, 1, __ATOMIC_SEQ_CST);
+		sys_futex(&irq_count, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, 0, NULL, 0);
+		ipc_notify(irq_notify_ep, irq_notify_bit);
+	}
+}
+
+/* From now on, interrupts notify ep with bit too (and iwm_wait waits by the count). */
+int iwm_irq_thread(struct iwm_softc *sc, int ep, uint64_t bit)
+{
+	if (!sc->msi)
+		return 0;               /* (polled) */
+	irq_notify_ep = ep;
+	irq_notify_bit = bit;
+	long r = thread_create(irq_thread, sc, 16384);
+	if (r >= 0)
+		sc->irq_thread = true;
+	return r < 0 ? (int)r : 0;
+}
+
+/*
+ * Wait (up to ns) for *cond, which the interrupt handler sets: running
+ * it on each interrupt, and every POLL_NS (without MSI, or should an
+ * interrupt not come).
+ */
 bool iwm_wait(struct iwm_softc *sc, volatile bool *cond, uint64_t ns)
 {
 	uint64_t end = sys_clock() + ns;
 	for (;;) {
+		uint32_t seen = __atomic_load_n(&irq_count, __ATOMIC_SEQ_CST);
 		iwm_service(sc);
 		if (*cond)
 			return true;
@@ -441,8 +483,14 @@ bool iwm_wait(struct iwm_softc *sc, volatile bool *cond, uint64_t ns)
 		uint64_t now = sys_clock();
 		if (now >= end)
 			return false;
-		struct ipc_msg m = { 0 };
-		ipc_recv_until(sc->irq_ep, now + POLL_NS < end ? now + POLL_NS : end, &m);
+		uint64_t until = now + POLL_NS < end ? now + POLL_NS : end;
+		if (sc->irq_thread) {
+			struct timespec ts = { 0, (long)(until - now) };
+			sys_futex(&irq_count, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, seen, (long)&ts, NULL, 0);
+		} else {
+			struct ipc_msg m = { 0 };
+			ipc_recv_until(sc->irq_ep, until, &m);
+		}
 	}
 }
 
@@ -1047,12 +1095,13 @@ int iwm_send_cmd_status(struct iwm_softc *sc, uint32_t id, uint16_t len, const v
  * A transmit queue on, for a station (DQA: the firmware's scheduler
  * is told by command, not by our writing its registers).
  */
-int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo)
+/* Queue qid, for station sta_id's frames of TID tid (IWM_MAX_TID_COUNT: management). */
+int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo, int tid)
 {
 	struct iwm_tx_ring *ring = &sc->txq[qid];
 	struct iwm_scd_txq_cfg_cmd cmd = {
 		.sta_id = sta_id,
-		.tid = IWM_MAX_TID_COUNT,       /* (management and non-QoS) */
+		.tid = tid,
 		.scd_queue = qid,
 		.enable = 1,
 		.tx_fifo = fifo,
@@ -1067,6 +1116,134 @@ int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo)
 	int err = iwm_send_cmd_pdu(sc, IWM_SCD_QUEUE_CFG, 0, sizeof(cmd), &cmd);
 	iwm_nic_unlock(sc);
 	return err;
+}
+
+/* ------------------------------------------------------------ sending */
+
+/*
+ * Send an 802.11 frame (a 24-byte header: management, or data without
+ * QoS) to the access point, as OpenBSD's iwm_tx does: a TX command with
+ * the header in it, then the body.  With key k, CCMP: we write its
+ * header (the packet number), and the card encrypts and adds the MIC.
+ * Data frames go at the rates of the station's table (once it has one);
+ * the rest at the lowest rate.
+ */
+int iwm_tx(struct iwm_softc *sc, const uint8_t *frame, size_t len, const struct iwm_key *k)
+{
+	struct iwm_tx_ring *ring = &sc->txq[IWM_TXQ_DATA];
+	const size_t hdrlen = sizeof(struct ieee80211_frame);
+	const struct ieee80211_frame *wh = (const void *)frame;
+	uint8_t type = wh->fc[0] & FC0_TYPE_MASK, subtype = wh->fc[0] & FC0_SUBTYPE_MASK;
+	size_t bodylen = len - hdrlen + (k ? IEEE80211_CCMP_HDRLEN : 0);
+
+	if (sc->hw_error)
+		return -EIO;
+	if (len < hdrlen || bodylen > IWM_TXBUF_SIZE - IWM_TXBUF_PAYLOAD)
+		return -EINVAL;
+	if (ring->queued >= IWM_TX_RING_COUNT - 8)
+		return -ENOBUFS;        /* (the frame is dropped, as by a full ring) */
+
+	int idx = ring->cur;
+	uint8_t *buf = (uint8_t *)ring->bufs.va + (size_t)idx * IWM_TXBUF_SIZE;
+	uint64_t pa = ring->bufs.pa + (uint64_t)idx * IWM_TXBUF_SIZE;
+	struct iwm_cmd_header *ch = (void *)buf;
+	struct iwm_tx_cmd *tx = (void *)(ch + 1);
+	memset(buf, 0, IWM_TXBUF_PAYLOAD);
+	ch->code = IWM_TX_CMD;
+	ch->qid = ring->qid;
+	ch->idx = idx;
+
+	uint32_t flags = IWM_TX_CMD_FLG_BT_DIS | IWM_TX_CMD_FLG_SEQ_CTL;
+	if (!(wh->addr1[0] & 1))
+		flags |= IWM_TX_CMD_FLG_ACK;
+	tx->sta_id = IWM_STATION_ID;
+	tx->rts_retry_limit = IWM_RTS_DFAULT_RETRY_LIMIT;
+	tx->life_time = IWM_TX_CMD_LIFE_TIME_INFINITE;
+	uint64_t scratch = pa + sizeof(*ch) + offsetof(struct iwm_tx_cmd, scratch);
+	tx->dram_lsb_ptr = (uint32_t)scratch;
+	tx->dram_msb_ptr = iwm_get_dma_hi_addr(scratch);
+	if (type == FC0_TYPE_DATA && sc->lq_set && (flags & IWM_TX_CMD_FLG_ACK)) {
+		flags |= IWM_TX_CMD_FLG_STA_RATE;       /* (from the table's first) */
+		tx->data_retry_limit = IWM_LOW_RETRY_LIMIT;
+		tx->tid_tspec = IWM_TID_NON_QOS;
+	} else {
+		/* The lowest rate: 1 Mb/s (CCK) at 2.4 GHz, 6 (OFDM) at 5. */
+		bool cck = sc->ni.channel <= 14;
+		unsigned ant = 0;
+		while (ant < 2 && !(iwm_valid_tx_ant(sc) & (1u << ant)))
+			ant++;
+		tx->rate_n_flags = (cck ? IWM_RATE_1M_PLCP | IWM_RATE_MCS_CCK_MSK : IWM_RATE_6M_PLCP) |
+				   (1u << ant) << IWM_RATE_MCS_ANT_POS;
+		tx->data_retry_limit = IWM_MGMT_DFAULT_RETRY_LIMIT;
+		tx->tid_tspec = type == FC0_TYPE_DATA ? IWM_TID_NON_QOS : IWM_MAX_TID_COUNT;
+	}
+	if (type == FC0_TYPE_MGT)
+		tx->pm_frame_timeout = subtype == FC0_SUBTYPE_ASSOC_REQ ? 3 : 2;
+	tx->tx_flags = flags;
+	tx->len = len + (k ? IEEE80211_CCMP_HDRLEN : 0);
+	memcpy(tx + 1, frame, hdrlen);
+
+	/* The body, after the CCMP header if encrypted. */
+	uint8_t *body = buf + IWM_TXBUF_PAYLOAD;
+	size_t totlen = tx->len;
+	if (k) {
+		struct iwm_key *kk = (struct iwm_key *)k;
+		uint64_t pn = ++kk->tsc;
+		((struct ieee80211_frame *)(tx + 1))->fc[1] |= FC1_PROTECTED;
+		uint8_t iv[IEEE80211_CCMP_HDRLEN] = { pn, pn >> 8, 0, k->index << 6 | IEEE80211_WEP_EXTIV,
+						      pn >> 16, pn >> 24, pn >> 32, pn >> 40 };
+		memcpy(body, iv, sizeof(iv));
+		memcpy(body + sizeof(iv), frame + hdrlen, len - hdrlen);
+		tx->sec_ctl = IWM_TX_CMD_SEC_CCM;
+		memcpy(tx->key, k->key, sizeof(tx->key));
+		totlen += IEEE80211_CCMP_MICLEN;        /* (the scheduler counts the MIC) */
+	} else {
+		memcpy(body, frame + hdrlen, len - hdrlen);
+	}
+
+	struct iwm_tfd *desc = (struct iwm_tfd *)ring->desc.va + idx;
+	memset(desc, 0, sizeof(*desc));
+	size_t cmdlen = sizeof(*ch) + sizeof(*tx) + hdrlen;
+	uint64_t tb[3] = { pa, pa + IWM_TB0_SIZE, pa + IWM_TXBUF_PAYLOAD };
+	uint16_t tblen[3] = { IWM_TB0_SIZE, cmdlen - IWM_TB0_SIZE, bodylen };
+	for (int i = 0; i < 3; i++) {
+		uint32_t lo = (uint32_t)tb[i];
+		memcpy(&desc->tbs[i].lo, &lo, sizeof(lo));      /* (not aligned) */
+		desc->tbs[i].hi_n_len = iwm_get_dma_hi_addr(tb[i]) | (uint16_t)(tblen[i] << 4);
+	}
+	desc->num_tbs = 3;
+	barrier();
+
+	update_sched(sc, ring->qid, idx, tx->sta_id, totlen);
+	ring->queued++;
+	ring->cur = (ring->cur + 1) % IWM_TX_RING_COUNT;
+	iwm_write(sc, IWM_HBUS_TARG_WRPTR, ring->qid << 8 | ring->cur);
+	return 0;
+}
+
+/*
+ * A frame of ours went (or did not, after its retries): its slot is
+ * free.  Only management frames' failures are said: they are few, and
+ * matter (joining).
+ */
+static void tx_done(struct iwm_softc *sc, const struct iwm_rx_packet *pkt)
+{
+	struct iwm_tx_ring *ring = &sc->txq[IWM_TXQ_DATA];
+	const struct iwm_tx_resp *r = (const void *)pkt->data;
+	if (iwm_rx_packet_payload_len(pkt) < sizeof(*r) || pkt->hdr.qid != IWM_TXQ_DATA)
+		return;
+	if (ring->queued > 0)
+		ring->queued--;
+	uint32_t status = r->status.status & IWM_TX_STATUS_MSK;
+	bool ok = status == IWM_TX_STATUS_SUCCESS || status == IWM_TX_STATUS_DIRECT_DONE;
+	if (!ok && (r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_MGT)
+		printf("%s: a frame (%#x) was not acknowledged (status %#x)\n", sc->name,
+		       r->frame_ctrl & 0xff, status);
+	if ((r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_DATA) {
+		if (ok)
+			sc->ni.txrate = iwm_rate_500k(r->initial_rate); /* (for wifi status) */
+		iwm_tx_feedback(sc, ok, r->failure_frame);
+	}
 }
 
 void iwm_free_resp(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
@@ -1163,6 +1340,19 @@ static void rx_pkt(struct iwm_softc *sc, uint8_t *buf)
 			break;
 		case IWM_SCAN_ITERATION_COMPLETE:
 			sc->scan_done = true;
+			break;
+		case IWM_TX_CMD:
+			tx_done(sc, pkt);
+			break;
+		case IWM_TIME_EVENT_NOTIFICATION:
+			if (iwm_rx_packet_payload_len(pkt) >= sizeof(struct iwm_time_event_notif))
+				iwm_time_event_notif(sc, (const void *)pkt->data);
+			break;
+		case IWM_MISSED_BEACONS_NOTIFICATION:
+			if (iwm_rx_packet_payload_len(pkt) >= sizeof(struct iwm_missed_beacons_notif)) {
+				const struct iwm_missed_beacons_notif *n = (const void *)pkt->data;
+				iwm_missed_beacons(sc, n->consec_missed_beacons_since_last_rx);
+			}
 			break;
 		case IWM_REPLY_ERROR: {
 			const struct iwm_error_resp *r = (const void *)pkt->data;

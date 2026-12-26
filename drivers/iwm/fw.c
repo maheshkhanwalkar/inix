@@ -473,7 +473,7 @@ static int send_sf_init_off(struct iwm_softc *sc)
 static int add_aux_sta(struct iwm_softc *sc)
 {
 	int qid = IWM_DQA_AUX_QUEUE;
-	int err = iwm_enable_txq(sc, IWM_AUX_STA_ID, qid, IWM_TX_FIFO_MCAST);
+	int err = iwm_enable_txq(sc, IWM_AUX_STA_ID, qid, IWM_TX_FIFO_MCAST, IWM_MAX_TID_COUNT);
 	if (err)
 		return err;
 	struct iwm_add_sta_cmd_v7 c = {
@@ -609,6 +609,14 @@ int iwm_init_hw(struct iwm_softc *sc)
 	step = "radio contexts";
 	if ((err = add_phy_contexts(sc)))
 		goto fail;
+	step = "station queues";
+	/* The access point's station's, by access category (we use the first, best effort). */
+	static const uint8_t ac_fifo[] = { IWM_TX_FIFO_BE, IWM_TX_FIFO_BK, IWM_TX_FIFO_VI,
+					   IWM_TX_FIFO_VO };
+	for (int ac = 0; ac < 4; ac++)
+		if ((err = iwm_enable_txq(sc, IWM_STATION_ID, IWM_DQA_MIN_MGMT_QUEUE + ac,
+					  ac_fifo[ac], IWM_TID_NON_QOS)))
+			goto fail;
 	step = "thermal";
 	/* (Transmit power: none held back.  Not fatal, as for OpenBSD.) */
 	uint32_t backoff = 0;
