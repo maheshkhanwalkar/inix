@@ -407,6 +407,12 @@ $ route add -inet6 default fe80::2%en0; route
 $ wifi scan 2>&1; echo "exit $?"
 ^wifi: no wireless interface \(wlan/wl0\)
 ^exit 1$
+$ wifi forget 'My network' 2>&1; echo "exit $?"
+^wifi: no network "My network" is kept \(wifi networks\)$
+^exit 1$
+$ wifi join 2>&1; echo "exit $?"
+^usage: wifi scan \| status \| networks \| join network \| forget network$
+^exit 2$
 
 == epoll
 $ /tests/epolltest

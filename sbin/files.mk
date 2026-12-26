@@ -19,7 +19,9 @@ sbin/ifconfig_SRCS := sbin/ifconfig/ifconfig.c
 sbin/route_SRCS := sbin/route/route.c
 
 PROGS-$(CONFIG_DRV_IWM) += sbin/wifi
-sbin/wifi_SRCS := sbin/wifi/wifi.c
+sbin/wifi_SRCS := sbin/wifi/wifi.c sbin/wifi/networks.c
+sbin/wifi_LIBS := libcrypto
+sbin/wifi_CFLAGS := -I$(LIBRESSL)/include
 
 PROGS += sbin/jail
 sbin/jail_SRCS := sbin/jail/jail.c

@@ -1,12 +1,28 @@
-.brief wireless networks: scan for them, and say which one we are in
-.usage wifi scan | status
-.args scan status
+.brief wireless networks: find them, join them, and say which one we are in
+.usage wifi scan | status | networks | join network | forget network
+.args scan status networks join forget
 wifi scan lists the wireless networks in reach, strongest first: each
 one's name (SSID), the access point's address (BSSID), its channel,
 its signal in dBm (-50 is strong, -80 weak), and the security it asks
 for: open, WEP, WPA, WPA2 (a passphrase), WPA3 (SAE), WPA2/WPA3 (either),
 WPA2-EAP (enterprise) or OWE.  A scan listens on every channel the card
 may use, and takes some seconds.
+
+wifi join adds a network to those kept, and joins it.  It asks for the
+passphrase (not shown as it is typed; read from the input when that is
+no terminal), or nothing, for an open network.  It keeps the key worked
+out from the passphrase, not the passphrase.  The network joined last is
+preferred among those in reach, and joining one kept already changes
+its key.  wifi join then has wpa_supplicant read the networks again, or
+starts it, and waits up to 30 seconds for the link to come up; if it
+does not, it says how far it got: the network was not found, did not
+take us, or took us but the keys never came (the passphrase is wrong).
+wpa_supplicant keeps trying.
+	wifi join 'My network'
+
+wifi forget drops a network from those kept (and leaves it, if we are
+in it).  wifi networks lists them, the most preferred first, with a *
+by the one we are in.  The three are root's: the keys are.
 
 wifi status says what the interface is doing (starting, in no network,
 joining, associated with the keys to come, or running), its address,
@@ -23,16 +39,13 @@ For the rest of the system it is an Ethernet interface, wl0, whose
 link is up once we are in a network with its keys: inet asks for an
 address with DHCP then, as on any interface.
 
-wpa_supplicant (the net/wpa_supplicant port) joins networks: those of
-/etc/wpa_supplicant.conf, which /etc/rc starts it with if the file is
-there.  The file holds the networks' keys, and is root's alone (mode
-600).  wpa_passphrase writes each network's entry:
-	wpa_passphrase 'My network' 'its passphrase' > /etc/wpa_supplicant.conf
-	chmod 600 /etc/wpa_supplicant.conf
-(and delete the line with the passphrase, #psk=, from the file).  Then
-restart, or start it by hand:
-	wpa_supplicant -s -i wl0 -c /etc/wpa_supplicant.conf &
-It logs to /var/log/messages.
+wpa_supplicant (the net/wpa_supplicant port) does the joining: it joins
+the networks in /etc/wpa_supplicant.conf, which wifi join and forget
+change, and /etc/rc starts it with if the file is there.  The file is
+root's alone (mode 600), and may be edited by hand too
+(wpa_supplicant.conf(5)): wifi changes only the network blocks of the
+networks it is given, and keeps the rest.  wpa_supplicant logs to
+/var/log/messages.
 
 So far, networks with WPA2 and a passphrase, WPA2/WPA3 ones joined as
 WPA2, and open ones.  Not WPA3 alone (SAE), enterprise (EAP) or
@@ -42,4 +55,6 @@ client, with one address: a jail's own network port (switch) cannot
 reach the network through it.
 	wifi scan
 	wifi status
+	wifi networks
+	wifi forget 'My network'
 .see ifconfig(8)

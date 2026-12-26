@@ -1,11 +1,11 @@
 /*
- * wifi: wireless interfaces (wifi(8)): scan for networks, and say which
- * one the interface is in.
+ * wifi: wireless interfaces (wifi(8)): scan for networks, say which one
+ * the interface is in, and keep the networks to join (networks.c).
  *
  * It asks the driver (wlan/wl0, WLAN_* in <inix/proto.h>), which
  * returns each network's information elements as they came; what they
  * say (the name, the security) is worked out here.  Joining is
- * wpa_supplicant's (a port).
+ * wpa_supplicant's (a port), with the networks we keep for it.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -16,10 +16,11 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/wlan.h>
+#include "wifi.h"
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: wifi scan | status\n");
+	fprintf(stderr, "usage: wifi scan | status | networks | join network | forget network\n");
 	exit(2);
 }
 
@@ -144,6 +145,17 @@ static int scan(int wlan)
 	return 0;
 }
 
+int wifi_status(int wlan, struct wlan_status *st)
+{
+	struct ipc_msg m = { .tag = WLAN_STATUS, .rbuf = st, .rmax = sizeof(*st) };
+	long r = ipc_rpc(wlan, &m);
+	if (r < 0 || m.rlen < sizeof(*st)) {
+		fprintf(stderr, "wifi: status: %s\n", strerror(r < 0 ? -r : EIO));
+		return -1;
+	}
+	return 0;
+}
+
 static int status(int wlan)
 {
 	static const char *const states[] = {
@@ -154,12 +166,8 @@ static int status(int wlan)
 		[WLAN_STATE_RUNNING] = "running",
 	};
 	struct wlan_status st;
-	struct ipc_msg m = { .tag = WLAN_STATUS, .rbuf = &st, .rmax = sizeof(st) };
-	long r = ipc_rpc(wlan, &m);
-	if (r < 0 || m.rlen < sizeof(st)) {
-		fprintf(stderr, "wifi: status: %s\n", strerror(r < 0 ? -r : EIO));
+	if (wifi_status(wlan, &st) < 0)
 		return 1;
-	}
 	const uint8_t *a = st.mac;
 	printf("wl0: %s, address %02x:%02x:%02x:%02x:%02x:%02x\n",
 	       st.state < sizeof(states) / sizeof(states[0]) ? states[st.state] : "?", a[0], a[1],
@@ -187,12 +195,27 @@ static int status(int wlan)
 
 int main(int argc, char **argv)
 {
-	if (argc != 2 || (strcmp(argv[1], "scan") != 0 && strcmp(argv[1], "status") != 0))
+	if (argc < 2)
+		usage();
+	const char *cmd = argv[1];
+	bool named = strcmp(cmd, "join") == 0 || strcmp(cmd, "forget") == 0;
+	if (argc != (named ? 3 : 2))
+		usage();
+	if (strcmp(cmd, "forget") == 0)
+		return wifi_forget(argv[2]);    /* (the file only: no interface needed) */
+	if (!named && strcmp(cmd, "scan") != 0 && strcmp(cmd, "status") != 0 &&
+	    strcmp(cmd, "networks") != 0)
 		usage();
 	int wlan = ns_lookup("wlan/wl0", false);
 	if (wlan < 0) {
 		fprintf(stderr, "wifi: no wireless interface (wlan/wl0): %s\n", strerror(-wlan));
 		return 1;
 	}
-	return strcmp(argv[1], "scan") == 0 ? scan(wlan) : status(wlan);
+	if (strcmp(cmd, "scan") == 0)
+		return scan(wlan);
+	if (strcmp(cmd, "status") == 0)
+		return status(wlan);
+	if (strcmp(cmd, "networks") == 0)
+		return wifi_networks(wlan);
+	return wifi_join(wlan, argv[2]);
 }
