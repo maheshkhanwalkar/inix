@@ -5,6 +5,9 @@
  *   - the kernel image mapped at the virtual addresses in its ELF headers,
  *   - all RAM mapped at BOOT_HHDM_BASE ("higher-half direct map"),
  *   - all RAM identity mapped (the kernel drops this mapping early),
+ *   - the framebuffer, if any, mapped (uncached, or as device memory) at
+ *     BOOT_HHDM_BASE + its physical address, for the kernel to draw on
+ *     from its first instruction,
  *   - the first argument register pointing at a struct bootinfo through the
  *     direct map.
  *
@@ -16,7 +19,7 @@
 #include <stdint.h>
 
 #define BOOTINFO_MAGIC   0x544f4f4258494e49ull   /* "INIXBOOT" */
-#define BOOTINFO_VERSION 4
+#define BOOTINFO_VERSION 5
 
 #if defined(__x86_64__) || defined(__aarch64__)
 #define BOOT_HHDM_BASE   0xffff800000000000ull

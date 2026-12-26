@@ -132,6 +132,9 @@ void kmain(struct bootinfo *bi)
 	save_bootinfo(bi);
 	arch_early_init();
 	kernel_lock();
+	/* On the loader's mapping of the framebuffer, until ours (below). */
+	if (boot_info.fb.phys)
+		fbcon_init(&boot_info.fb, (void *)(BOOT_HHDM_BASE + boot_info.fb.phys));
 	print_banner();
 	if (boot_info.fb.phys)
 		printf("framebuffer: %ux%u at %#lx\n", boot_info.fb.width,
@@ -145,12 +148,12 @@ void kmain(struct bootinfo *bi)
 
 	/* Memory management: page allocator, then our own page tables. */
 	vm_phys_init();
+	fbcon_pause();                  /* (the loader's page tables go) */
 	pmap_bootstrap();
 	vm_phys_reclaim_boot_memory();
-
 	if (boot_info.fb.phys)
-		fbcon_init(&boot_info.fb, vm_map_device(boot_info.fb.phys,
-							boot_info.fb.size, PMAP_WRITE_COMBINE));
+		fbcon_remap(vm_map_device(boot_info.fb.phys, boot_info.fb.size,
+					  PMAP_WRITE_COMBINE));
 
 	struct vm_phys_stats st;
 	vm_phys_stats(&st);

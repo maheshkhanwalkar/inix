@@ -5,8 +5,8 @@
  * running once its tables are in; TTBR1 maps RAM at BOOT_HHDM_BASE in
  * the same way, the kernel image with 4 KiB pages at its link address,
  * and the firmware's serial console (from ACPI's SPCR) as device memory
- * at BOOT_HHDM_BASE + its physical address.  Only RAM is mapped as
- * memory: the processor may read normal memory ahead of the program,
+ * at BOOT_HHDM_BASE + its physical address, as is the framebuffer if it
+ * is not in RAM (QEMU's ramfb is).  Only RAM is mapped as memory: the processor may read normal memory ahead of the program,
  * which device registers do not survive.
  *
  * The kernel is entered at EL1 with the MMU and caches on, interrupts
@@ -39,10 +39,23 @@ static uint64_t *next_table(uint64_t *t, unsigned i)
 	return (uint64_t *)(t[i] & PTE_ADDR);
 }
 
-static void map_block(uint64_t *root, uint64_t va, uint64_t pa)
+static void map_block(uint64_t *root, uint64_t va, uint64_t pa, uint64_t attr)
 {
 	uint64_t *t = next_table(next_table(root, idx(va, 3)), idx(va, 2));
-	t[idx(va, 1)] = pa | PTE_VALID | PTE_AF | PTE_SH_IS | PTE_ATTR(ATTR_NORMAL) | PTE_UXN;
+	t[idx(va, 1)] = pa | PTE_VALID | PTE_AF | attr | PTE_UXN;
+}
+
+/* Is pa in RAM, by the firmware's map? */
+static bool in_ram(uint64_t pa, const struct efi_memory_descriptor *map, uint64_t count,
+		   uint64_t dsz)
+{
+	for (uint64_t i = 0; i < count; i++) {
+		const EFI_MEMORY_DESCRIPTOR *d = EFI_DESC(map, i, dsz);
+		if (efi_is_ram(d->type) && pa >= d->physical_start &&
+		    pa < d->physical_start + d->number_of_pages * PAGE_SIZE)
+			return true;
+	}
+	return false;
 }
 
 static void map_page(uint64_t *root, uint64_t va, uint64_t pa, uint64_t attr)
@@ -105,10 +118,14 @@ void arch_prepare_paging(struct bootinfo *bi, uint64_t kvirt,
 			continue;
 		uint64_t end = d->physical_start + d->number_of_pages * PAGE_SIZE;
 		for (uint64_t pa = d->physical_start & ~(MIB2 - 1); pa < end; pa += MIB2) {
-			map_block(ttbr0, pa, pa);
-			map_block(ttbr1, BOOT_HHDM_BASE + pa, pa);
+			map_block(ttbr0, pa, pa, PTE_SH_IS | PTE_ATTR(ATTR_NORMAL));
+			map_block(ttbr1, BOOT_HHDM_BASE + pa, pa, PTE_SH_IS | PTE_ATTR(ATTR_NORMAL));
 		}
 	}
+	const struct boot_framebuffer *fb = &bi->fb;
+	if (fb->phys && !in_ram(fb->phys, map, count, dsz))
+		for (uint64_t pa = fb->phys & ~(MIB2 - 1); pa < fb->phys + fb->size; pa += MIB2)
+			map_block(ttbr1, BOOT_HHDM_BASE + pa, pa, PTE_ATTR(ATTR_DEVICE) | PTE_PXN);
 
 	kernel_phys = bi->kernel_phys;
 	kernel_size = bi->kernel_size;

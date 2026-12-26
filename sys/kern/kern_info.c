@@ -70,9 +70,7 @@ long sys_console_release(struct trap_frame *f)
 {
 	if (!(curproc->p_flags & P_DRIVER))
 		return -EPERM;
-#ifdef CONFIG_FB_CONSOLE
 	fbcon_disable();
-#endif
 	return 0;
 }
 

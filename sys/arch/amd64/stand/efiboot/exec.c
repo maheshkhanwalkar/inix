@@ -4,7 +4,9 @@
  * RAM (at least the low 4 GiB) is mapped twice with 2 MiB pages: identity
  * mapped, so the loader keeps running after the CR3 switch, and at
  * BOOT_HHDM_BASE for the kernel.  Both share the same page directories.
- * The kernel image is mapped with 4 KiB pages at its link address.
+ * The kernel image is mapped with 4 KiB pages at its link address.  The
+ * framebuffer is in the direct map too, uncached, wherever it is (a
+ * graphics card's may be far above RAM).
  */
 #include <sys/bootinfo.h>
 #include <stand/efiboot/efi.h>
@@ -12,6 +14,8 @@
 
 #define PTE_P   (1ull << 0)
 #define PTE_W   (1ull << 1)
+#define PTE_PWT (1ull << 3)
+#define PTE_PCD (1ull << 4)
 #define PTE_PS  (1ull << 7)
 #define PTE_ADDR 0x000ffffffffff000ull
 
@@ -63,6 +67,17 @@ void arch_prepare_paging(struct bootinfo *bi, uint64_t kvirt,
 		uint64_t hhdm = BOOT_HHDM_BASE + gb;
 		next_table(pml4, idx(gb, 3))[idx(gb, 2)] = pd_phys | PTE_P | PTE_W;
 		next_table(pml4, idx(hhdm, 3))[idx(hhdm, 2)] = pd_phys | PTE_P | PTE_W;
+	}
+
+	/* (Below ram_top, it is mapped already: the MTRRs keep it uncached.) */
+	const struct boot_framebuffer *fb = &bi->fb;
+	for (uint64_t pa = fb->phys & ~(MIB2 - 1); fb->phys && pa < fb->phys + fb->size;
+	     pa += MIB2) {
+		if (pa < ram_top)
+			continue;
+		uint64_t va = BOOT_HHDM_BASE + pa;
+		uint64_t *pd = next_table(next_table(pml4, idx(va, 3)), idx(va, 2));
+		pd[idx(va, 1)] = pa | PTE_P | PTE_W | PTE_PS | PTE_PCD | PTE_PWT;
 	}
 
 	for (uint64_t off = 0; off < ksize; off += PAGE_SIZE) {

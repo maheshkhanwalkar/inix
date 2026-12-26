@@ -122,6 +122,7 @@ void panic(const char *fmt, ...)
 	}
 	cpu_halt_others();
 	prf_lock = (spinlock_t)SPINLOCK_INIT;
+	fbcon_panic();                  /* (on the screen, whoever had it) */
 
 	printf("\nKERNEL PANIC: ");
 	va_start(ap, fmt);
@@ -129,6 +130,7 @@ void panic(const char *fmt, ...)
 	va_end(ap);
 	printf("\n");
 	arch_backtrace();
+	printf("The system has stopped: restart the machine.\n");
 	arch_halt();
 }
 
