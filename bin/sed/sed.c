@@ -43,6 +43,8 @@ static void die(const char *fmt, ...)
 	exit(1);
 }
 
+/* Room for n bytes and a NUL; the string is kept terminated, even empty
+ * (an empty s replacement, //, is read as a C string). */
 static void str_reserve(struct str *s, size_t n)
 {
 	if (n + 1 > s->cap) {
@@ -51,6 +53,7 @@ static void str_reserve(struct str *s, size_t n)
 		if (!s->s)
 			die("out of memory");
 	}
+	s->s[s->len] = '\0';
 }
 
 static void str_add(struct str *s, const char *p, size_t n)

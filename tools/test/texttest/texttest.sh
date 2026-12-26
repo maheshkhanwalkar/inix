@@ -145,6 +145,16 @@ check 'sed join' 'one,two,three,four,five' "$(sed ':a;N;$!ba;s/\n/,/g' lines)"
 check 'sed y' 'ONE' "$(echo one | sed 'y/eno/ENO/')"
 check 'sed q' 'one|two|' "$(sed 2q lines | tr '\n' '|')"
 check 'sed hold' 'two|one|' "$(head -n 2 lines | sed -n '1h;2{G;p}' | tr '\n' '|')"
+# A long line cut in pieces with an empty replacement, as autoconf's
+# config.status is written (s//'s replacement was read past its end).
+long=$(seq 1000 1100 | tr '\n' ' ')
+check 'sed s/re//, a long line in pieces' "$long" "$(echo "$long" | sed -n ':a
+h
+s/\(.\{148\}\)..*/\1/
+p
+g
+s/.\{148\}//
+t a' | tr -d '\n')"
 cp lines edit
 sed -i.bak 's/one/ONE/' edit
 check 'sed -i' 'ONE|one|' "$(head -n 1 edit | tr '\n' '|')$(head -n 1 edit.bak | tr '\n' '|')"
