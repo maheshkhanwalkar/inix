@@ -120,3 +120,14 @@ $ port package databases/sqlite > /tmp/sqlite.log 2>&1; echo $?; tail -n 15 /tmp
 ^===> /data/src/ports/packages/sqlite-3\.55\.0\.tgz$
 $ /data/src/ports/work/databases/sqlite/stage/local/bin/sqlite3 -list :memory: 'select 6 * 7, sqlite_version();'
 ^42\|3\.55\.0$
+
+# (xz's configure grows a state its subshells are given of more than
+# 64 KiB, once the most a process was given.)
+== a port built on Inix: archivers/xz (1800 s)
+$ port -f archivers/xz > /tmp/xz.log 2>&1; echo $?; tail -n 3 /tmp/xz.log
+^0$
+^===> /data/src/ports/packages/xz-5\.8\.5\.tgz$
+^===> installing xz-5\.8\.5 into /local$
+$ echo squeezed | xz | unxz; readlink /local/bin/unxz
+^squeezed$
+^xz$
