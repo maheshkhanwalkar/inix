@@ -112,7 +112,7 @@ struct iwm_phy_db {
 };
 
 /* A network a scan found (an access point: a BSS), and its last beacon's elements. */
-#define IWM_MAX_BSS     64
+#define IWM_MAX_BSS     128
 #define IWM_MAX_IES     768
 
 struct iwm_bss {

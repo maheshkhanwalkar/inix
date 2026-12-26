@@ -181,16 +181,23 @@ static void add_bss(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 	for (unsigned i = 0; i < sc->n_bss && !b; i++)
 		if (memcmp(sc->bss[i].bssid, wh->addr3, 6) == 0)
 			b = &sc->bss[i];
-	if (!b) {
-		if (sc->n_bss == IWM_MAX_BSS)
-			return;
+	int16_t rssi = signal_dbm(&sc->last_phy_info);
+	if (!b && sc->n_bss < IWM_MAX_BSS)
 		b = &sc->bss[sc->n_bss++];
-		memcpy(b->bssid, wh->addr3, 6);
+	else if (!b) {
+		/* Full (a crowded street): the weakest makes way, if weaker. */
+		b = &sc->bss[0];
+		for (unsigned i = 1; i < sc->n_bss; i++)
+			if (sc->bss[i].rssi < b->rssi)
+				b = &sc->bss[i];
+		if (b->rssi >= rssi)
+			return;
 	}
+	memcpy(b->bssid, wh->addr3, 6);
 	b->channel = ie_channel(ie, ie_len);
 	if (!b->channel)
 		b->channel = sc->last_phy_info.channel;
-	b->rssi = signal_dbm(&sc->last_phy_info);
+	b->rssi = rssi;
 	b->beacon_int = body[8] | body[9] << 8;
 	b->capinfo = body[10] | body[11] << 8;
 	b->ie_len = ie_fit(ie, ie_len, IWM_MAX_IES);
