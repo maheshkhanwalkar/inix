@@ -327,6 +327,11 @@ static void boot(void *arg)
 		if (start_driver("sbin/e1000", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
 			sys_handle_close(nics);
 	}
+	if (initrd_find("sbin/iwm", &len)) {
+		to_pci.handle = sys_handle_dup(pci, 0);
+		if (start_driver("sbin/iwm", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
+			sys_handle_close(nics);
+	}
 	int sw;
 	if (initrd_find("sbin/switch", &len) &&
 	    start("sbin/switch", (char *[]){ "switch", NULL }, &server, &sw) >= 0)

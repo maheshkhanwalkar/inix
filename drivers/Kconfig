@@ -39,3 +39,12 @@ config DRV_USB
 	  (mass storage, bulk-only) as blk/usb0, blk/usb0p1, ...  A disk
 	  is served only if it is there when the system starts; the one
 	  the system was loaded from is also blk/boot.
+
+config DRV_IWM
+	bool "Intel wireless driver (iwm: Wireless 3165)"
+	default y
+	help
+	  Intel's Wireless 3165 card (iwm0).  Its firmware comes from the
+	  net/iwm-firmware port, in /local.  So far the driver starts the
+	  card and says what it is (its address, bands): scanning and
+	  joining networks are still to come.

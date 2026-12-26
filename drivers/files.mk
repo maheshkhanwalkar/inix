@@ -4,6 +4,7 @@ PROGS-$(CONFIG_DRV_AHCI) += drivers/ahci
 PROGS-$(CONFIG_DRV_NVME) += drivers/nvme
 PROGS-$(CONFIG_DRV_E1000) += drivers/e1000
 PROGS-$(CONFIG_DRV_USB) += drivers/usb
+PROGS-$(CONFIG_DRV_IWM) += drivers/iwm
 
 drivers/i8042_SRCS := drivers/i8042/i8042.c
 drivers/i8042_DEST := sbin/i8042
@@ -23,3 +24,7 @@ drivers/e1000_LIBS := libpci
 drivers/usb_SRCS := drivers/usb/usb.c drivers/usb/xhci.c drivers/usb/hid.c drivers/usb/msc.c
 drivers/usb_DEST := sbin/usb
 drivers/usb_LIBS := libpci libblk
+
+drivers/iwm_SRCS := drivers/iwm/iwm.c drivers/iwm/trans.c drivers/iwm/fw.c
+drivers/iwm_DEST := sbin/iwm
+drivers/iwm_LIBS := libpci
