@@ -568,8 +568,10 @@ static void enable(struct dmar *m)
 
 static void reserve(const struct dmar_rmrr *r)
 {
-	if (r->segment != 0 || r->limit < r->base)
+	if (r->segment != 0 || r->limit < r->base) {
+		printf("iommu: VT-d: reserved memory %#lx-%#lx: ignored\n", r->base, r->limit);
 		return;
+	}
 	const uint8_t *p = (const uint8_t *)(r + 1), *end = (const uint8_t *)r + r->h.length;
 	for (; p + sizeof(struct dmar_scope) <= end; p += ((const struct dmar_scope *)p)->length) {
 		const struct dmar_scope *s = (const void *)p;
@@ -577,8 +579,15 @@ static void reserve(const struct dmar_rmrr *r)
 		int first, last;
 		if (s->length < sizeof(*s) || p + s->length > end)
 			break;
-		if (!resolve(s, &dev, &first, &last))
+		char name[16];
+		if (!resolve(s, &dev, &first, &last)) {
+			printf("iommu: VT-d: reserved memory %#lx-%#lx: no device for its scope\n",
+			       r->base, r->limit);
 			continue;
+		}
+		iommu_dev_name(dev, name);
+		printf("iommu: VT-d: reserved memory %#lx-%#lx for %s%s\n", r->base, r->limit,
+		       name, first >= 0 ? " and the buses behind it" : "");
 		size_t size = r->limit - r->base + 1;
 		int prot = IOMMU_READ | IOMMU_WRITE;
 		iommu_reserve(dev, dev, r->base, size, prot);
