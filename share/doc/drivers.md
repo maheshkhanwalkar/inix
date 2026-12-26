@@ -1,0 +1,299 @@
+# Chapter 17. Device Drivers
+
+## 17.1. Synopsis
+
+Inix's drivers are ordinary user processes.  They reach hardware only
+through device resources, kernel objects naming the registers,
+interrupts and DMA each may use, and they serve the rest of the system
+by the same protocols as any server.  This chapter describes the
+driver model, the libraries drivers are built on, and each driver.
+
+After reading this chapter, you will know:
+
+- what a driver is given, and how it reaches registers, interrupts and
+  DMA memory;
+- how the pci server hands PCI functions out, and what libpci gives a
+  driver;
+- how libblk turns a disk driver into block devices;
+- how the AHCI, NVMe, USB, e1000, Intel Wi-Fi and PS/2 drivers work;
+- how to start on a new driver.
+
+Before reading this chapter, you should have read Chapter 11, Section
+11.10, on device resources and the IOMMU.
+
+## 17.2. The driver model
+
+A driver is a process started by init, at priority 8, with:
+
+- **device resources** for what it may touch, by name (`irq`, `data`,
+  ...), or a handle to the pci server, which gives it its PCI
+  function's;
+- for DMA drivers, **driver rights** (`SPAWN_DRIVER`), needed for DMA
+  memory where no IOMMU confines the device;
+- a **handle to announce itself on**, once its devices are ready.
+
+It then serves its devices under names in `/srv`: block devices in
+`blk/`, network controllers in `nic/`, wireless control in `wlan/`, or,
+for input drivers, sends events to the seat.
+
+| Mechanism | System calls | Notes |
+|---|---|---|
+| registers | `vm_map_phys(res, ...)` | memory-mapped; cached or uncached by the caller's choice |
+| I/O ports | `ioport_enable(res)` | amd64; then plain `in` and `out` |
+| interrupts | `irq_bind(res, ep, bits)`, `irq_bind_msi` | a notification on the driver's endpoint |
+| DMA | `vm_alloc_dma(pci, size, &pa)` | physically contiguous, mapped for the function in its IOMMU domain |
+
+Because a driver is a process, it can be killed, debugged with
+`printf`, and its failures are its own: a driver that crashes takes its
+devices with it, not the system.  Drivers are not restarted, though:
+the pci server keeps a dead driver's function, and the names it
+registered stay, dangling.
+
+Interrupts arrive as messages, so a driver's structure is that of any
+server: wait for a message, which is a request or an interrupt, and act
+on it.  Drivers that must wait for the device in the middle of a
+request (the disk drivers) wait on a second endpoint for their
+interrupt notification, or poll where there is no MSI.
+
+## 17.3. PCI
+
+### 17.3.1. The pci server
+
+The pci server (`servers/pci`) owns the PCI configuration space, by
+I/O ports 0xcf8 and 0xcfc on a PC, or memory-mapped (ECAM) where ACPI's
+MCFG table gives one (as on QEMU virt).  It holds init's
+resources for configuration space, memory, I/O ports, MSI and PCI
+functions (Chapter 13), and hands each function to one driver:
+
+| Request | What it does |
+|---|---|
+| `PCI_FIND` | the next function of a class, subclass and interface (-1: any) not yet taken; it becomes the caller's |
+| `PCI_READ`, `PCI_WRITE` | the function's configuration registers |
+| `PCI_BAR` | a device resource for one of its BARs, after sizing it |
+| `PCI_MSI` | route its MSI (or MSI-X's first vector) to an endpoint, as a notification |
+| `PCI_DEVICE` | a `DEVRES_PCI` resource naming the function, for its DMA memory |
+| `PCI_RELEASE` | give it back |
+
+A driver may only touch the functions it found.  Each found function is
+a new badge with a generation, so a handle from before a release does
+nothing after.
+
+MSI is the only interrupt the pci server routes: legacy INTx would
+need ACPI's routing tables (AML), which Inix does not interpret.
+Drivers poll devices without MSI.  On amd64 an MSI goes to a local
+APIC vector; on arm64 to an SPI through the GIC's v2m frame.
+
+### 17.3.2. libpci
+
+libpci (`<inix/pci.h>`, `lib/libpci`) wraps the protocol for drivers:
+
+```c
+struct pci_dev d;
+if (!pci_find_class(0x01, 0x08, 0x02, &d))      /* NVMe */
+	return;
+volatile uint32_t *regs = pci_map_bar(&d, 0, 0, &size);
+pci_write16(&d, PCI_COMMAND, pci_read16(&d, PCI_COMMAND) | PCI_CMD_MEM | PCI_CMD_MASTER);
+pci_enable_msi(&d, irq_ep, 1);                  /* notifications with bit 1 */
+void *buf = pci_dma_alloc(&d, 65536, &pa);      /* pa: what to tell the device */
+```
+
+`pci_dma_alloc` memory is never freed; drivers allocate their rings
+and buffers once.
+
+## 17.4. Block devices: libblk
+
+Every disk driver hands its disks to libblk (`<inix/blkdev.h>`,
+`lib/libblk`), which serves them:
+
+```c
+struct blk_disk {
+	uint64_t sectors;
+	unsigned sector_size;
+	unsigned max_sectors;   /* most one transfer may move (0: a buffer's worth) */
+	char desc[64];          /* the model, for lsblk */
+	uint8_t *buf;           /* its DMA buffer, BLK_BUF_SIZE (64 KiB) */
+	int (*transfer)(struct blk_disk *d, uint64_t lba, unsigned count, bool write);
+	int (*flush)(struct blk_disk *d);
+	void *ctx;
+};
+```
+
+The driver provides `transfer`, which moves sectors between the disk
+and the disk's DMA buffer, and `flush`, which empties the disk's
+write cache.  libblk does the rest:
+
+- **Partitions.**  It reads the disk's partition table (GPT, or the four
+  primary MBR entries; `lib/libblk/part.c`) and registers the disk and
+  each partition: `blk/sd0`, `blk/sd0p1`, ...
+- **The boot disk.**  The disk holding the partition whose GPT GUID the
+  loader passed is also `blk/boot`, its partitions `blk/bootp1`, ...,
+  whatever the controller, so `/etc/fstab` names the boot disk the same
+  way on every machine.
+- **The protocol.**  `BLK_INFO`, `BLK_READ`, `BLK_WRITE` and
+  `BLK_SYNC`, root's only, at most 64 KiB per request.  Each device is
+  also a file (`FILE_READ`, `FILE_WRITE`, `FILE_STAT`, `FILE_SYNC`) in
+  bytes at any offset, for `dd` and `mkfs`; a write of part of a sector
+  reads it first.
+- **No copies.**  Requests are served one at a time through the disk's
+  DMA buffer: write data is received into it, and read data replied
+  straight from it, so the IPC's copy is the only one.
+
+## 17.5. The disk drivers
+
+**ahci** (`drivers/ahci`) drives SATA disks on AHCI controllers.  It
+brings up each port with a disk, stopping it first if the firmware left
+it running, and serves `blk/sd0`, ...  Each request is one ATA command
+(`READ/WRITE DMA EXT`, `FLUSH CACHE EXT`) in command slot 0 of its
+port.  Every wait on the controller has a time limit, and a port that
+is slow to answer is reported with what it was doing, since real
+machines' controllers and disks can take seconds where QEMU's take
+none.  Interrupts are enabled for every FIS a command can end with: a
+real disk ends `IDENTIFY` with a PIO setup FIS and no register FIS.
+
+**nvme** (`drivers/nvme`) drives NVMe controllers: it resets and
+enables each, with an admin queue pair and one I/O queue pair, and
+serves each namespace as `blk/nvme0n1`, ...  Each request is one
+command, its buffer described by a fixed list of the DMA buffer's pages
+(PRPs).
+
+Both announce themselves only once their disks are registered, so
+`/etc/rc` finds them.
+
+## 17.6. USB
+
+The usb driver (`drivers/usb`) is a USB stack in one process: the xHCI
+host controller, hubs, and drivers for keyboards, mice and disks.
+
+| File | What it does |
+|---|---|
+| `usb.c` | devices: enumeration, descriptors, configuration, hubs; the threads |
+| `xhci.c` | the xHCI controller: rings, contexts, commands, transfers |
+| `hid.c` | keyboards and mice (HID boot protocol), for the seat |
+| `msc.c` | disks (mass storage, bulk-only transport, SCSI commands), for libblk |
+
+### 17.6.1. Threads
+
+It has three threads, sharing one lock (`usb_lock`) that waits let go
+of:
+
+- **the event thread** takes the controllers' events, on their MSI or
+  by polling, ends transfers and commands, and makes keys repeat;
+- **the explore thread** looks at ports when something changed (a root
+  port's event, a hub's interrupt), and attaches and detaches devices;
+- **the main thread** looks at every port once at start and waits for
+  the devices on them, so the disks are there when the driver
+  announces itself, then serves the disks.
+
+### 17.6.2. The controller
+
+xHCI is driven as simply as it allows.  The controller is taken from
+the firmware (the USB legacy support capability's semaphore), reset,
+and given its contexts, a command ring and one event ring.  Each ring
+is a page of TRBs with a link back to the start.  An endpoint has at
+most one transfer on its ring at a time, and the controller at most
+one command, so each event is matched to what it ends by its endpoint
+alone, and no ring ever fills.  A transfer that fails or times out
+leaves its endpoint halted, or is stopped, and the ring goes on after
+it (Reset Endpoint or Stop Endpoint, then Set TR Dequeue Pointer).
+
+### 17.6.3. Devices
+
+- **Keyboards and mice** speak HID's boot protocol only, which every
+  keyboard and mouse that a PC's firmware can use supports, so no
+  report descriptors are parsed.  A keyboard reports changes only, so
+  the driver repeats the last key itself.  There is no mouse wheel, and
+  no keyboard LEDs.
+- **Disks** use the bulk-only transport with SCSI commands: `INQUIRY`,
+  `TEST UNIT READY`, `READ CAPACITY`, `READ`, `WRITE` and `SYNCHRONIZE
+  CACHE`, 10- or 16-byte as the disk's size needs.  A disk is served
+  only if it is present when the driver starts, since libblk names its
+  devices once.  Keyboards and mice may come and go.
+
+## 17.7. Network drivers
+
+A network driver serves `NET_*` (Chapter 16, Section 16.4) as
+`nic/<name>`, for the switch.
+
+**e1000** (`drivers/e1000`) drives Intel's 8254x and 82574 Gigabit
+controllers: QEMU's `e1000` and `e1000e`, through the register set they
+share, with legacy descriptors.  Received frames stay in the receive
+ring until fetched (`NET_RECV`), so an interrupt only says that there
+is something to fetch, and frames are copied once, by the IPC.  The
+8254x has no MSI, so it is polled at each clock tick.
+
+### 17.7.1. Intel Wi-Fi: iwm
+
+iwm (`drivers/iwm`) drives the Intel Wireless 3165 (the 7000 family).
+It follows OpenBSD's iwm(4), which is ISC-licensed; `iwmreg.h` comes
+from there.
+
+| File | What it does |
+|---|---|
+| `iwm.c` | finding the card, the requests, and starting it once its firmware can be read |
+| `trans.c` | the card: registers, power, DMA rings, interrupts, firmware loading, commands |
+| `fw.c` | the firmware file, the init firmware, the card's NVM (address, bands, radio) |
+| `scan.c` | scanning (the firmware's scan offload), and the networks found |
+| `mlme.c` | joining a network, leaving it, and its keys |
+| `data.c` | frames: 802.11 to Ethernet and back, EAPOL frames and events for the supplicant |
+
+- **The firmware** is not in the base system: it comes from the
+  `net/iwm-firmware` port, in `/local`, which `/etc/rc` mounts after
+  the drivers start.  So the driver registers the card at once and
+  looks for the file each second; it runs the init firmware
+  (configuration and calibration), then the runtime firmware.
+- **Two faces.**  The card is `nic/wl0`, an Ethernet interface to the
+  rest of the system: the driver converts 802.11 data frames (three or
+  four addresses, LLC/SNAP) to Ethernet frames and back.  It is also
+  `wlan/wl0`, which speaks `WLAN_*` (`<inix/wlan.h>`): scanning, status,
+  association, keys, the port, EAPOL frames, and events.
+- **The supplicant does the security.**  WPA2's four-way handshake runs
+  in `wpa_supplicant` (a port, with a driver for `WLAN_*`), over EAPOL
+  frames the driver passes back and forth.  The keys it agrees go to the
+  firmware, which does CCMP; the driver checks packet numbers against
+  replays, as OpenBSD does.  So the driver holds no secrets beyond the
+  keys it is given.
+- **One thread.**  Where OpenBSD sleeps until its interrupt handler
+  wakes it, `iwm_wait` runs the handler itself, on each MSI and every
+  10 ms, until what it waits for is so.
+- **What is missing**: HT (802.11n) and later rates, so at most 54 Mb/s;
+  QoS (WMM); power saving; other cards of the family; WPA3 (SAE), which
+  needs the supplicant to manage authentication.
+
+## 17.8. Input: i8042 and the seat
+
+Input drivers send events (`struct input_event`, `<inix/input.h>`:
+keys by USB HID usage code, relative motion, buttons) to the seat
+(`servers/seat`) with `SEAT_EVENTS`, on a handle `SEAT_DRIVER` gave
+them.  The seat passes them on to whichever session's terminal is on
+the screen (Chapter 18).
+
+**i8042** (`drivers/i8042`) drives the PS/2 controller's two ports: the
+keyboard (scan code set 1, which the controller translates to, made
+into HID codes) and the mouse (three-byte packets, or four with a
+wheel, which it turns on by the IntelliMouse sequence).  A key that
+comes down again without going up is the keyboard repeating it.
+
+The usb driver's keyboards and mice speak to the seat the same way.
+
+## 17.9. Writing a driver
+
+The shape of a new PCI driver:
+
+1. Make a directory in `drivers/` with a `files.mk` (Chapter 21) and an
+   entry in `drivers/Kconfig`.
+2. In `main`, find the function with `pci_find_class`, map its BARs,
+   enable bus mastering and memory decoding, allocate its DMA memory,
+   and route its MSI to an endpoint.
+3. Serve its devices: libblk for disks (`blk_add_disk` for each, then `blk_serve`),
+   the `NET_*` protocol for network controllers, `SEAT_EVENTS` for
+   input.
+4. Announce yourself with `server_announce` once the devices are
+   registered.
+5. Add it to init's start list (`sbin/init/init.c`), with a handle to
+   the pci server and, if it does DMA, driver rights.
+
+Test with QEMU's emulation of the device, under both amd64 and arm64
+where QEMU has the device on both.  Use the IOMMU (`-device
+intel-iommu` or `amd-iommu`, which `make test` uses by default): a DMA
+address the driver forgot to allocate shows up as a reported fault,
+not as memory corruption.

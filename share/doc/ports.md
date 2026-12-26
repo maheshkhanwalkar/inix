@@ -1,0 +1,168 @@
+# Chapter 9. Installing Software: Ports
+
+## 9.1. Synopsis
+
+The base system is small: a shell, the standard commands and the
+servers.  Other software, a compiler, git, curl, editors and
+libraries, comes from the *ports tree*, a set of recipes for building
+other people's programs for Inix, after the BSDs' ports.
+
+After reading this chapter, you will know:
+
+- what a port and a package are, and where packages are installed;
+- which ports exist;
+- how to put ports on the disk image, built on the host;
+- how to build and install ports on Inix itself, as root or as a user;
+- what to watch for when porting a program, and where the reference
+  for writing ports is.
+
+## 9.2. Ports and packages
+
+A *port* is a directory in `ports/`, named by its *origin*,
+`category/name`, which holds:
+
+- `recipe`: a shell fragment saying what the program is, where to
+  download it, and how to build it;
+- `distinfo`: the SHA-256 checksum and size of each file it downloads
+  (its *distfiles*);
+- `patches/`: changes to the program for Inix.
+
+Building a port produces a *package*, a gzipped tar of the files it
+installs with a manifest, `name-version.tgz`.  Packages are installed
+under `/local`, which `/etc/rc` binds from the data partition
+(`/data/local`), and their commands appear in `/bin` through a union
+(Chapter 8).  So the base system in the initrd stays read-only and
+apart, and removing `/data/local` removes every package.
+
+Software built by ports may be under any licence, including the GPL;
+it never becomes part of the base tree.
+
+## 9.3. The ports available
+
+| Origin | What it is |
+|---|---|
+| `archivers/bzip2` | bzip2, bunzip2, bzcat and libbz2 |
+| `archivers/xz` | XZ Utils: xz, unxz, xzcat and liblzma |
+| `archivers/zlib` | the zlib compression library |
+| `archivers/zstd` | Zstandard: zstd and libzstd |
+| `databases/sqlite` | SQLite and its shell |
+| `devel/bmake` | NetBSD's make |
+| `devel/fossil` | Fossil version control |
+| `devel/git` | Git |
+| `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
+| `devel/libedit` | line editing and history (editline) |
+| `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
+| `devel/ncurses` | curses, terminfo, and the terminal database |
+| `devel/pkgconf` | pkg-config |
+| `devel/sysroot` | Inix's C library and headers, for building on Inix |
+| `ftp/curl` | curl and libcurl, with HTTPS |
+| `lang/lua` | Lua |
+| `lang/onetrue-awk` | the One True AWK |
+| `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
+| `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
+| `sysutils/less` | less |
+
+On a running system, `port list` shows them, with a star by those
+installed, and `port installed` the installed packages and versions.
+
+## 9.4. Ports on the disk image
+
+The simplest way to get software is to have the image carry it.
+Ports are built on the host with the *SDK*: the host's clang and lld,
+with Inix's headers, C library and compiler runtime.  In `make
+menuconfig`, under "Disk image":
+
+- **ports to install in /local** lists origins, separated by spaces:
+  `lang/lua devel/git sysutils/less`;
+- **build ports on Inix** adds clang, lld, bmake and awk, so that ports
+  can be built on the machine itself (Section 9.5), and makes the data
+  partition at least 1 GiB.
+
+`make` then builds each port and its dependencies into a package and
+installs them on the data partition.  Distfiles are downloaded once,
+into `build/distfiles`, and shared by every configuration.
+
+One port can be built on its own:
+
+    host$ make port P=lang/lua       # the package, in build/packages
+
+Ports that build with CMake need CMake and Ninja on the host; `make
+host-tools` installs them in a Python virtual environment under the
+build directory, and building such a port does so if needed.
+
+> **Note:** some ports take long to build.  `devel/llvm` builds all
+> of clang and lld, and takes tens of minutes even on a fast machine.
+> Its package is about 100 MB.
+
+## 9.5. Building ports on Inix
+
+With "build ports on Inix" set, Inix can build ports itself, with the
+`port` command:
+
+    # port lang/lua               # fetch, build, package and install
+    # port build lang/lua         # only so far
+    # port -f lang/lua            # build again, even if up to date
+
+`port` downloads distfiles from their sites, by HTTP or HTTPS
+(checking certificates against `/etc/ssl/cert.pem`), checks them
+against `distinfo`, applies the patches, configures, builds, packages,
+and installs.  Ports a port needs are built and installed first.  The
+ports tree is the source tree's copy, `/data/src/ports`, or the
+directory `$PORTSDIR` names.
+
+`port`'s targets go only so far: `fetch`, `checksum`, `extract`,
+`patch`, `configure`, `build`, `stage`, `package`, or `install` (the
+default); `deinstall` removes an installed package and `clean` the
+work directory.
+
+### 9.5.1. Building as a user
+
+Anyone may build ports.  Root keeps the distfiles, work directories
+and packages in the ports tree; a user who may not write the tree keeps
+them in `~/.ports`.  To install, a user's `port` runs only the step
+that puts the package in `/local` with `sudo`, which asks for their
+password.  That step reads no recipe, so nothing a port's build runs
+ever runs as root.  The files in a package belong to root, whoever
+built it.
+
+### 9.5.2. How long it takes
+
+Building is CPU-bound in clang, as on any system, but two things are
+specific to Inix:
+
+- a configure script runs the compiler hundreds of times, and each run
+  of clang starts a 100 MB program.  The file data cache keeps it in
+  memory after the first run (Chapter 15), but each start still copies
+  it into the new process.
+- the kernel's big lock is held while a program is loaded, so parallel
+  builds (`make -j`) load their compilers one at a time.
+
+## 9.6. Porting software
+
+Most portable C programs build with few changes, since musl and
+Inix's C library layer present a Linux-like, POSIX system.  Clang sees
+Inix as Linux with musl (the target triple is
+`x86_64-inix-linux-musl` or `aarch64-inix-linux-musl`), so configure
+scripts work with `--host`.  What to watch for:
+
+- **No `fork` in the kernel.**  The C library's `fork` and `vfork`
+  work for a child that sets itself up (descriptors, directory,
+  signals) and calls `exec`, or exits: the child runs in its parent,
+  whose state is put back afterwards.  A program whose child runs on
+  beside its parent, a server's worker, privilege separation, must be
+  changed to use `posix_spawn` (Chapter 19).
+- **Static linking only.**  There are no shared libraries and no
+  `dlopen`.  `devel/pkgconf`'s `pkg-config` gives static link flags by
+  default.
+- **Missing Linux interfaces.**  `eventfd`, `signalfd`, `timerfd` and
+  `inotify` are absent; `epoll` works.  `ports/Mk/config.site` tells
+  configure scripts so.
+- **No shared, writable file mappings.**  `mmap` of a file with
+  `MAP_SHARED` and write access fails with `ENODEV`.
+- **The terminal** type is `inix` (`devel/ncurses` has its terminfo
+  entry): cursor movement, erasing, bold, reverse and eight colours,
+  but no scrolling regions or insertion.
+
+The tree's [ports/README.md](../../ports/README.md) is the reference
+for writing ports: the recipe's variables and hooks, `port.sh`'s
+targets, the package format, and how the ports are tested.

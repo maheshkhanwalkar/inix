@@ -1,31 +1,37 @@
-# Networking: TCP/IP and local sockets
+# Chapter 16. Networking Internals
 
-Sockets are served by two servers:
+## 16.1. Synopsis
 
-- **inet** for `AF_INET` and `AF_INET6`;
-- **local** for `AF_UNIX`.
+Sockets are served by two servers: inet for `AF_INET` and `AF_INET6`,
+and local for `AF_UNIX`.  Between inet and the network drivers sits the
+switch, which lets several copies of inet share a controller.  This
+chapter describes all three.  Chapter 7 covers configuring the network.
+
+After reading this chapter, you will know:
+
+- how sockets reach their servers, and why they are ordinary files;
+- how inet is structured, and how a packet goes in and out;
+- how interfaces are configured, and how routing works;
+- what inet's TCP implements, and what it lacks;
+- how the switch gives jails networks of their own;
+- how local sockets work, and their limitations.
+
+## 16.2. Sockets
 
 A socket is an open file of its server, so `read`, `write`, `close`,
-`dup`, `epoll` and passing to a child all work as for any file.  libc
-adds the BSD socket calls (`lib/libc/syscall/socket.c`): each becomes
-one request (`SOCK_*`, `<inix/proto.h>`), and the two servers take the
-same requests.  They carry addresses differently:
+`dup`, epoll and passing to a child all work as for any file.  The C
+library adds the BSD socket calls (`lib/libc/syscall/socket.c`): each
+becomes one request (`SOCK_*`, `<inix/proto.h>`), and both servers
+take the same requests.  They carry addresses differently: inet's are
+three words, local's are names sent as bulk data.
 
-- inet's are three words;
-- local's are names, sent as bulk data.
+## 16.3. inet
 
-## inet
-
-inet (`servers/inet`) is all of TCP/IP in one process:
-
-- Ethernet and ARP;
-- IPv4 and IPv6, ICMP and ICMPv6, neighbour discovery;
-- UDP, TCP, and ICMP echo (for `ping`);
-- a DHCP client.
-
-It takes every interface in `/srv/net`, plus the loopback.  Those are
-the switch's ports (below), one for each controller, not the drivers'
-own.
+inet (`servers/inet`) is all of TCP/IP in one process: Ethernet and
+ARP; IPv4 and IPv6, ICMP and ICMPv6, neighbour discovery; UDP, TCP, and
+ICMP echo for `ping`; and a DHCP client.  It takes every interface in
+`/srv/net`, which are the switch's ports (Section 16.5), plus the
+loopback.
 
 | File | What it does |
 |---|---|
@@ -37,149 +43,146 @@ own.
 | `tcp.c` | TCP |
 | `dhcp.c` | the DHCP client |
 
-### How it's built
+### 16.3.1. Structure
 
-- **Threads.**  It is single-threaded, except for a ticker thread that
-  sends a notification every 10 ms for the timers.
+- **Threads.**  inet is single-threaded, apart from a ticker thread
+  that sends it a notification every 10 ms for its timers.  So none of
+  the protocol code needs locking.
 - **Receiving.**  A driver's notification makes inet fetch frames with
-  `NET_RECV` until there are none left.  Frames are parsed where they
-  lie.
+  `NET_RECV`, many per call, until there are none left.  Frames are
+  parsed where they lie.
 - **Sending.**  Outgoing packets are built in a `struct pkt`, with
   headers pushed on in front of the payload.
-- **Addresses.**  Above IP every address is an IPv6 address, with IPv4
+- **Addresses.**  Above IP, every address is an IPv6 address, with IPv4
   ones mapped (`::ffff:a.b.c.d`).  So TCP and UDP are the same code for
   both, and an `AF_INET6` socket takes IPv4 too unless `IPV6_V6ONLY` is
   set.
-- **Waiting requests.**  A request that can't be answered yet (a
-  receive with nothing to read, a send into a full buffer, an accept,
-  a connect) waits in a queue of its socket.  `so_wakeup` answers it
-  when something changes.
+- **Waiting requests.**  A request that cannot be answered yet (a
+  receive with nothing to read, a send into a full buffer, an accept, a
+  connect) waits in a queue of its socket, deferred, and `so_wakeup`
+  answers it when something changes.
 - **Interrupted calls.**  Received data is taken only once the reply
   carrying it has reached the caller, so a caller interrupted by a
   signal loses nothing.
-- **Dead processes.**  Processes that die don't close their files, but
-  the kernel closes their handles.  A socket's badge is watched, so
-  inet closes it when its last handle goes, however it went.
+- **Dead processes.**  A socket's badge is watched, so inet closes it
+  when its last handle goes, however it went.
 
-### Configuration
+### 16.3.2. Configuration
 
-- **IPv4.**  Each Ethernet interface is configured by DHCP: an address,
-  netmask, default gateway and name servers.  `ifconfig en0 10.0.2.20`
-  and `route add default ...` set them by hand.
-- **IPv6** configures itself:
-  - a link-local address made from the MAC (modified EUI-64);
-  - a router solicitation at start;
-  - from router advertisements, addresses made from their /64
-    prefixes (SLAAC), the default router, and name servers (RDNSS).
+Each Ethernet interface is configured by DHCP when its link comes up.
+IPv6 configures itself: a link-local address made from the MAC
+(modified EUI-64); a router solicitation at link up; and from router
+advertisements, addresses in their /64 prefixes (SLAAC), the default
+router, and name servers (RDNSS).  When a link comes up again, or an
+interface's address changes, as a Wi-Fi card's link does when it joins
+a network, inet takes the interface's address afresh and starts DHCP
+and router solicitation again.
 
-  `ifconfig en0 inet6 addr/len` adds an address by hand.
+**Routing** is simple.  IPv4 goes by interface subnet, then the default
+gateway.  IPv6 goes to the loopback for our own addresses; out of the
+socket's scope interface for link-local and multicast addresses; to
+on-link prefixes directly; and otherwise to the default router.
 
-**Routing:**
+**Name resolution** is musl's resolver: `/etc/hosts`, then DNS, with
+the name servers in `/etc/resolv.conf`, or else those inet learnt from
+DHCP or router advertisements.
 
-- IPv4 goes by interface subnet, then the default gateway.
-- IPv6 goes:
-  - to the loopback for our own addresses;
-  - out of the socket's scope interface for link-local and multicast
-    addresses;
-  - to on-link prefixes directly;
-  - otherwise to the default router.
+### 16.3.3. TCP
 
-**Name resolution** (`getaddrinfo`, musl's resolver) tries `/etc/hosts`
-first, then DNS (A and AAAA records).  It uses the name servers in
-`/etc/resolv.conf`, or else those inet learnt from DHCP or router
-advertisements.
-
-### TCP
-
-TCP (`tcp.c`, RFC 9293) has:
+TCP (`tcp.c`, RFC 9293) implements:
 
 - retransmission timeouts from measured round trips, with exponential
   backoff (RFC 6298);
 - slow start, congestion avoidance and fast retransmit (RFC 5681);
 - Nagle's algorithm, off with `TCP_NODELAY`;
-- out-of-order segments kept until the gap fills;
+- out-of-order segments, kept until the gap fills;
 - zero-window probes;
 - path MTU discovery, from ICMP;
 - acknowledgements delayed to the end of each batch of received
-  frames.
+  frames, so a burst is acknowledged once.
 
-A connection's send and receive buffers are rings.  Sent data stays in
-the send ring until acknowledged.
+A connection's send and receive buffers are rings of 64 KiB.  Sent data
+stays in the send ring until acknowledged.  The window advertised is
+the free space in the receive ring, and never shrinks below what was
+last advertised.
 
-### Not done
+`netstat -v` reports each connection's state from inside TCP
+(`tcp_info`): both windows, the data in flight against the congestion
+window, out-of-order bytes held, retransmissions, the timeout, and the
+time since the peer last sent.  Chapter 7, Section 7.7.1, shows how to
+read it.
 
-- IP fragments: they are dropped, and inet never sends any (it sets
-  "don't fragment");
+### 16.3.4. What is not done
+
+- IP fragments are dropped, and inet never sends any (it sets "don't
+  fragment").
 - TCP window scaling, so at most 64 KiB is in flight each way per
-  connection;
-- TCP timestamps, selective acknowledgements, urgent data, keepalives;
+  connection; over a long path this, not the link, limits throughput.
+- TCP timestamps, selective acknowledgements, urgent data and
+  keepalives.  Without SACK, losses are mostly recovered by timeout,
+  which is slow.
 - IPv6 duplicate address detection, multicast listener reports (MLD),
   privacy addresses, DHCPv6, and more than one default router.
 
-### Commands
+## 16.4. Drivers' side
 
-| Command | What it does |
-|---|---|
-| `ifconfig` | show interfaces; set addresses, `dhcp`, `up`/`down`, IPv6 addresses |
-| `route` | show the routes; set or delete the default gateway and IPv6 router |
-| `ping` | ICMP echo, IPv4 or IPv6 |
-| `host` | look a name up |
-| `nc` | connect or listen, TCP or UDP |
-| `fetch` | an HTTP client |
-| `netstat` | the sockets |
+A network interface speaks `NET_*` (`<inix/proto.h>`): `NET_INFO` (the
+link state, MTU and MAC address), `NET_ATTACH` (an endpoint to notify
+when frames arrive or the link changes), `NET_SEND` (one frame) and
+`NET_RECV` (received frames, many per call).
+The e1000 driver serves Ethernet controllers this way, and the iwm
+driver presents its Wi-Fi card the same way, converting between
+802.11 data frames and Ethernet frames, so neither the switch nor inet
+knows the difference.  Chapter 17 describes the drivers.
 
-## The switch, and jails' networks
+## 16.5. The switch, and jails' networks
 
-A jail (`jail -i`, jail(8)) has a network of its own: an interface
-with its own address, and an inet of its own on it, mounted at the
-jail's `/srv/inet`.  So it can reach only the addresses it has, root
-in it may configure them, and nothing it does touches the system's
-network.  This is FreeBSD's VNET, which there needed the kernel's
-network stack made into many; here inet is a process, and a jail's is
+A jail can have a network of its own: an interface with its own
+address, and an inet of its own on it, mounted at the jail's
+`/srv/inet`.  It reaches only the addresses it has, its root may
+configure them, and nothing it does touches the system's network.
+This is FreeBSD's VNET, which there required making the kernel's
+network stack into many; here inet is a process, and a jail's is
 another copy of it.
 
-What it needs is a way for more than one inet to share a controller,
-which a driver gives one client.  That is the switch (`servers/switch`,
-switch(4)):
+What that needs is a way for several copies of inet to share a
+controller, which a driver gives to one client.  That is the switch
+(`servers/switch`, switch(4)):
 
 - **Ports.**  The drivers register their controllers as `nic/en0`, ...
-  The switch attaches to each (listening for every address,
-  `NET_PROMISC`) and registers a port for it as `net/en0`, with the
-  controller's address, so the system's inet is as it was.
+  The switch attaches to each (receiving every address, `NET_PROMISC`)
+  and registers a port for it as `net/en0`, with the controller's
+  address, so the system's inet sees what it would without the switch.
   `SWITCH_PORT` (root's) makes another port with an address of its own,
   `02:49:4e:<controller>:00:<slot>`, as a watched handle: the port goes
-  when its handles do.  A port speaks `NET_*` as a driver does, so inet
-  needs nothing new to use one.
+  when its handles do.  A port speaks `NET_*` as a driver does.
 - **Switching.**  Each port's address was given by the switch, so it
   learns nothing: a frame goes to the port with its destination
   address, to every port and out if broadcast or multicast, and out of
   the controller otherwise.  From the controller, frames for no port
-  are dropped.  Frames between ports (a jail and the system, two jails)
-  never leave the machine.
+  are dropped.  Frames between ports never leave the machine.
 - **Who may.**  The system's ports, like the controllers, are root's to
-  attach to, send and receive on, since anyone can look their names up.
-  A jail's port is whoever holds its handle.  A port sends from its own
-  address only: the switch writes it into each frame.
+  use, since anyone can look their names up.  A jail's port is whoever
+  holds its handle.  A port sends from its own address only: the switch
+  writes it into each frame.
 - **Queues.**  Each port keeps up to 64 frames for its client; more are
-  dropped, as a full ring would.  The switch never waits on a port's
-  client, only on the controllers, which answer at once.
-- **Addresses.**  A port's address goes by its slot, so a jail made
-  after another has gone has its address again, and DHCP gives it the
-  same IP address rather than another lease.
+  dropped, as a full ring would drop them.  The switch never waits on a
+  port's client, only on the controllers, which answer at once.
+- **Link changes.**  When a controller's link changes, the switch asks
+  it for its address again and passes the change on to its ports, so
+  that inet, too, takes the address afresh and starts over.
 
 A jail's inet is given its port as the startup handle `net`, and calls
-it `vn0`.  Its admin is root of its own process domain (the system's
-inet's is root of domain 0, the machine's root), so the jail's root
-configures its own interface.  jail(8) starts it, mounts it at the
-jail's `/srv/inet` (`VFS_MOUNT_SERVICE`, a service shown as a name of
-`/srv` is), sets the address or waits for DHCP's, runs the command, and
-stops the inet when the command is done.
+it `vn0`.  Its admin is root of its own process domain, so the jail's
+root configures its own interface.  `jail` starts it, mounts it at the
+jail's `/srv/inet` (`VFS_MOUNT_SERVICE`), sets the address or waits for
+DHCP's, runs the command, and stops the inet when the command is done.
 
-What it costs: one more hop (an IPC and a copy) for each batch of
-frames, and a check of the caller's credentials on each request to a
-system port or controller.
+The cost is one more hop, an IPC and a copy, for each batch of frames,
+and a check of the caller's credentials on each request to a system
+port or controller.
 
-## local
+## 16.6. local
 
 local (`servers/local`) serves `AF_UNIX` sockets: streams, datagrams
 and sequenced packets.
@@ -192,18 +195,18 @@ and sequenced packets.
   one message.  With `MSG_DONTWAIT` it puts in what fits (a stream) or
   fails with `EAGAIN`.
 - **Connecting** happens at once, as on Linux: the listener's queue
-  gets the new socket, unless the queue is full (the backlog), when
-  `connect` waits.
-- **Credentials.**  `SO_PEERCRED` gives the peer's pid, uid and gid.
+  gets the new socket, unless the queue is full, when `connect` waits.
+- **Credentials.**  `SO_PEERCRED` gives a connected peer's pid, uid and
+  gid.
 - **Interrupted calls.**  Every request that may wait is answered only
   once its caller is known to be still waiting, so a caller that gave
   up takes no data and puts none in.
 
 **Names are kept by the server**, not in a file system.  A name is
-taken while its socket is open and goes when the socket closes.
-Abstract names (a NUL byte first) are names like any other.  So:
-
-- `ls` doesn't show a socket's name;
-- the directory's permissions don't guard it;
-- no descriptors or credentials pass over a socket (`SCM_RIGHTS`,
-  `SCM_CREDENTIALS`).
+taken while its socket is open and freed when the socket closes.
+Abstract names (a NUL byte first) are names like any other.  So `ls`
+does not show a socket's name, the directory's permissions do not
+guard it, and no descriptors or credentials pass over a socket
+(`SCM_RIGHTS`, `SCM_CREDENTIALS`).  Programs that rely on file
+permissions to protect a socket, such as `wpa_cli`'s control
+interface, cannot be used safely until this changes.

@@ -1,189 +1,170 @@
-# How Inix fits together
+# Chapter 10. Architecture Overview
 
-This is the map: what the pieces are, how they talk, and what happens
-from power-on to a shell prompt.  The other documents in this directory
-take one subject each, in more depth.
+## 10.1. Synopsis
 
-## The idea
+This chapter is the map for Part III.  It shows the processes of a
+running system and how they talk, follows two system calls from a
+program to the disk and back, and traces the boot from the firmware
+to a login prompt.  The chapters after it take one subject each, in
+depth.
 
-Inix is a microkernel system with a Unix face.  The kernel does only
-what needs the hardware's privileges:
+After reading this chapter, you will know:
 
-- address spaces and the memory in them;
-- threads, scheduling and the clock;
-- interrupts, delivered as messages;
-- message passing between processes;
-- handles: a process's references to kernel objects.
+- which processes make up a running system, and what each owns;
+- what a `read` and an `open` cost, step by step;
+- what happens at each stage of the boot;
+- where each part of the system is in the source tree.
 
-Everything else is an ordinary process that serves requests sent as
-messages: the drivers, the file systems, the file name space, pipes,
-sockets, the console, TCP/IP, authentication.  Programs see none of
-this: they are written against POSIX, and the C library (musl, over a
-layer of Inix's own) turns their system calls into messages to the
-right servers.
+## 10.2. The shape of the system
 
-Three rules run through the whole system:
-
-1. **Rights are handles.**  A process can do only what its handles let
-   it.  A handle to a server's endpoint lets you send it messages; a
-   device resource lets a driver reach some device registers; nothing
-   is reachable by name alone.  A child starts with the handles its
-   parent chose to give it.
-2. **Servers decide.**  The kernel checks almost nothing against a
-   process's user id.  Each server asks the kernel who is calling and
-   applies its own rules: the file systems check file modes, the name
-   service lets only root register names, and so on.
-3. **The badge says who.**  Every handle carries a badge, a number set
-   when it was made, which its holder cannot change and the receiver
-   of each message sees.  Servers use badges to tell their objects (an
-   open file, a socket, a pipe end) and their kinds of client apart.
-
-## The processes
-
-After boot, a running system looks like this.  Arrows are "sends
-requests to"; everything below the kernel line runs in user mode.
+The kernel provides five things: address spaces, threads, interrupts
+delivered as messages, synchronous message passing, and handles naming
+kernel objects.  Everything else is a user process.  A running system
+looks like this, with arrows meaning "sends requests to":
 
 ```
- sh, ls, login, ...   (programs: POSIX, through libc)
+ sh, ls, clang, ...     programs: POSIX, through libc
    |
-   |  path requests, name lookups           reads and writes go straight
-   v                                        to the file's own server
-  vfs  ------------->  tarfs  (/, the initrd)
-   |   ------------->  ext2fs (/data)  -----> ahci, nvme  (disks: blk/...)
-   |   ------------->  msdosfs (/boot) -----> ahci, nvme
-   |   ------------->  init's name service (/srv)
+   |  paths, names (/srv)                 reads and writes go straight
+   v                                      to the file's own server
+  vfs  ----------->  tarfs   (/, the initrd)
+   |   ----------->  ext2fs  (/data)   ---->  ahci, nvme, usb   (blk/...)
+   |   ----------->  msdosfs (/boot)   ---->  ahci, nvme, usb
+   |   ----------->  init's name service (/srv)
+   |   ----------->  devfs (/dev), procfs (/proc)
    |
-  pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> switch --> e1000 (nic/...)
-  console <-- seat <-- i8042 (keyboard, mouse)
-  authd (passwords, sudo)                   pci (for the drivers)
- ------------------------------------------------------------------
+  pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> switch --> e1000, iwm  (nic/...)
+  console <-- seat <-- i8042, usb  (keyboards, mice)
+  authd (logins, sudo)   timed (the clock)   syslogd   cron   pci (for drivers)
+ --------------------------------------------------------------------------
   kernel: address spaces, threads, IPC, interrupts, handles
 ```
 
-- **init** is the first process.  It starts the servers from the
-  initrd, in order, and is also the *name service*, mounted at `/srv`.
-  The disk file systems are started by `mount` (from `/etc/rc`).
-- **vfs** keeps the mount tables (one per namespace) and passes each
+- **init** is the first process.  It starts the servers and drivers
+  from the initrd, in order, and is also the *name service*, mounted
+  at `/srv`.
+- **vfs** keeps the mount tables, one per namespace, and passes each
   path request to the file system that holds the path.
-- **File systems** (tarfs, ext2fs, msdosfs) serve files.  Opening one
-  gives you a handle to the file system itself, so later reads and
-  writes skip the VFS.
-- **Drivers** (ahci, nvme, e1000, i8042) own devices, through the device
-  resources init or pci gave them.
-- **Other servers** each own one kind of object: pipes, local
-  sockets, pseudo-terminals, TCP/IP sockets, terminals, input.
+- **File systems** (tarfs, ext2fs, msdosfs, devfs, procfs) serve files.
+  Opening one gives the program a handle to the file system itself, so
+  later reads and writes do not pass through the VFS.
+- **Drivers** (ahci, nvme, usb, e1000, iwm, i8042) own devices, through
+  the device resources init or pci gave them.  The pci server owns the
+  PCI configuration space and hands each function to one driver.
+- **Other servers** each own one kind of object: pipes, local sockets,
+  pseudo-terminals, TCP/IP sockets, terminals, input, credentials, the
+  clock.
 
-See [userland.md](userland.md) for each of them.
+Chapter 13 introduces each of them.
 
-## A read, end to end
+## 10.3. A read, end to end
 
-`read(fd, buf, n)` in a program:
+Consider `read(fd, buf, n)` on a file in `/data`:
 
-1. musl makes Linux's `read` system call, which on Inix is a function
-   call into `lib/libc/syscall` (`__syscall_dispatch`).
-2. libc looks up `fd` in its descriptor table: the open file is a
-   handle to, say, ext2fs, with a badge that names the file there, and
-   the file offset, kept in the process.
-3. libc sends `FILE_READ` (offset, length) on that handle: one
+1. musl makes Linux's `read` system call.  On Inix this is a function
+   call into the C library's dispatcher (`__syscall_dispatch`,
+   `lib/libc/syscall/dispatch.c`), not a trap.
+2. The C library looks `fd` up in its descriptor table, which lives in
+   the process.  The open file is a handle to ext2fs whose badge names
+   the file there.
+3. It sends `FILE_READ` (offset, length) on that handle: one
    `ipc_call` system call.
-4. The kernel copies nothing yet.  If an ext2fs thread is waiting for
-   messages, the kernel switches straight to it on the same CPU.
-5. ext2fs looks up the open file by the badge, reads the blocks, and
-   answers with the data as *bulk* data.  The kernel copies it once,
-   from ext2fs's memory into `buf`, and switches back.
-6. libc moves the offset on and returns the count.
+4. If an ext2fs thread is waiting for messages, the kernel copies the
+   message's registers and switches straight to that thread on the same
+   CPU, without going through the scheduler.
+5. ext2fs finds the open file by the badge, maps the file's blocks to
+   disk blocks, and copies the data from its file data cache, or reads
+   it from the disk driver first, with another IPC.  It replies with the
+   data as *bulk data*, which the kernel copies once, from ext2fs's
+   memory into `buf`, before switching back.
+6. The C library updates the offset and returns the count.
 
-So a read costs one system call and two thread switches, plus whatever
-the file system has to do.  [ipc.md](ipc.md) has the details.
+A read from the cache costs one system call, two thread switches and
+one copy, plus the file system's own work.  Under KVM a message round
+trip takes about half a microsecond.  Chapter 12 describes the
+mechanism, and Chapter 15 the file system's side.
 
-## An open, end to end
+## 10.4. An open, end to end
 
-`open("/data/notes", O_RDONLY)`:
+`open("/data/notes", O_RDONLY)` reaches the file system through the
+VFS:
 
-1. libc makes the path absolute and canonical (no `.`, `..` or `//`),
-   then sends `VFS_OPEN` with the path on its *namespace handle*, its
-   handle to the VFS.
+1. The C library makes the path absolute and canonical (no `.`, `..`
+   or `//`), then sends `VFS_OPEN` with the path on its *namespace
+   handle*, its handle to the VFS.
 2. The VFS asks the kernel who the caller is (`ipc_cred`), finds the
-   longest mount point that matches in the caller's namespace (`/data`,
-   ext2fs), and forwards `VFS_OPEN` there with the caller's
-   credentials and the path relative to that mount point (`notes`).
+   longest mount point that is a prefix of the path in the caller's
+   namespace (`/data`, served by ext2fs), and forwards `VFS_OPEN` there,
+   with the caller's credentials and the path relative to the mount
+   point (`notes`).
 3. ext2fs checks the file's mode against the credentials, makes a new
-   badged handle to its own endpoint for the open file, and sends it
-   back in the reply.  The VFS passes it on.
-4. libc puts the handle in a new descriptor.
+   badged handle to its own endpoint for the open file, and returns it
+   in the reply.  The VFS passes the reply, and the handle in it, on.
+4. The C library puts the handle in a new descriptor.
 
 If ext2fs meets a symbolic link on the path, it answers `FS_FOLLOW`
-with the link's target; the VFS rewrites the path and asks again,
-possibly another file system.  See [filesystems.md](filesystems.md).
+with the link's target instead; the VFS splices it into the path and
+asks again, possibly another file system.
 
-## From power-on to login
+The VFS therefore sees only path operations.  Reads, writes, `stat` on
+a descriptor and `close` go straight to the file's server.
+
+## 10.5. From power-on to login
 
 1. **The loader** (`sys/stand/efiboot`), a UEFI application, reads the
    kernel and the initrd from the EFI system partition.  It loads the
-   kernel's segments, collects the memory map, the framebuffer and the
-   ACPI tables into a `struct bootinfo`, builds page tables (all RAM
-   at `0xffff800000000000`, the kernel in the top 2 GiB), leaves the
-   firmware's boot services, and jumps.
+   kernel's segments, collects the memory map, the framebuffer, the
+   ACPI tables and the boot partition's GUID into a `struct bootinfo`,
+   builds page tables (all of RAM at `0xffff800000000000`, the kernel
+   in the top 2 GiB), exits the firmware's boot services, and jumps to
+   the kernel.
 2. **The kernel** (`kmain`, `sys/kern/init_main.c`) sets up physical
-   memory, the CPUs and their local APIC timers, reads the interrupt
-   routing from ACPI, starts the other CPUs, and starts init from the
-   initrd.  init gets device resources that cover all of the machine.
+   memory, its own page tables, the CPUs' interrupt controllers and
+   timers, starts the other CPUs, turns the IOMMUs on with every
+   device's DMA blocked, and starts init from the initrd with device
+   resources covering the whole machine.
 3. **init** (`sbin/init`) has two threads.  The main thread serves the
-   name service.  The boot thread starts the servers, each from the
-   initrd, and waits for each to announce itself before going on:
-   console, seat, i8042, vfs and tarfs (the root), then `/srv`, devfs
-   (`/dev`) and procfs (`/proc`), then pipe, local, pty, pci, ahci, nvme,
-   e1000, inet and authd.  From the VFS
-   on, every process gets the system namespace.
-4. **/etc/rc** sets the keymap and mounts the boot disk's partitions:
-   the EFI system partition at `/boot`, the data partition at `/data`.
-   It then binds the data partition's `etc`, `home`, `root` and `tmp`
-   over the read-only initrd's.
-5. **login** runs on each of the console's four terminals.  It asks
-   authd to check the password; authd changes login's credentials and
-   gives it a fresh namespace, and login starts the user's shell.
+   name service.  The boot thread starts the servers and drivers from
+   the initrd, each given exactly the handles it needs, waiting for
+   each to announce itself before going on: the console, the seat and
+   the PS/2 driver; the VFS and tarfs (the root); `/srv`, devfs and
+   procfs; pipe, local and pty; pci and the drivers it serves (ahci,
+   nvme, usb, e1000, iwm); then the switch, inet, authd and timed.
+4. **`/etc/rc`** sets the keymap, mounts the boot disk's partitions at
+   `/boot` and `/data`, binds the data partition's directories over the
+   read-only root's, and starts syslogd, cron and, if configured,
+   `wpa_supplicant`.
+5. **login** runs on each of the console's terminals.  It asks authd
+   to check the password; authd changes login's credentials and gives
+   it a fresh namespace, and login starts the user's shell.
 
 The root file system is the initrd: a tar archive of every program,
-manual page and configuration file, served read-only by tarfs.  The
-data partition holds everything writable, and a copy of the source.
+manual page and default configuration file, served read-only by
+tarfs from memory.  The data partition holds everything that changes.
 
-## Where the code is
+## 10.6. Where the code is
 
 The tree follows the BSDs:
 
-| Directory | What is in it |
+| Directory | What it holds |
 |---|---|
-| `sys/kern` | the kernel's machine-independent half: processes, threads, scheduler, IPC, signals, system calls |
-| `sys/vm` | physical memory, address spaces, memory objects, kernel memory |
-| `sys/dev` | the early framebuffer console, ACPI, fonts |
-| `sys/sys` | kernel headers, also `<inix/sys/...>` for user code (the ABI) |
+| `sys/kern` | the kernel's machine-independent half: processes, threads, the scheduler, IPC, handles, signals, time, system calls |
+| `sys/vm` | physical memory, address spaces, memory objects |
+| `sys/dev` | the framebuffer console, ACPI, the IOMMU's common code, fonts |
+| `sys/sys` | kernel headers, also installed for user code as `<inix/sys/...>` (the ABI) |
 | `sys/arch/amd64`, `sys/arch/arm64` | machine-dependent code and `<machine/...>` headers |
 | `sys/stand/efiboot` | the UEFI loader |
 | `common` | code shared by the kernel, the loader and libc (string functions, printf) |
-| `lib/libc` | musl over Inix's system interface (`syscall/`, `musl/`, `inix/`) |
-| `lib/libfs` | the file system server framework and the block cache |
-| `lib/libtty`, `lib/libkbd` | the terminal line discipline; keymaps |
-| `lib/libman`, `lib/libpci` | manual pages; PCI for drivers |
-| `include/inix` | Inix's own interfaces: `<inix/proto.h>` (every protocol), `<inix/server.h>`, ... |
-| `contrib/musl` | musl, unchanged |
-| `sbin`, `bin` | system and user commands, one directory each, with the manual page beside the source |
-| `servers`, `drivers` | the servers and drivers |
-| `etc` | the configuration files of the root |
+| `lib/libc` | musl over Inix's system interface: `syscall/` (the Linux system calls), `musl/` (replaced musl files), `inix/` (Inix's own functions) |
+| `lib/libfs`, `lib/libblk` | the file system server framework and caches; the block device server framework and partition tables |
+| `lib/libtty`, `lib/libkbd`, `lib/libpci`, `lib/libman` | the terminal line discipline; keymaps; PCI for drivers; manual pages |
+| `lib/libcrypto`, `lib/libssl`, `lib/libtls` | LibreSSL, built from `contrib/libressl` |
+| `include/inix` | Inix's own interfaces: `<inix/proto.h>` (every protocol), `<inix/server.h>`, `<inix/fs.h>`, ... |
+| `servers`, `drivers` | the servers and drivers, one directory each |
+| `sbin`, `bin` | commands, one directory each, with the manual page beside the source |
+| `etc` | the default configuration |
+| `contrib` | third-party code, unchanged: musl, compiler-rt's builtins, LibreSSL |
+| `ports` | the ports tree (Chapter 9) |
 | `share/mk` | the build system |
-| `share/doc` | these documents |
-| `tools` | host tools: configuration, the disk image, the integration tests |
-
-## Reading on
-
-- [building.md](building.md): building, configuring, running, testing
-- [using.md](using.md): the system from the shell
-- [kernel.md](kernel.md): the kernel
-- [ipc.md](ipc.md): message passing, handles and badges, and writing a server
-- [userland.md](userland.md): init, the name service and the servers
-- [filesystems.md](filesystems.md): the VFS, libfs and the file systems
-- [namespaces.md](namespaces.md): per-process namespaces and `/srv`
-- [networking.md](networking.md): TCP/IP and local sockets
-- [terminals.md](terminals.md): the console, input, keymaps, ptys
-- [libc.md](libc.md): the C library
-- [security.md](security.md): who may do what, and why
-- [porting.md](porting.md): moving to another machine
+| `share/doc` | this handbook |
+| `tools` | host tools: configuration, the disk image, the tests |

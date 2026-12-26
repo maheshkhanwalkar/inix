@@ -1,5 +1,9 @@
 # Ports
 
+This is the reference for writing ports.  For installing and building
+them, see the handbook's
+[Chapter 9, Installing Software: Ports](../share/doc/ports.md).
+
 Other people's programs, built for Inix.  A port is a directory,
 `category/name`, holding:
 

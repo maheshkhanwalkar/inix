@@ -1,11 +1,23 @@
-# The C library
+# Chapter 19. The C Library
+
+## 19.1. Synopsis
 
 Inix's C library is musl 1.2.5 (`contrib/musl`, unchanged), over a
 layer of Inix's own that does what Linux's kernel would.  Programs are
 ordinary POSIX C, built with musl's headers, and never see the
-difference unless they want to.
+difference unless they want to.  This chapter describes that layer:
+the part of a Unix kernel that, on Inix, lives in every process.
 
-## How it's put together
+After reading this chapter, you will know:
+
+- how musl's Linux system calls become Inix system calls and messages;
+- how descriptors, paths and file offsets work without a kernel to keep
+  them;
+- how processes are started, and how `fork` and `exec` are emulated;
+- how threads, cancellation and epoll work;
+- what is missing, and why.
+
+## 19.2. How it is put together
 
 ```
 program
@@ -18,7 +30,7 @@ kernel, servers
 ```
 
 - **musl makes Linux's system calls.**
-  `lib/libc/arch/amd64/syscall_arch.h` makes each one a function call
+  `lib/libc/arch/<arch>/syscall_arch.h` makes each one a function call
   to `__syscall_dispatch` (`lib/libc/syscall/dispatch.c`), with Linux's
   number and arguments.
 - **The dispatcher** is one switch over about 160 Linux calls, each
@@ -33,33 +45,29 @@ kernel, servers
   the timer calls.  Those pass straight through.
 - **Where Inix does something differently,** the musl file is replaced
   by one from `lib/libc/musl/<dir>/` (`MUSL_COPIES` in
-  `lib/libc/musl.mk` lists them):
-  - process creation (`posix_spawn`; no `vfork`);
-  - thread cancellation;
-  - `__set_thread_area`;
-  - `reboot`, `getpass`, `openpty`;
-  - `if_nametoindex`;
-  - the resolver's fallback name servers;
-  - `__tz.c`, so `/etc/localtime` may be a POSIX TZ string, and a
-    changed zone file is read again (looked at each half second), so
-    that programs that run on follow a new time zone.
+  `lib/libc/musl.mk` lists them): process creation (`posix_spawn`,
+  `vfork`), thread cancellation, `__set_thread_area`, `reboot`,
+  `getpass`, `openpty`, `if_nametoindex`, the resolver's fallback name
+  servers, and `__tz.c`, so that `/etc/localtime` may be a POSIX TZ
+  string and a changed zone file is read again (looked at each half
+  second), so that programs that run on follow a new time zone.
 - **Inix's own functions** are in `lib/libc/inix` and declared in
-  `<inix/...>`:
-  - the name service and the server loop (`<inix/server.h>`);
-  - spawn (`<inix/spawn.h>`);
-  - authentication (`<inix/auth.h>`);
-  - password hashing and SHA-256;
-  - the network server's own calls (`<inix/inet.h>`).
+  `<inix/...>`: the name service and the server loop
+  (`<inix/server.h>`), spawn (`<inix/spawn.h>`), authentication
+  (`<inix/auth.h>`), password hashing and SHA-256, and the network
+  server's own calls (`<inix/inet.h>`).
 
-The same dispatch table is meant to serve, one day, as a Linux
-compatibility layer for unmodified binaries.
+Since musl is unchanged, upgrading it is a matter of replacing
+`contrib/musl` and checking the replaced files against their originals.
+The same dispatch table could serve, one day, as a Linux compatibility
+layer for unmodified binaries.
 
-## Descriptors
+## 19.3. Descriptors
 
-The descriptor table lives in the process, in libc (`fd.c`, `fd.h`),
-as in Unix it lives in the kernel.  A descriptor points to an open file
-object, which `dup` shares and which holds the offset and the status
-flags.  An open file is one of five kinds:
+The descriptor table lives in the process, in the C library (`fd.c`,
+`fd.h`), as in Unix it lives in the kernel.  A descriptor points to an
+open file object, which `dup` shares and which holds the status flags.
+An open file is one of five kinds:
 
 | Kind | What it is |
 |---|---|
@@ -74,55 +82,63 @@ file with a reference (`fd_get`) and gives it back (`of_put`), so a file
 closed meanwhile goes when its last user is done.  The status flags
 (`O_NONBLOCK`, `O_APPEND`) change atomically.
 
-Reads and writes (`io.c`) send `FILE_READ` and `FILE_WRITE` with the
-data as bulk, up to 64 KiB per message.  `read` and `write` ask for the
-open file's own position (`IO_POSITION`), and `lseek` sets it
-(`FILE_SEEK`): a file server built on libfs keeps it, per open file, so
-that a child given the descriptor shares it with us, as POSIX has
-processes share an open file description's offset (`{ cmd1; cmd2; } >
-file` puts one's output after the other's).  With a server that keeps
-none, the offset is ours alone.  `O_NONBLOCK` passes
-`IO_NOWAIT`, and the server answers `EAGAIN` rather than waiting.  A
-write to a pipe or socket with no reader raises `SIGPIPE`.
+### 19.3.1. Reads, writes and offsets
 
-## Paths
+Reads and writes (`io.c`) send `FILE_READ` and `FILE_WRITE` with the
+data as bulk, up to 64 KiB per message.
+
+Where is the file offset?  POSIX has processes share an open file
+description's offset: `{ cmd1; cmd2; } > file` puts one's output after
+the other's.  With the descriptor table in each process, that offset
+cannot live in one of them.  So `read` and `write` ask for the open
+file's own position (`IO_POSITION`), and `lseek` sets it
+(`FILE_SEEK`): a file server built on libfs keeps it, per open file,
+and every process holding the file shares it.  With a server that keeps
+none (a pipe), there is nothing to share.
+
+`O_NONBLOCK` passes `IO_NOWAIT`, and the server answers `EAGAIN` rather
+than waiting.  A write to a pipe or socket with no reader raises
+`SIGPIPE`.
+
+## 19.4. Paths
 
 Path calls (`path.c`) go to the process's namespace handle, its handle
 to the VFS.  Paths are made absolute against the working directory,
 kept as a string here, or for the `*at` calls against the path the
 directory descriptor was opened as.  They are made canonical before
-they are sent, so `..` is resolved by name, not through symbolic links.
-`chdir` checks the directory and keeps its path.
+they are sent, so `..` is resolved by name, not through symbolic links
+(Chapter 15, Section 15.2).  `chdir` checks the directory and keeps its
+path.
 
-The namespace calls are here too (`<inix/server.h>`): `ns_fork`,
-`ns_new`, `ns_dup` and `ns_set`.
+The namespace calls are here too: `ns_fork`, `ns_new`, `ns_dup` and
+`ns_set` (Chapter 14).
 
-## Processes
+## 19.5. Processes
 
-There is no `fork` and no `exec`.  `posix_spawn` is built on Inix's
-`spawn` (`spawn.c`), which builds the child's *startup block*: its
-arguments, environment, descriptors 0-2, named handles and working
-directory.
+### 19.5.1. spawn
+
+`posix_spawn` is built on Inix's `spawn` (`spawn.c`), which reads the
+program's file and builds the child's *startup block*: its arguments,
+environment, descriptors 0 to 2, named handles and working directory.
 
 - **Descriptors.**  A child gets the descriptors not marked
   close-on-exec, or those the file actions give it, as many as fit in
   its handles.  A copy of each served file's handle goes with it,
   which keeps the file open while the child has it.  A memfd's object
-  is shared.  An epoll
-  instance, a process descriptor, or an empty memfd stays the parent's
-  alone.
+  is shared.  An epoll instance, a process descriptor, or an empty
+  memfd stays the parent's alone.
 - **The namespace.**  The child gets the parent's namespace, or
   `spawn_opts.ns`.
 - **Credentials and process group.**  The child gets the parent's
   credentials, or `spawn_opts.cred` (root only), and its process group
   (`SPAWN_SETPGID` for a new one).
 - **Signals.**  A child starts with every signal at its default and
-  none blocked, unless `spawn_opts.sigign` and `sigmask` name some
-  (the startup block carries them).  `posix_spawn` passes what exec
-  would keep: the signals we ignore, less `POSIX_SPAWN_SETSIGDEF`'s,
-  and our mask or `POSIX_SPAWN_SETSIGMASK`'s.  The shell passes those
-  `trap ''` ignores, and `nohup` SIGHUP.
-- **Start-up.**  `lib/csu/amd64/crt0.S` passes the startup block to
+  none blocked, unless `spawn_opts.sigign` and `sigmask` name some.
+  `posix_spawn` passes what exec would keep: the signals we ignore,
+  less `POSIX_SPAWN_SETSIGDEF`'s, and our mask or
+  `POSIX_SPAWN_SETSIGMASK`'s.  The shell passes those `trap ''`
+  ignores, and `nohup` `SIGHUP`.
+- **Start-up.**  `lib/csu/<arch>/crt0.S` passes the startup block to
   `__libc_start` (`start.c`).  This lays out what a Linux process finds
   on its stack (argv, envp, the auxiliary vector) for musl's
   `__libc_start_main`, then sets up the descriptors and working
@@ -130,7 +146,36 @@ directory.
 - **Waiting** goes through a handle to the child.  Children are kept
   with their handles until `waitpid` reports them (`proc.c`).
 
-## Threads
+### 19.5.2. fork and exec
+
+The kernel has no `fork`, but ported programs use it, almost always to
+start another program: fork, set up descriptors and signals in the
+child, exec.  The C library supports that pattern
+(`lib/libc/syscall/vfork.c`), much as `vfork` was meant to be used:
+
+1. `vfork` (and `fork`, which is the same, declared `returns_twice`)
+   saves what exec would pass on and where it was called from, as
+   `setjmp` does, and returns 0.  The "child" runs in the parent's own
+   process and memory.
+2. What the child changes, its descriptors, directory, umask, signals
+   and environment, it changes for real.
+3. Its `execve` spawns a new process with what it has then.  The
+   parent's state is put back, and `vfork` returns again, with the new
+   process's pid.
+4. A child that exits instead of exec'ing leaves a *ghost*: an exited
+   child that `waitpid` reports, with a pid of its own (at or above
+   0x40000000), and no process.
+
+What cannot work: a child that goes on beside its parent (a server's
+worker process, privilege separation) runs to its end before the parent
+continues, and since its memory is the parent's, whatever else it
+changes stays changed.  Only one thread vforks at a time.  Ports that
+need a real fork are changed to spawn (Chapter 9).
+
+`exec` without `fork` starts the program as a new process, waits for
+it, and exits as it did.
+
+## 19.6. Threads
 
 pthreads are musl's, on `clone` (with the TLS pointer and the
 clear-and-wake word), futexes and `set_tid_address`, all as on Linux.
@@ -146,58 +191,61 @@ inside a cancellation point that the kernel has put back on a
 the instruction with `EINTR`, and the thread cancels itself on seeing
 it (`lib/libc/musl/thread/pthread_cancel.c`).
 
-## Waiting for files
+## 19.7. Waiting for files
 
 `epoll` (`epoll.c`) is built on the servers' `FILE_POLL`, since only a
 file's server knows whether it is ready.
 
-1. libc asks the server for the events that are ready now, and asks it
-   to watch the file and notify the epoll instance's endpoint once when
-   that changes.  The bits sent name the descriptor (bit `fd % 64`).
+1. The C library asks the server for the events that are ready now,
+   and asks it to watch the file and notify the epoll instance's
+   endpoint once when that changes.  The bits sent name the descriptor
+   (bit `fd % 64`).
 2. After a wakeup, only the files whose bits fired are asked again.  A
    notification is only a hint: a stale one costs one question.
 3. Watches stay at the servers between waits, so a wait asks only the
    files that fired, changed, or (level-triggered) were reported last
    time.
 
-Level- and edge-triggered and one-shot all work.  `poll` and `select`
-ask all their files each call, then wait, with one endpoint per thread.
-Files whose servers don't take `FILE_POLL`, such as disk files, are
-always ready.
+Level-triggered, edge-triggered and one-shot all work.  `poll` and
+`select` ask all their files each call, then wait, with one endpoint
+per thread.  Files whose servers do not take `FILE_POLL`, such as disk
+files, are always ready.
 
-## Sockets
+The cost of this design is a message per file per change, against
+Linux's in-kernel wait queues; the benefit is that any server can make
+its files pollable with three calls (Chapter 12, Section 12.9.2).
 
-`socket.c` turns the BSD socket calls into `SOCK_*` requests to inet,
-or for `AF_UNIX` to local, each found once in `/srv`.  A socket is an
-`OF_FILE` like any, so `read`, `write` and `close` work.  The constants
-(`AF_*`, `SO_*`, `MSG_*`) are Linux's.  See
-[networking.md](networking.md).
+## 19.8. Sockets, time and memory
 
-## Time
+**Sockets** (`socket.c`) become `SOCK_*` requests to inet, or for
+`AF_UNIX` to local, each found once in `/srv` (Chapter 16).  The
+constants (`AF_*`, `SO_*`, `MSG_*`) are Linux's.
 
-`clock_gettime` reads the kernel's clocks: `CLOCK_REALTIME` with the
-`realtime` call, the others with `clock`.  Setting the time is the time
-server's (timed): `clock_settime`, and so `settimeofday`, asks it to
-step the clock, and `adjtime` (through `adjtimex`) to slew it; timed
-asks who is calling.  `adjtimex` knows `ADJ_OFFSET_SINGLESHOT`,
-`ADJ_SETOFFSET` and reading the state; there is no frequency to
-discipline.
+**Time.**  `clock_gettime` reads the kernel's clocks: `CLOCK_REALTIME`
+with the `realtime` call, the others with `clock`.  Setting the time is
+timed's: `clock_settime`, and so `settimeofday`, asks it to step the
+clock, and `adjtime` (through `adjtimex`) to slew it.  `adjtimex` knows
+`ADJ_OFFSET_SINGLESHOT`, `ADJ_SETOFFSET` and reading the state; there
+is no frequency to discipline.
 
-## Memory
+**Memory** (`mem.c`):
 
-- **Anonymous mappings and memfds** map directly (`mem.c`).
-- **Private mappings of other files** are copies of their contents,
-  which they would become once written anyway.
-- **There is no program break:** `brk` says the break is at 0 and
-  never moves it, so malloc maps what it needs.
-- **Shared futexes** work across processes that map one memory object,
+- anonymous mappings and memfds map directly;
+- private mappings of other files are copies of their contents, which
+  they would become once written anyway; a shared, writable mapping of
+  a file fails with `ENODEV`;
+- there is no program break: `brk` says the break is at 0 and never
+  moves it, so malloc maps what it needs;
+- shared futexes work across processes that map one memory object,
   since the kernel keys them by physical address.
 
-## What is missing
+## 19.9. What is missing
 
-- `fork`, `vfork`, the `exec` family: use `posix_spawn` or `spawn`;
-- set-user-id programs (authd does what they're for);
+- A real `fork` (Section 19.5.2);
+- shared libraries and `dlopen`: programs are static;
+- set-user-id programs: authd and cron do what they are for;
 - passing descriptors or credentials over local sockets (`SCM_RIGHTS`,
   `SCM_CREDENTIALS`);
+- `eventfd`, `signalfd`, `timerfd` and `inotify`;
 - `mount(2)`, `chroot(2)` and Linux namespaces: use `vfs_mount`, and
   Inix's own namespaces (`ns_new` does more than `chroot`).

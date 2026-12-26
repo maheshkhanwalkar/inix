@@ -1,204 +1,212 @@
-# Using Inix
+# Chapter 4. Using Inix
 
-A short guide to the system from its shell.  [building.md](building.md)
-covers getting it running.
+## 4.1. Synopsis
 
-## Logging in
+This chapter is a tour of Inix from its shell, for someone who knows
+Unix.  Most of what you know carries over; the differences come from
+the microkernel underneath, and are pointed out where they show.
+
+After reading this chapter, you will know:
+
+- how to log in, switch terminals, and end a session;
+- what the shell supports, and how its subshells differ from those of
+  a forking Unix;
+- how to find documentation on the system;
+- how to edit files and work with text;
+- how the file system is laid out, and why;
+- how to change your own view of the files without being root.
+
+## 4.2. Logging in
 
 The system comes up at a login prompt on each of the console's four
-terminals (Alt-F1 to Alt-F4 in QEMU's window) and on the serial line
-(your terminal, with `make run`).  There are two accounts:
+terminals and on the serial line.  Two accounts exist after
+installation:
 
-| User | Password | |
+| User | Password | Notes |
 |---|---|---|
 | `root` | `root` | the administrator |
-| `user` | `user` | in the group `wheel`, so `sudo` lets them run anything |
+| `user` | `user` | in the group `wheel`, which `sudo` lets run anything |
 
-- `passwd` changes a password.
-- `adduser name` makes an account: the next free user id from 1000 up,
-  a group of its own, `/home/name`, and a password asked for at the end.
-- `su` switches user, and `sudo` runs a command as root, as
-  `/etc/sudoers` allows (`man 5 sudoers`).
-- `poweroff`, `reboot` and `shutdown -r|-h|-p` end the system cleanly.
-  They need root.
+Change both passwords before connecting a real machine to a network
+(Chapter 5).
 
-## The shell
+Ctrl-Alt-F1 to Ctrl-Alt-F4 switch between the terminals, as do
+Alt-F1 to Alt-F4 when the console has the screen.  Each terminal has
+its own login session.  `exit` (or ^D) logs out, and a new login
+prompt appears.
+
+`poweroff`, `reboot` and `shutdown -r|-h|-p` end the system cleanly:
+every file system is unmounted, and so written back, first.  They
+need root.
+
+## 4.3. The shell
 
 `sh` speaks POSIX's shell language, less aliases:
 
 | Feature | Syntax |
 |---|---|
-| words and quotes | `'single'`, `"double with $VAR"` |
+| quoting | `'single'`, `"double with $VAR"` |
 | parameters | `$VAR`, `${VAR:-default}`, `${f%.c}`, `$1`, `"$@"`, `$?`, `$!` |
 | substitution | `$(cmd)`, `` `cmd` ``, `$((n + 1))` |
 | wildcards | `*`, `?`, `[a-m]` |
 | redirection | `< in`, `> out`, `>> log`, `2> err`, `2>&1`, `3>&-`, `<<EOF` |
-| pipelines | `a \| b \| c` |
-| sequences and conditionals | `a ; b`, `a && b`, `a \|\| b`, `! a` |
-| background | `cmd &` |
+| pipelines and lists | `a \| b`, `a ; b`, `a && b`, `a \|\| b`, `! a`, `cmd &` |
 | compound commands | `if`, `while`, `until`, `for`, `case`, `( )`, `{ }` |
 | functions | `name() { ...; }`, with `local` and `return` |
-| comments | `# ...` |
 
 Among the builtins are `cd`, `read`, `echo`, `printf`, `test` (`[`),
-`set`, `export`, `trap`, `wait`, `getopts`, `eval` and `.`; `help`
-lists them and `man sh` says what each does.  `sh file` runs a script
-(so does a file with a `#!` line, or with none, run by name), `sh -c
-'cmds'` runs a string, and `sh -l` is a login shell, which shows
-`/etc/motd` and runs `/etc/profile` and `~/.profile` first.
+`set`, `export`, `trap`, `wait`, `getopts`, `eval`, `ulimit` and `.`.
+`help` lists them, and sh(1) describes each.  `sh file` runs a script,
+as does a file with a `#!` line run by name; `sh -c 'cmds'` runs a
+string; `sh -l` is a login shell, which shows `/etc/motd` and runs
+`/etc/profile` and `~/.profile`.
 
-Inix has no `fork`, so a subshell (`( list )`, `$(cmd)`, a builtin or
-loop in a pipeline or in the background) is a new `sh` started with the
-variables and functions of this one.  In a script, the last command of
-a pipeline runs in the shell itself: `ls | while read f; do n=$((n +
-1)); done` counts into `n`.
+### 4.3.1. Subshells without fork
 
-**Editing.**  Lines are edited as in other shells: ^A, ^E, ^W, ^U, ^K,
-^Y and the cursor keys.
+The kernel has no `fork`, so the shell cannot copy itself.  A subshell
+(`( list )`, `$(cmd)`, or a builtin, loop or function in a pipeline or
+in the background) is a new `sh` process, started with the variables,
+functions, options and traps of this one.  Scripts see no difference,
+except one that POSIX allows: in a script, the last command of a
+pipeline runs in the shell itself, so
 
-**History.**  Up and Down go through the history, among the lines that
-start with what is typed, and ^R searches it.  The history is kept in
+    $ n=0; ls | while read f; do n=$((n + 1)); done; echo $n
+
+prints the number of files, as in ksh and zsh rather than as in a
+forking `sh`.
+
+### 4.3.2. Editing, history and completion
+
+Lines are edited as in other shells: ^A, ^E, ^W, ^U, ^K, ^Y and the
+cursor keys.  Up and Down go through the history, among the lines that
+begin with what is typed; ^R searches it.  History is kept in
 `~/.sh_history`.
 
-**Completion.**  Tab completes commands, `$VARIABLES`, and a command's
-options and arguments from its manual page:
+Tab completes commands, `$VARIABLES`, and a command's options and
+arguments, taken from its manual page:
 
-- `ls -<Tab>` lists the options, with what each does;
-- `sudo -u <Tab>` lists the users;
-- `kill <Tab>` lists the processes;
-- words with no page to go on complete as file names.
+    $ ls -<Tab>          lists ls's options, each with what it does
+    $ sudo -u <Tab>      lists the users
+    $ kill <Tab>         lists the processes
 
-**Suggestions.**  As you type, the shell suggests in grey how the line
-may go on, from the history or a sole completion.  Right takes the
-suggestion, and ^Right takes a word of it.
+As you type, the shell suggests in grey how the line may go on, from
+the history or a sole completion.  Right accepts the suggestion, and
+^Right accepts a word of it.
 
-**Jobs.**  Each pipeline is a job, a process group of its own.
+### 4.3.3. Jobs
 
-- ^C interrupts the job in the foreground, and ^Z stops it.
-- `jobs` lists them, `fg %2` brings job 2 back, and `bg` continues the
-  last one in the background.
-- A background job that reads the terminal is stopped until it is
-  brought to the foreground.
+Each pipeline is a job, in a process group of its own.  ^C interrupts
+the job in the foreground and ^Z stops it; `jobs` lists the jobs, `fg
+%2` brings job 2 back, and `bg` continues the last one in the
+background.  A background job that reads from the terminal is stopped
+until it is brought to the foreground.
 
-## Manual pages
+## 4.4. Getting help
 
-Every command has a manual page: `man ls`, `man 5 sudoers`, and
-`man -k word` to search.  A page sits beside its program's source
-(`bin/ls/ls.1`).  It is plain text with a few lines that say what the
-options and arguments are (`.opt -u user`, `.args command`), which
-`man` shows and the shell completes from.  `man 5 man` describes the
-format.
+Every command has a manual page:
 
-## Editing files
+    $ man ls
+    $ man 5 sudoers
+    $ man -k file          # search the pages' one-line descriptions
 
-`vi file` edits a file on the screen.  It has the commands most used of
-other vi editors: motions (`w`, `b`, `f`, `G`, `/pattern`), operators
-with them (`dw`, `c$`, `y3j`, `dd`), `p`, `u` and `^R` to undo and redo,
-`.` to repeat, and `:w`, `:q`, `:wq`, `:s/re/text/g`.  `man vi` lists
-them all.
+A page sits beside its program's source (`bin/ls/ls.1`).  Pages are
+plain text with a few directives (`.opt -u user`, `.args command`)
+that `man` formats and the shell completes from; man(5) describes the
+format.  Ports install their own pages in `/local/share/man`, but
+`man` cannot format troff, so those are of limited use.
 
-The usual tools work on text in pipelines and scripts: `grep`, `sed`,
+This handbook is in `/data/src/share/doc` on a running system, beside
+the source.
+
+## 4.5. Editing files and working with text
+
+`vi file` edits a file on the screen.  It has the commands most used
+of other vi editors: motions (`w`, `b`, `f`, `G`, `/pattern`),
+operators with them (`dw`, `c$`, `y3j`, `dd`), `p`, `u` and ^R to undo
+and redo, `.` to repeat, and `:w`, `:q`, `:wq`, `:s/re/text/g`.  vi(1)
+lists them all.  Ports add `less` and others (Chapter 9).
+
+The usual text tools are there: `grep`, `sed`, `awk` (from a port),
 `sort`, `uniq`, `cut`, `tr`, `head`, `tail`, `wc`, `tee`, `xargs`,
-`diff`, `cmp`, `expr`, `seq`, `basename`, `dirname`, `realpath`,
-`readlink` and `mktemp`.  For example:
+`diff`, `patch`, `cmp`, `expr`, `seq`, `find`, and `tar`, `gzip` and
+`gunzip` for archives:
 
-    cut -d: -f1,7 /etc/passwd | sort
-    grep -rl TODO /data/src | xargs grep -c TODO
-    sed -i 's/old/new/g' file
+    $ cut -d: -f1,7 /etc/passwd | sort
+    $ grep -rl TODO /data/src/sys | xargs grep -c TODO
+    $ sed -i 's/old/new/g' file
 
-## The file system
+## 4.6. The file system layout
 
 | Path | What it is |
 |---|---|
-| `/bin`, `/sbin` | commands, from the initrd (read-only) |
-| `/share/man`, `/share/keymaps` | manual pages, keymaps |
-| `/etc` | configuration: `passwd`, `group`, `shadow`, `sudoers`, `rc`, `localtime`, `motd`, `timed.conf`, `syslog.conf`, `crontab` (the data partition's, bound over the initrd's) |
-| `/home`, `/root` | the data partition's |
-| `/tmp` | your own: `$HOME/tmp`, bound there when you log in |
-| `/var` | the data partition's: `/var/log` (the log, syslogd(8)), `/var/cron` (crontabs) |
-| `/dev` | `null`, `zero`, `random`, ..., and `tty`, your terminal |
-| `/proc` | the processes: `cat /proc/$$/status`, `cat /proc/$$/ns`, `echo stop > /proc/N/ctl` |
-| `/data` | the data partition itself (ext4), with the system's source in `/data/src` |
-| `/boot` | the EFI system partition (FAT32): the loader, the kernel, the initrd |
-| `/srv` | the services: `ls /srv`, `ls /srv/blk` |
+| `/bin`, `/sbin` | commands, from the initrd (read-only); `/bin` also shows the ports' commands from `/local/bin` |
+| `/share` | manual pages, keymaps, time zones |
+| `/etc` | configuration (the data partition's, bound over the initrd's) |
+| `/home`, `/root` | home directories (the data partition's) |
+| `/tmp` | your own temporary directory: `$HOME/tmp`, bound there when you log in |
+| `/var` | logs (`/var/log`), crontabs (`/var/cron`), run-time files (`/var/run`) |
+| `/local` | software installed from ports (Chapter 9) |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `tty`, your terminal |
+| `/proc` | one directory per process: `status`, `ns`, `ctl` |
+| `/srv` | the system's services, by name: `ls /srv`, `ls /srv/blk` |
+| `/data` | the data partition itself, with the source tree in `/data/src` |
+| `/boot` | the EFI system partition: the loader, the kernel and the initrd |
 | `/mnt` | for mounting by hand |
 
-`mount` lists what is mounted (in your namespace), `df` how full each
-file system is, and `lsblk` the disks and partitions.  To mount another
-partition:
+The root is the initrd, a tar archive loaded with the kernel and
+served read-only from memory.  Everything that changes lives on the
+data partition, and `/etc/rc` binds its directories over the root's at
+boot (Chapter 5).  So a system whose data partition is damaged still
+boots, with the initrd's `/etc`, and root can still log in to repair
+it.
 
-    mount -t ext2fs blk/sd1p1 /mnt
-    umount /mnt
+`/srv` is worth a look.  It lists every service the system has, as
+files: the disks (`/srv/blk/sd0`), the network (`/srv/inet`), the
+console, the authentication server.  A program reaches a service by
+looking its name up there, and a process without `/srv/inet` in its
+view cannot reach the network at all.
 
-Each login has a namespace of its own, so that mount is seen only in
-this session.  For every session, use `sudo mount`.
+`/proc` shows processes as files:
 
-**Disks.**  Each disk and partition is also a file, `/srv/blk/<name>`,
-that root may read and write like any other, with `dd` for instance.
-`gpt` shows and edits partition tables; `mkfs.ext2` (`-j` for ext3)
-and `mkfs.fat` make file systems; `fsck.ext2` and `fsck.fat` check them
-when unmounted, and repair them with `-y`:
+    $ cat /proc/$$/status       # this shell: its name, ids, memory, state
+    $ cat /proc/$$/ns           # its namespace's mount table
+    $ echo stop > /proc/1234/ctl
 
-    gpt show /srv/blk/sd1
-    mkfs.ext2 -j /srv/blk/sd1p1
-    fsck.ext2 /srv/blk/sd1p1
+`mount` lists what is mounted, `df` how full each file system is, and
+`lsblk` the disks and partitions.  Chapter 6 covers storage.
 
-**Namespaces.**  Each process has its own view of the files.
-`ns sh` starts a shell whose mounts and binds are its own, with no root
-needed:
+## 4.7. Your own view of the files
 
-    ns sh
-    mount -b /data/src /mnt       # only this shell and its children see it
+Each process sees the files through its own *namespace*, a mount table
+it inherits from its parent and may change without affecting anyone
+else.  Each login session has its own, so a mount made in one session
+is seen only there, and mounting in your own namespace needs no root.
 
-Directories can also be put together, as Plan 9 does: in your session,
-`mount -p $HOME/bin /bin` makes `/bin` show your commands and
-then the system's (see `man mount`).
+    $ ns sh                         # a shell with a namespace of its own
+    $ mount -b /data/src /mnt       # only this shell and its children see it
 
-`ns -n /bin -n /tmp -n /srv/pipe sh` starts one that sees only those
-paths, and so can use pipes but not the network.  See `man ns` and
-[namespaces.md](namespaces.md).
+Directories can be combined, as in Plan 9.  `mount -p dir path` puts
+`dir` in front of `path`, so that a name is looked up in `dir` first:
 
-## Things to try
+    $ mount -p $HOME/bin /bin       # your commands first, then the system's
 
-    ls -l /bin
-    id; ls -l /etc
-    cat /data/README
-    grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
-    ls /bin | grep '^c' | wc -l
-    ps; lsblk; mount; uptime; free; date; dmesg
-    sleep 100           # then ^C
-    sleep 100 &         # then: kill $!
-    ls /srv /srv/blk
+`ns -n` starts a command that sees only the paths you name, which
+makes a cheap sandbox:
 
-The network, through QEMU's NAT (the host is 10.0.2.2):
+    $ ns -n /bin -n /tmp -n /srv/pipe sh
 
-    ifconfig; route; netstat
-    ping -c 3 10.0.2.2; host example.com
-    ping -c 3 fec0::2   # IPv6: QEMU's host, through the prefix its router gives
-    fetch http://example.com/
-    nc -l 80            # with QEMU_NET="-nic user,model=e1000e,hostfwd=tcp::8080-:80",
-                        # then on the host: nc localhost 8080
+This shell can run commands and use pipes, but cannot reach the
+network, the disks, or anyone's files outside `/tmp`.  Chapter 8
+covers namespaces and jails, and Chapter 14 how they work.
 
-The keyboard:
+## 4.8. Things to try
 
-    keymap -l           # the keymaps there are
-    keymap de           # German, with AltGr and dead keys
-
-The time zone is `/etc/localtime`, a POSIX TZ string (`man 5
-localtime`), or `$TZ`; `tzset` sets it, by a zone's name or a rule:
-
-    tzset -l Europe     # the zones of /share/zoneinfo, with their rules
-    tzset Europe/Berlin # as root; running programs follow at once
-    TZ=Asia/Tokyo date  # another zone, for one command
-
-The clock is kept by NTP (`/etc/timed.conf`):
-
-    ntpdate             # how the clock is kept
-    ntpdate -q pool.ntp.org
-    date 202701010000   # as root; timed sets it, and the hardware clock
-
-The log, and jobs at times:
-
-    logger hello; tail /var/log/messages
-    crontab -e          # then a line such as: */5 * * * * date
-    tail /var/log/cron  # what the jobs did
+    $ ls -l /bin; ls /srv /srv/blk
+    $ ps; lsblk; mount; uptime; free; date; dmesg
+    $ grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
+    $ sleep 100 &        # then: kill $!
+    $ ping -c 3 10.0.2.2; host example.com
+    $ fetch https://example.com/
+    $ keymap -l          # the keymaps; as root, keymap de switches
+    $ TZ=Asia/Tokyo date
+    $ logger hello; sudo tail /var/log/messages

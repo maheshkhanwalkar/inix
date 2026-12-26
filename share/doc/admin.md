@@ -1,0 +1,263 @@
+# Chapter 5. Configuration and Services
+
+## 5.1. Synopsis
+
+This chapter covers the everyday administration of a running system:
+where configuration lives, how the system starts its services, and
+how to manage users, privileges, logs, scheduled jobs, the clock,
+keyboards and resource limits.
+
+After reading this chapter, you will know:
+
+- which files in `/etc` configure what;
+- what happens between the kernel starting init and the login prompt,
+  and how to start a service of your own at boot;
+- how to add and change users and groups, and grant `sudo`;
+- how the system log works, and where to find it;
+- how to schedule jobs with `cron`;
+- how the clock is kept, and how to set the time zone;
+- how to change the keymap and resource limits.
+
+Before reading this chapter, you should know how to log in and use the
+shell (Chapter 4).  Most commands here need root, so run them as root
+or with `sudo`.
+
+## 5.2. Configuration files
+
+Configuration lives in `/etc`.  The initrd has a read-only copy, and
+the data partition a writable one, which `/etc/rc` binds over it at
+boot.  Edit the files with `vi`; changes to the writable copy survive
+reboots and new builds of the image.
+
+| File | What it configures | Manual |
+|---|---|---|
+| `/etc/rc` | what runs at boot, after the system servers | Section 5.3 |
+| `/etc/passwd`, `/etc/group` | users and groups | passwd(5), group(5) |
+| `/etc/shadow` | password hashes (root only, mode 600) | passwd(5) |
+| `/etc/sudoers` | who may run what with `sudo` | sudoers(5) |
+| `/etc/limits` | resource limits for login sessions | limits(5) |
+| `/etc/syslog.conf` | where the system log goes | syslog.conf(5) |
+| `/etc/crontab` | the system's scheduled jobs | crontab(5) |
+| `/etc/timed.conf` | the NTP servers the clock is kept by | timed.conf(5) |
+| `/etc/localtime` | the time zone | localtime(5) |
+| `/etc/motd` | the message shown at login | |
+| `/etc/resolv.conf`, `/etc/hosts` | name resolution (optional) | Chapter 7 |
+| `/etc/wpa_supplicant.conf` | Wi-Fi networks (with the port) | Chapter 7 |
+
+> **Note:** if the data partition cannot be mounted, `/etc` stays the
+> initrd's copy.  The system still boots and root can log in, with
+> the default configuration, to repair it.
+
+## 5.3. The boot sequence and /etc/rc
+
+The kernel starts one process, init.  init starts the system servers
+from the initrd, in a fixed order, waiting for each to say it is ready
+before starting the next (Chapter 13 has the list and the reasons for
+the order).  Then it runs `/etc/rc` with the shell, waits for it to
+finish, and starts `login` on each terminal.
+
+The default `/etc/rc`:
+
+1. sets the keymap (`keymap us`);
+2. mounts the boot disk's EFI system partition at `/boot` and its data
+   partition at `/data`;
+3. binds the data partition's `etc`, `home`, `root`, `tmp` and `var`
+   over the root's read-only directories, and `local` at `/local`,
+   with `/local/bin` added behind `/bin`;
+4. starts `syslogd` and `cron` in the background;
+5. starts `wpa_supplicant` on `wl0`, if the port is installed, the
+   Wi-Fi driver found a card, and `/etc/wpa_supplicant.conf` exists.
+
+There is no service manager.  To run a program at boot, add it to
+`/etc/rc`, in the background if it runs on:
+
+    # Our web server, logging to syslog.
+    /local/bin/httpd -s &
+
+`/etc/rc` runs as root, in the system's namespace, before anyone logs
+in.  Programs started from it run on after it finishes.  If one exits,
+nothing restarts it.
+
+## 5.4. Users and groups
+
+Users are in `/etc/passwd`, groups in `/etc/group`, and password
+hashes in `/etc/shadow`.  The formats are the traditional ones.
+Hashes are PBKDF2 with HMAC-SHA256, 20000 iterations and a random
+salt.
+
+| Command | What it does |
+|---|---|
+| `adduser [-c "full name"] name` | a new user, with the next free id from 1000, a group of their own, a home directory in `/home`, and a password asked for last |
+| `usermod` | change a user: their full name (`-c`), home (`-d`, `-m` to move it), shell (`-s`), groups (`-G`, `-aG` to add), name (`-l`); lock (`-L`) or unlock (`-U`) |
+| `userdel [-r] name` | remove a user, and with `-r` their home directory |
+| `groupadd [-g gid] name`, `groupdel name` | add or remove a group |
+| `passwd [user]` | change a password: your own, or as root anyone's |
+| `groups`, `id` | the groups you are in |
+
+For example, a new user who may use `sudo`:
+
+    # adduser -c "Ann Smith" ann
+    Password:
+    Retype password:
+    # usermod -aG wheel ann
+
+A new account is locked until it has a password.
+
+> **Note:** Inix has no set-user-id programs.  `login`, `su`,
+> `passwd` and `sudo` ask a server, authd, which is the only process
+> that reads `/etc/shadow`.  Chapter 13 describes how.
+
+## 5.5. su and sudo
+
+`su [user]` starts a shell as another user (root by default), after
+asking for that user's password.  The new shell has a fresh
+namespace, so nothing the previous user arranged follows it.
+
+`sudo command` runs one command as root, or with `-u user` as another
+user, after asking for your own password.  `/etc/sudoers` says who may
+run what:
+
+    # who       host=(as whom) [NOPASSWD:] commands
+    root        ALL=(ALL) ALL
+    %wheel      ALL=(ALL) ALL
+    bob         ALL=(root) /sbin/shutdown, /sbin/mount, /sbin/umount
+    backup      ALL=(root) NOPASSWD: /bin/cat /root/*
+
+`who` is a user, `%group` or `ALL`, and the host is always `ALL`.
+Commands are `ALL` or absolute paths, each with an optional pattern
+for its arguments (`""` for none).  The last rule that matches counts.
+Changes apply at once: authd reads the file at each `sudo`.  sudoers(5)
+lists what of the usual format is understood.
+
+A command run with `sudo` is started by authd, not by `sudo` itself,
+so that a rule allowing only some commands can be enforced.  It runs
+in the system's namespace, with your terminal, working directory and
+process group, and a fresh environment.  This has one visible
+consequence: something mounted only in your session is not seen by a
+command run with `sudo`, and something mounted with `sudo mount` is
+seen by everyone (Chapter 8).
+
+A wrong password bars that user from that caller for one second, so
+guessing is slow.
+
+## 5.6. The system log
+
+`syslogd` keeps the system log.  Programs log with syslog(3), which
+sends each message as a datagram to the local socket `/dev/log`, and
+syslogd writes it to the files `/etc/syslog.conf` names for its
+facility and level:
+
+    *.notice;auth,authpriv,cron.none   /var/log/messages
+    auth,authpriv.info                 /var/log/authlog
+    cron.info                          /var/log/cron
+    *.err                              /dev/console
+
+So most messages go to `/var/log/messages`, logins and `sudo` to
+`/var/log/authlog`, `cron`'s jobs to `/var/log/cron`, and errors to the
+console too.  The files are readable by root only.
+
+    $ logger "something happened"
+    # tail /var/log/messages
+
+The kernel's own messages are not in the system log: `dmesg` shows
+them, from the kernel's ring buffer.
+
+## 5.7. Scheduled jobs: cron
+
+`cron` runs the jobs of `/etc/crontab` and of users' crontabs, in the
+format of crontab(5):
+
+    # minute hour day month weekday  command
+    */5      *    *   *     *        date >> /tmp/ticks
+    0        3    *   *     0        /root/bin/backup
+
+Users edit their own crontab with `crontab -e`, list it with `crontab
+-l`, and remove it with `crontab -r`.  Root may edit anyone's with
+`-u user`.  Crontabs are kept in `/var/cron/tabs`, which only cron
+writes: `crontab` asks cron to change them, as it asks authd for
+passwords.
+
+A job runs as its user, in the system's namespace, and its output
+goes to the log (`/var/log/cron`).
+
+## 5.8. The clock and time zones
+
+### 5.8.1. How the clock is kept
+
+The kernel keeps the time of day, but changes it only when the time
+server, `timed`, tells it to.  `timed` keeps the clock by NTP, asking
+the servers in `/etc/timed.conf` in turn:
+
+    server pool.ntp.org
+
+An offset of more than 128 ms is stepped; a smaller one is slewed, the
+clock running 500 ppm fast or slow until it is made up, so time never
+goes backwards.  While a server answers, the kernel writes the time to
+the hardware clock every half hour, as the BSDs do, so the next boot
+starts close to right.
+
+`ntpdate` shows how the clock is kept, or sets it now:
+
+    $ ntpdate                   # the time, whether synchronized, timed's last answer
+    $ ntpdate -q pool.ntp.org   # ask a server, change nothing
+    # ntpdate                   # set the clock from timed.conf's servers now
+
+`date` shows the time, and as root sets it (`date 202701011200`), in
+which case timed steps the clock and the hardware clock with it.
+
+### 5.8.2. Time zones
+
+The clock keeps UTC.  The time zone, in `/etc/localtime`, only says
+how times are shown.  `tzset` sets it, by a zone's name or a POSIX TZ
+rule, and running programs follow at once:
+
+    $ tzset -l Europe               # the zones of /share/zoneinfo, with their rules
+    # tzset Europe/Berlin
+    # tzset 'CET-1CEST,M3.5.0,M10.5.0/3'
+    $ TZ=Asia/Tokyo date            # another zone, for one command
+
+## 5.9. Keymaps
+
+The keymap says what the keyboard's keys type.  It is kept by the
+seat server for every terminal at once, and set with `keymap`:
+
+    $ keymap -l          # the keymaps there are: us, uk, de
+    # keymap de          # German, with AltGr and dead keys
+
+`/etc/rc` sets the keymap at boot; change its `keymap us` line to keep
+another.  Keymaps are text files in `/share/keymaps`, in the format of
+keymap(5).
+
+## 5.10. Resource limits
+
+Each process has POSIX resource limits, inherited by its children.
+`ulimit` in the shell shows and lowers them:
+
+    $ ulimit -a
+    $ ulimit -c 0        # no core files
+    $ ulimit -v 1048576  # at most 1 GiB of memory
+
+The kernel enforces the limits on CPU time, memory (`-v`), the main
+thread's stack and the number of threads per user; the C library
+enforces the limit on open files.  A login session starts with the
+limits `/etc/limits` gives its user or group:
+
+    # who      limit     soft       hard
+    *          core      0          0
+    *          nproc     1024       1024
+
+Limits on a group of processes together, rather than on each, are a
+jail's (Chapter 8).
+
+## 5.11. Shutting down
+
+`shutdown -p` (or `poweroff`) powers the machine off, `shutdown -r`
+(or `reboot`) restarts it, and `shutdown -h` halts it.  Each asks
+init, which unmounts every file system in reverse order, forcibly if
+files are still open, so that each is written back and left clean.
+Only root may shut the system down.
+
+File systems commit their changes every five seconds, so a crash or a
+power cut loses at most the last few seconds' changes.  ext4's journal
+keeps the file system consistent across one; FAT and ext2 without a
+journal may need `fsck` afterwards (Chapter 6).
