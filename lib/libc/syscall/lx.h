@@ -189,4 +189,16 @@ long lx_getsockopt(int fd, int level, int opt, void *val, socklen_t *len);
 /* proc.c: a child posix_spawn started, kept by its handle until waited for */
 void child_add(int pid, int handle);
 
+/* spawn.c: execve's process, with what exec passes on; its handle (kept) */
+long spawn_exec(const char *path, char *const argv[], char *const envp[],
+		unsigned flags, int pgid, int *pid);
+
+/* vfork.c: fork and vfork's child, which runs in its parent until it execs */
+bool vfork_child(void);
+void vfork_keep_sig(int sig);
+long vfork_setpgid(int pid, int pgid);
+_Noreturn void vfork_exit(int status);
+int ghost_reap(int pid, int *status);
+long lx_execve(const char *path, char *const argv[], char *const envp[]);
+
 #endif

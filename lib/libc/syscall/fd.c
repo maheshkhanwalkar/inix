@@ -128,6 +128,29 @@ int fd_install_at(struct ofile *of, int fd, bool exec)
 	return fd;
 }
 
+/* vfork's (vfork.c): the whole table kept, with references, and put back. */
+void fd_table_save(struct ofile **of, bool *exec)
+{
+	LOCK(table_lock);
+	for (int fd = 0; fd < FD_MAX; fd++) {
+		if ((of[fd] = table[fd]))
+			a_inc(&of[fd]->refs);
+		exec[fd] = cloexec[fd];
+	}
+	UNLOCK(table_lock);
+}
+
+/* (The table's files take the place of the kept ones in of[], and go.) */
+void fd_table_restore(struct ofile **of, const bool *exec)
+{
+	LOCK(table_lock);
+	for (int fd = 0; fd < FD_MAX; fd++)
+		of[fd] = place(of[fd], fd, exec[fd]);
+	UNLOCK(table_lock);
+	for (int fd = 0; fd < FD_MAX; fd++)
+		of_put(of[fd]);
+}
+
 bool fd_cloexec(int fd)
 {
 	return fd >= 0 && fd < FD_MAX && cloexec[fd];

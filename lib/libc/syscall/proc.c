@@ -74,7 +74,9 @@ long lx_wait4(int pid, int *status, int options, struct rusage *ru)
 
 	if (options & ~(WNOHANG | WUNTRACED | WCONTINUED))
 		return -EINVAL;
-	long r = sys_waitpid(pid, options, &st);
+	long r = ghost_reap(pid, &st);          /* (a vfork child that exited: vfork.c) */
+	if (r == 0)
+		r = sys_waitpid(pid, options, &st);
 	if (r > 0 && (WIFEXITED(st) || WIFSIGNALED(st)))
 		child_gone(r);
 	if (r > 0 && status)
@@ -157,10 +159,13 @@ long lx_exit(int status)
 /*
  * The process ends (exit and _exit both).  As the kernel would on Unix,
  * we close the descriptors, so that the servers know the files are no
- * longer ours: a pipe's reader sees the end, say.
+ * longer ours: a pipe's reader sees the end, say.  A vfork child's
+ * _exit returns to its parent (vfork.c).
  */
 long lx_exit_group(int status)
 {
+	if (vfork_child())
+		vfork_exit(status);
 	fd_close_all();
 	sys_exit(status & 0xff);
 }

@@ -12,6 +12,7 @@ libc-syscall-y := \
 	lib/libc/syscall/socket.c \
 	lib/libc/syscall/spawn.c \
 	lib/libc/syscall/start.c \
+	lib/libc/syscall/vfork.c \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/inet.c \
 	lib/libc/inix/ns.c \

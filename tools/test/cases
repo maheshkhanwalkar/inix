@@ -422,6 +422,10 @@ Read-only file system
 $ /tests/musltest
 ^musltest: 0 failed$
 
+== fork and vfork, then exec or exit (forktest)
+$ /tests/forktest
+^forktest: 0 failed$
+
 == what a user must not do (sectest)
 $ sudo -u user /tests/sectest
 ^sectest: 0 failed$

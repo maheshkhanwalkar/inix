@@ -395,6 +395,23 @@ static void spawn_signals(const posix_spawnattr_t *attr, struct spawn_opts *opts
 }
 
 /*
+ * execve's (vfork.c): path as a process given what exec passes on: the
+ * descriptors not close-on-exec, the directory, the signals ignored and
+ * blocked; in process group pgid with SPAWN_SETPGID.  Its handle, kept
+ * for waitpid, or a negative errno.
+ */
+long spawn_exec(const char *path, char *const argv[], char *const envp[],
+		unsigned flags, int pgid, int *pid)
+{
+	struct spawn_opts opts = { .pid = pid, .flags = flags, .pgid = pgid };
+	spawn_signals(NULL, &opts);
+	long r = spawnve(path, argv, envp, &opts);
+	if (r >= 0)
+		child_add(*pid, r);
+	return r;
+}
+
+/*
  * posix_spawn: the file actions are done on a copy of our descriptor
  * table, which becomes the child's, less the descriptors then marked
  * close-on-exec; those it opens are opened here.

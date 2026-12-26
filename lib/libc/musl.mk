@@ -32,6 +32,11 @@ LIBC_HEADERS := $(patsubst $(MUSL)/include/%,$(LIBC_INC)/%,$(MUSL_PUB_H)) \
 $(LIBC_INC)/%.h: $(MUSL)/include/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
+# fork returns twice, as vfork does (lib/libc/syscall/vfork.c): so the
+# compiler is told, as it knows of vfork by its name.
+$(LIBC_INC)/unistd.h: $(MUSL)/include/unistd.h lib/libc/unistd.sed
+	@mkdir -p $(dir $@)
+	$(Q)sed -f lib/libc/unistd.sed $< > $@
 $(LIBC_INC)/bits/%.h: $(MUSL)/arch/$(MACHINE_ARCH)/bits/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
@@ -71,7 +76,9 @@ MUSL_DIRS  := $(wildcard $(MUSL)/src/*) $(MUSL)/src/malloc/mallocng
 MUSL_BASE  := $(sort $(wildcard $(addsuffix /*.c,$(MUSL_DIRS))))
 MUSL_ARCH  := $(sort $(wildcard $(addsuffix /$(MACHINE_ARCH)/*.[csS],$(MUSL_DIRS))))
 INIX_MUSL  := $(sort $(wildcard lib/libc/musl/*/*.[csS] lib/libc/musl/*/$(MACHINE_ARCH)/*.[csS]))
-INIX_KEYS  := $(foreach f,$(INIX_MUSL),$(call musl-key,$(f:lib/libc/musl/%=%)))
+# (And musl's fork and _Fork go: process/<arch>/vfork.S is all three.)
+INIX_KEYS  := $(foreach f,$(INIX_MUSL),$(call musl-key,$(f:lib/libc/musl/%=%))) \
+	      process/fork process/_Fork
 ARCH_KEYS  := $(foreach f,$(MUSL_ARCH),$(call musl-key,$(f:$(MUSL)/src/%=%)))
 MUSL_SRCS  := $(foreach f,$(MUSL_BASE),$(if $(filter $(call musl-key,$(f:$(MUSL)/src/%=%)), \
 			$(ARCH_KEYS) $(INIX_KEYS)),,$(f))) \
@@ -112,7 +119,7 @@ LIBC_INIX_CFLAGS := $(filter-out -std=c99 $(addprefix -I,$(MUSL_INC_DIRS)),$(MUS
 # Copies of musl's files, changed a little, are built as musl's own,
 # beside the directory they come from.
 MUSL_COPIES := lib/libc/musl/network/resolvconf.c lib/libc/musl/thread/pthread_cancel.c \
-	lib/libc/musl/time/__tz.c
+	lib/libc/musl/time/__tz.c lib/libc/musl/exit/exit.c
 
 $(MUSL_O)/obj/%.o: CFLAGS_LIBC = $(MUSL_CFLAGS)
 $(MUSL_O)/obj/lib/libc/%.o: CFLAGS_LIBC = $(LIBC_INIX_CFLAGS)
