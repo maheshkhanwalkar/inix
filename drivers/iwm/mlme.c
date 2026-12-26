@@ -487,11 +487,6 @@ void iwm_rx_mgmt(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 
 /* ------------------------------------------------------------- joining */
 
-static void mac_str(char *s, const uint8_t *a)
-{
-	sprintf(s, "%02x:%02x:%02x:%02x:%02x:%02x", a[0], a[1], a[2], a[3], a[4], a[5]);
-}
-
 /* What the network's beacon (from the scan) says: rates, DTIM. */
 static void node_from_bss(struct iwm_node *ni, const struct iwm_bss *b)
 {
@@ -527,7 +522,6 @@ static void reject(struct iwm_softc *sc, uint16_t status, bool timed_out)
  */
 int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie)
 {
-	char bssid[18];
 	if (sc->state >= WLAN_STATE_JOINING)
 		iwm_leave(sc, IEEE80211_REASON_ASSOC_LEAVE, true, true);
 
@@ -543,9 +537,6 @@ int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie
 	memcpy(ni->req_ie, ie, a->ie_len);
 	ni->req_ie_len = a->ie_len;
 	node_from_bss(ni, b);
-	mac_str(bssid, ni->bssid);
-	printf("%s: joining \"%.*s\" (%s, channel %u, %d dBm)\n", sc->name, ni->ssid_len,
-	       ni->ssid, bssid, ni->channel, ni->rssi);
 
 	sc->state = WLAN_STATE_JOINING;
 	const char *step = "radio context";
@@ -569,7 +560,6 @@ int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie
 	step = "authentication";
 	if ((err = exchange(sc, send_auth, "authentication")))
 		goto refused;
-	printf("%s: authenticated\n", sc->name);
 	step = "association";
 	if ((err = exchange(sc, send_assoc, "association")))
 		goto refused;
@@ -608,7 +598,6 @@ int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie
 	sc->ra_start = sc->ra_frames = sc->ra_retried = 0;
 	unprotect_session(sc);
 
-	printf("%s: associated (id %u)\n", sc->name, ni->aid);
 	struct wlan_ev_assoc e = { .channel = ni->channel, .req_ie_len = ni->req_ie_len,
 				   .resp_ie_len = sc->resp_ie_len };
 	memcpy(e.bssid, ni->bssid, 6);
@@ -655,8 +644,10 @@ void iwm_leave(struct iwm_softc *sc, uint16_t reason, bool local, bool tell)
 	sc->ptk.valid = false;
 	for (int i = 0; i < 4; i++)
 		sc->gtk[i].valid = false;
-	if (was_up)
+	if (was_up) {
+		printf("%s: link down\n", sc->name);
 		iwm_link_changed(sc);
+	}
 
 	unprotect_session(sc);
 	if (sc->lq_set)
@@ -675,7 +666,6 @@ void iwm_leave(struct iwm_softc *sc, uint16_t reason, bool local, bool tell)
 	phy_ctxt(sc, sc->nvm.channels[0].num);
 	sc->state = WLAN_STATE_IDLE;
 
-	printf("%s: left \"%.*s\"\n", sc->name, sc->ni.ssid_len, sc->ni.ssid);
 	if (tell) {
 		struct wlan_ev_status e = { .code = reason, .local = local };
 		memcpy(e.bssid, sc->ni.bssid, 6);
@@ -756,6 +746,5 @@ int iwm_set_key(struct iwm_softc *sc, const struct wlan_key *k)
 	memcpy(key->key, k->key, 16);
 	for (int i = 0; i <= IWM_MAX_TID_COUNT; i++)
 		key->rsc[i] = k->pairwise ? 0 : rsc;
-	printf("%s: %s key %u set\n", sc->name, k->pairwise ? "pairwise" : "group", k->index);
 	return 0;
 }

@@ -279,7 +279,15 @@ static long wlan_request(struct iwm_softc *sc, struct ipc_msg *req, uint8_t *buf
 		sc->rxf_count = 0;
 		if (sc->state >= WLAN_STATE_ASSOCIATED)
 			sc->state = open ? WLAN_STATE_RUNNING : WLAN_STATE_ASSOCIATED;
-		printf("%s: link %s\n", sc->name, open ? "up" : "down");
+		/*
+		 * On the console: the link coming and going, and what fails.
+		 * The steps of joining, and keys, are wpa_supplicant's to log.
+		 */
+		if (open)
+			printf("%s: link up, in \"%.*s\" (channel %u)\n", sc->name,
+			       sc->ni.ssid_len, sc->ni.ssid, sc->ni.channel);
+		else
+			printf("%s: link down\n", sc->name);
 		iwm_link_changed(sc);
 		return 0;
 	}
