@@ -3,6 +3,7 @@
  * are asked of our namespace, which passes them on to its /srv.
  */
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inix/ipc.h>
@@ -10,6 +11,8 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include "libc.h"
+
+#define SLOW_START      10      /* seconds before spawn_server says it waits */
 
 int ns_lookup(const char *name, bool wait)
 {
@@ -53,9 +56,22 @@ int spawn_server(const void *image, size_t len, char *const argv[],
 	if (proc < 0)
 		goto out;
 
-	/* Wait for the announcement, or for the child's death. */
+	/*
+	 * Wait for the announcement, or for the child's death, saying so
+	 * now and then on our standard error if that takes long: on a real
+	 * machine a driver may wait for hardware that never answers, and
+	 * the system would stop starting without a word.
+	 */
 	sys_proc_watch(proc, boot, 1);
-	long r = ipc_recv(boot, &m);
+	long r;
+	for (unsigned waited = 0;; waited += SLOW_START) {
+		r = ipc_recv_until(boot, sys_clock() + SLOW_START * 1000000000ull, &m);
+		if (r != -ETIMEDOUT)
+			break;
+		if (argv && argv[0])
+			fprintf(stderr, "%s: not started after %u seconds: still waiting\n",
+				argv[0], waited + SLOW_START);
+	}
 	if (r < 0 || IPC_LABEL(m.tag) != SRV_ANNOUNCE || !(m.tag & IPC_TAG_HANDLE)) {
 		if (r == 0 && m.token) {
 			m = (struct ipc_msg){ .w = { -EPROTO } };

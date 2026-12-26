@@ -28,7 +28,8 @@ int fd_handle(int fd);
  * Start a server: spawn it and wait until it announces its endpoint
  * with server_announce().  Returns the process handle and stores a
  * handle to the server's endpoint in *ep; fails with -ECHILD if the
- * server dies first.
+ * server dies first.  If it takes longer than 10 seconds, it says so on
+ * standard error (every 10 seconds) while it waits.
  */
 int spawn_server(const void *image, size_t len, char *const argv[],
 		 const struct spawn_opts *opts, int *ep);
