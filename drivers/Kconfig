@@ -46,8 +46,8 @@ config DRV_IWM
 	help
 	  Intel's Wireless 3165 card (iwm0).  Its firmware comes from the
 	  net/iwm-firmware port, in /local (IWM_FIRMWARE, next).  So far
-	  the driver starts the card and says what it is (its address,
-	  bands): scanning and joining networks are still to come.
+	  the driver starts the card and scans (wifi(8)): joining networks
+	  is still to come.
 
 config IWM_FIRMWARE
 	bool "Intel wireless firmware in the image (net/iwm-firmware)"

@@ -81,7 +81,7 @@ static bool poll_bit(struct iwm_softc *sc, unsigned reg, uint32_t bits, uint32_t
  * The "NIC lock": keep the card awake, so that its internal registers
  * (periphery, "prph") and memory can be reached.  Nested.
  */
-static bool nic_lock(struct iwm_softc *sc)
+bool iwm_nic_lock(struct iwm_softc *sc)
 {
 	if (sc->nic_locks > 0) {
 		sc->nic_locks++;
@@ -98,7 +98,7 @@ static bool nic_lock(struct iwm_softc *sc)
 	return false;
 }
 
-static void nic_unlock(struct iwm_softc *sc)
+void iwm_nic_unlock(struct iwm_softc *sc)
 {
 	if (sc->nic_locks > 0 && --sc->nic_locks == 0)
 		clrbits(sc, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ);
@@ -121,10 +121,10 @@ static void write_prph(struct iwm_softc *sc, uint32_t addr, uint32_t v)
 static int set_bits_mask_prph(struct iwm_softc *sc, uint32_t reg, uint32_t bits,
 			      uint32_t mask)
 {
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	write_prph(sc, reg, (read_prph(sc, reg) & mask) | bits);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 	return 0;
 }
 
@@ -141,12 +141,12 @@ static int clear_bits_prph(struct iwm_softc *sc, uint32_t reg, uint32_t bits)
 /* Write dwords words (zeros, if vals is NULL) into the card's memory. */
 static int write_mem(struct iwm_softc *sc, uint32_t addr, const uint32_t *vals, int dwords)
 {
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	iwm_write(sc, IWM_HBUS_TARG_MEM_WADDR, addr);
 	for (int i = 0; i < dwords; i++)          /* (the address goes on by itself) */
 		iwm_write(sc, IWM_HBUS_TARG_MEM_WDAT, vals ? vals[i] : 0);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 	return 0;
 }
 
@@ -203,7 +203,9 @@ static void reset_tx_ring(struct iwm_softc *sc, struct iwm_tx_ring *ring)
 	memset(ring->desc.va, 0, ring->desc.size);
 	/* (7000 family: locked while commands are out; see iwm_send_cmd.) */
 	if (ring->qid == sc->cmdqid && ring->queued > 0)
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
+	if (ring->qid == sc->cmdqid)
+		memset(sc->cmd_pending, 0, sizeof(sc->cmd_pending));
 	ring->queued = 0;
 	ring->cur = 0;
 }
@@ -289,6 +291,53 @@ static void ict_reset(struct iwm_softc *sc)
 
 static void notif_intr(struct iwm_softc *sc);
 
+static int read_mem(struct iwm_softc *sc, uint32_t addr, uint32_t *vals, int dwords)
+{
+	if (!iwm_nic_lock(sc))
+		return -EBUSY;
+	iwm_write(sc, IWM_HBUS_TARG_MEM_RADDR, addr);
+	for (int i = 0; i < dwords; i++)        /* (the address goes on by itself) */
+		vals[i] = iwm_read(sc, IWM_HBUS_TARG_MEM_RDAT);
+	iwm_nic_unlock(sc);
+	return 0;
+}
+
+/*
+ * What the firmware says went wrong: the start of its error log (in its
+ * memory, where the alive message said), as one line for a photo.
+ */
+static void error_log(struct iwm_softc *sc)
+{
+	static const struct {
+		uint32_t id;
+		const char *name;
+	} names[] = {
+		{ 0x34, "NMI_INTERRUPT_WDG" }, { 0x35, "SYSASSERT" },
+		{ 0x37, "UCODE_VERSION_MISMATCH" }, { 0x38, "BAD_COMMAND" },
+		{ 0x39, "BAD_COMMAND" }, { 0x3c, "NMI_INTERRUPT_DATA_ACTION_PT" },
+		{ 0x3d, "FATAL_ERROR" }, { 0x46, "NMI_TRM_HW_ERR" },
+		{ 0x4c, "NMI_INTERRUPT_TRM" }, { 0x54, "NMI_INTERRUPT_BREAK_POINT" },
+		{ 0x5c, "NMI_INTERRUPT_WDG_RXF_FULL" }, { 0x64, "NMI_INTERRUPT_WDG_NO_RBD_RXF_FULL" },
+		{ 0x66, "NMI_INTERRUPT_HOST" }, { 0x70, "NMI_INTERRUPT_LMAC_FATAL" },
+		{ 0x71, "NMI_INTERRUPT_UMAC_FATAL" }, { 0x73, "NMI_INTERRUPT_OTHER_LMAC_FATAL" },
+		{ 0x7c, "NMI_INTERRUPT_ACTION_PT" }, { 0x84, "NMI_INTERRUPT_UNKNOWN" },
+		{ 0x86, "NMI_INTERRUPT_INST_ACTION_PT" },
+	};
+	/* (valid, error_id, ..., data1-3 at 7-9, log_pc at 20, last_cmd_id at 29) */
+	uint32_t t[30];
+	if (sc->error_event_table < 0x800000 || read_mem(sc, sc->error_event_table, t, 30) ||
+	    !t[0]) {
+		printf("%s: firmware error, no error log\n", sc->name);
+		return;
+	}
+	const char *name = "ADVANCED_SYSASSERT";
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (names[i].id == (t[1] & 0x0fffffff))
+			name = names[i].name;
+	printf("%s: firmware error %#x (%s), pc %#x, data %#x %#x %#x, last command %#x\n",
+	       sc->name, t[1], name, t[20], t[7], t[8], t[9], t[29]);
+}
+
 /* What the card has to say: the interrupt handler (see iwm_wait). */
 static void iwm_intr(struct iwm_softc *sc)
 {
@@ -329,7 +378,7 @@ static void iwm_intr(struct iwm_softc *sc)
 			printf("%s: the radio is switched off\n", sc->name);
 	}
 	if (r1 & IWM_CSR_INT_BIT_SW_ERR) {
-		printf("%s: firmware error\n", sc->name);
+		error_log(sc);
 		sc->hw_error = true;
 		return;
 	}
@@ -463,17 +512,17 @@ static int apm_init(struct iwm_softc *sc)
 	}
 
 	/* The DMA clock; L1-Active off; the radio switch's interrupt cleared. */
-	if (nic_lock(sc)) {
+	if (iwm_nic_lock(sc)) {
 		write_prph(sc, IWM_APMG_CLK_EN_REG, IWM_APMG_CLK_VAL_DMA_CLK_RQT);
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 	}
 	iwm_delay(20);
 	int err = set_bits_prph(sc, IWM_APMG_PCIDEV_STT_REG, IWM_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
 	if (err)
 		return err;
-	if (nic_lock(sc)) {
+	if (iwm_nic_lock(sc)) {
 		write_prph(sc, IWM_APMG_RTC_INT_STT_REG, IWM_APMG_RTC_INT_STT_RFKILL);
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 	}
 	return 0;
 }
@@ -511,7 +560,7 @@ int iwm_start_hw(struct iwm_softc *sc)
 
 static void disable_rx_dma(struct iwm_softc *sc)
 {
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return;
 	iwm_write(sc, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG, 0);
 	for (int i = 0; i < 1000; i++) {
@@ -520,7 +569,7 @@ static void disable_rx_dma(struct iwm_softc *sc)
 			break;
 		iwm_delay(10);
 	}
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 }
 
 void iwm_stop_device(struct iwm_softc *sc)
@@ -529,7 +578,7 @@ void iwm_stop_device(struct iwm_softc *sc)
 	sc->use_ict = false;
 
 	/* Every DMA channel stopped, and the scheduler. */
-	if (nic_lock(sc)) {
+	if (iwm_nic_lock(sc)) {
 		write_prph(sc, IWM_SCD_TXFACT, 0);
 		for (int ch = 0; ch < IWM_FH_TCSR_CHNL_NUM; ch++) {
 			iwm_write(sc, IWM_FH_TCSR_CHNL_TX_CONFIG_REG(ch), 0);
@@ -540,7 +589,7 @@ void iwm_stop_device(struct iwm_softc *sc)
 				iwm_delay(20);
 			}
 		}
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 	}
 	disable_rx_dma(sc);
 	sc->rxq.cur = 0;
@@ -549,9 +598,9 @@ void iwm_stop_device(struct iwm_softc *sc)
 		reset_tx_ring(sc, &sc->txq[q]);
 
 	/* The DMA clocks off. */
-	if (nic_lock(sc)) {
+	if (iwm_nic_lock(sc)) {
 		write_prph(sc, IWM_APMG_CLK_DIS_REG, IWM_APMG_CLK_VAL_DMA_CLK_RQT);
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 	}
 	iwm_delay(5);
 	clrbits(sc, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ);
@@ -604,7 +653,7 @@ static int nic_rx_init(struct iwm_softc *sc)
 {
 	memset(sc->rxq.stat.va, 0, sizeof(struct iwm_rb_status));
 	disable_rx_dma(sc);
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	iwm_write(sc, IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR, 0);
 	iwm_write(sc, IWM_FH_MEM_RCSR_CHNL0_FLUSH_RB_REQ, 0);
@@ -620,7 +669,7 @@ static int nic_rx_init(struct iwm_softc *sc)
 		  IWM_FH_RCSR_RX_CONFIG_REG_VAL_RB_SIZE_4K |
 		  IWM_RX_QUEUE_SIZE_LOG << IWM_FH_RCSR_RX_CONFIG_RBDCB_SIZE_POS);
 	iwm_write8(sc, IWM_CSR_INT_COALESCING, IWM_HOST_INT_TIMEOUT_DEF);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 	/* (0 before any buffer is ready; 8 once the first 8 are.) */
 	iwm_write(sc, IWM_FH_RSCSR_CHNL0_WPTR, 8);
 	return 0;
@@ -628,7 +677,7 @@ static int nic_rx_init(struct iwm_softc *sc)
 
 static int nic_tx_init(struct iwm_softc *sc)
 {
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	write_prph(sc, IWM_SCD_TXFACT, 0);
 	iwm_write(sc, IWM_FH_KW_MEM_ADDR_REG, (uint32_t)(sc->kw_dma.pa >> 4));
@@ -636,7 +685,7 @@ static int nic_tx_init(struct iwm_softc *sc)
 		iwm_write(sc, IWM_FH_MEM_CBBC_QUEUE(q), (uint32_t)(sc->txq[q].desc.pa >> 8));
 	int err = set_bits_prph(sc, IWM_SCD_GP_CTRL,
 				IWM_SCD_GP_CTRL_AUTO_ACTIVE_MODE | IWM_SCD_GP_CTRL_ENABLE_31_QUEUES);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 	return err;
 }
 
@@ -683,11 +732,11 @@ static int enable_ac_txq(struct iwm_softc *sc, int qid, int fifo)
 /* Once the firmware is alive: interrupts by table, the scheduler, the command queue. */
 static int post_alive(struct iwm_softc *sc)
 {
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	(void)read_prph(sc, IWM_SCD_SRAM_BASE_ADDR);
 	ict_reset(sc);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 
 	/* The scheduler's state in the card's memory, cleared. */
 	int nwords = (IWM_SCD_TRANS_TBL_MEM_UPPER_BOUND - IWM_SCD_CONTEXT_MEM_LOWER_BOUND) / 4;
@@ -695,13 +744,13 @@ static int post_alive(struct iwm_softc *sc)
 	if (err)
 		return err;
 
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	write_prph(sc, IWM_SCD_DRAM_BASE_ADDR, (uint32_t)(sc->sched_dma.pa >> 10));
 	write_prph(sc, IWM_SCD_CHAINEXT_EN, 0);
 	err = enable_ac_txq(sc, sc->cmdqid, IWM_TX_FIFO_CMD);
 	if (err) {
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 		return err;
 	}
 	write_prph(sc, IWM_SCD_TXFACT, 0xff);           /* the scheduler on */
@@ -710,7 +759,7 @@ static int post_alive(struct iwm_softc *sc)
 			  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CHNL_ENABLE |
 			  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CREDIT_ENABLE);
 	setbits(sc, IWM_FH_TX_CHICKEN_BITS_REG, IWM_FH_TX_CHICKEN_BITS_SCD_AUTO_RETRY_EN);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 	/* L1-Active on again. */
 	return clear_bits_prph(sc, IWM_APMG_PCIDEV_STT_REG, IWM_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
 }
@@ -729,7 +778,7 @@ static int load_chunk(struct iwm_softc *sc, uint32_t dst, const uint8_t *chunk, 
 			return err;
 	}
 	sc->fw_chunk_done = false;
-	if (!nic_lock(sc))
+	if (!iwm_nic_lock(sc))
 		return -EBUSY;
 	iwm_write(sc, IWM_FH_TCSR_CHNL_TX_CONFIG_REG(IWM_FH_SRVC_CHNL),
 		  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CHNL_PAUSE);
@@ -746,7 +795,7 @@ static int load_chunk(struct iwm_softc *sc, uint32_t dst, const uint8_t *chunk, 
 		  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CHNL_ENABLE |
 		  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CREDIT_DISABLE |
 		  IWM_FH_TCSR_TX_CONFIG_REG_VAL_CIRQ_HOST_ENDTFD);
-	nic_unlock(sc);
+	iwm_nic_unlock(sc);
 
 	int err = iwm_wait(sc, &sc->fw_chunk_done, 1000000000ull) ? 0 : -ETIMEDOUT;
 	if (err)
@@ -912,12 +961,13 @@ int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 	barrier();
 
 	/* The card awake while commands are out (7000 family). */
-	if (ring->queued == 0 && !nic_lock(sc)) {
+	if (ring->queued == 0 && !iwm_nic_lock(sc)) {
 		free(sc->cmd_resp[idx]);
 		sc->cmd_resp[idx] = NULL;
 		return -EBUSY;
 	}
 	sc->cmd_done[idx] = false;
+	sc->cmd_pending[idx] = true;
 	update_sched(sc, ring->qid, ring->cur, 0, 0);
 	ring->queued++;
 	ring->cur = (ring->cur + 1) % IWM_TX_RING_COUNT;
@@ -948,6 +998,54 @@ int iwm_send_cmd_pdu(struct iwm_softc *sc, uint32_t id, unsigned flags, uint16_t
 	return iwm_send_cmd(sc, &cmd);
 }
 
+/* A command whose answer is a status word (ADD_STA's): it, in *status. */
+int iwm_send_cmd_status(struct iwm_softc *sc, uint32_t id, uint16_t len, const void *data,
+			uint32_t *status)
+{
+	struct iwm_host_cmd cmd = {
+		.id = id,
+		.flags = IWM_CMD_WANT_RESP,
+		.data = { data },
+		.len = { len },
+		.resp_len = sizeof(struct iwm_rx_packet) + sizeof(struct iwm_cmd_response),
+	};
+	int err = iwm_send_cmd(sc, &cmd);
+	if (err)
+		return err;
+	if (iwm_rx_packet_payload_len(cmd.resp) != sizeof(struct iwm_cmd_response))
+		err = -EIO;
+	else
+		*status = ((const struct iwm_cmd_response *)cmd.resp->data)->status;
+	iwm_free_resp(sc, &cmd);
+	return err;
+}
+
+/*
+ * A transmit queue on, for a station (DQA: the firmware's scheduler
+ * is told by command, not by our writing its registers).
+ */
+int iwm_enable_txq(struct iwm_softc *sc, int sta_id, int qid, int fifo)
+{
+	struct iwm_tx_ring *ring = &sc->txq[qid];
+	struct iwm_scd_txq_cfg_cmd cmd = {
+		.sta_id = sta_id,
+		.tid = IWM_MAX_TID_COUNT,       /* (management and non-QoS) */
+		.scd_queue = qid,
+		.enable = 1,
+		.tx_fifo = fifo,
+		.window = IWM_FRAME_LIMIT,
+		.ssn = 0,
+	};
+
+	if (!iwm_nic_lock(sc))
+		return -EBUSY;
+	ring->cur = 0;
+	iwm_write(sc, IWM_HBUS_TARG_WRPTR, qid << 8 | 0);
+	int err = iwm_send_cmd_pdu(sc, IWM_SCD_QUEUE_CFG, 0, sizeof(cmd), &cmd);
+	iwm_nic_unlock(sc);
+	return err;
+}
+
 void iwm_free_resp(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 {
 	(void)sc;
@@ -959,11 +1057,12 @@ void iwm_free_resp(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 static void cmd_done(struct iwm_softc *sc, int qid, int idx)
 {
 	struct iwm_tx_ring *ring = &sc->txq[sc->cmdqid];
-	if (qid != sc->cmdqid || idx < 0 || idx >= IWM_TX_RING_COUNT)
+	if (qid != sc->cmdqid || idx < 0 || idx >= IWM_TX_RING_COUNT || !sc->cmd_pending[idx])
 		return;
+	sc->cmd_pending[idx] = false;
 	sc->cmd_done[idx] = true;
 	if (ring->queued > 0 && --ring->queued == 0)
-		nic_unlock(sc);
+		iwm_nic_unlock(sc);
 }
 
 /* ------------------------------------------------------------ receiving */
@@ -1023,6 +1122,24 @@ static void rx_pkt(struct iwm_softc *sc, uint8_t *buf)
 		switch (code) {
 		case IWM_ALIVE:
 			alive(sc, pkt);
+			break;
+		case IWM_CALIB_RES_NOTIF_PHY_DB:
+			iwm_phy_db_set(sc, pkt);
+			sc->calib_complete = true;
+			break;
+		case IWM_INIT_COMPLETE_NOTIF:
+			sc->init_complete = true;
+			break;
+		case IWM_REPLY_RX_PHY_CMD:
+			/* What the frame that follows came with: channel, signal. */
+			if (iwm_rx_packet_payload_len(pkt) >= sizeof(sc->last_phy_info))
+				memcpy(&sc->last_phy_info, pkt->data, sizeof(sc->last_phy_info));
+			break;
+		case IWM_REPLY_RX_MPDU_CMD:
+			iwm_rx_mpdu(sc, pkt, IWM_RBUF_SIZE - offset - minsz);
+			break;
+		case IWM_SCAN_ITERATION_COMPLETE:
+			sc->scan_done = true;
 			break;
 		case IWM_REPLY_ERROR: {
 			const struct iwm_error_resp *r = (const void *)pkt->data;

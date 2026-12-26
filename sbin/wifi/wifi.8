@@ -1,0 +1,15 @@
+.brief wireless networks: scan for them
+.usage wifi scan
+.args scan
+wifi scan lists the wireless networks in reach, strongest first: each
+one's name (SSID), the access point's address (BSSID), its channel,
+its signal in dBm (-50 is strong, -80 weak), and the security it asks
+for: open, WEP, WPA, WPA2 (a passphrase), WPA3 (SAE), WPA2/WPA3 (either),
+WPA2-EAP (enterprise) or OWE.  A scan listens on every channel the card
+may use, and takes some seconds.
+
+The interface is the driver's wlan/wl0: so far iwm, for Intel's
+Wireless 3165, whose firmware comes from the net/iwm-firmware port.
+Joining networks is still to come.
+	wifi scan
+.see ifconfig(8)

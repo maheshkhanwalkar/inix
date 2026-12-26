@@ -295,6 +295,14 @@ struct io_dirent {
 				   frame, padded to an even length; w0: 0 if none */
 #define NET_PROMISC     1
 
+/*
+ * Wireless interfaces (<inix/wlan.h>): a driver registers each as
+ * wlan/wl0, ..., for scanning (and, to come, joining networks), besides
+ * its nic/ name for the frames.  Anyone may ask; changes are root's.
+ */
+#define WLAN_SCAN       0x1100  /* scan now (a few seconds) -> w1: networks, bulk: each a
+				   struct wlan_bss and its elements, padded to 4 bytes */
+
 #define SWITCH_PORT     0x0c00  /* w0: the interface's index (0: the first) -> w3: a new
 				   port, w2: its MAC; gone when its handles are (root) */
 

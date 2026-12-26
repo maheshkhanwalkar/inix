@@ -7,9 +7,10 @@
  * driver announces itself at once, for the boot to go on, and waits for
  * the file to appear.
  *
- * So far it runs the init firmware, reads the card's configuration and
- * says what the card is; scanning, joining networks and sending frames
- * are still to come.
+ * It runs the init firmware (the card's configuration, and calibrating
+ * the radio), then the runtime firmware, and registers the card as
+ * wlan/wl0 for scanning; joining networks and sending frames are still
+ * to come.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -18,8 +19,10 @@
 #include <unistd.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
+#include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <inix/wlan.h>
 #include "iwm.h"
 
 #define FW_WAIT_S 60    /* for the firmware file to appear, at most */
@@ -71,7 +74,10 @@ static bool wait_firmware(struct iwm_softc *sc)
 	return false;
 }
 
-/* Start the card: the init firmware, the configuration; then stop it again. */
+/*
+ * Start the card: the init firmware (configuration, calibration), then
+ * the runtime firmware.
+ */
 static int start(struct iwm_softc *sc, const char *what)
 {
 	int err = iwm_start_hw(sc);
@@ -92,16 +98,41 @@ static int start(struct iwm_softc *sc, const char *what)
 	printf("%s: NVM version %#x, %s%s%s%s%s\n", sc->name, n->version,
 	       n->band_24ghz ? "2.4 GHz" : "", n->band_24ghz && n->band_52ghz ? " and " : "",
 	       n->band_52ghz ? "5 GHz" : "", n->ht ? ", 802.11n" : "", n->vht ? ", 802.11ac" : "");
-	if (sc->rfkill)
+	if (sc->rfkill) {
 		printf("%s: the radio is switched off\n", sc->name);
+		return -ENETDOWN;
+	}
+	if ((err = iwm_init_hw(sc))) {
+		iwm_stop_device(sc);
+		return err;
+	}
+	printf("%s: %u channels, ready to scan\n", sc->name, sc->nvm.n_channels);
 	return 0;
 }
 
-/* Nothing is asked of the driver yet. */
+#define BADGE_WLAN 2    /* (the handle registered as wlan/wl0) */
+
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	(void)req, (void)buf, (void)reply;
-	return -ENOSYS;
+	static uint8_t results[IPC_MAX_BULK];
+	(void)buf;
+
+	if (req->badge != BADGE_WLAN)
+		return -EBADF;
+	switch (IPC_LABEL(req->tag)) {
+	case WLAN_SCAN: {
+		int err = iwm_scan(&softc);
+		if (err)
+			return err;
+		unsigned count;
+		reply->slen = iwm_scan_results(&softc, results, sizeof(results), &count);
+		reply->sbuf = results;
+		reply->w[1] = count;
+		return 0;
+	}
+	default:
+		return -ENOSYS;
+	}
 }
 
 int main(void)
@@ -130,7 +161,12 @@ int main(void)
 	if (server_announce(ep) < 0)
 		return 1;
 
-	if (wait_firmware(&softc))
-		start(&softc, what);
+	if (wait_firmware(&softc) && start(&softc, what) == 0) {
+		int h = sys_handle_dup(ep, BADGE_WLAN);
+		if (h < 0 || ns_register("wlan/wl0", h) < 0)
+			printf("%s: cannot register wlan/wl0\n", softc.name);
+		if (h >= 0)
+			sys_handle_close(h);
+	}
 	server_run(ep, buf, sizeof(buf), request);
 }
