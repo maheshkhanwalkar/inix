@@ -32,7 +32,8 @@
 #   add         port.sh add file...: install packages into $DESTBASE
 #   delete      port.sh delete name...: remove installed packages
 #
-# -f forces package to build again.  Before configuring, the port's
+# -f forces package to build again (a port changed since it was staged
+# is staged again without).  Before configuring, the port's
 # depends are packaged and installed into $LOCALBASE, where it finds them.
 #
 # Anyone may build.  If the tree may not be written, the distfiles, work
@@ -328,10 +329,16 @@ phase_stage() {
 	mark stage
 }
 
-# Is the package newer than everything in the port's directory?
+# Something in the port's directory newer than the file?
+port_newer() {
+	[ -n "$(find "$portdir" -newer "$1" -print | head -n 1)" ]
+}
+
+# Is the package newer than everything in the port's directory, and not
+# made from a stage older than the port?
 pkg_current() {
-	[ -f "$pkgfile" ] || return 1
-	[ -z "$(find "$portdir" -newer "$pkgfile" -print | head -n 1)" ]
+	[ -f "$pkgfile" ] && ! port_newer "$pkgfile" &&
+		! { done_ stage && port_newer "$wrkdir/.stage_done"; }
 }
 
 phase_package() {
@@ -339,6 +346,11 @@ phase_package() {
 		return
 	fi
 	[ "$force" = no ] || rm -f "$wrkdir/.build_done" "$wrkdir/.stage_done"
+	# A port changed since it was staged is staged again (its install
+	# may be what changed); one whose build changed wants -f.
+	if done_ stage && port_newer "$wrkdir/.stage_done"; then
+		rm -f "$wrkdir/.stage_done"
+	fi
 	phase_stage
 	msg "packaging $pkgname"
 	root=$stagedir$PREFIX
