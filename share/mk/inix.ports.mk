@@ -20,8 +20,8 @@ PORTS_ENV      = SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 HOST_CMAKE    := build/host-tools/bin/cmake
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
-# compiler, make, and awk, which configure scripts use.
-PORTS_TOOLCHAIN := devel/llvm devel/bmake lang/onetrue-awk
+# compiler and the C library, make, and awk, which configure scripts use.
+PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
 IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
 ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
 IMAGE_PORTS   := $(filter-out $(PORTS_TOOLCHAIN),$(IMAGE_PORTS)) $(PORTS_TOOLCHAIN)
@@ -49,6 +49,10 @@ $(call port-sdk-stamp,$(1)): $(call port-stamp,$(1))
 endef
 PORTS := $(sort $(foreach p,$(IMAGE_PORTS) $(P),$(p) $(call port-closure,$(p))))
 $(foreach p,$(PORTS),$(eval $(call port-rule,$(p))))
+
+# devel/sysroot is the SDK's sysroot: packaged again whenever that changes.
+$(call port-stamp,devel/sysroot): $(SDK_FILES)
+$(call port-stamp,devel/sysroot): PORT_FLAGS = -f
 
 .PHONY: port host-tools
 port: $(if $(P),$(call port-stamp,$(P)))

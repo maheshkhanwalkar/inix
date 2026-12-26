@@ -90,6 +90,12 @@ $ echo '#include <stdio.h>' > /tmp/sha.c; echo '#include <openssl/sha.h>' >> /tm
 $ echo 'int main(void) { unsigned char d[32]; SHA256((const unsigned char *)"abc", 3, d); printf("%02x%02x\n", d[0], d[31]); return 0; }' >> /tmp/sha.c
 $ cc -o /tmp/sha /tmp/sha.c -lcrypto && /tmp/sha
 ^baad$
+# fork, then exec (lib/libc/syscall/vfork.c), in devel/sysroot's C library.
+$ printf '%s\n' '#include <stdio.h>' '#include <unistd.h>' '#include <sys/wait.h>' > /tmp/fork.c
+$ echo 'int main(void) { int st; pid_t p = fork(); if (p == 0) { execlp("echo", "echo", "forked", (char *)0); _exit(127); } waitpid(p, &st, 0); printf("status %d\n", WEXITSTATUS(st)); return 0; }' >> /tmp/fork.c
+$ cc -o /tmp/fork /tmp/fork.c && /tmp/fork
+^forked$
+^status 0$
 
 == clang on Inix: C++ (devel/llvm, devel/libcxx) (120 s)
 $ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.cc

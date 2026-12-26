@@ -10,7 +10,7 @@ extract_only="$src/llvm $src/clang $src/lld $src/cmake $src/third-party $src/lib
 wrksrc=$src/llvm
 style=cmake
 depends=devel/libcxx
-run_depends=devel/libcxx
+run_depends="devel/libcxx devel/sysroot"
 
 # One static program, llvm, that is clang, lld and LLVM's binary tools
 # by the name it is run as (LLVM_TOOL_LLVM_DRIVER_BUILD), for Inix's
@@ -58,22 +58,19 @@ do_build() {
 	cmake --build "$builddir" -j "$JOBS" --target $make_target
 }
 
-# The program, by each name; clang's headers and runtime; and what it
-# builds against: the SDK's configuration, made relative to
-# /local/etc/clang, and Inix's C library (the sysroot) that this was
-# built with.
+# The program, by each name; clang's headers; and the SDK's
+# configuration, made relative to /local/etc/clang.  What it builds
+# against, Inix's C library and clang's builtins, is devel/sysroot's.
 do_install() {
 	bin=$stagedir$PREFIX/bin
 	res=$stagedir$PREFIX/lib/clang/$clangv
-	mkdir -p "$bin" "$res/lib" "$stagedir$PREFIX/etc/clang"
+	mkdir -p "$bin" "$res" "$stagedir$PREFIX/etc/clang"
 	install -m 755 "$builddir/bin/llvm" "$bin/llvm"
 	for t in clang clang++ cc c++ cpp ld.lld ld ar ranlib nm objcopy \
 	    strip objdump readelf size c++filt; do
 		ln -s llvm "$bin/$t"
 	done
 	cp -R "$builddir/lib/clang/$clangv/include" "$res/"
-	cp -R "$LOCALBASE"/lib/clang/*/lib/"$TRIPLE" "$res/lib/"
-	cp -R "$LOCALBASE/sysroot" "$stagedir$PREFIX/"
 	cfg=$stagedir$PREFIX/etc/clang/$TRIPLE.cfg
 	sed 's|<CFGDIR>/\.\.|<CFGDIR>/../..|' "$LOCALBASE/bin/$TRIPLE.cfg" > "$cfg"
 	echo "-resource-dir=<CFGDIR>/../../lib/clang/$clangv" >> "$cfg"

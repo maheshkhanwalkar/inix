@@ -164,7 +164,8 @@ phase_fetch() {
 
 phase_checksum() {
 	phase_fetch
-	[ -f "$portdir/distinfo" ] || die "$origin: no distinfo (port.sh makesum $origin)"
+	[ -z "$distfiles" ] || [ -f "$portdir/distinfo" ] ||
+		die "$origin: no distinfo (port.sh makesum $origin)"
 	for url in $distfiles; do
 		f=$(distfile_name "$url")
 		want=$(sed -n "s/^SHA256 ($f) = //p" "$portdir/distinfo")

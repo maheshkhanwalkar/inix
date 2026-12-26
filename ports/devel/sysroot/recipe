@@ -1,0 +1,21 @@
+# Inix's C library, for building on Inix: the SDK's sysroot (libc and
+# its headers, crt files, LibreSSL's libraries and headers) and clang's
+# builtins for the machine, which devel/llvm compiles and links with.
+# A package of its own, so that a change to the C library is a copy to
+# package again, not LLVM to build again: the host's make packages it
+# again whenever the SDK's sysroot changes (share/mk/inix.ports.mk).
+name=inix-sysroot
+version=$(sed -n 's/^#define INIX_VERSION "\(.*\)"$/\1/p' "$PORTSDIR/../sys/sys/version.h")
+comment="Inix's C library and headers, for building on Inix"
+license="MIT ISC Apache-2.0-with-LLVM-exception"
+style=none
+wrksrc=.
+
+do_install() {
+	cp -R "$LOCALBASE/sysroot" "$stagedir$PREFIX/"
+	for d in "$LOCALBASE"/lib/clang/*/lib/"$TRIPLE"; do
+		r=${d#"$LOCALBASE"/}
+		mkdir -p "$stagedir$PREFIX/${r%/*}"
+		cp -R "$d" "$stagedir$PREFIX/$r"
+	done
+}

@@ -112,7 +112,7 @@ compiler's name), `MACHINE` (amd64, arm64: Inix's), and `HOST_CC` and
 `HOST_CXX` (the build machine's compilers, for programs run while building).
 
 Configure scripts are given `Mk/config.site`: what they cannot find out
-when cross-compiling, and what they would get wrong (there is no `fork`).
+when cross-compiling, and what they would get wrong.
 
 ## Packages
 
@@ -129,9 +129,14 @@ package removes the one of its name installed before.
 
 ## Things to know when porting
 
-- There is no `fork` or `exec`: programs are started with `posix_spawn`
-  (or `system` and `popen`, which use it).  A program that forks must be
-  changed (`devel/bmake`'s `patches/spawn.patch`).
+- There is no `fork` in the kernel: processes are started with
+  `posix_spawn`.  The C library's `fork` and `vfork` are for a child that
+  sets itself up (descriptors, directory, signals) and execs, or exits:
+  it runs in its parent, whose state is put back when it is done
+  (`lib/libc/syscall/vfork.c`).  A program whose child goes on beside
+  its parent (a server's worker, privilege separation) must be changed
+  to spawn it (`devel/bmake`'s `patches/spawn.patch`).  `exec` without
+  `fork` runs the program as a new process and ends as it does.
 - Programs are static.  There are no shared libraries, so no `dlopen`.
 - File mappings are private copies: a shared, writable mapping of a file
   fails (`ENODEV`).
