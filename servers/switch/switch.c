@@ -24,6 +24,15 @@
  * Each port keeps up to QLEN frames for its client to fetch (NET_RECV);
  * more are dropped, as a controller's full ring would.  We never wait on
  * a port's client, only on the controllers, which answer at once.
+ *
+ * For testing, a port's link can be made a bad one (SWITCH_IMPAIR):
+ * frames to and from it lost, duplicated, reordered and delayed, as
+ * Linux's netem does, so that two Internet servers on one machine can
+ * be tried against what a real network does to them.  A frame delayed
+ * waits in a list by when it is due, which the timer goes through; a
+ * frame reordered waits REORDER_NS longer, so the frames behind it
+ * overtake it.  The randomness is a generator seeded by the request,
+ * for runs that can be repeated (as far as their timing allows).
  */
 #include <errno.h>
 #include <stdio.h>
@@ -40,10 +49,31 @@
 #define FRAME_MAX   1518
 #define PORT_BADGE  0x100               /* + the port's index, its generation above */
 #define NOTIFY_LINK 1                   /* << the controller's index */
+#define REORDER_NS  5000000ull          /* how much longer a reordered frame waits */
+#define MAX_DELAYED 4096                /* frames waiting in all (more are lost) */
+#define DELAY_MAX   10000000u           /* µs: the longest delay asked for (10 s) */
 
 struct frame {
 	uint16_t len;
 	uint8_t data[FRAME_MAX];
+};
+
+/* How bad a port's link is (SWITCH_IMPAIR). */
+struct impair {
+	uint32_t loss, dup, reorder;        /* per million frames */
+	uint64_t delay;                     /* ns, each way */
+	uint64_t rng;                       /* the generator's state */
+};
+
+/* A frame waiting to go to a port (in) or from it (out), on a bad link. */
+struct delayed {
+	struct delayed *next;
+	uint64_t due;                       /* sys_clock() */
+	int port;
+	uint32_t gen;                       /* (the port's: gone if it changed) */
+	bool in;
+	uint16_t len;
+	uint8_t data[];
 };
 
 /* A controller, the uplink of its ports. */
@@ -63,12 +93,15 @@ struct port {
 	uint64_t client_bits;
 	struct frame *q;                    /* QLEN of them, a ring */
 	int head, count;
+	bool impaired;
+	struct impair imp;
 };
 
 static int endpoint;
 static struct link links[MAX_LINKS];
 static int nlinks;
 static struct port ports[MAX_PORTS];
+static int ndelayed;                    /* frames waiting (see dq) */
 
 static uint64_t port_badge(const struct port *p)
 {
@@ -103,6 +136,7 @@ static struct port *port_new(int link, const uint8_t mac[6])
 			memcpy(p->mac, (uint8_t[6]){ 0x02, 0x49, 0x4e, link, 0, i }, 6);  /* 02:"IN"... */
 		p->client = 0;
 		p->head = p->count = 0;
+		p->impaired = false;
 		return p;
 	}
 	return NULL;
@@ -117,10 +151,10 @@ static void port_free(struct port *p)
 	p->q = NULL;
 }
 
-/* ------------------------------------------------------------ switching */
+/* ------------------------------------------------------------- delivery */
 
 /* Keep a frame for p's client, and tell it if it had none waiting. */
-static void enqueue(struct port *p, const uint8_t *frame, size_t len)
+static void deliver(struct port *p, const uint8_t *frame, size_t len)
 {
 	if (!p->client || p->count == QLEN)
 		return;                         /* nobody to fetch it, or full: dropped */
@@ -135,6 +169,118 @@ static void send_out(struct link *l, const uint8_t *frame, size_t len)
 {
 	struct ipc_msg m = { .tag = NET_SEND, .sbuf = frame, .slen = len };
 	ipc_rpc(l->nic, &m);                    /* (a full ring drops it) */
+}
+
+static void forward(int link, struct port *src, const uint8_t *frame, size_t len);
+
+/* ------------------------------------------------------------ bad links */
+
+/*
+ * Frames waiting, in two queues: those only delayed, and those held
+ * back longer to be reordered.  Each is in the order it is due, since
+ * every frame in it waits as long as the one before it (unless the
+ * delay is changed meanwhile, when a few wait a little longer).
+ */
+static struct dqueue {
+	struct delayed *head, **tail;
+} dq[2] = { { NULL, &dq[0].head }, { NULL, &dq[1].head } };
+
+/* A number in [0, 1000000), from the port's generator (xorshift64*). */
+static uint32_t chance(struct impair *im)
+{
+	im->rng ^= im->rng >> 12;
+	im->rng ^= im->rng << 25;
+	im->rng ^= im->rng >> 27;
+	return (uint32_t)((im->rng * 0x2545f4914f6cdd1dull) >> 32) % 1000000;
+}
+
+/* Where a frame to (in) or from p goes, now. */
+static void pass(struct port *p, bool in, const uint8_t *frame, size_t len)
+{
+	if (in)
+		deliver(p, frame, len);
+	else
+		forward(p->link, p, frame, len);
+}
+
+static void hold(struct port *p, bool in, const uint8_t *frame, size_t len, int queue,
+		 uint64_t wait)
+{
+	struct delayed *d;
+	if (ndelayed == MAX_DELAYED || !(d = malloc(sizeof(*d) + len)))
+		return;                         /* (lost) */
+	*d = (struct delayed){ .due = sys_clock() + wait, .port = p - ports, .gen = p->gen,
+			       .in = in, .len = len };
+	memcpy(d->data, frame, len);
+	*dq[queue].tail = d;
+	dq[queue].tail = &d->next;
+	ndelayed++;
+}
+
+/* A frame to (in) or from p, over its link: as bad as it was made. */
+static void impair(struct port *p, bool in, const uint8_t *frame, size_t len)
+{
+	struct impair *im = &p->imp;
+	if (chance(im) < im->loss)
+		return;
+	int copies = chance(im) < im->dup ? 2 : 1;
+	for (int i = 0; i < copies; i++) {
+		bool late = chance(im) < im->reorder;
+		if (late)
+			hold(p, in, frame, len, 1, im->delay + REORDER_NS);
+		else if (im->delay)
+			hold(p, in, frame, len, 0, im->delay);
+		else
+			pass(p, in, frame, len);
+	}
+}
+
+/* Send on the frames that are due; returns when the next one is (0: none). */
+static uint64_t tick(uint64_t now)
+{
+	for (;;) {
+		struct dqueue *q = NULL;
+		for (int i = 0; i < 2; i++)
+			if (dq[i].head && (!q || dq[i].head->due < q->head->due))
+				q = &dq[i];
+		if (!q)
+			return 0;
+		struct delayed *d = q->head;
+		if (d->due > now)
+			return d->due;
+		if (!(q->head = d->next))
+			q->tail = &q->head;
+		ndelayed--;
+		struct port *p = &ports[d->port];
+		if (p->used && p->gen == d->gen)       /* (the port may have gone) */
+			pass(p, d->in, d->data, d->len);
+		free(d);
+	}
+}
+
+/* SWITCH_IMPAIR, on port p. */
+static long set_impair(struct port *p, const struct ipc_msg *req)
+{
+	uint32_t delay = req->w[3];
+	if (req->w[0] > 1000000 || req->w[1] > 1000000 || req->w[2] > 1000000 ||
+	    delay > DELAY_MAX)
+		return -EINVAL;
+	p->imp = (struct impair){ .loss = req->w[0], .dup = req->w[1], .reorder = req->w[2],
+				  .delay = delay * 1000ull,
+				  .rng = (req->w[3] >> 32) * 0x9e3779b97f4a7c15ull + 1 };
+	p->impaired = p->imp.loss || p->imp.dup || p->imp.reorder || p->imp.delay;
+	return 0;
+}
+
+/* ------------------------------------------------------------ switching */
+
+/* A frame for port p: kept for its client, over its link. */
+static void enqueue(struct port *p, const uint8_t *frame, size_t len)
+{
+	if (p->impaired)
+		impair(p, true, frame, len);
+	else
+		deliver(p, frame, len);
 }
 
 /* A frame on link from port src (NULL: in from the controller). */
@@ -252,8 +398,13 @@ static long port_request(struct port *p, struct ipc_msg *req, uint8_t *buf,
 		if (req->rlen < 14 || req->rlen > FRAME_MAX)
 			return -EINVAL;
 		memcpy(buf + 6, p->mac, 6);     /* (from its own address only) */
-		forward(p->link, p, buf, req->rlen);
+		if (p->impaired)
+			impair(p, false, buf, req->rlen);
+		else
+			forward(p->link, p, buf, req->rlen);
 		return 0;
+	case SWITCH_IMPAIR:
+		return set_impair(p, req);
 	case NET_RECV: {
 		size_t len = 0;
 		reply->w[1] = 0;
@@ -385,5 +536,5 @@ int main(void)
 	}
 	if (server_announce(endpoint) < 0)
 		return 1;
-	server_run(endpoint, buf, sizeof(buf), request);
+	server_run_timer(endpoint, buf, sizeof(buf), request, tick);
 }

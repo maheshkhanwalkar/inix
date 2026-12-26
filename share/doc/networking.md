@@ -112,7 +112,21 @@ window, out-of-order bytes held, retransmissions, the timeout, and the
 time since the peer last sent.  Chapter 7, Section 7.7.1, shows how to
 read it.
 
-### 16.3.4. What is not done
+### 16.3.4. Testing TCP
+
+QEMU's user network ends TCP connections inside QEMU, so tests through
+it never meet a real peer, losses or reordering.  So inet is tested
+against itself instead: `tcptest` runs a server in a jail whose link
+the switch makes bad (Section 16.5) and connects to it from outside,
+over several connections at once, sending a stream from a seeded
+generator and checking that exactly it comes back, in order, followed
+by the end.  The integration tests run it on a good link, a delayed
+one, and one that loses, reorders and duplicates frames:
+
+    # jail -a 10.0.2.64/24 -L loss=5%,reorder=5%,dup=2%,seed=1 -n /tests /tests/tcptest -s 7800 -k 4 &
+    # /tests/tcptest -n 4 -b 300000 10.0.2.64 7800
+
+### 16.3.5. What is not done
 
 - IP fragments are dropped, and inet never sends any (it sets "don't
   fragment").
@@ -168,6 +182,13 @@ controller, which a driver gives to one client.  That is the switch
 - **Queues.**  Each port keeps up to 64 frames for its client; more are
   dropped, as a full ring would drop them.  The switch never waits on a
   port's client, only on the controllers, which answer at once.
+- **Bad links, for testing.**  `SWITCH_IMPAIR`, on a port, makes its
+  link lose, duplicate and reorder frames at random, and delay them,
+  each way (jail's `-L`).  Delayed frames wait in two queues, one for
+  those only delayed and one for those held back to be reordered, each
+  in the order it is due, which the switch's timer goes through.  The
+  randomness is a generator seeded by the request.  This is how inet's
+  TCP is tested against another inet: Section 16.3.4.
 - **Link changes.**  When a controller's link changes, the switch asks
   it for its address again and passes the change on to its ports, so
   that inet, too, takes the address afresh and starts over.

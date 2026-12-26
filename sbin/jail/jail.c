@@ -4,15 +4,22 @@
  * network of its own: a port on the switch, with its own address, and
  * an Internet server of its own on it, at the jail's /srv/inet.
  *
- *   jail [-i] [-a addr/len] [-g gateway] [-d dns] [-m mem] [-p procs] [-t threads]
- *        -n path [-n path]... command [arg...]
+ *   jail [-i] [-a addr/len] [-g gateway] [-d dns] [-L link] [-m mem] [-p procs]
+ *        [-t threads] -n path [-n path]... command [arg...]
  *
  * -m, -p and -t limit what the jail's processes have together: bytes
  * of memory (k, m or g after the number for KiB, MiB or GiB), processes
  * and threads (<sys/rlimit.h>).  Our copy inside and its inet count too.
  *
+ * -L makes the network a bad one, for testing (SWITCH_IMPAIR): a list
+ * such as loss=1%,dup=0.1%,reorder=2%,delay=20ms,seed=7.
+ *
  * The jail lasts as long as the command: then its inet is stopped, and
- * the port goes with the last handle to it.
+ * the port goes with the last handle to it.  But first, what its TCP
+ * connections were left to send is let go out (for up to LINGER_S):
+ * a program's close() hands its last data to inet, and the program may
+ * end before inet has sent it, as a Unix kernel goes on sending for a
+ * process that has exited.
  *
  * The command and the jail's inet must be in the same domain, which a
  * process can only start its children in.  So we start ourselves there
@@ -40,18 +47,21 @@
 
 #define MAX_PATHS  64
 #define DHCP_WAIT  100                  /* tenths of a second for an address */
+#define LINGER_S   30                   /* seconds inet has to send what is left */
 
 static const char *paths[MAX_PATHS + 1];
 static int npaths;
 static bool net, inside;
 static in_addr_t addr, mask, gateway, dns;
 static struct domain_limits limits;
+static uint64_t link_w[4];              /* SWITCH_IMPAIR's words (-L) */
+static bool bad_link;
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: jail [-i] [-a addr/len] [-g gateway] [-d dns] [-m mem] "
-			"[-p procs] [-t threads]\n"
-			"            -n path [-n path]... command [arg...]\n");
+	fprintf(stderr, "usage: jail [-i] [-a addr/len] [-g gateway] [-d dns] [-L link] "
+			"[-m mem] [-p procs]\n"
+			"            [-t threads] -n path [-n path]... command [arg...]\n");
 	return 2;
 }
 
@@ -100,6 +110,60 @@ static bool parse_cidr(const char *arg)
 	return parse_addr(s, &addr);
 }
 
+/* A percentage ("0.5%", the % optional) in millionths; false if it is none. */
+static bool parse_percent(const char *s, uint64_t *ppm)
+{
+	char *end;
+	double v = strtod(s, &end);
+	if (end == s || (*end && strcmp(end, "%")) || v < 0 || v > 100)
+		return false;
+	*ppm = (uint64_t)(v * 10000 + 0.5);
+	return true;
+}
+
+/*
+ * -L's list: loss=P%,dup=P%,reorder=P%,delay=Nms,seed=N.  (A copy is
+ * cut up: our arguments go on to our copy inside as they are.)
+ */
+static bool parse_link(const char *arg)
+{
+	uint64_t delay = 0, seed = 1;
+	char *list = strdup(arg), *save;
+	if (!list)
+		return false;
+	for (char *item = strtok_r(list, ",", &save); item; item = strtok_r(NULL, ",", &save)) {
+		char *v = strchr(item, '=');
+		if (!v)
+			return false;
+		*v++ = '\0';
+		char *end;
+		if (strcmp(item, "loss") == 0) {
+			if (!parse_percent(v, &link_w[0]))
+				return false;
+		} else if (strcmp(item, "dup") == 0) {
+			if (!parse_percent(v, &link_w[1]))
+				return false;
+		} else if (strcmp(item, "reorder") == 0) {
+			if (!parse_percent(v, &link_w[2]))
+				return false;
+		} else if (strcmp(item, "delay") == 0) {
+			delay = strtoull(v, &end, 10);
+			if (end == v || (*end && strcmp(end, "ms")) || delay > 10000)
+				return false;
+		} else if (strcmp(item, "seed") == 0) {
+			seed = strtoull(v, &end, 10);
+			if (end == v || *end || seed > UINT32_MAX)
+				return false;
+		} else {
+			return false;
+		}
+	}
+	free(list);
+	link_w[3] = delay * 1000 | seed << 32;
+	bad_link = true;
+	return true;
+}
+
 /* --------------------------------------------------------------- outside */
 
 /* A port on the switch's first interface, or a negative errno. */
@@ -127,6 +191,13 @@ static int outside(int argc, char **argv)
 		int port = make_port();
 		if (port < 0) {
 			fprintf(stderr, "jail: no network for it: %s\n", strerror(-port));
+			return 1;
+		}
+		struct ipc_msg m = { .tag = SWITCH_IMPAIR,
+				     .w = { link_w[0], link_w[1], link_w[2], link_w[3] } };
+		long r;
+		if (bad_link && ((r = ipc_rpc(port, &m)) < 0 || (r = m.w[0]) < 0)) {
+			fprintf(stderr, "jail: -L: %s\n", strerror(-r));
 			return 1;
 		}
 		hs[nhs++] = (struct spawn_handle){ "net", port };
@@ -210,6 +281,23 @@ static long configure(int ep)
 	return call(ep, &m);
 }
 
+/* Whether a connection of inet's (ep) still has something to send. */
+static bool sending(int ep)
+{
+	struct inet_sockinfo si;
+	for (uint64_t i = 0;;) {
+		struct ipc_msg m = { .tag = INET_SOCKLIST, .w = { i }, .rbuf = &si,
+				     .rmax = sizeof(si) };
+		if (ipc_rpc(ep, &m) < 0 || (long)m.w[0] < 0)
+			return false;
+		if (si.protocol == IPPROTO_TCP &&
+		    (si.sendq || si.state == TCPS_FIN_WAIT_1 || si.state == TCPS_CLOSING ||
+		     si.state == TCPS_LAST_ACK))
+			return true;
+		i = m.w[1];
+	}
+}
+
 static int run_inside(char **argv)
 {
 	int ns = startup_handle("jailns"), port = startup_handle("net");
@@ -236,7 +324,6 @@ static int run_inside(char **argv)
 			status = 1;
 			goto out;
 		}
-		sys_handle_close(ep);           /* (its namespace has it now) */
 	}
 	int proc = spawnvp(argv[0], argv, &(struct spawn_opts){ .ns = ns });
 	sys_handle_close(ns);                   /* (the command has its own) */
@@ -249,6 +336,8 @@ static int run_inside(char **argv)
 	status = WIFSIGNALED(s) ? 128 + WTERMSIG(s) : WEXITSTATUS(s);
 out:
 	if (inet >= 0) {
+		for (int i = 0; i < LINGER_S * 20 && sending(ep); i++)
+			sys_sleep(50000000ull);
 		sys_proc_kill(inet);
 		proc_wait(inet);
 	}
@@ -259,7 +348,7 @@ int main(int argc, char **argv)
 {
 	int c;
 	uint64_t n;
-	while ((c = getopt(argc, argv, "+Xia:g:d:m:p:t:n:")) != -1) {
+	while ((c = getopt(argc, argv, "+Xia:g:d:L:m:p:t:n:")) != -1) {
 		switch (c) {
 		case 'X':
 			inside = true;
@@ -278,6 +367,10 @@ int main(int argc, char **argv)
 			break;
 		case 'd':
 			if (!parse_addr(optarg, &dns))
+				return usage();
+			break;
+		case 'L':
+			if (!parse_link(optarg))
 				return usage();
 			break;
 		case 'm':
@@ -299,7 +392,7 @@ int main(int argc, char **argv)
 			return usage();
 		}
 	}
-	if (optind == argc || !npaths || ((gateway || dns) && !net))
+	if (optind == argc || !npaths || ((gateway || dns || bad_link) && !net))
 		return usage();
 	paths[npaths] = NULL;
 	return inside ? run_inside(argv + optind) : outside(argc, argv);

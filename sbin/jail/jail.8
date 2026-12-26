@@ -1,5 +1,5 @@
 .brief run a command in a jail, with a network of its own
-.usage jail [-i] [-a address[/length]] [-g gateway] [-d dns] [-m mem] [-p procs] [-t threads] -n path [-n path]... command [arg...]
+.usage jail [-i] [-a address[/length]] [-g gateway] [-d dns] [-L link] [-m mem] [-p procs] [-t threads] -n path [-n path]... command [arg...]
 .args command
 jail runs a command in a jail: a namespace holding only the paths given
 (as ns -n), and a process domain of its own (as ns -j), so that it sees
@@ -18,7 +18,8 @@ too.  jail's own copy inside the jail counts, as does its Internet
 server: give a few MiB for one.
 
 The jail lasts as long as the command: then its Internet server is
-stopped and the port goes.  A port's address goes by its slot on the
+stopped, once its connections have sent what they were left to send
+(for up to 30 seconds), and the port goes.  A port's address goes by its slot on the
 switch, so the next jail there has it again, and gets the same address
 from DHCP rather than another lease.  Only root may make ports (run
 jail -i with sudo); a jail without a network is anyone's.
@@ -32,6 +33,13 @@ out) instead of DHCP's.
 Its default gateway.
 .opt -d address
 Its name server.
+.opt -L link
+Make its network a bad one, for testing what runs over it: link is a
+list of loss=P%, dup=P% and reorder=P% (the share of frames, each way,
+lost, duplicated, or held back for the ones after them to overtake),
+delay=Nms (each way) and seed=N (where the randomness starts, so a
+run can be repeated), with commas between them, such as
+loss=1%,reorder=2%,delay=20ms.
 .opt -m mem
 At most this much memory: bytes, or KiB, MiB or GiB with k, m or g
 after the number.
@@ -47,4 +55,5 @@ for a shell's pipes, /srv/console or /dev for a terminal.
 	sudo jail -i -n /bin -n /sbin -n /srv/pipe -n /dev sh
 	sudo jail -a 10.0.2.50/24 -g 10.0.2.2 -n /bin -n /www /bin/httpd
 	jail -m 64m -p 20 -n /bin -n /srv/pipe -n /dev sh
+	sudo jail -a 10.0.2.60 -L loss=2%,delay=50ms -n /tests /tests/tcptest -s 7800
 .see ns(1) sh(1) switch(4) ifconfig(8) sudo(8)

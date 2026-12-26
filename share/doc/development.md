@@ -197,6 +197,7 @@ and end with `<name>: N failed`; the case expects 0:
 | `musltest` | the C library at work: start-up, stdio, files, threads and TLS, signals, processes, poll, time, local sockets |
 | `forktest` | `fork`, `vfork` and `exec` emulation |
 | `iommutest` | that the IOMMU blocks DMA a driver was not given |
+| `tcptest` | TCP between two Internet servers, one in a jail over a link made bad (lost, reordered, duplicated, delayed frames) |
 | `shtest`, `texttest`, `disktest`, `admintest` | shell scripts: the shell's language; the text tools; disks, partitioning and file systems; administration commands |
 
 `tools/test/ports.cases` tests the ports in a ports image, including

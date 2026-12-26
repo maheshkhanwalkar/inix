@@ -154,6 +154,25 @@ IP address rather than a new lease.
 Making ports is root's, so a jail with a network needs `sudo` (or
 root); a jail without one is anyone's to make.
 
+When the jail's command ends, its network server is stopped, but only
+once its connections have sent what they were left to send, for up to
+30 seconds: a program that writes its last data and exits has only
+handed it to the server.
+
+#### Testing over a bad network
+
+`-L` makes the jail's link a bad one: frames lost, duplicated or
+reordered at random, and delayed, each way, as Linux's netem does.
+It is for testing how programs, and TCP itself, cope with a real
+network without leaving the machine:
+
+    # jail -a 10.0.2.60 -L loss=2%,reorder=1%,delay=50ms,seed=7 -n /bin sh
+
+The percentages are of frames, each way; `delay` is each way too, so
+the round trip is twice it.  `seed` fixes where the randomness starts,
+so that a failure can be repeated.  The integration tests run TCP this
+way (`/tests/tcptest`; Chapter 21).
+
 > **Note:** a jail's port goes out through an Ethernet controller.
 > The Wi-Fi interface, `wl0`, is one client with one address, and a
 > jail's port cannot reach the network through it.

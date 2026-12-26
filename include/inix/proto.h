@@ -321,6 +321,15 @@ struct io_dirent {
 
 #define SWITCH_PORT     0x0c00  /* w0: the interface's index (0: the first) -> w3: a new
 				   port, w2: its MAC; gone when its handles are (root) */
+/*
+ * On a port: make its link a bad one, for testing (netem's job on
+ * Linux).  Frames to and from the port are lost, duplicated or held
+ * back (reordered: overtaken by those after them) at random, each so
+ * many in a million, and delayed each way.  The randomness starts from
+ * the seed given, so a run can be repeated.  All 0: a good link again.
+ */
+#define SWITCH_IMPAIR   0x0c01  /* w0: loss, w1: duplicates, w2: reordered (each per
+				   million frames), w3: delay (µs each way) | seed << 32 */
 
 /*
  * The Internet server (inet).  INET_SOCKET makes a socket, which is an

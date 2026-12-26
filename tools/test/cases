@@ -668,6 +668,26 @@ $ rm /tmp/empty /tmp/fromjail
 $ sleep 2; sudo jail -i -n /bin -n /sbin /sbin/ifconfig vn0
 ether 02:49:4e:00:00:01
 
+# TCP between two Internet servers, the jail's over a link made bad
+# (jail -L, switch(4)): every byte must come back, in order, then the end.
+== TCP over a bad link (tcptest) (150 s)
+$ sudo jail -a 10.0.2.62/24 -n /tests /tests/tcptest -s 7800 -k 4 &
+$ sleep 1; /tests/tcptest -n 4 -b 1000000 10.0.2.62 7800
+^tcptest: 0 failed$
+$ sudo jail -a 10.0.2.63/24 -L delay=25ms -n /tests /tests/tcptest -s 7800 -k 2 &
+$ sleep 1; /tests/tcptest -n 2 -b 1000000 10.0.2.63 7800
+^tcptest: 0 failed$
+$ sudo jail -a 10.0.2.64/24 -L loss=5%,reorder=5%,dup=2%,delay=2ms,seed=1 -n /tests /tests/tcptest -s 7800 -k 4 &
+$ sleep 1; /tests/tcptest -n 4 -b 300000 -t 120 10.0.2.64 7800
+^tcptest: 0 failed$
+# (What the jail's programs closed with data unsent still goes, before it ends.)
+$ touch /tmp/empty; nc -l 7791 < /tmp/empty > /tmp/fromjail &
+$ sleep 1; sudo jail -a 10.0.2.65/24 -L delay=100ms -n /bin -n /tests /bin/nc 10.0.2.15 7791 < /tests/tcptest; sleep 1; cmp /tests/tcptest /tmp/fromjail && echo same
+^same$
+$ rm /tmp/empty /tmp/fromjail
+$ sudo jail -a 10.0.2.66 -L loss=200% -n /bin true
+^usage: jail
+
 == CPU time and resource limits (limtest)
 $ /tests/limtest
 ^limtest: 0 failed$

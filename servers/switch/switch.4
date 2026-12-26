@@ -14,4 +14,9 @@ multicast ones to every port and out; the rest out of the controller.
 Frames between ports never leave the machine.  A port sends from its
 own address only.  The system's ports (and the controllers) are root's
 to use; a jail's, whoever holds it.
+
+For testing, a port's link can be made a bad one: frames to and from
+it lost, duplicated or reordered at random, and delayed each way, as
+jail(8)'s -L asks.  The randomness starts from a seed, so that a run
+can be repeated.
 .see jail(8) ifconfig(8)
