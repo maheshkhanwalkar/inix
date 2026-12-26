@@ -1,0 +1,20 @@
+# The firmware of Intel's 7000-series wireless cards (the 3165, 7265D),
+# for iwm.  A binary from Intel, from linux-firmware: redistributable
+# unmodified, with its licence, which is installed with it.
+name=iwm-firmware
+version=29
+comment="Intel Wireless 3165 and 7265D firmware, for iwm"
+license=LicenseRef-iwlwifi-firmware
+www=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+# (At one commit of linux-firmware, so that the files do not change.)
+commit=6569e83cfaab540272bc7ae4a28957a00e9f8d1a
+distfiles="$www/plain/intel/iwlwifi/iwlwifi-7265D-$version.ucode?id=$commit
+	$www/plain/LICENSES/LICENCE.iwlwifi-firmware?id=$commit"
+style=none
+wrksrc=.
+
+do_install() {
+	mkdir -p "$stagedir$PREFIX/lib/firmware/iwm" "$stagedir$PREFIX/share/doc/iwm-firmware"
+	cp iwlwifi-7265D-$version.ucode "$stagedir$PREFIX/lib/firmware/iwm/"
+	cp LICENCE.iwlwifi-firmware "$stagedir$PREFIX/share/doc/iwm-firmware/"
+}
