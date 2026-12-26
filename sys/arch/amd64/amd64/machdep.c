@@ -17,6 +17,7 @@
 struct cpu_features cpu_features;
 
 void serial_init(void);
+extern bool com_present;
 
 static void detect_features(void)
 {
@@ -124,9 +125,15 @@ uint64_t cpu_counter(void)
 	return rdtsc();
 }
 
-/* A PC: COM1, and configuration space through the I/O ports. */
+/*
+ * A PC: COM1 if it has one (a port that is not there reads as all ones,
+ * which a console would take for endless input), and configuration
+ * space through the I/O ports.
+ */
 void cpu_bootinfo(struct sys_bootinfo *b)
 {
+	if (!com_present)
+		return;                 /* (SERIAL_NONE) */
 	b->serial_type = SERIAL_16550;
 	b->serial_base = 0x3f8;
 	b->serial_irq = 4;

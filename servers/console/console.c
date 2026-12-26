@@ -136,7 +136,11 @@ static bool serial_init(const struct sys_bootinfo *bi)
 #if defined(__x86_64__)
 	case SERIAL_16550:
 		com = bi->serial_base;
-		return sys_ioport_enable(startup_handle("serial")) == 0;
+		if (sys_ioport_enable(startup_handle("serial")) < 0)
+			break;
+		if (inb(com + COM_LSR) == 0xff)
+			break;          /* (not there: all ones, "data ready" for ever) */
+		return true;
 #endif
 	case SERIAL_PL011: {
 		long va = sys_vm_map_phys(startup_handle("serial"), bi->serial_base, 4096,
@@ -194,9 +198,11 @@ static void echo(struct ldisc *ld, const char *s, size_t len)
 	flush(t);
 }
 
+/* What came in (a FIFO's worth at a time, at most: never without end). */
 static void serial_input(void)
 {
-	for (int c; (c = serial_getc()) >= 0;) {
+	int c;
+	for (int i = 0; i < 256 && (c = serial_getc()) >= 0; i++) {
 		char ch = c;
 		ldisc_input(&terms[0].ld, &ch, 1);
 	}

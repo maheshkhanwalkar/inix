@@ -236,14 +236,20 @@ static void boot(void *arg)
 	/* The console first, so everything after can be seen. */
 	struct sys_bootinfo bi = { 0 };
 	sys_bootinfo(&bi);
-	struct spawn_handle con[] = {
-		{ "irq", devres(DEVRES_ROOT_IRQ, bi.serial_irq, 1) },
-		{ "serial", bi.serial_type == SERIAL_PL011 ?
-			    devres(DEVRES_ROOT_MEM, bi.serial_base, 4096) :
-			    devres(DEVRES_ROOT_PORT, bi.serial_base, 8) },
-		{ "framebuffer", bi.fb_phys ? devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) : 0 },
-	};
-	if (start_driver("sbin/console", SPAWN_DRIVER, con, bi.fb_phys ? 3 : 2, &console) >= 0) {
+	/* (Its serial port and the framebuffer, of those the machine has.) */
+	struct spawn_handle con[3];
+	int ncon = 0;
+	if (bi.serial_type != SERIAL_NONE) {
+		con[ncon++] = (struct spawn_handle){ "irq", devres(DEVRES_ROOT_IRQ,
+								  bi.serial_irq, 1) };
+		con[ncon++] = (struct spawn_handle){ "serial", bi.serial_type == SERIAL_PL011 ?
+			devres(DEVRES_ROOT_MEM, bi.serial_base, 4096) :
+			devres(DEVRES_ROOT_PORT, bi.serial_base, 8) };
+	}
+	if (bi.fb_phys)
+		con[ncon++] = (struct spawn_handle){ "framebuffer",
+			devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) };
+	if (start_driver("sbin/console", SPAWN_DRIVER, con, ncon, &console) >= 0) {
 		ns_add("console", 7, console);
 		use_console(console);
 	}

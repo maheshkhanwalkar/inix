@@ -29,12 +29,16 @@ static struct console serial_console = {
 	.write = serial_write,
 };
 
+/* Is there a UART on COM1?  (Many machines now have none.) */
+bool com_present;
+
 void serial_init(void)
 {
-#ifdef CONFIG_SERIAL_CONSOLE
 	/* Probe: the scratch register reads back what we wrote if a UART exists. */
 	outb(COM1 + SCR, 0x5a);
-	if (inb(COM1 + SCR) != 0x5a)
+	com_present = inb(COM1 + SCR) == 0x5a;
+#ifdef CONFIG_SERIAL_CONSOLE
+	if (!com_present)
 		return;
 
 	outb(COM1 + IER, 0x00);         /* no interrupts */
