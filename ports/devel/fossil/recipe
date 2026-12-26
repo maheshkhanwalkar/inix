@@ -1,0 +1,14 @@
+# Fossil: distributed version control, with its own wiki, tickets and
+# web interface, in one program (on SQLite, by SQLite's authors).
+name=fossil
+version=2.28
+comment="Fossil: version control with a wiki, tickets and web interface"
+license=BSD-2-Clause
+www=https://fossil-scm.org/
+distfiles="https://fossil-scm.org/home/tarball/version-$version/fossil-src-$version.tar.gz"
+wrksrc=fossil-src-$version
+depends=archivers/zlib
+
+# (Its configure is autosetup's, as SQLite's is.)  Static, with the
+# base system's LibreSSL and its own SQLite.
+configure_args="--static --with-openssl=auto --with-zlib=auto --disable-fusefs --json"

@@ -6,6 +6,7 @@ $ ls /local/var/db/pkg | cat
 ^bmake$
 ^bzip2$
 ^curl$
+^fossil$
 ^git$
 ^less$
 ^libcxx$
@@ -187,6 +188,16 @@ $ git clone -q /tmp/g /tmp/g2 && cat /tmp/g2/f && git -C /tmp/g2 rev-list --coun
 ^2$
 $ git -C /tmp/g2 fsck 2>&1 | wc -l; rm -rf /tmp/g /tmp/g2
 ^\s*0\s*$
+
+== Fossil (devel/fossil) (120 s)
+$ fossil version | cut -d ' ' -f 1-5
+^This is fossil version 2\.28$
+$ mkdir /tmp/fsl && cd /tmp/fsl && fossil init -A inix ../r.fossil > /dev/null && fossil open ../r.fossil > /dev/null && echo one > f && fossil add f > /dev/null && fossil commit -q --user inix -m first --no-warnings > /dev/null && fossil timeline -t ci -F %c | head -n 1
+^first$
+$ cd /tmp/fsl && fossil ls; fossil sql "select count(*) from event where type = 'ci'" | grep -o '[0-9]'
+^f$
+^2$
+$ cd /tmp/fsl && fossil close -f > /dev/null; rm -rf /tmp/fsl /tmp/r.fossil
 
 # Ports built on Inix itself, with port(1): their distfiles from the
 # host (run.py's HTTP server, a mirror of build/distfiles), built with
