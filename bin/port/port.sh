@@ -9,9 +9,11 @@
 #
 # A front for the ports tree's Mk/port.sh (see ports/README.md), from
 # /data/src/ports (or $PORTSDIR), with bmake.  Distfiles come from their
-# sites; the distfiles, work and packages stay in the tree.  Building
-# needs devel/llvm and devel/bmake (and configure scripts, awk), which
-# CONFIG_IMAGE_PORTS_BUILD puts on the disk image.
+# sites.  Root keeps the distfiles, work and packages in the tree; other
+# users build in ~/.ports, and install with sudo, which then runs only
+# the step that puts a package in /local.  Building needs devel/llvm and
+# devel/bmake (and configure scripts, awk), which CONFIG_IMAGE_PORTS_BUILD
+# puts on the disk image.
 #
 set -eu
 

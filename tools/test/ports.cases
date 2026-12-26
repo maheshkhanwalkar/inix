@@ -114,6 +114,27 @@ $ port list | grep -e lang/lua -e databases/sqlite
 ^\* databases/sqlite +SQLite: an embedded SQL database, and its shell$
 ^\* lang/lua +A small embeddable scripting language$
 
+# A user builds in ~/.ports, and sudo installs (only env, here, and
+# without a password): the package's files are root's, as are /local's.
+== a port built by a user: lang/lua (1800 s)
+$ echo 'user ALL=(root) NOPASSWD: /bin/env' >> /etc/sudoers
+$ sudo -u user sh -c 'MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/ port -f lang/lua > ~/lua.log 2>&1; echo $?'; tail -n 3 /home/user/lua.log
+^0$
+^===> /home/user/\.ports/packages/lua-5\.4\.7\.tgz$
+^===> installing lua-5\.4\.7 into /local$
+$ ls -l /home/user/.ports/packages/lua-5.4.7.tgz | awk '{ print $3 }'; ls -l /local/bin/lua | awk '{ print $3 }'
+^user$
+^root$
+$ ls -lR /local | awk '$3 == "user"' | wc -l; ls -ld /home/user/.ports/work/lang/lua | awk '{ print $3 }'
+^ *0 *$
+^user$
+$ sudo -u user port deinstall lang/lua 2>&1; ls /local/bin/lua
+^===> removing 5\.4\.7 of lua from /local$
+No such file
+$ sudo -u user port lang/lua 2>&1; lua -e 'print(6 * 7)'
+^===> installing lua-5\.4\.7 into /local$
+^42$
+
 == a port built on Inix: databases/sqlite (1800 s)
 $ port package databases/sqlite > /tmp/sqlite.log 2>&1; echo $?; tail -n 15 /tmp/sqlite.log
 ^0$

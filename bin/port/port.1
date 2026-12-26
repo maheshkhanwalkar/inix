@@ -7,12 +7,19 @@ it fetches their distfiles from their sites (by HTTP or HTTPS), checks
 them, patches, configures, builds and packages them, and installs the
 packages in /local, whose commands are in /bin.  The ports they need are
 built and installed first.  The ports tree is /data/src/ports, or the
-directory PORTSDIR names; distfiles, work and packages stay in it.
+directory PORTSDIR names.
 .opt -f
 Build again, even if the package is up to date.
 .opt target
 Go only so far: fetch, checksum, extract, patch, configure, build,
 stage, package or install (the default); or deinstall, clean.
+.sh USERS
+Anyone may build.  Root keeps the distfiles, work and packages in the
+tree; another user, who may not write it, keeps them in ~/.ports.  The
+files in a package are root's, whoever built it.  To install in /local,
+a user's port runs the one step that puts a package there with sudo(1)
+(or the command SU_CMD names), which asks for their password: the
+build itself never runs as root.
 .sh LIST
 port list shows the ports, with a star by those installed; port
 installed shows the packages installed, with their versions.
@@ -22,4 +29,4 @@ configure scripts, awk (lang/onetrue-awk) in /local: the disk image has
 them with CONFIG_IMAGE_PORTS_BUILD, set on the host
 (make menuconfig, Disk image).  The tree's ports/README.md tells how to
 write a port.
-.see fetch(1) nproc(1)
+.see fetch(1) nproc(1) sudo(1)

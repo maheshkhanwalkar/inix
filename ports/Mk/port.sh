@@ -27,8 +27,19 @@
 #   installed   exit 0 if the port's version is installed in $DESTBASE
 #   pkgname     print <name>-<version>
 #
+# and two that read no recipe, for packages made already:
+#
+#   add         port.sh add file...: install packages into $DESTBASE
+#   delete      port.sh delete name...: remove installed packages
+#
 # -f forces package to build again.  Before configuring, the port's
 # depends are packaged and installed into $LOCALBASE, where it finds them.
+#
+# Anyone may build.  If the tree may not be written, the distfiles, work
+# and packages are the user's own, in ~/.ports; packages are root's
+# whoever made them.  Where $DESTBASE may not be written (/local, to a
+# user), install and deinstall run add and delete as root, with $SU_CMD
+# (sudo): nothing else does, and no recipe is read as root.
 #
 # Built on the host (cross), with the SDK ($SDK, from make sdk), packages
 # are for Inix's machine, and $LOCALBASE is the SDK itself, which is laid
@@ -38,9 +49,16 @@
 set -eu
 
 PORTSDIR=${PORTSDIR:-$(cd "$(dirname "$0")/.." && pwd)}
-DISTDIR=${DISTDIR:-$PORTSDIR/distfiles}
-WRKDIRPREFIX=${WRKDIRPREFIX:-$PORTSDIR/work}
-PKGDIR=${PKGDIR:-$PORTSDIR/packages}
+if [ -w "$PORTSDIR" ]; then
+	ours=$PORTSDIR
+else
+	[ -n "${HOME:-}" ] || { echo "port.sh: no HOME, for ~/.ports" >&2; exit 1; }
+	ours=$HOME/.ports
+fi
+DISTDIR=${DISTDIR:-$ours/distfiles}
+WRKDIRPREFIX=${WRKDIRPREFIX:-$ours/work}
+PKGDIR=${PKGDIR:-$ours/packages}
+SU_CMD=${SU_CMD:-sudo}
 PREFIX=/local
 JOBS=${JOBS:-$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)}
 
@@ -345,8 +363,9 @@ phase_package() {
 		fi
 	done > "$meta/+CONTENTS"
 	mkdir -p "$PKGDIR"
-	tarflags=
-	tar --version 2>/dev/null | grep -q GNU && tarflags="--format=pax --owner=0 --group=0 --numeric-owner"
+	# (Root's, whoever built it: the owners are what tar x as root sets.)
+	tarflags="--owner=0 --group=0 --numeric-owner"
+	tar --version 2>/dev/null | grep -q GNU && tarflags="--format=pax $tarflags"
 	# (The metadata first, beside what goes under /local: tars, Inix's
 	# among them, may take one -C.)
 	cp "$meta/+MANIFEST" "$meta/+CONTENTS" "$root/"
@@ -362,12 +381,25 @@ phase_installed() {
 		grep -q "^version $version\$" "$DESTBASE/var/db/pkg/$name/+MANIFEST"
 }
 
+# Run a command where it may write $DESTBASE: as ourselves if we may (as
+# root does, and a user into an SDK), else as root, with $SU_CMD.
+as_dest() {
+	d=$DESTBASE
+	while [ ! -e "$d" ]; do d=$(dirname "$d"); done
+	if [ -w "$d" ]; then
+		"$@"
+	else
+		# (sudo passes on little of the environment: what we need, then.)
+		$SU_CMD env DESTBASE="$DESTBASE" ${SDK:+SDK="$SDK"} "$@"
+	fi
+}
+
 # Remove the installed package of the name (any version): its files and
 # links, then the directories they leave empty.
-phase_deinstall() {
-	db=$DESTBASE/var/db/pkg/$name
+pkg_delete() {
+	db=$DESTBASE/var/db/pkg/$1
 	[ -f "$db/+CONTENTS" ] || return 0
-	msg "removing $(sed -n 's/^version //p' "$db/+MANIFEST") of $name from $DESTBASE"
+	msg "removing $(sed -n 's/^version //p' "$db/+MANIFEST") of $1 from $DESTBASE"
 	sed 's/^[a-z]* [^ ]* //' "$db/+CONTENTS" | while read -r f; do
 		rm -f "$DESTBASE/$f"
 		d=$(dirname "$f")
@@ -378,23 +410,39 @@ phase_deinstall() {
 	rm -rf "$db"
 }
 
+# Install a package file, in place of the one of its name before, and
+# register it in $DESTBASE/var/db/pkg/<name>.
+pkg_add() {
+	tmp=$(mktemp -d "${TMPDIR:-/tmp}/port.XXXXXX")
+	gzip -dc "$1" | (cd "$tmp" && tar xf - +MANIFEST)
+	n=$(sed -n 's/^name //p' "$tmp/+MANIFEST")
+	rm -rf "$tmp"
+	[ -n "$n" ] || die "$1: not a package"
+	pkg_delete "$n"
+	msg "installing $(basename "$1" .tgz) into $DESTBASE"
+	db=$DESTBASE/var/db/pkg/$n
+	mkdir -p "$DESTBASE" "$db"
+	gzip -dc "$1" | (cd "$DESTBASE" && tar xf -)
+	mv "$DESTBASE/+MANIFEST" "$DESTBASE/+CONTENTS" "$db/"
+}
+
+phase_deinstall() {
+	[ -f "$DESTBASE/var/db/pkg/$name/+CONTENTS" ] || return 0
+	as_dest sh "$SELF" delete "$name"
+}
+
 phase_install() {
 	phase_package
 	phase_installed && [ "$force" = no ] && return
 	for dep in $run_depends; do
 		sh "$SELF" installed "$dep" || sh "$SELF" install "$dep"
 	done
-	phase_deinstall
-	msg "installing $pkgname into $DESTBASE"
-	db=$DESTBASE/var/db/pkg/$name
-	mkdir -p "$DESTBASE" "$db"
-	gzip -dc "$pkgfile" | (cd "$DESTBASE" && tar xf -)
-	mv "$DESTBASE/+MANIFEST" "$DESTBASE/+CONTENTS" "$db/"
+	as_dest sh "$SELF" add "$pkgfile"
 }
 
 # ---------------------------------------------------------- main
 
-SELF=$0
+SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 force=no
 while getopts f c; do
 	case $c in
@@ -407,7 +455,12 @@ shift $((OPTIND - 1))
 goal=$1
 shift
 DESTBASE=${DESTBASE:-$LOCALBASE}
-export PORTSDIR DISTDIR WRKDIRPREFIX PKGDIR SDK LOCALBASE DESTBASE JOBS
+export PORTSDIR DISTDIR WRKDIRPREFIX PKGDIR SDK LOCALBASE DESTBASE JOBS SU_CMD
+
+case $goal in
+add)    for f in "$@"; do pkg_add "$f"; done; exit ;;
+delete) for n in "$@"; do pkg_delete "$n"; done; exit ;;
+esac
 
 for o in "$@"; do
 	load "$o"

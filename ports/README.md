@@ -40,8 +40,9 @@ there:
 Its targets are `fetch`, `checksum`, `extract`, `patch`, `configure`,
 `build`, `stage`, `package`, `install` and `deinstall` (each doing
 those before it as needed), and `clean`, `makesum` (writing
-`distinfo`), `installed` and `pkgname`.  `-f` builds the package
-again even when it is newer than its port.
+`distinfo`), `installed` and `pkgname`; `add` and `delete` take
+package files and names, not ports.  `-f` builds the package again even
+when it is newer than its port.
 
 ## On Inix
 
@@ -50,15 +51,22 @@ tools, with Inix's C library and libc++), `devel/bmake` and
 `lang/onetrue-awk` (awk, for configure scripts) in `/local`.
 For that, set `CONFIG_IMAGE_PORTS_BUILD` (`make menuconfig`, Disk
 image), which puts them on the disk image and makes the data partition
-big enough, and make the image.  Then, on Inix, as root:
+big enough, and make the image.  Then, on Inix:
 
     port lang/lua               fetch, build, package and install it
     port list                   the ports, and which are installed
 
 `port` (port(1)) is `Mk/port.sh` with bmake, run on the source tree's
-copy of the ports, `/data/src/ports` (or `$PORTSDIR`), where the
-distfiles, work and packages stay; it takes the same targets (`port
-build lang/lua`).
+copy of the ports, `/data/src/ports` (or `$PORTSDIR`); it takes the same
+targets (`port build lang/lua`).
+
+Anyone may build.  Root keeps the distfiles, work and packages in the
+tree; a user who may not write it keeps them in `~/.ports`.  Packages
+are root's whoever made them (`tar --owner=0 --group=0`).  Where
+`DESTBASE` may not be written (`/local`, to a user), `install` and
+`deinstall` run `port.sh add` (a package file) and `port.sh delete` (a
+package's name) with `$SU_CMD`, `sudo` by default: those read no recipe,
+so nothing a port runs does so as root.
 
 Distfiles come from their sites, by HTTP or HTTPS (Inix's `fetch`,
 checking certificates against `/etc/ssl/cert.pem`).  If set,
