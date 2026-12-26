@@ -31,15 +31,16 @@ config IMAGE_PORTS
 	  They are built with the SDK, and the host's clang and lld.
 
 config IMAGE_PORTS_BUILD
-	bool "build ports on Inix (clang, lld and bmake in /local)"
+	bool "build ports on Inix (clang, lld, bmake and awk in /local)"
 	default n
 	depends on IMAGE_DATA_MB != 0
 	help
-	  Puts devel/llvm and devel/bmake in /local, besides IMAGE_PORTS,
-	  so that ports build on Inix itself: port install lang/lua (see
-	  port(1)).  The data partition is made 1024 MiB at least, for
-	  them and for the builds.  Building LLVM for the image takes a
-	  while (a quarter of an hour on many CPUs) and wants CMake and
-	  Ninja on the host, which make sets up in build/host-tools.
+	  Puts devel/llvm, devel/bmake and lang/onetrue-awk (awk, which
+	  configure scripts use) in /local, besides IMAGE_PORTS, so that
+	  ports build on Inix itself: port install lang/lua (see port(1)).
+	  The data partition is made 1024 MiB at least, for them and for
+	  the builds.  Building LLVM for the image takes a while (a
+	  quarter of an hour on many CPUs) and wants CMake and Ninja on
+	  the host, which make sets up in build/host-tools.
 
 endmenu

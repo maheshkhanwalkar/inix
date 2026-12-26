@@ -17,8 +17,9 @@ stage, package or install (the default); or deinstall, clean.
 port list shows the ports, with a star by those installed; port
 installed shows the packages installed, with their versions.
 .sh SETUP
-Building wants clang (devel/llvm) and bmake (devel/bmake) in /local:
-the disk image has them with CONFIG_IMAGE_PORTS_BUILD, set on the host
+Building wants clang (devel/llvm), bmake (devel/bmake) and, for
+configure scripts, awk (lang/onetrue-awk) in /local: the disk image has
+them with CONFIG_IMAGE_PORTS_BUILD, set on the host
 (make menuconfig, Disk image).  The tree's ports/README.md tells how to
 write a port.
 .see fetch(1) nproc(1)

@@ -19,8 +19,14 @@ PORTS_ENV      = SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 	PATH="$(CURDIR)/build/host-tools/bin:$$PATH"
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 HOST_CMAKE    := build/host-tools/bin/cmake
-IMAGE_PORTS   := $(strip $(call unquote,$(CONFIG_IMAGE_PORTS)) \
-	$(if $(filter y,$(CONFIG_IMAGE_PORTS_BUILD)),devel/llvm devel/bmake))
+# What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
+# compiler, make, and awk, which configure scripts use.
+PORTS_TOOLCHAIN := devel/llvm devel/bmake lang/onetrue-awk
+IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
+ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
+IMAGE_PORTS   := $(filter-out $(PORTS_TOOLCHAIN),$(IMAGE_PORTS)) $(PORTS_TOOLCHAIN)
+endif
+IMAGE_PORTS   := $(strip $(IMAGE_PORTS))
 
 # A port's package, and its installation in the SDK (for the ports built
 # with it: its depends, from the recipe's line), as stamps that make can

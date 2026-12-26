@@ -46,7 +46,8 @@ again even when it is newer than its port.
 ## On Inix
 
 Ports build on Inix itself, with `devel/llvm` (clang, lld and the binary
-tools, with Inix's C library and libc++) and `devel/bmake` in `/local`.
+tools, with Inix's C library and libc++), `devel/bmake` and
+`lang/onetrue-awk` (awk, for configure scripts) in `/local`.
 For that, set `CONFIG_IMAGE_PORTS_BUILD` (`make menuconfig`, Disk
 image), which puts them on the disk image and makes the data partition
 big enough, and make the image.  Then, on Inix, as root:

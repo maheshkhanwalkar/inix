@@ -563,7 +563,7 @@ $ nproc
 $ port list | grep lang/lua
 ^  lang/lua +A small embeddable scripting language$
 $ port lang/lua; echo status $?
-^port: building ports needs devel/llvm and devel/bmake in /local:
+^port: building ports needs devel/llvm, devel/bmake and lang/onetrue-awk in /local:
 ^status 1$
 
 == more (not to a terminal: a copy)

@@ -10,8 +10,8 @@
 # A front for the ports tree's Mk/port.sh (see ports/README.md), from
 # /data/src/ports (or $PORTSDIR), with bmake.  Distfiles come from their
 # sites; the distfiles, work and packages stay in the tree.  Building
-# needs devel/llvm and devel/bmake, which CONFIG_IMAGE_PORTS_BUILD puts
-# on the disk image.
+# needs devel/llvm and devel/bmake (and configure scripts, awk), which
+# CONFIG_IMAGE_PORTS_BUILD puts on the disk image.
 #
 set -eu
 
@@ -71,12 +71,15 @@ installed) [ $# -eq 1 ] || usage; installed; exit ;;
 *)         target=$1; shift; [ $# -ge 1 ] || usage ;;
 esac
 
-# What builds wants the compiler and make; the rest does not.
+# What builds wants the compiler, make and awk (configure scripts'); the
+# rest does not.
 case $target in
 fetch|checksum|makesum|deinstall|clean|pkgname) ;;
 *)
-	command -v cc >/dev/null 2>&1 && command -v "$MAKE" >/dev/null 2>&1 ||
-		die "building ports needs devel/llvm and devel/bmake in /local:" \
+	command -v cc >/dev/null 2>&1 && command -v "$MAKE" >/dev/null 2>&1 &&
+	    command -v awk >/dev/null 2>&1 ||
+		die "building ports needs devel/llvm, devel/bmake and" \
+		    "lang/onetrue-awk in /local:" \
 		    "on the host, set CONFIG_IMAGE_PORTS_BUILD (make menuconfig," \
 		    "Disk image) and make the image again"
 	;;
