@@ -6,8 +6,9 @@
  *
  * In a new directory under dir: hundreds of entries made and removed
  * (directories of many blocks), a large file written in order (long
- * extents), a sparse file of a block every other block written out of
- * order (thousands of extents: the extent tree grows and splits),
+ * extents), a file changed in every way while cached, a sparse file of
+ * a block every other block written out of order (thousands of extents:
+ * the extent tree grows and splits),
  * truncations, symbolic links short and long, hard links, renames
  * across directories; threads making, writing, reading and listing at
  * once; the file system filled, and filled again as soon as emptied
@@ -154,6 +155,52 @@ static void big(void)
 	     memcmp(buf, "end", 3) == 0;
 	check("grown, with zeros between", ok);
 	close(fd);
+}
+
+/* Whether the whole of fd holds what 'want' says (8 blocks at most). */
+static bool holds(int fd, const unsigned char *want, size_t len)
+{
+	static unsigned char got[8 * 65536];
+	return pread(fd, got, sizeof(got), 0) == (ssize_t)len && memcmp(got, want, len) == 0;
+}
+
+/*
+ * A file read (so in the file data cache), then changed in every way:
+ * what is read back must be what was written, never an older copy.
+ */
+static void cached(void)
+{
+	static unsigned char want[8 * 65536];
+	size_t len = 6 * bsize;
+	int fd = open(path("cached"), O_RDWR | O_CREAT | O_TRUNC, 0644);
+
+	if (len > sizeof(want))
+		return;
+	for (size_t i = 0; i < len; i++)
+		want[i] = pattern(i);
+	check("cached: written", fd >= 0 && pwrite(fd, want, len, 0) == (ssize_t)len);
+	check("cached: read", holds(fd, want, len));
+	/* Across a block boundary, and a whole block. */
+	memset(want + bsize - 10, 'a', 30);
+	memset(want + 3 * bsize, 'b', bsize);
+	check("cached: overwritten", pwrite(fd, want + bsize - 10, 30, bsize - 10) == 30 &&
+				     pwrite(fd, want + 3 * bsize, bsize, 3 * bsize) == (ssize_t)bsize);
+	check("cached: the new data read", holds(fd, want, len));
+	/* Cut in the middle of a block and grown again: zeros after the cut. */
+	size_t cut = bsize + bsize / 2;
+	memset(want + cut, 0, len - cut);
+	check("cached: cut and grown", ftruncate(fd, cut) == 0 && ftruncate(fd, len) == 0);
+	check("cached: zeros after the cut", holds(fd, want, len));
+	close(fd);
+	/* Its blocks freed, and most likely taken by the next file. */
+	check("cached: removed", unlink(path("cached")) == 0);
+	for (size_t i = 0; i < len; i++)
+		want[i] = ~pattern(i);
+	fd = open(path("cached2"), O_RDWR | O_CREAT | O_TRUNC, 0644);
+	check("cached: another written", fd >= 0 && pwrite(fd, want, len, 0) == (ssize_t)len);
+	check("cached: and read", holds(fd, want, len));
+	close(fd);
+	check("cached: removed again", unlink(path("cached2")) == 0);
 }
 
 /* A block every other block, out of order: an extent for each. */
@@ -344,6 +391,7 @@ int main(int argc, char **argv)
 	}
 	many();
 	big();
+	cached();
 	sparse();
 	links();
 	threads();

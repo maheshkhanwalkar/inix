@@ -16,8 +16,8 @@
  * first cluster, where 0 is the root (as in ".." entries).
  *
  * Metadata (FATs, directories) goes through the block cache in sectors;
- * file data is transferred directly (bdirect_io), in runs of contiguous
- * clusters.
+ * file data goes by bdirect_io, in runs of contiguous clusters, through
+ * libfs's file data cache.
  */
 #include <errno.h>
 #include <pthread.h>

@@ -16,6 +16,9 @@
  * happens without a journal (whose dirty blocks stay) and is rare.
  * What a buffer holds is the file system's to keep consistent: only
  * modifying requests change blocks, and they run alone.
+ *
+ * File data has a cache of its own (below), so that a big file read
+ * again and again (the compiler, at each run) comes from memory.
  */
 #include <errno.h>
 #include <pthread.h>
@@ -26,6 +29,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <sys/sysinfo.h>
 
 /* ------------------------------------------------------ block devices */
 
@@ -44,7 +48,17 @@ int bdev_open(struct bdev *d, const char *name)
 	return 0;
 }
 
-static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, bool write)
+static void data_written(struct bdev *d, uint64_t off, const char *src, size_t len, bool ok,
+			 bool add);
+
+/*
+ * Move sectors, in pieces of at most IPC_MAX_BULK.  Whatever is written
+ * goes into cached copies of the file data too (add: whole blocks not
+ * cached yet join the cache), so that the cache never disagrees with
+ * the disk, whoever writes.
+ */
+static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, bool write,
+		    bool add)
 {
 	uint64_t max = IPC_MAX_BULK / d->sector_size;
 
@@ -66,6 +80,8 @@ static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, 
 		long r = ipc_rpc(d->handle, &m);
 		if (r == 0 && !write && m.rlen != bytes)
 			r = -EIO;
+		if (write)
+			data_written(d, sector * d->sector_size, buf, bytes, r == 0, add);
 		if (r < 0)
 			return r;
 		sector += n;
@@ -77,12 +93,12 @@ static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, 
 
 int bdev_read(struct bdev *d, uint64_t sector, uint64_t count, void *buf)
 {
-	return transfer(d, sector, count, buf, false);
+	return transfer(d, sector, count, buf, false, false);
 }
 
 int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf)
 {
-	return transfer(d, sector, count, (void *)buf, true);
+	return transfer(d, sector, count, (void *)buf, true, false);
 }
 
 int bdev_sync(struct bdev *d)
@@ -134,6 +150,8 @@ static void hash_remove(struct buf *b)
 	}
 }
 
+static void data_init(void);
+
 int bcache_init(struct bdev *d, unsigned block_size, unsigned nbufs)
 {
 	if (block_size % d->sector_size)
@@ -147,6 +165,7 @@ int bcache_init(struct bdev *d, unsigned block_size, unsigned nbufs)
 	char *data = malloc((size_t)nbufs * block_size);
 	if (!bufs || !hash || !data)
 		return -ENOMEM;
+	data_init();
 	lru.lnext = lru.lprev = &lru;
 	for (unsigned i = 0; i < nbufs; i++) {
 		bufs[i].blkno = UINT64_MAX;     /* holds nothing */
@@ -352,18 +371,231 @@ int bcache_io(uint64_t off, void *buf, size_t len, bool write)
 	return 0;
 }
 
+/* ---------------------------------------------------- file data cache */
+
+/*
+ * The file data bdirect_io reads, and the whole blocks it writes, are
+ * kept in blocks of the cache's size, by their number on the disk, the
+ * least recently used going first.  Every write to the device passes
+ * its data on to the copies here (transfer), so they are never stale,
+ * whatever wrote the blocks (the block cache, a journal) and whatever
+ * the blocks have since become.
+ *
+ * The cache takes memory as it fills, up to a quarter of the machine's,
+ * and only while an eighth is still free: past that, it reuses its own
+ * oldest blocks.  It gives nothing back (the kernel cannot ask it to).
+ *
+ * Readers may be several at once; data_lock covers the table, the list
+ * and the blocks' contents, which are copied in and out under it.
+ */
+struct dblk {
+	uint64_t blkno;
+	struct dblk *hnext, *lprev, *lnext;
+	char data[];
+};
+
+static pthread_mutex_t data_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct dblk **dhash;
+static struct dblk dlru;                /* list head: dlru.lnext is the oldest */
+static size_t dbuckets, dcount, dmax;   /* dmax 0: no cache */
+static uint64_t mem_total;
+
+static void data_init(void)
+{
+	struct sys_sysinfo si;
+
+	if (bsize > IPC_MAX_BULK || sys_sysinfo(&si) < 0)
+		return;
+	mem_total = si.mem_total;
+	dmax = mem_total / 4 / bsize;
+	for (dbuckets = 64; dbuckets < dmax; dbuckets *= 2)
+		;
+	if (!(dhash = calloc(dbuckets, sizeof(*dhash))))
+		dmax = 0;
+	dlru.lnext = dlru.lprev = &dlru;
+}
+
+/* Whether the cache may take more memory (else it reuses its own). */
+static bool data_may_grow(void)
+{
+	struct sys_sysinfo si;
+	return dcount < dmax && sys_sysinfo(&si) == 0 && si.mem_free > mem_total / 8;
+}
+
+static struct dblk **dbucket(uint64_t blkno)
+{
+	return &dhash[(blkno * 0x9e3779b97f4a7c15ull >> 32) & (dbuckets - 1)];
+}
+
+/* (data_lock held, for these four) */
+static struct dblk *dlookup(uint64_t blkno)
+{
+	for (struct dblk *d = *dbucket(blkno); d; d = d->hnext)
+		if (d->blkno == blkno)
+			return d;
+	return NULL;
+}
+
+/* Make d the most recently used. */
+static void dtouch(struct dblk *d)
+{
+	d->lprev->lnext = d->lnext;
+	d->lnext->lprev = d->lprev;
+	d->lprev = dlru.lprev;
+	d->lnext = &dlru;
+	dlru.lprev->lnext = d;
+	dlru.lprev = d;
+}
+
+/* A block to hold blkno (its contents for the caller to fill), or NULL. */
+static struct dblk *dnew(uint64_t blkno, bool grow)
+{
+	struct dblk *d = NULL;
+
+	if (grow && dcount < dmax && (d = malloc(sizeof(*d) + bsize))) {
+		dcount++;
+		d->lprev = d->lnext = d;        /* (for dtouch) */
+	} else if (dlru.lnext != &dlru) {
+		d = dlru.lnext;                 /* the oldest */
+		for (struct dblk **p = dbucket(d->blkno); *p; p = &(*p)->hnext) {
+			if (*p == d) {
+				*p = d->hnext;
+				break;
+			}
+		}
+	} else {
+		return NULL;
+	}
+	d->blkno = blkno;
+	d->hnext = *dbucket(blkno);
+	*dbucket(blkno) = d;
+	dtouch(d);
+	return d;
+}
+
+/* Forget a block (its write failed: what the disk holds is unknown). */
+static void ddrop(struct dblk *d)
+{
+	for (struct dblk **p = dbucket(d->blkno); *p; p = &(*p)->hnext) {
+		if (*p == d) {
+			*p = d->hnext;
+			break;
+		}
+	}
+	/* The oldest, for reuse, holding nothing. */
+	d->blkno = UINT64_MAX;
+	d->lprev->lnext = d->lnext;
+	d->lnext->lprev = d->lprev;
+	d->lnext = dlru.lnext;
+	d->lprev = &dlru;
+	dlru.lnext->lprev = d;
+	dlru.lnext = d;
+}
+
+/* len bytes at device offset off were written (ok) or may have been. */
+static void data_written(struct bdev *d, uint64_t off, const char *src, size_t len, bool ok,
+			 bool add)
+{
+	if (!dmax || d != dev)
+		return;
+	bool grow = add && ok && data_may_grow();
+	pthread_mutex_lock(&data_lock);
+	while (len > 0) {
+		uint64_t blkno = off / bsize;
+		unsigned in = off % bsize;
+		size_t n = bsize - in < len ? bsize - in : len;
+		struct dblk *c = dlookup(blkno);
+
+		if (c && !ok)
+			ddrop(c);
+		else if (c || (add && ok && n == bsize && (c = dnew(blkno, grow))))
+			memcpy(c->data + in, src, n);
+		off += n;
+		src += n;
+		len -= n;
+	}
+	pthread_mutex_unlock(&data_lock);
+}
+
+/* A buffer for a transfer and its partial sectors (each thread's). */
+static char *thread_tmp(void)
+{
+	static __thread char *tmp;
+	if (!tmp)
+		tmp = malloc(IPC_MAX_BULK + 2 * MAX_SECTOR_SIZE);
+	return tmp;
+}
+
+/* Read file data through the cache: whole blocks from the device. */
+static int data_read(uint64_t off, char *p, size_t len)
+{
+	uint64_t nblocks = dev->sectors / spb;
+	char *tmp = thread_tmp();
+	int r;
+
+	if (!tmp)
+		return -ENOMEM;
+	while (len > 0) {
+		uint64_t blkno = off / bsize;
+		unsigned in = off % bsize;
+		size_t n = bsize - in < len ? bsize - in : len;
+
+		if (blkno >= nblocks)
+			return -EINVAL;
+		pthread_mutex_lock(&data_lock);
+		struct dblk *c = dlookup(blkno);
+		if (c) {
+			memcpy(p, c->data + in, n);
+			dtouch(c);
+			pthread_mutex_unlock(&data_lock);
+			off += n;
+			p += n;
+			len -= n;
+			continue;
+		}
+		/* The blocks wanted that are not here, as many as a transfer moves. */
+		uint64_t want = (in + len + bsize - 1) / bsize, k = 1;
+		if (want > IPC_MAX_BULK / bsize)
+			want = IPC_MAX_BULK / bsize;
+		if (want > nblocks - blkno)
+			want = nblocks - blkno;
+		while (k < want && !dlookup(blkno + k))
+			k++;
+		pthread_mutex_unlock(&data_lock);
+
+		if ((r = transfer(dev, blkno * spb, k * spb, tmp, false, false)) < 0)
+			return r;
+		bool grow = data_may_grow();
+		pthread_mutex_lock(&data_lock);
+		for (uint64_t i = 0; i < k; i++) {
+			/* (Another reader may have brought it in meanwhile.) */
+			if (!dlookup(blkno + i) && (c = dnew(blkno + i, grow)))
+				memcpy(c->data, tmp + i * bsize, bsize);
+		}
+		pthread_mutex_unlock(&data_lock);
+		n = k * bsize - in < len ? k * bsize - in : len;
+		memcpy(p, tmp + in, n);
+		off += n;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
 /* (Each thread's: the file system's readers may be several.) */
 int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 {
-	static __thread char *tmp;
 	unsigned ss = dev->sector_size;
+	char *tmp = thread_tmp();
 	char *p = buf;
 	int r;
 
 	if (ss > MAX_SECTOR_SIZE)
 		return -EINVAL;
-	if (!tmp && !(tmp = malloc(IPC_MAX_BULK + 2 * MAX_SECTOR_SIZE)))
+	if (!tmp)
 		return -ENOMEM;
+	if (!write && dmax)
+		return data_read(off, buf, len);
 	while (len > 0) {
 		/* At most a buffer's worth of whole sectors at a time. */
 		uint64_t first = off / ss;
@@ -388,7 +620,7 @@ int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 			/* Cached copies of these sectors' blocks are now stale. */
 			uint64_t b0 = first * ss / bsize, b1 = ((first + count) * ss + bsize - 1) / bsize;
 			binval(b0, b1 - b0);
-			if ((r = bdev_write(dev, first, count, tmp)) < 0)
+			if ((r = transfer(dev, first, count, tmp, true, true)) < 0)
 				return r;
 		}
 		off += n;

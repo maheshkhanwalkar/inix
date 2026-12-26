@@ -68,10 +68,12 @@ void bset_checked(struct buf *b);
 void binval(uint64_t blkno, uint64_t count);
 /*
  * Byte-level access: bcache_io goes through the cache (metadata);
- * bdirect_io goes straight to the device (file data), reading and
- * rewriting partial sectors at the ends, and drops cached copies of
- * what it writes, so the range must not share a cache block with
- * metadata.  Both return 0 or -errno.
+ * bdirect_io is for file data: it bypasses the metadata cache, reading
+ * and rewriting partial sectors at the ends, and drops the metadata
+ * cache's copies of what it writes, so the range must not share a cache
+ * block with metadata.  It has a cache of its own instead, of the data
+ * read and the whole blocks written, which stays in step with every
+ * write to the device.  Both return 0 or -errno.
  */
 int bcache_io(uint64_t off, void *buf, size_t len, bool write);
 int bdirect_io(uint64_t off, void *buf, size_t len, bool write);

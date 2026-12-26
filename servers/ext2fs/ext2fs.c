@@ -28,8 +28,8 @@
  * sync) is one transaction (journal.c).
  *
  * Metadata (bitmaps, inodes, directories, map blocks) goes through the
- * block cache in file system blocks; file data is transferred directly,
- * in runs of contiguous blocks.
+ * block cache in file system blocks; file data goes by bdirect_io, in
+ * runs of contiguous blocks, through libfs's file data cache.
  *
  * Lookups and reads run in several threads at once, and the rest alone
  * (<inix/fs.h>): the list of inodes in use is locked (inode.c), and
