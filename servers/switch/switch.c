@@ -156,6 +156,18 @@ static void forward(int link, struct port *src, const uint8_t *frame, size_t len
 		send_out(&links[link], frame, len);
 }
 
+/* The controller's own port (not one SWITCH_PORT made) has its address. */
+static void update_mac(int i)
+{
+	struct ipc_msg m = { .tag = NET_INFO };
+	if (ipc_rpc(links[i].nic, &m) < 0)
+		return;
+	for (int j = 0; j < MAX_PORTS; j++)
+		if (ports[j].used && ports[j].link == i && !ports[j].made)
+			for (int b = 0; b < 6; b++)
+				ports[j].mac[b] = m.w[2] >> (8 * b);
+}
+
 /* The controller has frames (or its link changed): fetch and pass them on. */
 static void link_poll(int i)
 {
@@ -166,7 +178,13 @@ static void link_poll(int i)
 		if (ipc_rpc(links[i].nic, &m) < 0)
 			return;
 		if (m.w[1] == 0) {
-			/* Woken for nothing: the link changed.  Tell the ports' clients. */
+			/*
+			 * Woken for nothing: the link changed (and perhaps the
+			 * controller's address, which its own port has).  Tell
+			 * the ports' clients.
+			 */
+			if (first)
+				update_mac(i);
 			for (int j = 0; first && j < MAX_PORTS; j++)
 				if (ports[j].used && ports[j].link == i && ports[j].client &&
 				    ports[j].count == 0)

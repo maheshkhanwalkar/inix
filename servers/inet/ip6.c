@@ -668,6 +668,25 @@ void ip6_start(struct netif *ifp)
 	ifp->rs_next = now_ms;
 }
 
+/*
+ * The link came up: ask for routers again.  With a new hardware address,
+ * the addresses made from the old one go, and a link-local address is
+ * made from the new.
+ */
+void ip6_link_up(struct netif *ifp, bool new_mac)
+{
+	if (new_mac) {
+		for (int i = 0; i < INET_IF_ADDRS6; i++)
+			if (!addr_unspec(&ifp->info.addr6[i].addr) &&
+			    !(ifp->info.addr6[i].flags & IN6_IFF_MANUAL))
+				addr_remove(ifp, &ifp->info.addr6[i]);
+		ip6_start(ifp);
+		return;
+	}
+	ifp->rs_left = RS_COUNT;
+	ifp->rs_next = now_ms;
+}
+
 void ip6_tick(void)
 {
 	for (int i = 1; i < nnetifs; i++) {

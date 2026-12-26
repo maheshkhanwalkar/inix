@@ -273,6 +273,7 @@ extern uint64_t router6_expires;        /* ms; 0: never (set by hand) */
 extern struct in6_addr nameservers6[2]; /* from router advertisements */
 
 void ip6_start(struct netif *ifp);      /* a link-local address; ask for routers */
+void ip6_link_up(struct netif *ifp, bool new_mac);
 void ip6_tick(void);
 /* Replace the addresses set by hand with those in want (INET_IFSET). */
 void ip6_set_manual(struct netif *ifp, const struct inet_if6 *want);
@@ -394,6 +395,7 @@ void tcp_free(struct socket *so);
 
 void dhcp_start(struct netif *ifp);
 void dhcp_stop(struct netif *ifp);
+void dhcp_link_up(struct netif *ifp);
 void dhcp_input(struct netif *ifp, const uint8_t *data, size_t len);
 void dhcp_tick(void);
 uint64_t dhcp_lease_left(const struct netif *ifp);

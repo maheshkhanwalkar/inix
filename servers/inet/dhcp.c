@@ -143,6 +143,13 @@ void dhcp_start(struct netif *ifp)
 	restart(ifp);
 }
 
+/* The link came up (perhaps on another network): start asking again, now. */
+void dhcp_link_up(struct netif *ifp)
+{
+	if (ifp->dhcp)
+		restart(ifp);
+}
+
 void dhcp_stop(struct netif *ifp)
 {
 	free(ifp->dhcp);

@@ -322,14 +322,31 @@ static void ether_input(struct netif *ifp, uint8_t *data, size_t len)
 		arp_input(ifp, data + sizeof(*eh), len - sizeof(*eh));
 }
 
+/*
+ * The link changed: up or down, and perhaps the address with it (a
+ * wireless card knows its own only once its firmware has started).
+ * Coming up, it may be another network than before: ask DHCP and the
+ * routers again, at once.
+ */
 static void update_link(struct netif *ifp)
 {
 	struct ipc_msg m = { .tag = NET_INFO };
-	if (ipc_rpc(ifp->driver, &m) >= 0) {
-		if (m.w[0])
-			ifp->info.flags |= IFF_RUNNING;
-		else
-			ifp->info.flags &= ~IFF_RUNNING;
+	if (ipc_rpc(ifp->driver, &m) < 0)
+		return;
+	uint8_t mac[6];
+	for (int b = 0; b < 6; b++)
+		mac[b] = m.w[2] >> (8 * b);
+	bool new_mac = memcmp(mac, ifp->info.mac, 6) != 0;
+	bool was_up = ifp->info.flags & IFF_RUNNING;
+	memcpy(ifp->info.mac, mac, 6);
+	if (!m.w[0]) {
+		ifp->info.flags &= ~IFF_RUNNING;
+		return;
+	}
+	ifp->info.flags |= IFF_RUNNING;
+	if (!was_up || new_mac) {
+		ip6_link_up(ifp, new_mac);
+		dhcp_link_up(ifp);
 	}
 }
 
