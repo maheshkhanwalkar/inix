@@ -93,14 +93,26 @@ void printf(const char *fmt, ...)
 	va_end(ap);
 }
 
-size_t klog_read(char *buf, size_t size)
+/*
+ * Read the kernel log: with pos NULL, its last size bytes; else from
+ * *pos (a count of bytes ever written; from the oldest still kept if
+ * that is gone), up to size bytes, and *pos moves past them.
+ */
+size_t klog_read(char *buf, size_t size, uint64_t *pos)
 {
 	unsigned long flags = irq_save();
 	spin_lock(&prf_lock);
 
-	size_t avail = MIN(klog_head, sizeof(klog));
-	size_t n = MIN(avail, size);
-	size_t start = klog_head - n;
+	size_t oldest = klog_head - MIN(klog_head, sizeof(klog));
+	size_t start, n;
+	if (pos) {
+		start = MAX(MIN(*pos, klog_head), oldest);
+		n = MIN(klog_head - start, size);
+		*pos = start + n;
+	} else {
+		n = MIN(klog_head - oldest, size);
+		start = klog_head - n;
+	}
 	for (size_t i = 0; i < n; i++)
 		buf[i] = klog[(start + i) % sizeof(klog)];
 
@@ -163,6 +175,12 @@ long sys_debug_write(struct trap_frame *f)
 long sys_klog_read(struct trap_frame *f)
 {
 	static char buf[CONFIG_KERNEL_LOG_SIZE];
-	size_t n = klog_read(buf, MIN(frame_arg(f, 1), sizeof(buf)));
-	return copyout(buf, (void *)frame_arg(f, 0), n) ? -EFAULT : (long)n;
+	uint64_t pos, *upos = (uint64_t *)frame_arg(f, 2);
+	if (upos && copyin(upos, &pos, sizeof(pos)))
+		return -EFAULT;
+	size_t n = klog_read(buf, MIN(frame_arg(f, 1), sizeof(buf)), upos ? &pos : NULL);
+	if (copyout(buf, (void *)frame_arg(f, 0), n) ||
+	    (upos && copyout(&pos, upos, sizeof(pos))))
+		return -EFAULT;
+	return n;
 }

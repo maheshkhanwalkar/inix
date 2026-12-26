@@ -13,7 +13,7 @@ extern volatile int panicking;
 void panic(const char *fmt, ...) __printflike(1, 2) __dead;
 
 /* Copy up to 'size' bytes of the kernel log ring buffer, oldest first. */
-size_t klog_read(char *buf, size_t size);
+size_t klog_read(char *buf, size_t size, uint64_t *pos);
 
 /*
  * The kernel lock.  Inix uses one lock for the whole kernel, as seL4 does

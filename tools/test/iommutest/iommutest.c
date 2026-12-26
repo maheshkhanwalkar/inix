@@ -74,7 +74,7 @@ static int reports(const struct pci_dev *d)
 	char what[64];
 	int n = 0;
 	usleep(300000);                 /* (the IOMMUs are looked at 10 times a second) */
-	long len = sys_klog_read(log, sizeof(log) - 1);
+	long len = sys_klog_read(log, sizeof(log) - 1, NULL);
 	if (len < 0)
 		return 0;
 	log[len] = '\0';

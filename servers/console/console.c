@@ -38,6 +38,7 @@
 #include <inix/server.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
+#include <inix/thread.h>
 #if defined(__x86_64__)
 #include <machine/pio.h>
 #endif
@@ -64,6 +65,11 @@
 
 #define NOTIFY_SERIAL 0x1
 #define NOTIFY_SEAT   0x2
+#define NOTIFY_KLOG   0x4           /* time to look for new kernel messages */
+#define KLOG_POLL     100000000ull  /* (every 100 ms) */
+
+static uint64_t klog_pos;           /* how much of the kernel log terminal 0 has shown */
+static void klog_show(void);
 
 #define NTERMS      4
 #define BADGE_SEAT  2       /* the seat's, to notify us */
@@ -342,6 +348,8 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 			serial_input();
 		if ((req->w[0] & NOTIFY_SEAT) && seat >= 0)
 			seat_input();
+		if (req->w[0] & NOTIFY_KLOG)
+			klog_show();
 		return 0;
 	}
 	if (req->badge == BADGE_SEAT)
@@ -390,13 +398,37 @@ static void init_framebuffer(const struct sys_bootinfo *bi)
 	for (int i = 0; i < NTERMS; i++)
 		terms[i].ld.cols = cols, terms[i].ld.rows = rows;
 	sys_console_release();      /* the kernel stops drawing */
-
-	/* Start with what the kernel has said so far. */
-	static char klog[32768];
-	long n = sys_klog_read(klog, sizeof(klog));
-	if (n > 0)
-		vt_write(terms[0].vt, klog, n);
+	klog_show();                /* what the kernel has said so far */
 	vt_show(terms[0].vt);
+}
+
+/*
+ * Kernel messages, new since we last looked, on terminal 0's screen
+ * (the kernel itself writes them on the serial port): without a serial
+ * port, they are seen nowhere else.
+ */
+static void klog_show(void)
+{
+	static char klog[32768];
+	bool any = false;
+	long n;
+	if (!terms[0].vt)
+		return;
+	while ((n = sys_klog_read(klog, sizeof(klog), &klog_pos)) > 0) {
+		vt_write(terms[0].vt, klog, n);
+		any = true;
+	}
+	if (any)
+		vt_flush(terms[0].vt);
+}
+
+static void klog_ticker(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		sys_sleep(KLOG_POLL);
+		ipc_notify(endpoint, NOTIFY_KLOG);
+	}
 }
 
 int main(void)
@@ -421,6 +453,8 @@ int main(void)
 		serial_enable_input();
 		serial_input();
 	}
+	if (terms[0].vt)
+		thread_create(klog_ticker, NULL, 16384);
 	server_announce(endpoint);
 	server_run(endpoint, buf, sizeof(buf), request);
 }

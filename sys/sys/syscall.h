@@ -34,7 +34,7 @@
 #define SYS_irq_bind        23   /* (resource, isa irq, endpoint, bits) */
 #define SYS_irq_bind_msi    24   /* (resource, endpoint, bits, uint64_t msg[2]) */
 #define SYS_sysinfo         25   /* (struct sys_sysinfo *) */
-#define SYS_klog_read       26   /* (buf, len) -> bytes */
+#define SYS_klog_read       26   /* (buf, len, pos or NULL) -> bytes */
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
 #define SYS_proc_info       28   /* (after pid, struct proc_info *) -> its pid */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */

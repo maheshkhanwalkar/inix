@@ -196,8 +196,12 @@ static inline long sys_ioport_enable(int res)
 static inline long sys_sysinfo(struct sys_sysinfo *si)
 { return __inix_syscall1(SYS_sysinfo, (long)si); }
 
-static inline long sys_klog_read(char *buf, size_t len)
-{ return __inix_syscall2(SYS_klog_read, (long)buf, len); }
+/*
+ * The kernel log: its last len bytes (pos NULL), or what came after
+ * *pos (bytes ever written), up to len bytes, moving *pos on.
+ */
+static inline long sys_klog_read(char *buf, size_t len, uint64_t *pos)
+{ return __inix_syscall3(SYS_klog_read, (long)buf, len, (long)pos); }
 
 static inline long sys_bootinfo(struct sys_bootinfo *bi)
 { return __inix_syscall1(SYS_bootinfo, (long)bi); }
