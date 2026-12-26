@@ -47,12 +47,20 @@ endif
 QEMU_TEST_DEVICES ?= -device edu,dma_mask=0xffffffffffff \
 	-drive file=$(TEST_DISK),format=raw,if=none,id=disk1 \
 	-device nvme,serial=inix1,drive=disk1
+# The disk the machine boots from: sata, or usb (a USB stick, on an xHCI
+# controller of its own).
+BOOT_DISK ?= sata
+QEMU_BOOT_sata := -device ide-hd,drive=disk0,bus=ide.0,bootindex=0
+QEMU_BOOT_usb  := -device qemu-xhci,id=bootxhci \
+	-device usb-storage,bus=bootxhci.0,drive=disk0,bootindex=0
+ifeq ($(origin QEMU_BOOT_$(BOOT_DISK)),undefined)
+$(error BOOT_DISK must be sata or usb)
+endif
 QEMU_FLAGS = -machine q35 $(QEMU_IOMMU_$(IOMMU)) $(QEMU_ACCEL) -smp $(QEMU_SMP) \
 	-m $(QEMU_MEM) $(QEMU_NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/OVMF_VARS.fd \
-	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
-	-device ide-hd,drive=disk0,bus=ide.0,bootindex=0 \
+	-drive file=$(IMAGE),format=raw,if=none,id=disk0 $(QEMU_BOOT_$(BOOT_DISK)) \
 	-serial stdio $(QEMU_EXTRA)
 
 $(O)/OVMF_VARS.fd:

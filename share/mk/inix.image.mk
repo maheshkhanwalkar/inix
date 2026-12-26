@@ -58,6 +58,18 @@ $(TEST_DISK): tools/mkimage.sh
 	$(Q)echo "the test disk" > $(O)/test-disk/hello.txt
 	$(Q)tools/mkimage.sh $@ 33 $(O)/test-disk
 
+# And a third, on USB behind a hub (the tests plug a keyboard and a
+# mouse in as well, from QEMU's monitor).
+USB_TEST_DISK := $(O)/usb-disk.img
+$(USB_TEST_DISK): tools/mkimage.sh
+	@echo "  IMAGE   $@"
+	$(Q)mkdir -p $(O)/usb-disk
+	$(Q)echo "the USB disk" > $(O)/usb-disk/hello.txt
+	$(Q)tools/mkimage.sh $@ 33 $(O)/usb-disk
+QEMU_USB_TEST_DEVICES := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 \
+	-drive file=$(USB_TEST_DISK),format=raw,if=none,id=usbdisk \
+	-device usb-storage,bus=xhci.0,port=1.1,drive=usbdisk
+
 .PHONY: image run test
 image: $(IMAGE)
 all: $(IMAGE)
@@ -78,8 +90,9 @@ $(TEST_TLS)/server.pem: tools/test/mkcerts.sh
 	$(Q)mkdir -p $(dir $(TEST_TLS)) && sh tools/test/mkcerts.sh $(TEST_TLS)
 
 CASES ?= tools/test/cases
-test: $(IMAGE) $(TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
+test: $(IMAGE) $(TEST_DISK) $(USB_TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
 		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
-		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) -display none \
+		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB_TEST_DEVICES) \
+		-display none \
 		-snapshot -no-reboot

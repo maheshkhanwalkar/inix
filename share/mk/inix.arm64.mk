@@ -36,12 +36,20 @@ QEMU_NET  ?= -nic user,model=e1000e
 # The tests also get their disk (TEST_DISK) on AHCI.
 QEMU_TEST_DEVICES ?= -drive file=$(TEST_DISK),format=raw,if=none,id=disk1 \
 	-device ahci,id=ahci -device ide-hd,drive=disk1,bus=ahci.0
+# The disk the machine boots from: nvme, or usb (a USB stick, on an xHCI
+# controller of its own).
+BOOT_DISK ?= nvme
+QEMU_BOOT_nvme := -device nvme,serial=inix0,drive=disk0,bootindex=0
+QEMU_BOOT_usb  := -device qemu-xhci,id=bootxhci \
+	-device usb-storage,bus=bootxhci.0,drive=disk0,bootindex=0
+ifeq ($(origin QEMU_BOOT_$(BOOT_DISK)),undefined)
+$(error BOOT_DISK must be nvme or usb)
+endif
 QEMU_FLAGS = -machine virt,gic-version=2 $(QEMU_CPU) -smp $(QEMU_SMP) -m $(QEMU_MEM) \
 	$(QEMU_NET) -device ramfb \
 	-drive if=pflash,format=raw,readonly=on,file=$(AAVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(O)/AAVMF_VARS.fd \
-	-drive file=$(IMAGE),format=raw,if=none,id=disk0 \
-	-device nvme,serial=inix0,drive=disk0,bootindex=0 \
+	-drive file=$(IMAGE),format=raw,if=none,id=disk0 $(QEMU_BOOT_$(BOOT_DISK)) \
 	-serial stdio $(QEMU_EXTRA)
 
 $(O)/AAVMF_VARS.fd:
