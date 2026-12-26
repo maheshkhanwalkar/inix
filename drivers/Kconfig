@@ -29,3 +29,13 @@ config DRV_E1000
 	help
 	  The 8254x and 82574 Gigabit Ethernet controllers (QEMU's e1000
 	  and e1000e), registered as net/en0, ...
+
+config DRV_USB
+	bool "USB driver (usb: xHCI, hubs, keyboards, mice, disks)"
+	default y
+	help
+	  USB on xHCI controllers (USB 3, and 2 through them), with hubs:
+	  keyboards and mice (HID's boot protocol) for the seat, and disks
+	  (mass storage, bulk-only) as blk/usb0, blk/usb0p1, ...  A disk
+	  is served only if it is there when the system starts; the one
+	  the system was loaded from is also blk/boot.

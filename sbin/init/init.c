@@ -20,6 +20,7 @@
  *   pci       the PCI configuration space, for the drivers below
  *   ahci      SATA disks, registered in the name service as blk/...
  *   nvme      NVMe disks, likewise
+ *   usb       USB: disks, likewise, and keyboards and mice, for the seat
  *   e1000     Ethernet controllers, registered as nic/...
  *   switch    a virtual switch on each, its port for us registered as
  *             net/... (others are jails', jail(8))
@@ -304,6 +305,14 @@ static void boot(void *arg)
 			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
 		if (start_driver(disk_drivers[i], SPAWN_DRIVER, &to_pci, 1, &disks) >= 0)
+			sys_handle_close(disks);
+	}
+	if (initrd_find("sbin/usb", &len)) {
+		struct spawn_handle usb[] = {
+			{ "pci", sys_handle_dup(pci, 0) },
+			{ "seat", seat >= 0 ? get_handle(seat, SEAT_DRIVER, 0, 0) : -EBADF },
+		};
+		if (start_driver("sbin/usb", SPAWN_DRIVER, usb, nitems(usb), &disks) >= 0)
 			sys_handle_close(disks);
 	}
 	int nics;
