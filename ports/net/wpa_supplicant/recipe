@@ -1,0 +1,38 @@
+# wpa_supplicant: joins wireless networks with keys (WPA2), with
+# Inix's wireless drivers (files/driver_inix.c: wlan/<interface>), and
+# wpa_cli and wpa_passphrase.  /etc/rc starts it on wl0 when
+# /etc/wpa_supplicant.conf is there (share/examples/wpa_supplicant).
+name=wpa_supplicant
+version=2.11
+comment="wpa_supplicant: joins WPA2 wireless networks, with wpa_cli and wpa_passphrase"
+license=BSD-3-Clause
+www=https://w1.fi/wpa_supplicant/
+distfiles="https://w1.fi/releases/wpa_supplicant-$version.tar.gz"
+style=make
+
+# The build's choices (files/config): the Inix driver, WPA2 with a
+# pre-shared key, LibreSSL's libcrypto (in the SDK's sysroot) for the
+# hashes and AES, the control interface (wpa_cli), logging to syslog.
+post_patch() {
+	cp "$portdir/files/driver_inix.c" src/drivers/
+	cp "$portdir/files/config" wpa_supplicant/.config
+}
+
+do_build() {
+	cd wpa_supplicant && $MAKE -j"$JOBS" CC="$CC" V=1 \
+		wpa_supplicant wpa_cli wpa_passphrase
+}
+
+do_install() {
+	d=$stagedir$PREFIX
+	mkdir -p "$d/bin" "$d/share/man/man5" "$d/share/man/man8" \
+		"$d/share/examples/wpa_supplicant" "$d/share/doc/wpa_supplicant"
+	cp wpa_supplicant/wpa_supplicant wpa_supplicant/wpa_cli \
+		wpa_supplicant/wpa_passphrase "$d/bin/"
+	for p in wpa_supplicant wpa_cli wpa_passphrase; do
+		cp "wpa_supplicant/doc/docbook/$p.8" "$d/share/man/man8/"
+	done
+	cp wpa_supplicant/doc/docbook/wpa_supplicant.conf.5 "$d/share/man/man5/"
+	cp "$portdir/files/wpa_supplicant.conf" "$d/share/examples/wpa_supplicant/"
+	cp README COPYING "$d/share/doc/wpa_supplicant/"
+}

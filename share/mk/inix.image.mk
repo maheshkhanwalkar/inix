@@ -14,7 +14,8 @@ endif
 # The data partition gets share/data, a copy of the source tree and the
 # directories /etc/rc shows in the root: etc (the initrd's, but writable),
 # home (one directory for each user in etc/passwd from uid 1000 up, nobody
-# aside), root, tmp and var (var/log for syslogd, var/cron for cron),
+# aside), root, tmp and var (var/log for syslogd, var/cron for cron,
+# var/run for programs' sockets: wpa_supplicant's),
 # and local, with the packages of CONFIG_IMAGE_PORTS installed in it.
 # Everything on it is root's except the homes.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib ports sbin servers share sys tools
@@ -32,7 +33,7 @@ ifneq ($(DATA_MIB),0)
 	$(Q)cp -r share/data/. $(DATA_DIR)/
 	$(Q)cp -r $(SRC_DIRS) $(DATA_DIR)/src/
 	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp $(DATA_DIR)/var/log \
-		$(DATA_DIR)/var/cron/tabs
+		$(DATA_DIR)/var/cron/tabs $(DATA_DIR)/var/run
 	$(Q)cp -r $(DESTDIR)/etc $(DATA_DIR)/etc
 	$(Q)chmod 600 $(DATA_DIR)/etc/shadow
 	$(Q)chmod 440 $(DATA_DIR)/etc/sudoers

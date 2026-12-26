@@ -44,10 +44,10 @@ config DRV_IWM
 	bool "Intel wireless driver (iwm: Wireless 3165)"
 	default y
 	help
-	  Intel's Wireless 3165 card (iwm0).  Its firmware comes from the
-	  net/iwm-firmware port, in /local (IWM_FIRMWARE, next).  So far
-	  the driver starts the card and scans (wifi(8)): joining networks
-	  is still to come.
+	  Intel's Wireless 3165 card (wl0).  Its firmware comes from the
+	  net/iwm-firmware port, in /local (IWM_FIRMWARE, next).  The
+	  driver scans and joins networks (wifi(8)); wpa_supplicant, a
+	  port (WPA_SUPPLICANT), does the keys of WPA2 networks.
 
 config IWM_FIRMWARE
 	bool "Intel wireless firmware in the image (net/iwm-firmware)"
@@ -58,3 +58,12 @@ config IWM_FIRMWARE
 	  were in IMAGE_PORTS), for the driver to load.  Intel's binary,
 	  fetched from linux-firmware when the image is built: so not by
 	  default.
+
+config WPA_SUPPLICANT
+	bool "wpa_supplicant in the image (net/wpa_supplicant)"
+	default y
+	depends on IWM_FIRMWARE
+	help
+	  Adds net/wpa_supplicant to the ports installed in /local, which
+	  joins WPA2 networks with the keys in /etc/wpa_supplicant.conf
+	  (/etc/rc starts it): built from source with the image.

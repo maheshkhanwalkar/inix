@@ -27,3 +27,11 @@ fi
 # (cron(8), /etc/crontab and users' crontabs).  The log first, for cron's.
 syslogd &
 cron &
+
+# Wireless networks: wpa_supplicant (the net/wpa_supplicant port) joins
+# those /etc/wpa_supplicant.conf names, on wl0 (iwm), if both are
+# there.  It logs to syslog (/var/log/messages).
+if [ -f /etc/wpa_supplicant.conf ] && [ -e /srv/wlan/wl0 ] && [ -x /local/bin/wpa_supplicant ]
+then
+	wpa_supplicant -s -i wl0 -c /etc/wpa_supplicant.conf &
+fi

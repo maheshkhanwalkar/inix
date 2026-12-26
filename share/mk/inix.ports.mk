@@ -28,9 +28,12 @@ IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
 ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
 IMAGE_PORTS   := $(filter-out $(PORTS_TOOLCHAIN),$(IMAGE_PORTS)) $(PORTS_TOOLCHAIN)
 endif
-# The firmware of the drivers that load it, if asked for.
+# The firmware of the drivers that load it, and the supplicant, if asked for.
 ifeq ($(CONFIG_IWM_FIRMWARE),y)
 IMAGE_PORTS   := $(filter-out net/iwm-firmware,$(IMAGE_PORTS)) net/iwm-firmware
+endif
+ifeq ($(CONFIG_WPA_SUPPLICANT),y)
+IMAGE_PORTS   := $(filter-out net/wpa_supplicant,$(IMAGE_PORTS)) net/wpa_supplicant
 endif
 IMAGE_PORTS   := $(strip $(IMAGE_PORTS))
 

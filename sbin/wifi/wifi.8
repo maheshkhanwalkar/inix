@@ -1,6 +1,6 @@
-.brief wireless networks: scan for them
-.usage wifi scan
-.args scan
+.brief wireless networks: scan for them, and say which one we are in
+.usage wifi scan | status
+.args scan status
 wifi scan lists the wireless networks in reach, strongest first: each
 one's name (SSID), the access point's address (BSSID), its channel,
 its signal in dBm (-50 is strong, -80 weak), and the security it asks
@@ -8,8 +8,34 @@ for: open, WEP, WPA, WPA2 (a passphrase), WPA3 (SAE), WPA2/WPA3 (either),
 WPA2-EAP (enterprise) or OWE.  A scan listens on every channel the card
 may use, and takes some seconds.
 
+wifi status says what the interface is doing (starting, in no network,
+joining, associated with the keys to come, or running), its address,
+and the network it is in: its name, access point, channel and signal,
+and how fast we send to it.
+
 The interface is the driver's wlan/wl0: so far iwm, for Intel's
 Wireless 3165, whose firmware comes from the net/iwm-firmware port.
-Joining networks is still to come.
+For the rest of the system it is an Ethernet interface, wl0, whose
+link is up once we are in a network with its keys: inet asks for an
+address with DHCP then, as on any interface.
+
+wpa_supplicant (the net/wpa_supplicant port) joins networks: those of
+/etc/wpa_supplicant.conf, which /etc/rc starts it with if the file is
+there.  The file holds the networks' keys, and is root's alone (mode
+600).  wpa_passphrase writes each network's entry:
+	wpa_passphrase 'My network' 'its passphrase' > /etc/wpa_supplicant.conf
+	chmod 600 /etc/wpa_supplicant.conf
+(and delete the line with the passphrase, #psk=, from the file).  Then
+restart, or start it by hand:
+	wpa_supplicant -s -i wl0 -c /etc/wpa_supplicant.conf &
+It logs to /var/log/messages.
+
+So far, networks with WPA2 and a passphrase, WPA2/WPA3 ones joined as
+WPA2, and open ones.  Not WPA3 alone (SAE), enterprise (EAP) or
+protected management frames.  The card sends and receives at the
+legacy rates (54 Mb/s at most): no 802.11n or ac yet.  And it is one
+client, with one address: a jail's own network port (switch) cannot
+reach the network through it.
 	wifi scan
+	wifi status
 .see ifconfig(8)

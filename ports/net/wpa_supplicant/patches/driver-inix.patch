@@ -1,0 +1,42 @@
+--- a/src/drivers/driver.h
++++ b/src/drivers/driver.h
+@@ -6965,6 +6965,10 @@
+ /* driver_openbsd.c */
+ extern const struct wpa_driver_ops wpa_driver_openbsd_ops;
+ #endif /* CONFIG_DRIVER_OPENBSD */
++#ifdef CONFIG_DRIVER_INIX
++/* driver_inix.c */
++extern const struct wpa_driver_ops wpa_driver_inix_ops;
++#endif /* CONFIG_DRIVER_INIX */
+ #ifdef CONFIG_DRIVER_NDIS
+ extern struct wpa_driver_ops wpa_driver_ndis_ops; /* driver_ndis.c */
+ #endif /* CONFIG_DRIVER_NDIS */
+--- a/src/drivers/drivers.c
++++ b/src/drivers/drivers.c
+@@ -28,6 +28,9 @@
+ #ifdef CONFIG_DRIVER_OPENBSD
+ 	&wpa_driver_openbsd_ops,
+ #endif /* CONFIG_DRIVER_OPENBSD */
++#ifdef CONFIG_DRIVER_INIX
++	&wpa_driver_inix_ops,
++#endif /* CONFIG_DRIVER_INIX */
+ #ifdef CONFIG_DRIVER_NDIS
+ 	&wpa_driver_ndis_ops,
+ #endif /* CONFIG_DRIVER_NDIS */
+--- a/src/drivers/drivers.mak
++++ b/src/drivers/drivers.mak
+@@ -69,6 +69,14 @@
+ CONFIG_DNET_PCAP=y
+ endif
+ 
++ifdef CONFIG_DRIVER_INIX
++ifndef CONFIG_L2_PACKET
++CONFIG_L2_PACKET=none
++endif
++DRV_CFLAGS += -DCONFIG_DRIVER_INIX
++DRV_OBJS += ../src/drivers/driver_inix.o
++endif
++
+ ifdef CONFIG_DRIVER_OPENBSD
+ ifndef CONFIG_L2_PACKET
+ CONFIG_L2_PACKET=freebsd

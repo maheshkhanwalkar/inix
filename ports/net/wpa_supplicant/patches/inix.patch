@@ -1,0 +1,33 @@
+--- a/src/l2_packet/l2_packet_none.c
++++ b/src/l2_packet/l2_packet_none.c
+@@ -76,6 +76,8 @@
+ 	if (l2 == NULL)
+ 		return NULL;
+ 	os_strlcpy(l2->ifname, ifname, sizeof(l2->ifname));
++	if (own_addr)	/* (for l2_packet_get_own_addr) */
++		os_memcpy(l2->own_addr, own_addr, ETH_ALEN);
+ 	l2->rx_callback = rx_callback;
+ 	l2->rx_callback_ctx = rx_callback_ctx;
+ 	l2->l2_hdr = l2_hdr;
+--- a/wpa_supplicant/ctrl_iface_unix.c
++++ b/wpa_supplicant/ctrl_iface_unix.c
+@@ -651,6 +651,11 @@
+ 		}
+ 	}
+ 
++#ifndef __inix__
++	/*
++	 * (Inix's local sockets are not files: their names are kept by
++	 * the local server, and have no owner or mode.)
++	 */
+ 	if (gid_set && lchown(fname, -1, gid) < 0) {
+ 		wpa_printf(MSG_ERROR, "lchown[ctrl_interface=%s,gid=%d]: %s",
+ 			   fname, (int) gid, strerror(errno));
+@@ -662,6 +667,7 @@
+ 			   fname, strerror(errno));
+ 		goto fail;
+ 	}
++#endif /* __inix__ */
+ 	os_free(fname);
+ 
+ #ifdef ANDROID
