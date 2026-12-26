@@ -173,6 +173,11 @@ static void sockets(void)
 	check("nothing ready", epoll_wait(ep, ev, PAIRS, 0) == 0);
 	write(c[3], "3", 1);
 	write(c[7], "7", 1);
+	/*
+	 * (inet takes them in turn: wait for the second, or a slow machine
+	 * may wake us with only the first.)
+	 */
+	ready(a[7], EPOLLIN, 1000);
 	int n = epoll_wait(ep, ev, PAIRS, 1000);
 	check("reports the two ready", n == 2 && has(ev, n, 3) && has(ev, n, 7));
 	n = epoll_wait(ep, ev, PAIRS, 0);
