@@ -28,6 +28,9 @@
 #define  IS_ERRORS      (0xfu << 27)    /* TFES, HBFS, HBDS, IFS */
 #define PX_IE           0x14
 #define  IE_DHRE        (1u << 0)       /* device to host register FIS */
+#define  IE_PSE         (1u << 1)       /* PIO setup FIS (PIO commands end with it) */
+#define  IE_DSE         (1u << 2)       /* DMA setup FIS */
+#define  IE_SDBE        (1u << 3)       /* set device bits FIS */
 #define PX_CMD          0x18
 #define  CMD_ST         (1u << 0)       /* start processing the command list */
 #define  CMD_FRE        (1u << 4)       /* FIS receive enable */

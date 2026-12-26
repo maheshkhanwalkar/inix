@@ -27,6 +27,7 @@
 #define BUF_SIZE    BLK_BUF_SIZE
 #define TIMEOUT_NS  10000000000ull     /* 10 s for any command */
 #define SLOW_NS     1000000000ull      /* a step this long is reported */
+#define POLL_NS     10000000ull        /* look at a command at least this often */
 
 struct hba {
 	struct pci_dev pci;
@@ -156,11 +157,13 @@ static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count
 		if (p->hba->irq_ep >= 0) {
 			/*
 			 * Any interrupt (or a stale one) wakes us; then look
-			 * again.  Not past the deadline: an interrupt that never
-			 * comes must not stop us for good.
+			 * again.  And every POLL_NS anyway: an interrupt that does
+			 * not come (or comes just before the command is done)
+			 * then costs that, not the whole timeout.
 			 */
 			struct ipc_msg m = { 0 };
-			if (ipc_recv_until(p->hba->irq_ep, end, &m) >= 0)
+			uint64_t next = sys_clock() + POLL_NS;
+			if (ipc_recv_until(p->hba->irq_ep, next < end ? next : end, &m) >= 0)
 				interrupts++;
 		} else {
 			sys_yield();
@@ -277,7 +280,12 @@ static struct port *port_init(struct hba *hba, int num)
 	wr(regs, PX_FBU, (phys + 0x400) >> 32);
 	wr(regs, PX_SERR, 0xffffffff);
 	wr(regs, PX_IS, 0xffffffff);
-	wr(regs, PX_IE, IE_DHRE | IS_ERRORS);
+	/*
+	 * Interrupts for every FIS a command can end with: a DMA command
+	 * ends with a register FIS, but a PIO one (IDENTIFY) with a PIO
+	 * setup FIS, and a real disk sends no register FIS after it.
+	 */
+	wr(regs, PX_IE, IE_DHRE | IE_PSE | IE_DSE | IE_SDBE | IS_ERRORS);
 	wr(regs, PX_CMD, rd(regs, PX_CMD) | CMD_FRE);
 	start = sys_clock();
 	if (!wait_reg(regs, PX_TFD, TFD_BSY | TFD_DRQ, 0, TIMEOUT_NS))
