@@ -119,11 +119,20 @@ static bool header_ok(const struct ext4_extent_header *h, int depth, unsigned ma
 static struct buf *read_node(struct fs_node *n, uint64_t blk, int depth, int *err)
 {
 	struct buf *b = bread(blk, err);
-	if (b && (!header_ok(b->data, depth, block_max()) || !extent_block_csum_ok(n, b->data))) {
+	if (!b)
+		return NULL;
+	if (!header_ok(b->data, depth, block_max()) ||
+	    (!bchecked(b) && !extent_block_csum_ok(n, b->data))) {
 		brelse(b);
 		*err = -EIO;
 		return NULL;
 	}
+	/*
+	 * Once is enough: the checksum is checked once the block comes from
+	 * the disk (not again each time a lookup passes through it), and our
+	 * own changes keep it right (node_dirty).
+	 */
+	bset_checked(b);
 	return b;
 }
 
