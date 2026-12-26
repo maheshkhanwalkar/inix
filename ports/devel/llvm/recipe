@@ -58,20 +58,17 @@ do_build() {
 	cmake --build "$builddir" -j "$JOBS" --target $make_target
 }
 
-# The program, by each name; clang's headers; and the SDK's
-# configuration, made relative to /local/etc/clang.  What it builds
-# against, Inix's C library and clang's builtins, is devel/sysroot's.
+# The program, by each name, and clang's headers.  What it builds with
+# and against, its configuration, Inix's C library and clang's builtins,
+# is devel/sysroot's.
 do_install() {
 	bin=$stagedir$PREFIX/bin
 	res=$stagedir$PREFIX/lib/clang/$clangv
-	mkdir -p "$bin" "$res" "$stagedir$PREFIX/etc/clang"
+	mkdir -p "$bin" "$res"
 	install -m 755 "$builddir/bin/llvm" "$bin/llvm"
 	for t in clang clang++ cc c++ cpp ld.lld ld ar ranlib nm objcopy \
 	    strip objdump readelf size c++filt; do
 		ln -s llvm "$bin/$t"
 	done
 	cp -R "$builddir/lib/clang/$clangv/include" "$res/"
-	cfg=$stagedir$PREFIX/etc/clang/$TRIPLE.cfg
-	sed 's|<CFGDIR>/\.\.|<CFGDIR>/../..|' "$LOCALBASE/bin/$TRIPLE.cfg" > "$cfg"
-	echo "-resource-dir=<CFGDIR>/../../lib/clang/$clangv" >> "$cfg"
 }

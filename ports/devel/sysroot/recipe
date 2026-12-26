@@ -1,6 +1,7 @@
 # Inix's C library, for building on Inix: the SDK's sysroot (libc and
-# its headers, crt files, LibreSSL's libraries and headers) and clang's
-# builtins for the machine, which devel/llvm compiles and links with.
+# its headers, crt files, LibreSSL's libraries and headers), clang's
+# builtins for the machine, and the SDK's configuration of clang, made
+# relative to /local/etc/clang: what devel/llvm compiles and links with.
 # A package of its own, so that a change to the C library is a copy to
 # package again, not LLVM to build again: the host's make packages it
 # again whenever the SDK's sysroot changes (share/mk/inix.ports.mk).
@@ -17,5 +18,10 @@ do_install() {
 		r=${d#"$LOCALBASE"/}
 		mkdir -p "$stagedir$PREFIX/${r%/*}"
 		cp -R "$d" "$stagedir$PREFIX/$r"
+		res=${r%/lib/*}
 	done
+	mkdir -p "$stagedir$PREFIX/etc/clang"
+	cfg=$stagedir$PREFIX/etc/clang/$TRIPLE.cfg
+	sed 's|<CFGDIR>/\.\.|<CFGDIR>/../..|' "$LOCALBASE/bin/$TRIPLE.cfg" > "$cfg"
+	echo "-resource-dir=<CFGDIR>/../../$res" >> "$cfg"
 }

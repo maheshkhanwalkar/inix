@@ -42,8 +42,11 @@ SDK_TOOLS   := ar nm ranlib strip objcopy objdump readelf size strings
 # the CPU's features from compiler-rt.  libc++ is a port's (devel/libcxx),
 # installed beside the ports' other libraries, in ../include and ../lib
 # (which the compiler searches: the headers after the system's).
+# musl's <stdc-predef.h> (__STDC_ISO_10646__: wchar_t is Unicode) is in
+# every compilation, as GCC has it on Linux; clang has it only for glibc.
 SDK_CFG_FLAGS := --target=$(SDK_TRIPLE) --sysroot=<CFGDIR>/../sysroot \
-	--gcc-toolchain=<CFGDIR>/../sysroot/usr -D__inix__ -static \
+	--gcc-toolchain=<CFGDIR>/../sysroot/usr -D__inix__ \
+	-include stdc-predef.h -static \
 	-fuse-ld=lld --rtlib=compiler-rt --unwindlib=none -stdlib=libc++ \
 	-stdlib++-isystem<CFGDIR>/../include/c++/v1 -idirafter<CFGDIR>/../include \
 	-L<CFGDIR>/../lib \
