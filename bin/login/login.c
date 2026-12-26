@@ -38,6 +38,8 @@ static int session(const struct passwd *pw)
 	setenv("LOGNAME", pw->pw_name, 1);
 	setenv("SHELL", shell, 1);
 	setenv("PATH", "/bin:/sbin", 1);
+	/* The console's terminal type (terminfo's inix, from devel/ncurses). */
+	setenv("TERM", "inix", 0);
 
 	/* The shell leads a process group of its own; it takes the terminal. */
 	int proc = spawnv(shell, (char *[]){ "sh", "-l", NULL },

@@ -90,6 +90,9 @@ $ echo hello > /dev/null && cat /dev/null | wc -c
 ^ *0 *$
 
 == a session's own /dev/tty and /tmp
+# (and the console's terminal type, from login)
+$ echo $TERM
+^inix$
 $ mount | grep '^/dev/tty '; mount | grep '^/tmp '
 ^/dev/tty +terminal
 ^/tmp +
