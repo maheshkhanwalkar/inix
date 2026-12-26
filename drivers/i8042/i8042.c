@@ -30,6 +30,7 @@
 #define I8042_CMD       0x64    /* write */
 #define ST_OUTPUT       0x01    /* a byte is waiting in I8042_DATA */
 #define ST_INPUT        0x02    /* controller busy, do not write */
+#define MAX_DRAIN       64      /* bytes read at a time, at most */
 #define ST_AUX          0x20    /* the byte is from the mouse */
 
 #define CMD_READ_CONFIG  0x20
@@ -256,7 +257,8 @@ static bool controller_init(void)
 {
 	command(CMD_KBD_DISABLE);
 	command(CMD_AUX_DISABLE);
-	while (inb(I8042_STATUS) & ST_OUTPUT)
+	/* (Bounded: a controller that is not there reads as all ones.) */
+	for (int i = 0; i < MAX_DRAIN && (inb(I8042_STATUS) & ST_OUTPUT); i++)
 		inb(I8042_DATA);                /* stale bytes */
 	command(CMD_READ_CONFIG);
 	int cfg = read_byte();
@@ -288,6 +290,12 @@ int main(void)
 	if (ep < 0 || seat < 0 || sys_ioport_enable(startup_handle("data")) < 0 ||
 	    sys_ioport_enable(startup_handle("command")) < 0)
 		return 1;
+	/*
+	 * No controller (machines with only USB have none): its status
+	 * port reads as all ones, and there is nothing for us to do.
+	 */
+	if (inb(I8042_STATUS) == 0xff)
+		return 0;
 	bool mouse = controller_init();
 	if (sys_irq_bind(startup_handle("irq"), IRQ_KBD, ep, NOTIFY_KBD) < 0)
 		return 1;
@@ -299,7 +307,7 @@ int main(void)
 		if (ipc_recv(ep, &m) < 0)
 			continue;
 		uint8_t status;
-		while ((status = inb(I8042_STATUS)) & ST_OUTPUT) {
+		for (int i = 0; i < MAX_DRAIN && ((status = inb(I8042_STATUS)) & ST_OUTPUT); i++) {
 			uint8_t b = inb(I8042_DATA);
 			if (status & ST_AUX)
 				mouse_byte(b);

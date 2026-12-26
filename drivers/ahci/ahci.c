@@ -129,9 +129,13 @@ static int ata_command(struct port *p, uint8_t cmd, uint64_t lba, unsigned count
 		if (sys_clock() > end)
 			return -EIO;
 		if (p->hba->irq_ep >= 0) {
-			/* Any interrupt (or a stale one) wakes us; then look again. */
+			/*
+			 * Any interrupt (or a stale one) wakes us; then look
+			 * again.  Not past the deadline: an interrupt that never
+			 * comes must not stop us for good.
+			 */
 			struct ipc_msg m = { 0 };
-			ipc_recv(p->hba->irq_ep, &m);
+			ipc_recv_until(p->hba->irq_ep, end, &m);
 		} else {
 			sys_yield();
 		}
