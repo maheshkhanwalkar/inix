@@ -257,7 +257,8 @@ long lx_fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags)
 		return -EINVAL;
 	if ((flags & AT_EMPTY_PATH) && !*path)
 		return lx_fchown(dirfd, uid, gid);
-	return vfs_call(VFS_CHOWN, dirfd, path, uid, gid, NULL, 0, &m, 0);
+	return vfs_call(VFS_CHOWN, dirfd, path, uid, gid, NULL, 0, &m,
+			flags & AT_SYMLINK_NOFOLLOW ? IO_NOFOLLOW : 0);
 }
 
 /* By the path the descriptor was opened as. */

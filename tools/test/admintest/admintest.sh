@@ -64,6 +64,13 @@ mkdir out2 && tar xzf src.tgz -C out2 src/a/b
 check 'tar x named' 'deep|no|' "$( { cat out2/src/a/b/deep; [ -e out2/src/a/one ] && echo yes || echo no; } | tr '\n' '|')"
 check 'tar absolute refused' 0 "$(cd out2 && tar cf - $dir/plain 2>/dev/null | tar tf - | grep -c '^/')"
 check 'gzip of tar' "$(tar tf src.tar)" "$(gzip -dc src.tgz | tar tf -)"
+# A link before its target (as packages have unxz before xz): lchown and
+# the times are of the link itself, which leads nowhere yet.
+mkdir ahead && ln -s later ahead/first && echo later > ahead/later
+tar cf ahead.tar -C ahead first later
+mkdir out3 && check 'tar link before its target' 0 "$(cd out3 && tar xf ../ahead.tar 2>&1; echo $?)"
+check 'that link' later "$(readlink out3/first)"
+check 'lchown of a dangling link' 0 "$(ln -s nowhere dangling; chown -h 0:0 dangling; echo $?)"
 
 # Groups and accounts: made by hand (adduser asks for a password).
 echo 'tester:x:4242:' >> /etc/group

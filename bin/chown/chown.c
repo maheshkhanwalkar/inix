@@ -1,7 +1,9 @@
 /*
  * chown: change file owners and groups.
- *   chown user file...  chown user:group file...  chown :group file...
- * Users and groups are names or numbers.
+ *   chown [-h] user file...  chown [-h] user:group file...
+ *   chown [-h] :group file...
+ * Users and groups are names or numbers; -h changes a symbolic link
+ * itself, not the file it leads to.
  */
 #include <err.h>
 #include <grp.h>
@@ -36,10 +38,19 @@ static bool lookup(const char *s, bool group, unsigned *id)
 int main(int argc, char **argv)
 {
 	unsigned uid = -1, gid = -1;
-	int status = 0;
+	int status = 0, c;
+	bool link = false;
 
+	while ((c = getopt(argc, argv, "h")) != -1) {
+		if (c != 'h')
+			goto usage;
+		link = true;
+	}
+	argc -= optind - 1;
+	argv += optind - 1;
 	if (argc < 3) {
-		fprintf(stderr, "usage: chown [user][:group] file...\n");
+usage:
+		fprintf(stderr, "usage: chown [-h] [user][:group] file...\n");
 		return 2;
 	}
 	char *colon = strchr(argv[1], ':');
@@ -48,7 +59,7 @@ int main(int argc, char **argv)
 	if ((*argv[1] && !lookup(argv[1], false, &uid)) || (colon && !lookup(colon, true, &gid)))
 		errx(1, "unknown user or group");
 	for (int i = 2; i < argc; i++) {
-		if (chown(argv[i], uid, gid) < 0) {
+		if ((link ? lchown : chown)(argv[i], uid, gid) < 0) {
 			warn("%s", argv[i]);
 			status = 1;
 		}

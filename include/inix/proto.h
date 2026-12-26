@@ -202,7 +202,8 @@ struct io_dirent {
 				   process pid (its user's or root's to see) */
 #define VFS_STAT        0x0309  /* bulk: path -> bulk: struct io_stat */
 #define VFS_CHMOD       0x030a  /* bulk: path, w1: mode */
-#define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1: unchanged) */
+#define VFS_CHOWN       0x030b  /* bulk: path, w0: uid, w1: gid (either -1:
+				   unchanged), w2: IO_NOFOLLOW for a link itself */
 #define VFS_BIND        0x030c  /* bulk: "path\0directory": show directory at path too;
 				   w0: 0 in place of what is there, or
 				   VFS_BIND_BEFORE or _AFTER: in a union with it */

@@ -678,10 +678,11 @@ static long path_op(const struct ipc_msg *req, char *buf, const struct cred *cr,
 			return -EINVAL;
 	}
 
-	/* The way to each path (a symlink's second string is its target). */
+	/* The way to each path (a symlink's second string is its target);
+	 * lchown and utimensat's AT_SYMLINK_NOFOLLOW stop at a link. */
 	int flags = req->w[0];
 	bool follow = label == VFS_STAT || label == VFS_STATFS || label == VFS_CHMOD ||
-		      label == VFS_CHOWN || (label == VFS_UTIMES && !(req->w[2] & IO_NOFOLLOW)) ||
+		      ((label == VFS_CHOWN || label == VFS_UTIMES) && !(req->w[2] & IO_NOFOLLOW)) ||
 		      (label == VFS_OPEN && !(flags & O_NOFOLLOW) &&
 		       (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
 	long err = walk(path, follow, cr, reply);
