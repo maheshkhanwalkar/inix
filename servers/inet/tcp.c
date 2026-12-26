@@ -94,6 +94,10 @@ struct tcb {
 	uint32_t rtt_seq;
 	uint64_t rtt_start;
 	int retries;
+
+	/* For netstat -v. */
+	uint32_t rexmits;               /* retransmissions: timeouts and fast ones */
+	uint64_t heard_at;              /* the last segment from the peer */
 };
 
 static struct tcb *ackq;                /* acknowledgements due (tcp_flush) */
@@ -113,6 +117,25 @@ size_t tcp_readable(const struct socket *so)
 size_t tcp_unsent(const struct socket *so)
 {
 	return so->tcb ? so->tcb->sb_len : 0;
+}
+
+/* What netstat -v shows of a connection: where it stands, both ways. */
+void tcp_info(const struct socket *so, struct inet_sockinfo *si)
+{
+	const struct tcb *tp = so->tcb;
+	if (!tp)
+		return;
+	si->snd_wnd = tp->snd_wnd;
+	si->rcv_wnd = SEQ_GT(tp->rcv_adv, tp->rcv_nxt) ? tp->rcv_adv - tp->rcv_nxt : 0;
+	si->cwnd = tp->cwnd;
+	si->rto = tp->rto;
+	si->rexmits = tp->rexmits;
+	si->unacked = tp->snd_max - tp->snd_una;
+	size_t bytes = 0;
+	for (const struct ooo *o = tp->ooo; o; o = o->next)
+		bytes += o->len;
+	si->early = bytes;
+	si->heard = tp->heard_at ? now_ms - tp->heard_at : 0;
 }
 
 /*
@@ -572,6 +595,7 @@ static void timeout(struct tcb *tp)
 		return;
 	}
 	/* Lost: start again from the oldest unacknowledged, slowly. */
+	tp->rexmits++;
 	uint32_t flight = tp->snd_max - tp->snd_una;
 	tp->ssthresh = umax(flight / 2, 2 * tp->mss);
 	tp->cwnd = tp->mss;
@@ -792,6 +816,7 @@ static bool ack_input(struct tcb *tp, uint32_t seq, uint32_t ack, uint32_t win, 
 		    tp->snd_max != tp->snd_una) {
 			if (++tp->dupacks == 3) {
 				/* Fast retransmit: the segment after this is lost. */
+				tp->rexmits++;
 				uint32_t flight = tp->snd_max - tp->snd_una;
 				tp->ssthresh = umax(flight / 2, 2 * tp->mss);
 				uint32_t nxt = tp->snd_nxt;
@@ -889,6 +914,7 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 		return;
 	}
 	struct tcb *tp = so->tcb;
+	tp->heard_at = now_ms;
 	if (tp->state == TCPS_LISTEN) {
 		listen_input(so, ip, th, opt, optlen, plen);
 		return;

@@ -948,6 +948,8 @@ long so_list(uint64_t index, struct ipc_msg *reply, struct inet_sockinfo *si)
 			.recvq = so->type == SOCK_STREAM ? tcp_readable(so) : so->dq_bytes,
 			.sendq = so->type == SOCK_STREAM ? tcp_unsent(so) : 0,
 		};
+		if (so->type == SOCK_STREAM)
+			tcp_info(so, si);
 		reply->w[1] = i + 1;
 		reply->sbuf = si;
 		reply->slen = sizeof(*si);

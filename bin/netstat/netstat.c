@@ -1,7 +1,10 @@
-/* netstat: list the sockets. */
+/* netstat: list the sockets (-v: and where each TCP connection stands). */
 #include <errno.h>
 #include <pwd.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <inix/inet.h>
@@ -28,10 +31,19 @@ static const char *endpoint(const struct in6_addr *a, in_port_t port, char *buf,
 	return buf;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	struct inet_sockinfo si;
-	int cursor = 0;
+	int cursor = 0, c;
+	bool verbose = false;
+
+	while ((c = getopt(argc, argv, "v")) != -1) {
+		if (c != 'v') {
+			fprintf(stderr, "usage: netstat [-v]\n");
+			return 2;
+		}
+		verbose = true;
+	}
 
 	printf("%-5s %6s %6s %-21s %-21s %-11s %s\n", "Proto", "Recv-Q", "Send-Q", "Local Address",
 	       "Foreign Address", "State", "User");
@@ -51,6 +63,12 @@ int main(void)
 		       endpoint(&si.faddr, si.fport, f, sizeof(f)),
 		       si.type == SOCK_STREAM && si.state >= 0 && si.state <= 10 ? states[si.state] : "",
 		       user);
+		if (verbose && si.type == SOCK_STREAM && si.state >= 2)
+			printf("      windows: theirs %u, ours %u; in flight %u of %u (congestion);\n"
+			       "      %u bytes early; %u retransmissions, timeout %u ms; "
+			       "heard from %u.%03u s ago\n",
+			       si.snd_wnd, si.rcv_wnd, si.unacked, si.cwnd, si.early, si.rexmits,
+			       si.rto, si.heard / 1000, si.heard % 1000);
 	}
 	if (errno != ENOENT) {
 		perror("netstat");

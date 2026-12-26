@@ -1,5 +1,12 @@
 .brief list sockets
-.usage netstat
+.usage netstat [-v]
 netstat lists the TCP and UDP sockets: their queues, local and remote
 addresses, state and user.
+.opt -v
+For each TCP connection, also where it stands: the windows, theirs
+(what we may send) and ours (what they may), as last advertised; how
+much of ours is in flight, and the congestion window; how much came
+early, waiting for a gap before it to be filled; how many times we
+retransmitted, and the timeout now; and how long since the peer's last
+segment.  For finding why a connection stalls.
 .see nc(1) ifconfig(8)

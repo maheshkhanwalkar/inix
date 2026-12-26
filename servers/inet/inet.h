@@ -385,6 +385,7 @@ long tcp_read(struct socket *so, uint8_t *buf, size_t len, bool peek, bool waita
 long tcp_write(struct socket *so, const uint8_t *data, size_t len, bool force);
 size_t tcp_readable(const struct socket *so);
 size_t tcp_unsent(const struct socket *so);
+void tcp_info(const struct socket *so, struct inet_sockinfo *si);
 int tcp_state(const struct socket *so);
 unsigned tcp_poll(const struct socket *so);     /* POLL* events (see so_ready) */
 void tcp_icmp_error(struct socket *so, int err);

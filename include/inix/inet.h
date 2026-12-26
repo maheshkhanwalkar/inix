@@ -103,6 +103,15 @@ struct inet_sockinfo {
 	in_port_t lport, fport;
 	struct in6_addr laddr, faddr;   /* (IPv4 ones mapped) */
 	uint32_t recvq, sendq;      /* bytes waiting to be read, and to be sent or acknowledged */
+	/* TCP: where the connection stands (netstat -v). */
+	uint32_t snd_wnd;           /* the peer's window: what it may take */
+	uint32_t rcv_wnd;           /* ours, as last advertised: what it may send */
+	uint32_t cwnd;              /* the congestion window */
+	uint32_t rto;               /* the retransmission timeout, ms */
+	uint32_t rexmits;           /* retransmissions so far */
+	uint32_t unacked;           /* bytes sent, not acknowledged yet */
+	uint32_t early;             /* bytes come early, waiting for a gap to fill */
+	uint32_t heard;             /* ms since the peer's last segment */
 };
 
 /* Asking the server (libc).  Each returns 0 or -1 with errno set. */
