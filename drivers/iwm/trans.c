@@ -7,7 +7,9 @@
  *
  * One thread does everything.  Where OpenBSD sleeps until its interrupt
  * handler wakes it, iwm_wait runs the handler itself, on each interrupt
- * (an MSI notification) and every 10 ms, until what it waits for is so.
+ * (an MSI notification) and every 10 ms, until what it waits for is so;
+ * between requests, iwm_service runs it every 100 ms (iwm.c), so that
+ * what the firmware says meanwhile never backs up.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -414,11 +416,24 @@ out:
  * it on each interrupt, and every POLL_NS (without MSI, or should an
  * interrupt not come).
  */
+/*
+ * What the card has to say: interrupts, and (whether or not one was
+ * seen) packets received, which the card counts in our memory.
+ */
+void iwm_service(struct iwm_softc *sc)
+{
+	iwm_intr(sc);
+	barrier();
+	const struct iwm_rb_status *stat = sc->rxq.stat.va;
+	if ((stat->closed_rb_num & (IWM_RX_RING_COUNT - 1)) != sc->rxq.cur)
+		notif_intr(sc);
+}
+
 bool iwm_wait(struct iwm_softc *sc, volatile bool *cond, uint64_t ns)
 {
 	uint64_t end = sys_clock() + ns;
 	for (;;) {
-		iwm_intr(sc);
+		iwm_service(sc);
 		if (*cond)
 			return true;
 		if (sc->hw_error)
@@ -976,7 +991,15 @@ int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 	if (hcmd->flags & IWM_CMD_ASYNC)
 		return 0;
 	if (!iwm_wait(sc, &sc->cmd_done[idx], 1000000000ull)) {
-		printf("%s: no answer to command %#x\n", sc->name, hcmd->id);
+		/* (What the card and our rings look like, for a report.) */
+		const struct iwm_rb_status *stat = sc->rxq.stat.va;
+		const uint32_t *ict = sc->ict_dma.va;
+		printf("%s: no answer to command %#x (%zu bytes): INT %#x mask %#x FH %#x "
+		       "GP %#x, ICT %u %#x, rx %u/%u, queued %d\n", sc->name, hcmd->id, paylen,
+		       iwm_read(sc, IWM_CSR_INT), iwm_read(sc, IWM_CSR_INT_MASK),
+		       iwm_read(sc, IWM_CSR_FH_INT_STATUS), iwm_read(sc, IWM_CSR_GP_CNTRL),
+		       sc->ict_cur, ict[sc->ict_cur], stat->closed_rb_num & 0xfff, sc->rxq.cur,
+		       ring->queued);
 		free(sc->cmd_resp[idx]);
 		sc->cmd_resp[idx] = NULL;
 		return -ETIMEDOUT;

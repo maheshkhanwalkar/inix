@@ -26,6 +26,7 @@
 #include "iwm.h"
 
 #define FW_WAIT_S 60    /* for the firmware file to appear, at most */
+#define IDLE_NS   100000000ull  /* the card serviced between requests, this often */
 
 static const struct {
 	uint16_t device;
@@ -36,6 +37,7 @@ static const struct {
 };
 
 static struct iwm_softc softc;
+static bool running;    /* the runtime firmware is */
 
 static int attach(struct iwm_softc *sc, const struct pci_dev *dev, const char *fw)
 {
@@ -112,6 +114,15 @@ static int start(struct iwm_softc *sc, const char *what)
 
 #define BADGE_WLAN 2    /* (the handle registered as wlan/wl0) */
 
+/* Between requests: what the firmware says (notifications, errors), taken in. */
+static uint64_t tick(uint64_t now)
+{
+	if (!running)
+		return 0;
+	iwm_service(&softc);
+	return now + IDLE_NS;
+}
+
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	static uint8_t results[IPC_MAX_BULK];
@@ -162,11 +173,12 @@ int main(void)
 		return 1;
 
 	if (wait_firmware(&softc) && start(&softc, what) == 0) {
+		running = true;
 		int h = sys_handle_dup(ep, BADGE_WLAN);
 		if (h < 0 || ns_register("wlan/wl0", h) < 0)
 			printf("%s: cannot register wlan/wl0\n", softc.name);
 		if (h >= 0)
 			sys_handle_close(h);
 	}
-	server_run(ep, buf, sizeof(buf), request);
+	server_run_timer(ep, buf, sizeof(buf), request, tick);
 }

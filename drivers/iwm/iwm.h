@@ -202,6 +202,7 @@ int iwm_prepare_card_hw(struct iwm_softc *sc);
 int iwm_start_hw(struct iwm_softc *sc);
 void iwm_stop_device(struct iwm_softc *sc);
 int iwm_load_ucode_wait_alive(struct iwm_softc *sc, int type);
+void iwm_service(struct iwm_softc *sc);
 bool iwm_wait(struct iwm_softc *sc, volatile bool *cond, uint64_t ns);
 int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *cmd);
 int iwm_send_cmd_pdu(struct iwm_softc *sc, uint32_t id, unsigned flags, uint16_t len,
