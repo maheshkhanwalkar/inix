@@ -26,6 +26,7 @@
 #include "includes.h"
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -524,7 +525,19 @@ static void * wpa_driver_inix_init(void *ctx, const char *ifname)
 		goto fail;
 	}
 	sys_handle_close(h);	/* (the driver has its own copy) */
-	if (pthread_create(&thread, NULL, inix_event_thread, drv) != 0)
+
+	/*
+	 * The thread blocks every signal (it starts with the mask we have
+	 * meanwhile), so that signals come to the main thread: in select,
+	 * which they interrupt, for the event loop to handle them at once
+	 * (SIGHUP: read the configuration again; SIGTERM).
+	 */
+	sigset_t all, old;
+	sigfillset(&all);
+	pthread_sigmask(SIG_SETMASK, &all, &old);
+	int err = pthread_create(&thread, NULL, inix_event_thread, drv);
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+	if (err != 0)
 		goto fail;
 	pthread_detach(thread);
 	eloop_register_read_sock(drv->pipe[0], inix_event_receive, drv, NULL);
