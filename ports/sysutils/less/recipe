@@ -1,0 +1,12 @@
+# less: the pager.
+name=less
+version=710
+comment="less: a pager, that pages backwards too"
+license=less
+www=https://www.greenwoodsoftware.com/less/
+distfiles="https://www.greenwoodsoftware.com/less/less-$version.tar.gz"
+depends=devel/ncurses
+run_depends=devel/ncurses
+
+# (Its licence is GPLv3 or its own, BSD-like: the latter, here.)
+configure_args="--with-regex=posix"

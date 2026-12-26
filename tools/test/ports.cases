@@ -5,6 +5,7 @@
 $ ls /local/var/db/pkg | cat
 ^bmake$
 ^bzip2$
+^less$
 ^libcxx$
 ^libedit$
 ^llvm$
@@ -118,7 +119,7 @@ $ zstd -q -19 /tmp/n -o /tmp/n.zst && zstd -t -q /tmp/n.zst && zstdcat /tmp/n.zs
 $ zstd -q -T4 -c /tmp/n | unzstd -c | tail -n 1
 ^20000$
 
-== the terminal: ncurses (devel/ncurses)
+== the terminal: ncurses (devel/ncurses), less (sysutils/less)
 $ infocmp -1 inix | grep -E '^inix|cup=|kcuu1='
 ^inix\|Inix console,$
 ^\s+cup=\\E\[%i%p1%d;%p2%dH,$
@@ -128,6 +129,10 @@ $ TERM=inix tput cup 4 9 | lua -e 'print((io.read("a"):gsub("\27", "ESC")))'
 $ TERM=xterm-256color tput colors; TERM=inix tput colors
 ^256$
 ^8$
+# (with no terminal, less copies its input)
+$ seq 1 5 | less | tail -n 1; less -V | head -n 1
+^5$
+^less 710
 
 # Built on Inix, with pkg-config's flags: zlib, ncurses and libedit.
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
