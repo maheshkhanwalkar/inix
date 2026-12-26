@@ -28,6 +28,10 @@ IMAGE_PORTS   := $(call unquote,$(CONFIG_IMAGE_PORTS))
 ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
 IMAGE_PORTS   := $(filter-out $(PORTS_TOOLCHAIN),$(IMAGE_PORTS)) $(PORTS_TOOLCHAIN)
 endif
+# The firmware of the drivers that load it, if asked for.
+ifeq ($(CONFIG_IWM_FIRMWARE),y)
+IMAGE_PORTS   := $(filter-out net/iwm-firmware,$(IMAGE_PORTS)) net/iwm-firmware
+endif
 IMAGE_PORTS   := $(strip $(IMAGE_PORTS))
 
 # A port's package, and its installation in the SDK (for the ports built

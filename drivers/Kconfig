@@ -45,6 +45,16 @@ config DRV_IWM
 	default y
 	help
 	  Intel's Wireless 3165 card (iwm0).  Its firmware comes from the
-	  net/iwm-firmware port, in /local.  So far the driver starts the
-	  card and says what it is (its address, bands): scanning and
-	  joining networks are still to come.
+	  net/iwm-firmware port, in /local (IWM_FIRMWARE, next).  So far
+	  the driver starts the card and says what it is (its address,
+	  bands): scanning and joining networks are still to come.
+
+config IWM_FIRMWARE
+	bool "Intel wireless firmware in the image (net/iwm-firmware)"
+	default n
+	depends on DRV_IWM && IMAGE_DATA_MB != 0
+	help
+	  Adds net/iwm-firmware to the ports installed in /local (as if it
+	  were in IMAGE_PORTS), for the driver to load.  Intel's binary,
+	  fetched from linux-firmware when the image is built: so not by
+	  default.
