@@ -54,6 +54,14 @@ struct wlan_status {
 	uint8_t pad;
 	uint8_t mac[6];                 /* our own address */
 	uint16_t rate;                  /* the transmit rate, in 500 kb/s */
+	/* Data frames since we joined: what went, and what did not. */
+	uint32_t tx_frames;             /* sent, and acknowledged */
+	uint32_t tx_failed;             /* not acknowledged, after the retries */
+	uint32_t tx_dropped;            /* not sent: the card's queue was full */
+	uint32_t tx_queued;             /* in the card's queue now */
+	uint32_t rx_frames;             /* received, for nic/ */
+	uint32_t rx_dropped;            /* received, but nic/'s client is behind */
+	uint32_t rx_replays;            /* received again (dropped) */
 };
 
 /* Join a network (WLAN_ASSOC), with elements for the request (RSN: the keys' kind). */

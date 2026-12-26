@@ -539,6 +539,7 @@ int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie
 	node_from_bss(ni, b);
 
 	sc->state = WLAN_STATE_JOINING;
+	memset(&sc->stats, 0, sizeof(sc->stats));
 	const char *step = "radio context";
 	int err = phy_ctxt(sc, ni->channel);
 	if (err)

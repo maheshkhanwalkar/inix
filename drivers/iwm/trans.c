@@ -1140,8 +1140,11 @@ int iwm_tx(struct iwm_softc *sc, const uint8_t *frame, size_t len, const struct 
 		return -EIO;
 	if (len < hdrlen || bodylen > IWM_TXBUF_SIZE - IWM_TXBUF_PAYLOAD)
 		return -EINVAL;
-	if (ring->queued >= IWM_TX_RING_COUNT - 8)
+	if (ring->queued >= IWM_TX_RING_COUNT - 8) {
+		if (type == FC0_TYPE_DATA)
+			sc->stats.tx_dropped++;
 		return -ENOBUFS;        /* (the frame is dropped, as by a full ring) */
+	}
 
 	int idx = ring->cur;
 	uint8_t *buf = (uint8_t *)ring->bufs.va + (size_t)idx * IWM_TXBUF_SIZE;
@@ -1182,6 +1185,15 @@ int iwm_tx(struct iwm_softc *sc, const uint8_t *frame, size_t len, const struct 
 	tx->tx_flags = flags;
 	tx->len = len + (k ? IEEE80211_CCMP_HDRLEN : 0);
 	memcpy(tx + 1, frame, hdrlen);
+	/*
+	 * Our sequence number, which the firmware sends (SEQ_CTL): one
+	 * counter for all our frames.  The access point drops a retry
+	 * whose number is the last frame's, as a duplicate.
+	 */
+	struct ieee80211_frame *h = (void *)(tx + 1);
+	uint16_t seq = (uint16_t)((sc->tx_seq++ & 0xfff) << 4);
+	h->seq[0] = seq;
+	h->seq[1] = seq >> 8;
 
 	/* The body, after the CCMP header if encrypted. */
 	uint8_t *body = buf + IWM_TXBUF_PAYLOAD;
@@ -1222,9 +1234,12 @@ int iwm_tx(struct iwm_softc *sc, const uint8_t *frame, size_t len, const struct 
 }
 
 /*
- * A frame of ours went (or did not, after its retries): its slot is
- * free.  Only management frames' failures are said: they are few, and
- * matter (joining).
+ * A frame of ours went (or did not, after its retries): its slot, and
+ * those of any before it, are free.  (By the slot the firmware names,
+ * as OpenBSD does, not by counting answers: a lost one would leave
+ * the queue fuller than it is, until it seemed full for good.)  Only
+ * management frames' failures are said: they are few, and matter
+ * (joining).
  */
 static void tx_done(struct iwm_softc *sc, const struct iwm_rx_packet *pkt)
 {
@@ -1232,16 +1247,23 @@ static void tx_done(struct iwm_softc *sc, const struct iwm_rx_packet *pkt)
 	const struct iwm_tx_resp *r = (const void *)pkt->data;
 	if (iwm_rx_packet_payload_len(pkt) < sizeof(*r) || pkt->hdr.qid != IWM_TXQ_DATA)
 		return;
-	if (ring->queued > 0)
-		ring->queued--;
+	unsigned first = (ring->cur + IWM_TX_RING_COUNT - ring->queued) % IWM_TX_RING_COUNT;
+	unsigned n = (pkt->hdr.idx + IWM_TX_RING_COUNT - first) % IWM_TX_RING_COUNT;
+	if (n >= (unsigned)ring->queued)
+		return;                 /* (not one in the queue) */
+	ring->queued -= n + 1;
 	uint32_t status = r->status.status & IWM_TX_STATUS_MSK;
 	bool ok = status == IWM_TX_STATUS_SUCCESS || status == IWM_TX_STATUS_DIRECT_DONE;
 	if (!ok && (r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_MGT)
 		printf("%s: a frame (%#x) was not acknowledged (status %#x)\n", sc->name,
 		       r->frame_ctrl & 0xff, status);
 	if ((r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_DATA) {
-		if (ok)
+		if (ok) {
 			sc->ni.txrate = iwm_rate_500k(r->initial_rate); /* (for wifi status) */
+			sc->stats.tx_frames++;
+		} else {
+			sc->stats.tx_failed++;
+		}
 		iwm_tx_feedback(sc, ok, r->failure_frame);
 	}
 }

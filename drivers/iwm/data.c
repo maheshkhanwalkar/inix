@@ -105,8 +105,13 @@ size_t iwm_recv_frames(struct iwm_softc *sc, uint8_t *buf, size_t max, uint64_t 
 static void queue_frame(struct iwm_softc *sc, const uint8_t eh[ETHER_HDR_LEN],
 			const uint8_t *payload, size_t len)
 {
-	if (sc->rxf_count == IWM_RXQ_FRAMES || len > IWM_FRAME_MAX - ETHER_HDR_LEN)
-		return;                 /* (dropped, as by a full ring) */
+	if (len > IWM_FRAME_MAX - ETHER_HDR_LEN)
+		return;
+	if (sc->rxf_count == IWM_RXQ_FRAMES) {
+		sc->stats.rx_dropped++;         /* (as by a full ring) */
+		return;
+	}
+	sc->stats.rx_frames++;
 	unsigned i = (sc->rxf_head + sc->rxf_count) % IWM_RXQ_FRAMES;
 	memcpy(sc->rxf[i].data, eh, ETHER_HDR_LEN);
 	memcpy(sc->rxf[i].data + ETHER_HDR_LEN, payload, len);
@@ -166,8 +171,10 @@ static bool ccmp_check(struct iwm_softc *sc, const uint8_t *frame, size_t len, s
 		return false;
 	uint64_t pn = (uint64_t)iv[0] | (uint64_t)iv[1] << 8 | (uint64_t)iv[4] << 16 |
 		      (uint64_t)iv[5] << 24 | (uint64_t)iv[6] << 32 | (uint64_t)iv[7] << 40;
-	if (pn <= k->rsc[tid])
-		return false;           /* a replay */
+	if (pn <= k->rsc[tid]) {
+		sc->stats.rx_replays++;         /* (or the access point's retry, which we had) */
+		return false;
+	}
 	k->rsc[tid] = pn;
 	*hdrlen += IEEE80211_CCMP_HDRLEN;
 	return true;

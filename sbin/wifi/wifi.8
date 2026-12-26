@@ -11,7 +11,11 @@ may use, and takes some seconds.
 wifi status says what the interface is doing (starting, in no network,
 joining, associated with the keys to come, or running), its address,
 and the network it is in: its name, access point, channel and signal,
-and how fast we send to it.
+and how fast we send to it.  Then the data frames since we joined:
+those sent (acknowledged), failed (not, after the retries), dropped
+(the card's queue was full) and in the card's queue now; those
+received, dropped (the system was behind taking them) and received
+again (the access point's retries, which we already had).
 
 The interface is the driver's wlan/wl0: so far iwm, for Intel's
 Wireless 3165, whose firmware comes from the net/iwm-firmware port.

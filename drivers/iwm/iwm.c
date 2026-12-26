@@ -203,6 +203,13 @@ static long wlan_status(struct iwm_softc *sc, struct ipc_msg *reply)
 		st.ssid_len = sc->ni.ssid_len;
 		memcpy(st.ssid, sc->ni.ssid, sc->ni.ssid_len);
 		st.rate = sc->ni.txrate;
+		st.tx_frames = sc->stats.tx_frames;
+		st.tx_failed = sc->stats.tx_failed;
+		st.tx_dropped = sc->stats.tx_dropped;
+		st.tx_queued = sc->txq[IWM_TXQ_DATA].queued;
+		st.rx_frames = sc->stats.rx_frames;
+		st.rx_dropped = sc->stats.rx_dropped;
+		st.rx_replays = sc->stats.rx_replays;
 	}
 	reply->sbuf = &st;
 	reply->slen = sizeof(st);

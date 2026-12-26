@@ -235,6 +235,11 @@ struct iwm_softc {
 	uint8_t resp_ie[512];           /* (assoc) the response's elements */
 	unsigned resp_ie_len;
 	bool port_open;                 /* data frames through nic/ */
+	uint16_t tx_seq;                /* our frames' sequence number, next */
+	struct {                        /* (struct wlan_status's) */
+		uint32_t tx_frames, tx_failed, tx_dropped;
+		uint32_t rx_frames, rx_dropped, rx_replays;
+	} stats;
 	bool leave_pending, leave_local;        /* (iwm_deferred) */
 	uint16_t leave_reason;
 	struct iwm_key ptk, gtk[4];

@@ -177,6 +177,10 @@ static int status(int wlan)
 		if (st.rate)
 			printf(", sending at %u%s Mb/s", st.rate / 2, st.rate & 1 ? ".5" : "");
 		printf("\n");
+		printf("sent %u frames, %u failed, %u dropped, %u in the queue\n",
+		       st.tx_frames, st.tx_failed, st.tx_dropped, st.tx_queued);
+		printf("received %u frames, %u dropped, %u again\n",
+		       st.rx_frames, st.rx_dropped, st.rx_replays);
 	}
 	return 0;
 }
