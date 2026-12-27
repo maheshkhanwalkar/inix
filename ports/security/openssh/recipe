@@ -1,0 +1,16 @@
+# OpenSSH: ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd.
+name=openssh
+version=10.6p2
+comment="OpenSSH: secure shell client and server"
+license=BSD
+www=https://www.openssh.com/
+distfiles="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-$version.tar.gz"
+depends=archivers/zlib
+
+# Static, with the base system's LibreSSL (in the sysroot).  No PKCS#11
+# or FIDO keys: they need dlopen.  sshd's privilege-separated child is
+# "nobody", in an empty namespace; logins are made as login makes them
+# (patches/inix.patch).
+configure_args="--sysconfdir=/local/etc/ssh --with-privsep-user=nobody \
+	--with-zlib --without-pam --without-pie --disable-pkcs11 \
+	--disable-security-key --disable-strip --with-mantype=man"

@@ -61,12 +61,29 @@ it never becomes part of the base tree.
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
+| `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.
+
+**sshd** (`ssh-keygen -A` makes the host keys, then run
+`/local/sbin/sshd`) logs users in as login does: the user's ids, a
+namespace of their own, the terminal at `/dev/tty` and their own
+`/tmp` (Chapter 14).  It differs from Unix's in a few ways
+(`patches/inix.patch`):
+
+- passwords are checked against Inix's own hashes (`pw_check`);
+- the privilege-separated child is `nobody`, in an empty namespace
+  rather than a chroot of `/var/empty`;
+- a process has one user id, so sshd cannot take the user's for a
+  while and give it back: it reads `authorized_keys` as root, as a
+  non-root sshd reads them as itself.  `StrictModes` still checks who
+  owns the file and its directories;
+- ptys have no names, and no owner or mode to set;
+- there is no `ChrootDirectory`.
 
 ## 9.4. Ports on the disk image
 

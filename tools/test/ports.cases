@@ -16,6 +16,7 @@ $ ls /local/var/db/pkg | cat
 ^lua$
 ^ncurses$
 ^onetrue-awk$
+^openssh$
 ^pkgconf$
 ^sqlite$
 ^tmux$
@@ -183,6 +184,36 @@ $ bash -c 'declare -A m=([k]=v); arr=(x y z); echo ${m[k]} ${#arr[@]} ${arr[-1]}
 $ tmux -S /tmp/bt new -d -s b -x 80 -y 24 bash --norc; sleep 1; tmux -S /tmp/bt send-keys -t b 'sleep 30 &' Enter 'jobs' Enter 'kill %1; wait; echo PS=$PS1 done' Enter; sleep 2; tmux -S /tmp/bt capture-pane -p -t b | grep -cE '^\[1\]\+? +Running +sleep 30 &|PS=.* done$'
 ^2$
 $ tmux -S /tmp/bt kill-server
+
+== OpenSSH (security/openssh): keys, sshd, logins by key and password, scp (120 s)
+$ ssh -V 2>&1
+^OpenSSH_10\.6p2
+$ ssh-keygen -q -t ed25519 -N '' -C test -f /tmp/k; ssh-keygen -l -f /tmp/k.pub | grep -o 'test (ED25519)'
+^test \(ED25519\)$
+$ ssh-keygen -A > /dev/null; ls /local/etc/ssh | grep -c '^ssh_host_.*_key$'
+^\s*4\s*$
+$ /local/sbin/sshd -p 2222 -o PermitRootLogin=no; sleep 1; pgrep -x sshd | wc -l
+^\s*1\s*$
+$ mkdir -p /home/user/.ssh; cp /tmp/k.pub /home/user/.ssh/authorized_keys; chown -R user /home/user/.ssh; chmod 700 /home/user/.ssh; echo ok
+^ok$
+$ ssh -i /tmp/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/tmp/kh -o BatchMode=yes -p 2222 user@127.0.0.1 'id; echo $((6*7)); touch /tmp/via-ssh' 2>/dev/null; ls /home/user/tmp
+^uid=1000\(user\)
+^42$
+^via-ssh$
+# (with a terminal: its own, at /dev/tty)
+$ ssh -tt -i /tmp/k -o UserKnownHostsFile=/tmp/kh -o BatchMode=yes -p 2222 user@127.0.0.1 'test -t 0 && echo on-a-terminal; echo via-tty > /dev/tty' 2>/dev/null
+^on-a-terminal
+^via-tty
+$ echo payload > /tmp/up; scp -q -i /tmp/k -o UserKnownHostsFile=/tmp/kh -o BatchMode=yes -P 2222 /tmp/up user@127.0.0.1:up && scp -q -i /tmp/k -o UserKnownHostsFile=/tmp/kh -o BatchMode=yes -P 2222 user@127.0.0.1:up /tmp/down && cat /tmp/down /home/user/up
+^payload$
+^payload$
+# (by password, given by an askpass program)
+$ printf 'sam\nsam\n' | adduser sam > /dev/null; printf '#!/bin/sh\necho sam\n' > /tmp/pass; chmod +x /tmp/pass; SSH_ASKPASS=/tmp/pass SSH_ASKPASS_REQUIRE=force ssh -o UserKnownHostsFile=/tmp/kh -o PubkeyAuthentication=no -p 2222 sam@127.0.0.1 id 2>/dev/null
+^uid=[0-9]+\(sam\)
+$ printf '#!/bin/sh\necho wrong\n' > /tmp/pass; SSH_ASKPASS=/tmp/pass SSH_ASKPASS_REQUIRE=force ssh -o UserKnownHostsFile=/tmp/kh -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 -p 2222 sam@127.0.0.1 id 2>&1 | tail -n 1
+Permission denied
+$ ssh -i /tmp/k -o UserKnownHostsFile=/tmp/kh -o BatchMode=yes -p 2222 root@127.0.0.1 id 2>&1 | tail -n 1
+Permission denied
 
 # Built on Inix, with pkg-config's flags: zlib, ncurses and libedit.
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
