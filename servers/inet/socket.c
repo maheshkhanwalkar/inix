@@ -780,6 +780,10 @@ static long so_setopt(struct socket *so, uint64_t level, uint64_t opt, uint64_t 
 			return -EINVAL;
 		so->v6only = val != 0;
 		return 0;
+	} else if ((level == IPPROTO_IP && opt == IP_TOS) ||
+		   (level == IPPROTO_IPV6 && opt == IPV6_TCLASS && so->family == AF_INET6)) {
+		so->tos = val;          /* (no QoS: there is nothing to tell it to) */
+		return 0;
 	}
 	return -ENOPROTOOPT;
 }
@@ -805,6 +809,10 @@ static long so_getopt(struct socket *so, uint64_t level, uint64_t opt, uint64_t 
 		return 0;
 	} else if (level == IPPROTO_IPV6 && opt == IPV6_V6ONLY && so->family == AF_INET6) {
 		*val = so->v6only;
+		return 0;
+	} else if ((level == IPPROTO_IP && opt == IP_TOS) ||
+		   (level == IPPROTO_IPV6 && opt == IPV6_TCLASS && so->family == AF_INET6)) {
+		*val = so->tos;
 		return 0;
 	}
 	return -ENOPROTOOPT;

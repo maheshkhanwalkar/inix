@@ -167,6 +167,8 @@ segments carries about 1.2 MSS / (RTT × √p), whatever the link.
   halving, not the recovery, is the limit.)
 - IPv6 duplicate address detection, multicast listener reports (MLD),
   privacy addresses, DHCPv6, and more than one default router.
+- Quality of service: `IP_TOS` and `IPV6_TCLASS` are kept, and read
+  back, but not sent.
 
 ## 16.4. Drivers' side
 

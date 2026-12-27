@@ -314,6 +314,7 @@ struct socket {
 	bool bound, connected;
 	int error;                      /* pending error (SO_ERROR), negative */
 	bool broadcast, nodelay;        /* options */
+	uint8_t tos;                    /* IP_TOS, IPV6_TCLASS: kept, not sent */
 	uint64_t rcvtimeo, sndtimeo;    /* ms; 0: forever */
 	bool rd_shut, wr_shut;
 
