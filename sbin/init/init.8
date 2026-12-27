@@ -11,8 +11,11 @@ pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
 and then keeps a login running on each of the console's terminals.
 
-A third thread watches the servers and drivers, and says on the
-console when one dies.  Those that programs find by name are started
+A third thread watches the servers and drivers, and logs it when one
+dies, and what it did about it: to the daemon facility of the system
+log (syslogd(8)), as a warning, or an error if the server is left dead.
+A message syslogd cannot have yet, before it starts or while it makes
+its socket again, waits, and says when it was written.  Those that programs find by name are started
 again and registered again: pipe, local, pty, switch, inet (also
 when the switch is started again: its interfaces were the switch's),
 authd and timed.  What the dead one held is lost: its pipes, sockets
@@ -25,5 +28,6 @@ On shutdown it unmounts every file system and then restarts
 or stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
+	/dev/log    syslogd's socket, for the log
 	/srv/init   init itself, for reboot(2)
-.see login(1) shutdown(8) mount(8)
+.see login(1) shutdown(8) mount(8) syslogd(8)

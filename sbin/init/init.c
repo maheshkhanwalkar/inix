@@ -50,6 +50,7 @@
 #include <limits.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -443,21 +444,22 @@ static void restart(struct watched *w)
 		w->restarts = 0;
 	}
 	if (++w->restarts > RESTART_MAX) {
-		printf("init: %s died %d times within a minute: it is left dead\n", w->name,
-		       RESTART_MAX);
+		log_msg(LOG_ERR, "%s died %d times within a minute: it is left dead", w->name,
+			RESTART_MAX);
 		return;
 	}
 	int i = w - watched;
 	if ((w->proc = start_service(w->svc)) < 0 ||
 	    sys_proc_watch(w->proc, deaths, 1ull << i) < 0) {
-		printf("init: %s is left dead\n", w->name);
+		log_msg(LOG_ERR, "%s cannot be started again: it is left dead", w->name);
 		return;
 	}
 	int n = __atomic_load_n(&nwatched, __ATOMIC_ACQUIRE);
 	for (int c = 0; c < n && w->svc->client; c++) {
 		struct watched *cw = &watched[c];
 		if (cw->svc && strcmp(cw->svc->name, w->svc->client) == 0 && cw->proc >= 0) {
-			printf("init: starting %s again too, for the new %s\n", cw->name, w->name);
+			log_msg(LOG_NOTICE, "starting %s again too, for the new %s", cw->name,
+				w->name);
 			cw->stopped = true;
 			sys_proc_kill(cw->proc);
 		}
@@ -465,7 +467,8 @@ static void restart(struct watched *w)
 }
 
 /*
- * The third thread: told when a watched server or driver dies, say so,
+ * The third thread: told when a watched server or driver dies, log it
+ * (log.c; trying again each second while messages wait for syslogd),
  * and start it again if it is one of services[].  The others are only
  * reported: the VFS and file systems are mounted, not looked up, and the
  * console, the seat and the drivers hold hardware, and handles other
@@ -477,7 +480,11 @@ static void supervise(void *arg)
 	(void)arg;
 	for (;;) {
 		struct ipc_msg m = { 0 };
-		if (ipc_recv(deaths, &m) < 0 || IPC_LABEL(m.tag) != IPC_LABEL_NOTIFY)
+		long r = log_pending() ? ipc_recv_until(deaths, sys_clock() + 1000000000ull, &m)
+				       : ipc_recv(deaths, &m);
+		if (r == -ETIMEDOUT)
+			log_flush();
+		if (r < 0 || IPC_LABEL(m.tag) != IPC_LABEL_NOTIFY)
 			continue;
 		for (uint64_t b = m.w[0]; b; b &= b - 1) {
 			struct watched *w = &watched[__builtin_ctzll(b)];
@@ -485,12 +492,14 @@ static void supervise(void *arg)
 			w->proc = -1;
 			if (stopping)
 				continue;
-			if (!w->stopped && WIFSIGNALED(status))
-				printf("init: %s was killed by signal %d", w->name, WTERMSIG(status));
-			else if (!w->stopped)
-				printf("init: %s exited with status %d", w->name, WEXITSTATUS(status));
+			char how[32];
+			if (WIFSIGNALED(status))
+				snprintf(how, sizeof(how), "was killed by signal %d", WTERMSIG(status));
+			else
+				snprintf(how, sizeof(how), "exited with status %d", WEXITSTATUS(status));
 			if (!w->stopped)
-				printf(w->svc ? "; starting it again\n" : "; it is not restarted\n");
+				log_msg(w->svc ? LOG_WARNING : LOG_ERR, "%s %s; %s", w->name, how,
+					w->svc ? "starting it again" : "it is not restarted");
 			w->stopped = false;
 			if (w->svc)
 				restart(w);

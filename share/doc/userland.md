@@ -231,8 +231,8 @@ A server's death costs its clients what it held: every call to it, and
 to the objects it served, fails with `EPIPE` (Chapter 12).  In a
 microkernel the rest of the system goes on, and the server can be
 started again.  init watches every server and driver it starts
-(`proc_watch`), says on the console when one dies, and starts again
-those that clients find by name:
+(`proc_watch`), logs it when one dies, and starts again those that
+clients find by name:
 
 | Server | Registered as | Also |
 |---|---|---|
@@ -261,6 +261,16 @@ fails.
 
 **A server that keeps dying is left dead:** one that dies more than
 five times in a minute, or cannot be started, is not started again.
+
+**What happens goes to the system log**, with facility `daemon`: a
+death, and the restart, as a warning, and a server left dead, or one
+that is not restarted, as an error, which `/etc/syslog.conf` also
+sends to the console.  init does not use syslog(3), which drops a
+message it cannot send: syslogd starts later, from `/etc/rc`, and is
+away for a moment when the local server dies, the very death to log.
+So init sends to `/dev/log` itself (`sbin/init/log.c`), and a message
+that cannot be sent waits, up to 32 of them, and is sent again each
+second; it ends with the time it was written.
 
 The others are only reported.  The VFS and the file systems are
 mounted, not looked up: every namespace would need the new server in
