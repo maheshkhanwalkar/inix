@@ -1,6 +1,7 @@
 /*
  * I/O on descriptors: read, write and their variants, lseek, fstat,
- * ftruncate, fsync, getdents64, ioctl (terminals), pipe2.  Reads and
+ * ftruncate, fsync, getdents64, ioctl (terminals; graphics drivers' in
+ * drm.c), pipe2.  Reads and
  * writes on served files are IPC calls with the data as bulk; the
  * offset lives here, in the open file object.
  */
@@ -15,6 +16,8 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <asm/ioctl.h>
+#include <drm/drm.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -642,6 +645,7 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 
 	if (!of)
 		return -EBADF;
+	req = (uint32_t)req;            /* (an int to musl, so sign extended: as Linux, unsigned) */
 	switch (req) {
 	case TCGETS:
 		r = tc_get(of, (struct termios *)arg);
@@ -683,7 +687,7 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		r = 0;
 		break;
 	default:
-		r = -ENOTTY;
+		r = _IOC_TYPE(req) == DRM_IOCTL_BASE ? drm_ioctl(of, req, (void *)arg) : -ENOTTY;
 	}
 	of_put(of);
 	return r;

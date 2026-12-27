@@ -246,6 +246,11 @@ process's group in its foreground: programs in a terminal
 multiplexer's pane find their own pane at `/dev/tty`, and a shell
 there has job control.
 
+**Graphics.**  The ioctls of Linux's DRM interface (type `'d'`) go to
+the file's server as `FILE_IOCTL`, with the struct and the arrays it
+points at as bulk data, as `drm.c`'s table says for each request
+(Chapter 17, Section 17.9).
+
 **Sockets** (`socket.c`) become `SOCK_*` requests to inet, or for
 `AF_UNIX` to local, each found once in `/srv` (Chapter 16).  The
 constants (`AF_*`, `SO_*`, `MSG_*`) are Linux's.
@@ -260,9 +265,12 @@ is no frequency to discipline.
 **Memory** (`mem.c`):
 
 - anonymous mappings and memfds map directly;
+- a shared mapping of a served file is first asked of its server
+  (`FILE_MAP`), which may give the memory object the file is: a
+  graphics driver's buffer, for one (Chapter 17, Section 17.9);
 - private mappings of other files are copies of their contents, which
   they would become once written anyway; a shared, writable mapping of
-  a file fails with `ENODEV`;
+  a file whose server does not answer `FILE_MAP` fails with `ENODEV`;
 - there is no program break: `brk` says the break is at 0 and never
   moves it, so malloc maps what it needs;
 - a shared, anonymous mapping is a memory object, so that it stays

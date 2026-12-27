@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
 #include <inix/sys.h>
 #include "fd.h"
 #include "lx.h"
@@ -22,6 +24,20 @@ static long alloc_at(void *at, size_t len, int prot)
 	if (at)
 		sys_vm_free(at, len);
 	return sys_vm_alloc(at, len, prot);
+}
+
+/* Map [off, off + len) of a served file, if its server keeps it in memory (FILE_MAP). */
+static long file_map(struct ofile *of, off_t off, size_t len, int prot)
+{
+	struct ipc_msg m = { .tag = FILE_MAP, .w = { off, len, prot & (PROT_READ | PROT_WRITE) } };
+	long r = ipc_rpc(of->handle, &m);
+	if (r < 0)
+		return r;
+	if (!(m.tag & IPC_TAG_HANDLE))
+		return -EIO;
+	r = sys_vm_map_obj(m.w[3], m.w[1], len, prot & (PROT_READ | PROT_WRITE));
+	sys_handle_close(m.w[3]);       /* (the mapping keeps it) */
+	return r;
 }
 
 long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
@@ -49,7 +65,10 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 	struct ofile *of = fd_get(fd);
 	if (!of)
 		return -EBADF;
-	if (of->type == OF_MEMOBJ) {
+	if (of->type == OF_FILE && type != MAP_PRIVATE && !at &&
+	    (r = file_map(of, off, len, prot)) != -ENOSYS) {
+		/* (memory the file's server keeps: a device's) */
+	} else if (of->type == OF_MEMOBJ) {
 		if (type == MAP_PRIVATE || at)
 			r = -EINVAL;    /* no copy on write, no fixed address */
 		else if (!of->handle)

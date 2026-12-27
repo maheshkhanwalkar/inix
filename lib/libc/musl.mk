@@ -107,7 +107,8 @@ MUSL_MEMOPS := $(if $(CC_IS_CLANG),,-fno-tree-loop-distribute-patterns)
 MUSL_INC_DIRS := $(MUSL)/src/include $(MUSL)/src/internal $(LIBC_INC) $(MUSL)/include
 LIBC_INIX_CFLAGS := $(filter-out -std=c99 $(addprefix -I,$(MUSL_INC_DIRS)),$(MUSL_CFLAGS)) \
 	$(addprefix -isystem ,$(MUSL_INC_DIRS)) -std=gnu11 -D_GNU_SOURCE \
-	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -Iinclude -I$(ABI_INC)
+	-Wall -Wextra -Wno-unused-parameter -I$(MUSL)/src -I$(O)/include -Iinclude -I$(ABI_INC) \
+	-isystem lib/libc/include -isystem contrib/drm
 
 # Copies of musl's files, changed a little, are built as musl's own,
 # beside the directory they come from.

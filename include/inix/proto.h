@@ -61,12 +61,16 @@
 #define FILE_CLOSE      0x0204  /* the caller closes a descriptor of it (see above) */
 #define FILE_TRUNCATE   0x0205  /* w0: length */
 #define FILE_SYNC       0x0206
-#define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results */
+#define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results; or a
+				   Linux request (_IOC) with its struct as bulk, there
+				   and back as _IOC_DIR says (DRM's: <inix/drm.h>) */
 #define FILE_POLL       0x0209  /* w0: EPOLL* events (| POLL_EDGE), w1: bits, w2: watcher,
                                    w3: endpoint (with bits) -> w0: the events ready */
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
 				   w2: start, w3: length (0: to the end) */
 #define FILE_SEEK       0x020b  /* w0: offset, w1: SEEK_SET, _CUR or _END -> the position */
+#define FILE_MAP        0x020c  /* w0: offset, w1: length, w2: PROT_READ | PROT_WRITE ->
+				   w3: a memory object, w1: where offset is in it */
 
 /*
  * IO_NOWAIT (O_NONBLOCK): a read or write that would wait fails with
@@ -117,6 +121,15 @@
  * does not understand FILE_POLL has files that never wait.
  */
 #define POLL_EDGE       0x10000
+
+/*
+ * FILE_MAP: memory the file is, for mmap(MAP_SHARED): a device's
+ * buffer, which the server keeps in a memory object (<sys/memobj.h>)
+ * and gives a handle to, read-only (MEMOBJ_RDONLY) unless PROT_WRITE
+ * was asked for and allowed.  The offset in it is page aligned.  Files
+ * whose server does not understand it (ENOSYS) are copied instead,
+ * where a copy will do: mapped privately, or read only.
+ */
 
 /* FILE_IOCTL requests. */
 #define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */

@@ -82,17 +82,18 @@ $(SDK)/bin/$(SDK_TRIPLE)-%:
 
 # Headers: musl's (with <inix/sys/...>, the kernel's), Inix's own, the
 # machine's, which the kernel's include, lib/libc/include's: Linux's
-# that programs from there look for (<linux/futex.h>), and LibreSSL's
-# (<openssl/...>, <tls.h>).
+# that programs from there look for (<linux/futex.h>), DRM's
+# (<drm/drm.h>, ...), and LibreSSL's (<openssl/...>, <tls.h>).
 $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 		$(wildcard include/inix/*.h sys/sys/*.h sys/arch/$(MACHINE)/include/*.h \
-		lib/libc/include/*/*.h $(LIBRESSL)/include/openssl/*.h $(LIBRESSL)/include/tls.h)
+		lib/libc/include/*/*.h contrib/drm/drm/*.h $(LIBRESSL)/include/openssl/*.h \
+		$(LIBRESSL)/include/tls.h)
 	@echo "  INSTALL $(SDK_SYSROOT)/usr/include"
 	$(Q)rm -rf $(dir $@) && mkdir -p $(dir $@)machine
 	$(Q)cp -RL $(LIBC_INC)/. $(dir $@)
 	$(Q)cp include/inix/*.h $(dir $@)inix/
 	$(Q)cp sys/arch/$(MACHINE)/include/*.h $(dir $@)machine/
-	$(Q)cp -R lib/libc/include/. $(dir $@)
+	$(Q)cp -R lib/libc/include/. contrib/drm/. $(dir $@)
 	$(Q)cp -R $(LIBRESSL)/include/openssl $(LIBRESSL)/include/tls.h $(dir $@)
 	$(Q)touch $@
 
