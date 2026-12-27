@@ -147,10 +147,10 @@ sends each message as a datagram to the local socket `/dev/log`, and
 syslogd writes it to the files `/etc/syslog.conf` names for its
 facility and level:
 
-    *.notice;auth,authpriv,cron.none   /var/log/messages
-    auth,authpriv.info                 /var/log/authlog
-    cron.info                          /var/log/cron
-    *.err                              /dev/console
+    *.notice;kern.info;auth,authpriv,cron.none   /var/log/messages
+    auth,authpriv.info                           /var/log/authlog
+    cron.info                                    /var/log/cron
+    *.err                                        /dev/console
 
 So most messages go to `/var/log/messages`, logins and `sudo` to
 `/var/log/authlog`, `cron`'s jobs to `/var/log/cron`, and errors to the
@@ -159,8 +159,12 @@ console too.  The files are readable by root only.
     $ logger "something happened"
     # tail /var/log/messages
 
-The kernel's own messages are not in the system log: `dmesg` shows
-them, from the kernel's ring buffer.
+The kernel, the system's servers and drivers, and init log to the
+kernel's message buffer instead, which syslogd copies to the same
+files: the kernel's lines and the drivers' as facility `kern`, the
+servers' as `daemon`.  The consoles show the buffer's lines as they
+come, those at level `info` or more urgent; `dmesg -n` changes that,
+and `dmesg` prints the buffer, every line, as far back as it goes.
 
 ## 5.7. Scheduled jobs: cron
 

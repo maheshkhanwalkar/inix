@@ -9,6 +9,17 @@ the files /etc/syslog.conf names for its facility and level
 The time is syslogd's own, in the local time zone.  Control characters
 in a message are shown as ^X.
 
+The kernel, the system's servers and drivers, and init log to the
+kernel's message buffer instead (dmesg(1)), and syslogd copies its
+lines too, as the kernel tells it there are new ones: at first, all
+since the system started.  Each has the time it was written, and the
+process id the kernel saw:
+	Dec 25 12:00:00 inix nvme[14]: nvme0n1: QEMU NVMe Ctrl, 1024 MiB
+They do not go to /dev/console, which has shown them already.  If the
+buffer filled before syslogd read them, it logs how many lines were
+lost.  /var/run/syslogd.klog keeps how far it read, so that started
+again it goes on from there.
+
 SIGHUP has syslogd read its configuration again and open the files
 afresh: after moving a file aside, the next message makes a new one.
 SIGTERM ends it.  /etc/rc starts it, in the background.
@@ -16,4 +27,4 @@ SIGTERM ends it.  /etc/rc starts it, in the background.
 Read this configuration instead of /etc/syslog.conf.
 .opt -p socket
 Take messages at this local socket instead of /dev/log.
-.see syslog.conf(5) logger(1) cron(8)
+.see syslog.conf(5) logger(1) dmesg(1) cron(8)

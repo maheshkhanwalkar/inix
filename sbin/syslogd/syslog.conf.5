@@ -2,10 +2,10 @@
 .usage /etc/syslog.conf
 /etc/syslog.conf tells syslogd(8) where messages go: each line a list
 of selectors, separated by semicolons, then blanks and a file.
-	*.notice;auth,authpriv,cron.none   /var/log/messages
-	auth,authpriv.info                 /var/log/authlog
-	cron.info                          /var/log/cron
-	*.err                              /dev/console
+	*.notice;kern.info;auth,authpriv,cron.none   /var/log/messages
+	auth,authpriv.info                           /var/log/authlog
+	cron.info                                    /var/log/cron
+	*.err                                        /dev/console
 A selector is facility.level: the facilities, separated by commas, or
 * for all, and the least urgent level the file takes (a level and
 every more urgent one), or * for all of them, or none for no message
@@ -16,6 +16,8 @@ The facilities are kern, user, mail, daemon, auth, syslog, lpr, news,
 uucp, cron, authpriv, ftp and local0 to local7; the levels, most
 urgent first, emerg, alert, crit, err, warning, notice, info and debug
 (and panic, error and warn for some of them).  A message goes to every
-line that takes it.  /dev/console is the console.  Lines starting with
-# are comments.
+line that takes it.  /dev/console is the console; the kernel's message
+buffer's lines (the kernel's and the drivers', kern, and the system
+servers', daemon) do not go there, since the console has shown them
+already.  Lines starting with # are comments.
 .see syslogd(8) logger(1)

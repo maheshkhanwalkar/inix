@@ -827,6 +827,13 @@ $ logger -t test -p auth.notice secret; sleep 1; grep -c secret /var/log/message
 $ printf 'one\ntwo\n' | logger -t lines; sleep 1; tail -n 2 /var/log/messages
  lines: one$
  lines: two$
+# (the kernel's message buffer: its lines are copied, since boot, with
+# who wrote them; dmesg shows them all)
+$ grep -c ' inix kernel: .*a small microkernel$' /var/log/messages; dmesg | grep -c 'a small microkernel$'
+^1$
+^1$
+$ dmesg -v | grep 'a small microkernel$' | sed 's/^\[ *[0-9.]*\] //'
+^kernel\[0\] info: .*a small microkernel$
 # (a file moved aside is made again)
 $ mv /var/log/messages /tmp/messages; kill -HUP $(pgrep syslogd); sleep 1; logger -t test after; sleep 1; cat /var/log/messages
  test: after$
@@ -910,24 +917,25 @@ $ cp /tmp/localtime /etc/localtime; rm /tmp/localtime /tmp/zone; date +%Z
 # Their clients look them up again once their handles have gone dead.
 # init logs what it does (to /var/log/messages).  (Last: it leaves pty
 # dead.)
-$ pkill -9 -x pipe; sleep 1; echo through a new pipe | cat; grep -c 'init: pipe was killed by signal 9; starting it again$' /var/log/messages
+$ pkill -9 -x pipe; sleep 1; echo through a new pipe | cat; grep -c 'init\[[0-9]*\]: pipe was killed by signal 9; starting it again$' /var/log/messages
 ^through a new pipe$
 ^1$
 $ pkill -9 -x authd; sleep 1; sudo -u user id
 ^uid=1000\(user\)
-# (syslogd makes its socket again, and init's message waits for it)
-$ pkill -9 -x local; sleep 3; logger -t test after local; sleep 1; grep -E 'init: local was killed by signal 9; starting it again \(at [0-9:]{8}\)$|syslogd: socket made again|test: after local' /var/log/messages | sed 's/.* inix //'
-^syslogd: socket made again: the local server had died$
-^init: local was killed by signal 9; starting it again \(at
-^test: after local$
+# (syslogd makes its socket again; init's message, in the kernel's
+# buffer, does not need it)
+$ pkill -9 -x local; sleep 3; logger -t test after local; sleep 1; for p in 'init\[[0-9]*\]: local was killed by signal 9; starting it again$' 'syslogd: socket made again: the local server had died$' 'test: after local$'; do grep -c "$p" /var/log/messages; done
+^1$
+^1$
+^1$
 # (inet goes with the switch, and has its address from DHCP again)
-$ pkill -9 -x switch; for i in 1 2 3 4 5 6 7 8 9 10; do ping -c 1 10.0.2.2 > /dev/null 2>&1 && break; sleep 1; done; ping -c 1 10.0.2.2; grep -E 'init: .*(switch|inet)' /var/log/messages | sed 's/.* inix //'
+$ pkill -9 -x switch; for i in 1 2 3 4 5 6 7 8 9 10; do ping -c 1 10.0.2.2 > /dev/null 2>&1 && break; sleep 1; done; ping -c 1 10.0.2.2; grep -E 'init\[[0-9]+\]: .*(switch|inet)' /var/log/messages | sed 's/.* inix //'
 bytes from 10.0.2.2
-^init: switch was killed by signal 9; starting it again$
-^init: starting inet again too, for the new switch$
-# (one that keeps dying is left dead, and its name goes; an error is on
-# the console too, as /etc/syslog.conf has it)
-$ for i in 1 2 3 4 5 6; do pkill -9 -x pty; sleep 1; done; ls /srv | grep -c '^pty$'; grep -c 'init: pty died 5 times within a minute: it is left dead$' /var/log/messages
- inix init: pty died 5 times within a minute: it is left dead$
+^init\[[0-9]+\]: switch was killed by signal 9; starting it again$
+^init\[[0-9]+\]: starting inet again too, for the new switch$
+# (one that keeps dying is left dead, and its name goes; the error is
+# on the console too, from the kernel's buffer)
+$ for i in 1 2 3 4 5 6; do pkill -9 -x pty; sleep 1; done; ls /srv | grep -c '^pty$'; grep -c 'init\[[0-9]*\]: pty died 5 times within a minute: it is left dead$' /var/log/messages
+init: pty died 5 times within a minute: it is left dead$
 ^0$
 ^1$

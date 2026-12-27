@@ -11,12 +11,16 @@ pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
 and then keeps a login running on each of the console's terminals.
 
+The servers and drivers, and init, log to the kernel's message buffer
+(dmesg(1)), which needs no server: syslogd(8) copies it to the system
+log once it starts.  init gives each server and driver a log handle,
+and the buffer is their standard output and error, and init's; /etc/rc
+and login have the console.
+
 A third thread watches the servers and drivers, and logs it when one
-dies, and what it did about it: to the daemon facility of the system
-log (syslogd(8)), as a warning, or an error if the server is left dead.
-A message syslogd cannot have yet, before it starts or while it makes
-its socket again, waits, and says when it was written.  Those that programs find by name are started
-again and registered again: pipe, local, pty, switch, inet (also
+dies, and what it did about it: to the daemon facility, as a warning,
+or an error if the server is left dead.  Those that programs find by
+name are started again and registered again: pipe, local, pty, switch, inet (also
 when the switch is started again: its interfaces were the switch's),
 authd and timed.  What the dead one held is lost: its pipes, sockets
 and terminals fail with EPIPE, and inet's settings are DHCP's again.
@@ -28,6 +32,5 @@ On shutdown it unmounts every file system and then restarts
 or stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
-	/dev/log    syslogd's socket, for the log
 	/srv/init   init itself, for reboot(2)
-.see login(1) shutdown(8) mount(8) syslogd(8)
+.see login(1) shutdown(8) mount(8) syslogd(8) dmesg(1)

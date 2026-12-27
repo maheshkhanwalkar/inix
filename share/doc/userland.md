@@ -213,10 +213,30 @@ set the clock.
 
 ### 13.5.4. syslogd and cron
 
-**syslogd** (`sbin/syslogd`) keeps the log.  musl's `syslog` sends
-each message as a datagram to the local socket `/dev/log`, a name the
-local server keeps (there is no file), and syslogd writes it to the
-files `/etc/syslog.conf` names for its facility and level.
+**syslogd** (`sbin/syslogd`) keeps the log.  Messages come to it two
+ways, and it writes both to the files `/etc/syslog.conf` names for
+their facility and level:
+
+- **Programs** log with syslog(3), which sends each message as a
+  datagram to the local socket `/dev/log`, a name the local server
+  keeps (there is no file).
+- **The system's servers and drivers**, and init, cannot: the socket
+  needs the VFS, the local server and syslogd, which start later or
+  may be the ones logging, and a datagram that cannot be sent is lost.
+  They have a log handle from init, and syslog(3) writes to the
+  kernel's message buffer instead (Section 11.17), which never waits
+  and needs no server.  Their standard output and error go there too,
+  a line a record.  A thread of syslogd's reads the buffer, from boot
+  on, as the kernel tells it there are new records, and writes each
+  with the time it was written and the process id the kernel saw:
+
+        Dec 27 09:14:02 inix nvme[9]: nvme0n1: QEMU NVMe Ctrl, 1024 MiB
+        Dec 27 09:14:05 inix kernel: iommu: devices' DMA is confined
+
+  The consoles have shown these already, by level, so syslogd does not
+  write them to `/dev/console` again.  It keeps how far it read in
+  `/var/run/syslogd.klog`, so started again it goes on from there; if
+  the buffer filled before it read, it logs how many lines were lost.
 
 **cron** (`sbin/cron`) runs the jobs of `/etc/crontab` and of users'
 crontabs in `/var/cron/tabs`.  Like authd, it does for users what a
@@ -264,13 +284,11 @@ five times in a minute, or cannot be started, is not started again.
 
 **What happens goes to the system log**, with facility `daemon`: a
 death, and the restart, as a warning, and a server left dead, or one
-that is not restarted, as an error, which `/etc/syslog.conf` also
-sends to the console.  init does not use syslog(3), which drops a
-message it cannot send: syslogd starts later, from `/etc/rc`, and is
-away for a moment when the local server dies, the very death to log.
-So init sends to `/dev/log` itself (`sbin/init/log.c`), and a message
-that cannot be sent waits, up to 32 of them, and is sent again each
-second; it ends with the time it was written.
+that is not restarted, as an error, which the console shows too.
+init logs to the kernel's message buffer (Section 13.5.4), so nothing
+is lost while syslogd is not there: it starts later, from `/etc/rc`,
+and is away for a moment when the local server dies, the very death to
+log.
 
 The others are only reported.  The VFS and the file systems are
 mounted, not looked up: every namespace would need the new server in

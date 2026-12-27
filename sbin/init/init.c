@@ -469,21 +469,21 @@ static void restart(struct watched *w)
 		w->restarts = 0;
 	}
 	if (++w->restarts > RESTART_MAX) {
-		log_msg(LOG_ERR, "%s died %d times within a minute: it is left dead", w->name,
+		syslog(LOG_ERR, "%s died %d times within a minute: it is left dead", w->name,
 			RESTART_MAX);
 		return;
 	}
 	int i = w - watched;
 	if ((w->proc = start_service(w->svc)) < 0 ||
 	    sys_proc_watch(w->proc, deaths, 1ull << i) < 0) {
-		log_msg(LOG_ERR, "%s cannot be started again: it is left dead", w->name);
+		syslog(LOG_ERR, "%s cannot be started again: it is left dead", w->name);
 		return;
 	}
 	int n = __atomic_load_n(&nwatched, __ATOMIC_ACQUIRE);
 	for (int c = 0; c < n && w->svc->client; c++) {
 		struct watched *cw = &watched[c];
 		if (cw->svc && strcmp(cw->svc->name, w->svc->client) == 0 && cw->proc >= 0) {
-			log_msg(LOG_NOTICE, "starting %s again too, for the new %s", cw->name,
+			syslog(LOG_NOTICE, "starting %s again too, for the new %s", cw->name,
 				w->name);
 			cw->stopped = true;
 			sys_proc_kill(cw->proc);
@@ -493,8 +493,8 @@ static void restart(struct watched *w)
 
 /*
  * The third thread: told when a watched server or driver dies, log it
- * (log.c; trying again each second while messages wait for syslogd),
- * and start it again if it is one of services[].  The others are only
+ * (to the kernel's message buffer, which keeps it until syslogd has
+ * it), and start it again if it is one of services[].  The others are only
  * reported: the VFS and file systems are mounted, not looked up, and the
  * console, the seat and the drivers hold hardware, and handles other
  * servers would need again.  A service that dies more than RESTART_MAX
@@ -505,10 +505,7 @@ static void supervise(void *arg)
 	(void)arg;
 	for (;;) {
 		struct ipc_msg m = { 0 };
-		long r = log_pending() ? ipc_recv_until(deaths, sys_clock() + 1000000000ull, &m)
-				       : ipc_recv(deaths, &m);
-		if (r == -ETIMEDOUT)
-			log_flush();
+		long r = ipc_recv(deaths, &m);
 		if (r < 0 || IPC_LABEL(m.tag) != IPC_LABEL_NOTIFY)
 			continue;
 		for (uint64_t b = m.w[0]; b; b &= b - 1) {
@@ -523,7 +520,7 @@ static void supervise(void *arg)
 			else
 				snprintf(how, sizeof(how), "exited with status %d", WEXITSTATUS(status));
 			if (!w->stopped)
-				log_msg(w->svc ? LOG_WARNING : LOG_ERR, "%s %s; %s", w->name, how,
+				syslog(w->svc ? LOG_WARNING : LOG_ERR, "%s %s; %s", w->name, how,
 					w->svc ? "starting it again" : "it is not restarted");
 			w->stopped = false;
 			if (w->svc)
@@ -594,6 +591,7 @@ long shutdown_system(unsigned how)
 int main(int argc, char **argv)
 {
 	initrd_init();
+	openlog("init", 0, LOG_DAEMON);
 
 	names = sys_endpoint_create();
 	if (names < 0) {
