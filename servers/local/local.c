@@ -26,6 +26,12 @@
  * Names are kept here, by the bytes the client sends (libc makes paths
  * absolute), so an abstract name, a NUL byte first, is a name like any;
  * one goes when its socket does.
+ *
+ * Descriptors passed (SCM_RIGHTS) are handles kept here: given to the
+ * sending socket (staged), taken by its next send into the chunk it
+ * makes, and given out by the receive that reads that chunk's first
+ * byte (taken, until SOCK_TAKEFD).  A socket passed over itself keeps
+ * itself open, as nothing collects such cycles.
  */
 #include <errno.h>
 #include <limits.h>
@@ -46,9 +52,17 @@
 #define MAX_BACKLOG     128
 #define NONE            (-1)
 
+/* A descriptor passed: a handle of ours, and libc's words for it. */
+struct right {
+	struct right *next;
+	int handle;
+	uint64_t w[3];
+};
+
 /* What waits to be read: one message, or bytes written to a stream. */
 struct chunk {
 	struct chunk *next;
+	struct right *rights;           /* passed with its first byte */
 	size_t len, off;                /* bytes of data, and how many were read (streams) */
 	size_t namelen;                 /* the sender's name, before the data (datagrams) */
 	char bytes[];                   /* the name, then the data */
@@ -58,7 +72,8 @@ struct chunk {
 struct waiting {
 	struct waiting *next;
 	uint64_t token;
-	uint64_t flags;                 /* MSG_*, SOCK_RECV_NAME */
+	uint64_t flags;                 /* MSG_*, SOCK_RECV_NAME, SOCK_RECV_RIGHTS */
+	struct right *rights;           /* send: the descriptors it passes */
 	size_t len;                     /* receive: most bytes; send: bytes of data */
 	int client;                     /* connect: the connecting socket */
 	uint32_t client_gen;
@@ -80,6 +95,8 @@ struct sock {
 	struct chunk *q, **qtail;       /* what waits to be read */
 	size_t queued;                  /* bytes in q */
 	struct waiting *readers, *senders, *acceptors, *connectors;
+	struct right *staged;           /* passed for our next send */
+	struct right *taken;            /* received, for SOCK_TAKEFD */
 	int backlog, npending;          /* listening: the queue of connections */
 	int pending, next_pending;      /* its first; and the next after this one */
 	int32_t pid;                    /* who made it, or connected it */
@@ -95,6 +112,47 @@ static struct objs objs;
 static bool message_kind(const struct sock *s)
 {
 	return s->type != SOCK_STREAM;
+}
+
+/* ------------------------------------------------------------ rights */
+
+static void rights_free(struct right *r)
+{
+	while (r) {
+		struct right *next = r->next;
+		sys_handle_close(r->handle);
+		free(r);
+		r = next;
+	}
+}
+
+static int rights_count(const struct right *r)
+{
+	int n = 0;
+	for (; r; r = r->next)
+		n++;
+	return n;
+}
+
+static void rights_append(struct right **list, struct right *r)
+{
+	while (*list)
+		list = &(*list)->next;
+	*list = r;
+}
+
+/* The first n of *list, taken off it (NULL if there are fewer). */
+static struct right *rights_take(struct right **list, int n)
+{
+	struct right *first = *list, **p = list;
+	for (int i = 0; i < n; i++) {
+		if (!*p)
+			return NULL;
+		p = &(*p)->next;
+	}
+	*list = *p;
+	*p = NULL;
+	return n ? first : NULL;
 }
 
 /* Who is calling: the credentials a socket keeps (SO_PEERCRED). */
@@ -149,6 +207,7 @@ static void fail_all(struct waiting **q, long err)
 		struct waiting *w = *q;
 		*q = w->next;
 		server_reply(w->token, err, NULL, 0);
+		rights_free(w->rights);
 		free(w);
 	}
 }
@@ -161,8 +220,11 @@ static void destroy(int id)
 	while (s->q) {
 		struct chunk *c = s->q;
 		s->q = c->next;
+		rights_free(c->rights);
 		free(c);
 	}
+	rights_free(s->staged);
+	rights_free(s->taken);
 	if (s->peer != NONE) {
 		socks[s->peer].peer = NONE;
 		socks[s->peer].hangup = true;
@@ -215,8 +277,8 @@ static int target(struct sock *s, const char *name, size_t namelen)
 	return socks[t].shut_rd ? -ECONNREFUSED : t;
 }
 
-/* Put len bytes of data, from socket 'from', in t's queue. */
-static bool deliver(int from, int t, const char *data, size_t len)
+/* Put len bytes of data, from socket 'from', in t's queue, with *rights (taken). */
+static bool deliver(int from, int t, const char *data, size_t len, struct right **rights)
 {
 	struct sock *s = &socks[from], *d = &socks[t];
 	size_t namelen = d->type == SOCK_DGRAM ? s->namelen : 0;
@@ -224,7 +286,8 @@ static bool deliver(int from, int t, const char *data, size_t len)
 
 	if (!c)
 		return false;
-	*c = (struct chunk){ .len = len, .namelen = namelen };
+	*c = (struct chunk){ .len = len, .namelen = namelen, .rights = *rights };
+	*rights = NULL;
 	memcpy(c->bytes, s->name, namelen);
 	memcpy(c->bytes + namelen, data, len);
 	*d->qtail = c;
@@ -261,12 +324,17 @@ static long peek(struct sock *s, const struct waiting *w, char *out, size_t *n, 
 	if (!message_kind(s)) {
 		if ((w->flags & MSG_WAITALL) && s->queued < w->len && !at_end(s))
 			return -EAGAIN;
+		/* Descriptors passed go with a read of their chunk's own. */
 		for (struct chunk *c = s->q; c && *n < w->len; c = c->next) {
+			if (c->rights && *n)
+				break;
 			size_t k = c->len - c->off;
 			if (k > w->len - *n)
 				k = w->len - *n;
 			memcpy(out + *n, c->bytes + c->off, k);
 			*n += k;
+			if (c->rights)
+				break;
 		}
 		*took = *n;
 		return *n;
@@ -377,11 +445,20 @@ static bool serve_reader(struct sock *s)
 
 	if (r == -EAGAIN && !(w->flags & MSG_DONTWAIT))
 		return false;
-	struct ipc_msg m = { .w = { r, namelen }, .sbuf = out, .slen = n };
 	/* (A message is taken even if empty.) */
 	bool takes = r >= 0 && (took || (message_kind(s) && s->q)) && !(w->flags & MSG_PEEK);
-	if (ipc_reply(w->token, &m) == 0 && takes)
+	bool rights = takes && (w->flags & SOCK_RECV_RIGHTS) && s->q->rights;
+	struct ipc_msg m = { .w = { r, namelen, rights ? rights_count(s->q->rights) : 0 },
+			     .sbuf = out, .slen = n };
+	if (ipc_reply(w->token, &m) == 0 && takes) {
+		struct right *got = s->q->rights;
+		s->q->rights = NULL;
+		if (rights)
+			rights_append(&s->taken, got);
+		else
+			rights_free(got);       /* (read without asking for them: closed) */
 		consume(s, took);
+	}
 	s->readers = w->next;
 	free(w);
 	return true;
@@ -411,7 +488,7 @@ static bool serve_sender(int id)
 		if (r >= 0 && n == 0 && !message_kind(d)) {
 			r = 0;                  /* (nothing to put in a stream) */
 		} else if (r >= 0) {
-			if (server_waiting(w->token) && deliver(id, r, data, n))
+			if (server_waiting(w->token) && deliver(id, r, data, n, &w->rights))
 				r = n;
 			else
 				r = -ENOMEM;    /* (or nobody to tell) */
@@ -419,6 +496,7 @@ static bool serve_sender(int id)
 	}
 	server_reply(w->token, r, NULL, 0);
 	s->senders = w->next;
+	rights_free(w->rights);         /* (not sent) */
 	free(w);
 	return true;
 }
@@ -504,7 +582,7 @@ static void progress(void)
 /* ---------------------------------------------------------- requests */
 
 static long wait_on(struct waiting **q, const struct ipc_msg *req, uint64_t flags, size_t len,
-		    const char *name, size_t namelen, const char *data)
+		    const char *name, size_t namelen, const char *data, struct right *rights)
 {
 	/* Not waiting, and others are: it would have to wait behind them. */
 	if ((flags & MSG_DONTWAIT) && *q)
@@ -513,7 +591,7 @@ static long wait_on(struct waiting **q, const struct ipc_msg *req, uint64_t flag
 	if (!w)
 		return -ENOMEM;
 	*w = (struct waiting){ .token = req->token, .flags = flags, .len = len,
-			       .namelen = namelen };
+			       .namelen = namelen, .rights = rights };
 	memcpy(w->bytes, name, namelen);
 	if (data)
 		memcpy(w->bytes + namelen, data, len);
@@ -694,23 +772,59 @@ static long sock_request(int id, struct ipc_msg *req, const char *data, struct i
 	case SOCK_ACCEPT:
 		if (!s->listening)
 			return -EINVAL;
-		return wait_on(&s->acceptors, req, req->w[0], 0, NULL, 0, NULL);
+		return wait_on(&s->acceptors, req, req->w[0], 0, NULL, 0, NULL, NULL);
 	case SOCK_SEND: {
 		size_t namelen = req->w[1];
-		if (namelen > LOCAL_NAME_MAX || namelen > len)
+		if (namelen > LOCAL_NAME_MAX || namelen > len || req->w[2] > LOCAL_MAX_RIGHTS)
 			return -EINVAL;
-		return wait_on(&s->senders, req, req->w[0], len - namelen, data, namelen,
-			       data + namelen);
+		struct right *rights = rights_take(&s->staged, req->w[2]);
+		if (req->w[2] && !rights)
+			return -EINVAL;         /* (fewer passed than said) */
+		long r = wait_on(&s->senders, req, req->w[0], len - namelen, data, namelen,
+				 data + namelen, rights);
+		if (r != SERVER_DEFER)
+			rights_free(rights);
+		return r;
+	}
+	case SOCK_PASSFD: {
+		int h = server_take_handle(req);
+		if (h < 0) {
+			rights_free(s->staged);
+			s->staged = NULL;
+			return 0;
+		}
+		struct right *r = rights_count(s->staged) + rights_count(s->taken) <
+				  LOCAL_MAX_RIGHTS ? malloc(sizeof(*r)) : NULL;
+		if (!r) {
+			sys_handle_close(h);
+			return -ETOOMANYREFS;
+		}
+		*r = (struct right){ .handle = h, .w = { req->w[0], req->w[1], req->w[2] } };
+		rights_append(&s->staged, r);
+		return 0;
+	}
+	case SOCK_TAKEFD: {
+		struct right *r = s->taken;
+		if (!r)
+			return -ENOENT;
+		s->taken = r->next;
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[1] = r->w[1];  /* (w0 is the result: the first word goes there) */
+		reply->w[2] = r->w[2];
+		reply->w[3] = r->handle;        /* (moved) */
+		long first = r->w[0];
+		free(r);
+		return first;
 	}
 	case FILE_WRITE:
 		return wait_on(&s->senders, req, req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0, len,
-			       NULL, 0, data);
+			       NULL, 0, data, NULL);
 	case SOCK_RECV:
 	case FILE_READ: {
 		bool sock = IPC_LABEL(req->tag) == SOCK_RECV;
 		size_t want = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
 		uint64_t flags = sock ? req->w[0] : req->w[2] & IO_NOWAIT ? MSG_DONTWAIT : 0;
-		return wait_on(&s->readers, req, flags, want, NULL, 0, NULL);
+		return wait_on(&s->readers, req, flags, want, NULL, 0, NULL, NULL);
 	}
 	case SOCK_SHUTDOWN:
 		if (s->peer == NONE && !s->hangup && s->type != SOCK_DGRAM)

@@ -385,12 +385,30 @@ struct io_dirent {
  *                            sender's name first, w1: its length
  *   SOCK_NAME                w0: 0 ours, 1 the peer's -> bulk: the name
  *   SOCK_GETOPT SO_PEERCRED  -> w1: pid, w2: uid, w3: gid of the peer
+ *
+ * Descriptors pass (SCM_RIGHTS) as handles.  The sender gives each to
+ * the server first (SOCK_PASSFD), then sends the data with w2 the
+ * number of them: they go with its first byte, which a stream's receive
+ * reads apart from what came before it.  A receive with SOCK_RECV_RIGHTS
+ * is told in w2 how many came with what it read, and takes each with
+ * SOCK_TAKEFD; any other read closes them.  The three words that go
+ * with each are libc's (what makes the handle a descriptor).
+ *
+ *   SOCK_PASSFD              w0-w2: words to keep with it, w3: the
+ *                            handle; without one, those given and not
+ *                            yet sent are dropped
+ *   SOCK_TAKEFD              -> w0-w2: its words, w3: the handle;
+ *                            -ENOENT if none is left
  */
 #define LOCAL_SOCKET    0x0e00  /* w0: SOCK_STREAM, SOCK_DGRAM or SOCK_SEQPACKET
 				   -> w3: socket handle */
 #define LOCAL_PAIR      0x0e01  /* on a new socket -> w3: another, connected to it */
 #define LOCAL_NAME_MAX  108     /* (sun_path) */
+#define SOCK_PASSFD     0x0e02
+#define SOCK_TAKEFD     0x0e03
 #define SOCK_RECV_NAME  (1ull << 40)
+#define SOCK_RECV_RIGHTS (1ull << 41)
+#define LOCAL_MAX_RIGHTS 253    /* descriptors given and not yet received, per socket */
 
 /*
  * PCI (the pci server), for drivers.  PCI_FIND gives out each function

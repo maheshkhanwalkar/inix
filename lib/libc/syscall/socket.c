@@ -9,6 +9,11 @@
  * Internet server's in three words, the local server's (a name) as bulk
  * data.  So the calls ask a socket's family first (SO_DOMAIN, kept in
  * the open file).
+ *
+ * Local sockets pass descriptors (SCM_RIGHTS): each goes to the server
+ * as its handle, with the words that make it a descriptor again (as
+ * spawn describes one), before the data; a receive that asks takes them
+ * after (SOCK_PASSFD, SOCK_TAKEFD).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -25,6 +30,7 @@
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
+#include <inix/spawn.h>
 #include <inix/sys.h>
 #include "fd.h"
 #include "lx.h"
@@ -352,10 +358,11 @@ long lx_accept(int fd, struct sockaddr *addr, socklen_t *len)
 	return lx_accept4(fd, addr, len, 0);
 }
 
-long lx_sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to,
-	       socklen_t tolen)
+/* sendto, with nrights descriptors passed first (SOCK_PASSFD). */
+static long send_to(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to,
+		    socklen_t tolen, int nrights)
 {
-	struct ipc_msg m = { .tag = SOCK_SEND, .w = { flags }, .sbuf = buf };
+	struct ipc_msg m = { .tag = SOCK_SEND, .w = { flags, 0, nrights }, .sbuf = buf };
 	char *joined = NULL;
 	long r = 0;
 
@@ -386,8 +393,15 @@ long lx_sendto(int fd, const void *buf, size_t n, int flags, const struct sockad
 	return r == -EPIPE && !(flags & MSG_NOSIGNAL) ? lx_epipe() : r;
 }
 
-long lx_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
-		 socklen_t *fromlen)
+long lx_sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *to,
+	       socklen_t tolen)
+{
+	return send_to(fd, buf, n, flags, to, tolen, 0);
+}
+
+/* recvfrom; with rights, *rights gets the number of descriptors that came. */
+static long recv_from(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
+		      socklen_t *fromlen, int *rights)
 {
 	if (n > IPC_MAX_BULK)
 		n = IPC_MAX_BULK;
@@ -395,6 +409,8 @@ long lx_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
 	bool local = sock_family(fd) == AF_UNIX;
 	char *got = NULL;
 
+	if (local && rights)
+		m.w[0] |= SOCK_RECV_RIGHTS;
 	if (local && from) {
 		/* The sender's name comes first. */
 		if (!(got = malloc(LOCAL_NAME_MAX + n)))
@@ -404,6 +420,8 @@ long lx_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
 		m.rmax = LOCAL_NAME_MAX + n;
 	}
 	long r = sock_call(fd, &m);
+	if (rights)
+		*rights = r >= 0 && local ? (int)m.w[2] : 0;
 	if (r >= 0 && got) {
 		size_t k = m.w[1] < m.rlen ? m.w[1] : m.rlen;
 		memcpy(buf, got + k, m.rlen - k);
@@ -417,21 +435,116 @@ long lx_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
 	return r < 0 ? r : local ? r : (long)m.rlen;
 }
 
+long lx_recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from,
+		 socklen_t *fromlen)
+{
+	return recv_from(fd, buf, n, flags, from, fromlen, NULL);
+}
+
+/*
+ * The descriptors in msg's SCM_RIGHTS, given to the server for the next
+ * send on local socket fd: how many, or -errno (none given then).
+ */
+static long pass_rights(int fd, const struct msghdr *msg)
+{
+	int n = 0;
+	long r = 0;
+	for (size_t off = 0; r == 0 && off + sizeof(struct cmsghdr) <= msg->msg_controllen; ) {
+		struct cmsghdr *c = (struct cmsghdr *)((char *)msg->msg_control + off);
+		if (c->cmsg_len < sizeof(*c) || c->cmsg_len > msg->msg_controllen - off)
+			break;
+		off += CMSG_ALIGN(c->cmsg_len);
+		if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
+			continue;               /* (SCM_CREDENTIALS: the server knows) */
+		if (sock_family(fd) != AF_UNIX) {
+			r = -EINVAL;
+			break;
+		}
+		const int *fds = (const int *)CMSG_DATA(c);
+		size_t k = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+		for (size_t i = 0; i < k && r == 0; i++) {
+			struct spawn_fd d;
+			if ((r = spawn_fd(fds[i], &d)) < 0)
+				break;
+			struct ipc_msg m = { .tag = SOCK_PASSFD | IPC_TAG_HANDLE,
+					     .w = { d.klog ? OF_KLOG : d.memobj ? OF_MEMOBJ : OF_FILE,
+						    d.flags, d.offset, d.handle } };
+			if ((r = sock_call(fd, &m)) == 0)
+				n++;
+		}
+	}
+	if (r < 0 && n) {
+		struct ipc_msg m = { .tag = SOCK_PASSFD };      /* (those given: dropped) */
+		sock_call(fd, &m);
+	}
+	return r < 0 ? r : n;
+}
+
+/*
+ * The n descriptors a receive on fd brought, as descriptors of ours, in
+ * msg's control buffer as far as they fit (the rest closed: MSG_CTRUNC).
+ */
+static void take_rights(int fd, struct msghdr *msg, int n, int flags)
+{
+	struct cmsghdr *c = msg->msg_controllen >= CMSG_LEN(sizeof(int)) ? CMSG_FIRSTHDR(msg)
+									   : NULL;
+	size_t room = c ? (msg->msg_controllen - CMSG_LEN(0)) / sizeof(int) : 0, k = 0;
+	int *fds = c ? (int *)CMSG_DATA(c) : NULL;
+
+	for (int i = 0; i < n; i++) {
+		struct ipc_msg m = { .tag = SOCK_TAKEFD };
+		long type = sock_call(fd, &m);
+		if (type < 0 || !(m.tag & IPC_TAG_HANDLE))
+			break;
+		int h = m.w[3];
+		struct ofile *of = type == OF_KLOG ? of_new_klog(h, 1) : of_new(type, h, m.w[1]);
+		long nfd = -ENOMEM;
+		if (of) {
+			of->offset = m.w[2];
+			nfd = k < room ? fd_install(of, 0, flags & MSG_CMSG_CLOEXEC) : -EMSGSIZE;
+			if (nfd < 0 && nfd != -ENOMEM && nfd != -EMFILE)
+				of_put(of);     /* (closes h) */
+		} else {
+			sys_handle_close(h);
+		}
+		if (nfd >= 0)
+			fds[k++] = nfd;
+		else
+			msg->msg_flags |= MSG_CTRUNC;
+	}
+	if (k) {
+		c->cmsg_level = SOL_SOCKET;
+		c->cmsg_type = SCM_RIGHTS;
+		c->cmsg_len = CMSG_LEN(k * sizeof(int));
+		msg->msg_controllen = CMSG_SPACE(k * sizeof(int));
+	} else {
+		msg->msg_controllen = 0;
+	}
+}
+
 /*
  * sendmsg and recvmsg, for one buffer: the data of several is gathered
  * into (or scattered from) one of the largest size a message carries.
- * No control data is sent; none is received.
+ * Of control data, descriptors pass (SCM_RIGHTS), on local sockets.
  */
 long lx_sendmsg(int fd, const struct msghdr *msg, int flags)
 {
 	size_t n = 0;
+	long rights = msg->msg_controllen ? pass_rights(fd, msg) : 0;
 
+	if (rights < 0)
+		return rights;
 	if (msg->msg_iovlen == 1)
-		return lx_sendto(fd, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len, flags,
-				 msg->msg_name, msg->msg_namelen);
+		return send_to(fd, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len, flags,
+			       msg->msg_name, msg->msg_namelen, rights);
 	char *buf = malloc(IPC_MAX_BULK);
-	if (!buf)
+	if (!buf) {
+		if (rights) {
+			struct ipc_msg m = { .tag = SOCK_PASSFD };
+			sock_call(fd, &m);
+		}
 		return -ENOMEM;
+	}
 	for (int i = 0; i < msg->msg_iovlen && n < IPC_MAX_BULK; i++) {
 		size_t k = msg->msg_iov[i].iov_len;
 		if (k > IPC_MAX_BULK - n)
@@ -439,7 +552,7 @@ long lx_sendmsg(int fd, const struct msghdr *msg, int flags)
 		memcpy(buf + n, msg->msg_iov[i].iov_base, k);
 		n += k;
 	}
-	long r = lx_sendto(fd, buf, n, flags, msg->msg_name, msg->msg_namelen);
+	long r = send_to(fd, buf, n, flags, msg->msg_name, msg->msg_namelen, rights);
 	free(buf);
 	return r;
 }
@@ -447,11 +560,13 @@ long lx_sendmsg(int fd, const struct msghdr *msg, int flags)
 long lx_recvmsg(int fd, struct msghdr *msg, int flags)
 {
 	socklen_t namelen = msg->msg_namelen;
+	int rights = 0, *want_rights = msg->msg_control ? &rights : NULL;
+	int rflags = flags & ~MSG_CMSG_CLOEXEC;
 	long r;
 
 	if (msg->msg_iovlen == 1) {
-		r = lx_recvfrom(fd, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len, flags,
-				msg->msg_name, &namelen);
+		r = recv_from(fd, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len, rflags,
+			      msg->msg_name, &namelen, want_rights);
 	} else {
 		size_t want = 0;
 		for (int i = 0; i < msg->msg_iovlen; i++)
@@ -459,8 +574,8 @@ long lx_recvmsg(int fd, struct msghdr *msg, int flags)
 		char *buf = malloc(IPC_MAX_BULK);
 		if (!buf)
 			return -ENOMEM;
-		r = lx_recvfrom(fd, buf, want < IPC_MAX_BULK ? want : IPC_MAX_BULK, flags,
-				msg->msg_name, &namelen);
+		r = recv_from(fd, buf, want < IPC_MAX_BULK ? want : IPC_MAX_BULK, rflags,
+			      msg->msg_name, &namelen, want_rights);
 		for (int i = 0, done = 0; r > 0 && i < msg->msg_iovlen && done < r; i++) {
 			size_t k = msg->msg_iov[i].iov_len;
 			if (k > (size_t)(r - done))
@@ -472,8 +587,11 @@ long lx_recvmsg(int fd, struct msghdr *msg, int flags)
 	}
 	if (r >= 0) {
 		msg->msg_namelen = msg->msg_name ? namelen : 0;
-		msg->msg_controllen = 0;
 		msg->msg_flags = 0;
+		if (rights)
+			take_rights(fd, msg, rights, flags);
+		else
+			msg->msg_controllen = 0;
 	}
 	return r;
 }

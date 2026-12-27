@@ -249,6 +249,13 @@ and sequenced packets.
   gets the new socket, unless the queue is full, when `connect` waits.
 - **Credentials.**  `SO_PEERCRED` gives a connected peer's pid, uid and
   gid.
+- **Descriptors** pass (`SCM_RIGHTS`) as handles the server keeps: the
+  sender gives each first (`SOCK_PASSFD`), then sends the data, and
+  they go with its first byte.  A stream's receive reads such a byte
+  apart from what came before it; a receive that asks for them is told
+  how many came, and takes each (`SOCK_TAKEFD`); any other read closes
+  them.  A socket passed over itself keeps itself open: nothing
+  collects such cycles.
 - **Interrupted calls.**  Every request that may wait is answered only
   once its caller is known to be still waiting, so a caller that gave
   up takes no data and puts none in.
@@ -257,7 +264,7 @@ and sequenced packets.
 taken while its socket is open and freed when the socket closes.
 Abstract names (a NUL byte first) are names like any other.  So `ls`
 does not show a socket's name, the directory's permissions do not
-guard it, and no descriptors or credentials pass over a socket
-(`SCM_RIGHTS`, `SCM_CREDENTIALS`).  Programs that rely on file
-permissions to protect a socket, such as `wpa_cli`'s control
-interface, cannot be used safely until this changes.
+guard it, and no credentials pass over a socket (`SCM_CREDENTIALS`;
+`SO_PEERCRED` gives a peer's).  Programs that rely on file permissions
+to protect a socket, such as `wpa_cli`'s control interface, cannot be
+used safely until this changes.

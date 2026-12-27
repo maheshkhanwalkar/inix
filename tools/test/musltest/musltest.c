@@ -579,6 +579,8 @@ static int echo_child(void)
 	return write(0, buf, n > 0 ? n : 0) == n ? 0 : 1;
 }
 
+static void passing(void);
+
 static void local_sockets(const char *self)
 {
 	int sv[2];
@@ -669,6 +671,97 @@ static void local_sockets(const char *self)
 	      len == dlen && !memcmp(name.sun_path, da.sun_path, 11));
 	close(x);
 	close(y);
+	passing();
+}
+
+/* Send descriptors in n (SCM_RIGHTS) with a byte, over socket s. */
+static int send_fds(int s, const int *fds, int n, char byte)
+{
+	char ctl[CMSG_SPACE(4 * sizeof(int))] = { 0 };
+	struct iovec io = { &byte, 1 };
+	struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl,
+			    .msg_controllen = CMSG_SPACE(n * sizeof(int)) };
+	struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+	c->cmsg_level = SOL_SOCKET;
+	c->cmsg_type = SCM_RIGHTS;
+	c->cmsg_len = CMSG_LEN(n * sizeof(int));
+	memcpy(CMSG_DATA(c), fds, n * sizeof(int));
+	return sendmsg(s, &m, 0);
+}
+
+/* Receive a byte and up to 4 descriptors: how many, into fds. */
+static int recv_fds(int s, int *fds, char *byte, int flags)
+{
+	char ctl[CMSG_SPACE(4 * sizeof(int))];
+	struct iovec io = { byte, 1 };
+	struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl,
+			    .msg_controllen = sizeof(ctl) };
+	if (recvmsg(s, &m, flags) != 1)
+		return -1;
+	struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+	if (!c || c->cmsg_type != SCM_RIGHTS)
+		return 0;
+	int n = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+	memcpy(fds, CMSG_DATA(c), n * sizeof(int));
+	return n;
+}
+
+/* Descriptors passed over local sockets (SCM_RIGHTS), as tmux's client gives its terminal. */
+static void passing(void)
+{
+	int sv[2], p[2], got[4] = { -1, -1, -1, -1 };
+	char byte = 0, buf[16] = "";
+
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	pipe(p);
+	check("SCM_RIGHTS: a pipe's write end sent", send_fds(sv[0], &p[1], 1, 'a') == 1);
+	close(p[1]);
+	check("... and received", recv_fds(sv[1], got, &byte, MSG_CMSG_CLOEXEC) == 1 &&
+	      byte == 'a' && got[0] >= 0);
+	check("... close-on-exec, as asked", fcntl(got[0], F_GETFD) == FD_CLOEXEC);
+	check("... it writes into the pipe", write(got[0], "hi", 2) == 2 &&
+	      read(p[0], buf, sizeof(buf)) == 2 && !memcmp(buf, "hi", 2));
+	close(got[0]);
+	check("... and the pipe ends with the last of it", read(p[0], buf, sizeof(buf)) == 0);
+	close(p[0]);
+
+	/* Bytes before and after stay apart from the passing; two at once. */
+	pipe(p);
+	int two[2] = { p[0], p[1] };
+	write(sv[0], "xy", 2);
+	send_fds(sv[0], two, 2, 'b');
+	write(sv[0], "z", 1);
+	check("a stream: what came before is read alone", read(sv[1], buf, sizeof(buf)) == 2 &&
+	      !memcmp(buf, "xy", 2));
+	check("then the byte with two descriptors", recv_fds(sv[1], got, &byte, 0) == 2 &&
+	      byte == 'b');
+	check("then the rest", read(sv[1], buf, sizeof(buf)) == 1 && buf[0] == 'z');
+	check("the two work", write(got[1], "q", 1) == 1 && read(got[0], buf, 1) == 1 &&
+	      buf[0] == 'q');
+	close(got[0]);
+	close(got[1]);
+
+	/* Read without asking: they are closed, not kept. */
+	send_fds(sv[0], &p[1], 1, 'c');
+	close(p[1]);
+	check("read(): the byte, its descriptor closed", read(sv[1], buf, 1) == 1 && buf[0] == 'c' &&
+	      read(p[0], buf, sizeof(buf)) == 0);
+	close(p[0]);
+	close(sv[0]);
+	close(sv[1]);
+
+	/* A socket passed, over a datagram pair. */
+	int dv[2], inner[2];
+	socketpair(AF_UNIX, SOCK_DGRAM, 0, dv);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, inner);
+	send_fds(dv[0], &inner[1], 1, 'd');
+	close(inner[1]);
+	check("a socket passed in a datagram", recv_fds(dv[1], got, &byte, 0) == 1 && byte == 'd' &&
+	      send(got[0], "s", 1, 0) == 1 && read(inner[0], buf, 1) == 1 && buf[0] == 's');
+	close(got[0]);
+	close(inner[0]);
+	close(dv[0]);
+	close(dv[1]);
 }
 
 /* ---------------------------------------------------------- time */

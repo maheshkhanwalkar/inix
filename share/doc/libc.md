@@ -267,8 +267,8 @@ is no frequency to discipline.
 
 - shared libraries and `dlopen`: programs are static;
 - set-user-id programs: authd and cron do what they are for;
-- passing descriptors or credentials over local sockets (`SCM_RIGHTS`,
-  `SCM_CREDENTIALS`);
+- passing credentials over local sockets (`SCM_CREDENTIALS`;
+  `SO_PEERCRED` gives them);
 - `eventfd`, `signalfd`, `timerfd` and `inotify`;
 - `mount(2)`, `chroot(2)` and Linux namespaces: use `vfs_mount`, and
   Inix's own namespaces (`ns_new` does more than `chroot`).
