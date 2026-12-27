@@ -103,7 +103,7 @@ Chapter 14 describes the design.
 ## 13.4. How processes start
 
 Programs are started with `spawn` (`<inix/spawn.h>`), or with
-`posix_spawn` on top of it; the kernel has no `fork` or `exec`.  The
+`posix_spawn` on top of it (`fork` copies a process; Chapter 11).  The
 parent builds a *startup block* (`lib/libc/syscall/startup.h`), which
 the kernel copies to the top of the child's stack.  It holds:
 

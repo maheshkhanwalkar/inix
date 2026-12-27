@@ -145,12 +145,10 @@ Inix as Linux with musl (the target triple is
 `x86_64-inix-linux-musl` or `aarch64-inix-linux-musl`), so configure
 scripts work with `--host`.  What to watch for:
 
-- **No `fork` in the kernel.**  The C library's `fork` and `vfork`
-  work for a child that sets itself up (descriptors, directory,
-  signals) and calls `exec`, or exits: the child runs in its parent,
-  whose state is put back afterwards.  A program whose child runs on
-  beside its parent, a server's worker, privilege separation, must be
-  changed to use `posix_spawn` (Chapter 19).
+- **`exec` is a new process.**  `fork` is real (copy-on-write), but
+  `exec` starts the program as a new process, which the caller waits
+  for and then exits as: the program's pid is not the caller's
+  (Chapter 19).
 - **Static linking only.**  There are no shared libraries and no
   `dlopen`.  `devel/pkgconf`'s `pkg-config` gives static link flags by
   default.

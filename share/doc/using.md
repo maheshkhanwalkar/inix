@@ -63,7 +63,7 @@ string; `sh -l` is a login shell, which shows `/etc/motd` and runs
 
 ### 4.3.1. Subshells without fork
 
-The kernel has no `fork`, so the shell cannot copy itself.  A subshell
+The shell does not copy itself with `fork`.  A subshell
 (`( list )`, `$(cmd)`, or a builtin, loop or function in a pipeline or
 in the background) is a new `sh` process, started with the variables,
 functions, options and traps of this one.  Scripts see no difference,

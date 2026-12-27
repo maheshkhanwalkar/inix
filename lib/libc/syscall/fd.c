@@ -65,6 +65,25 @@ static void of_release(struct ofile *of)
 	free(of);
 }
 
+/*
+ * fork (fork.c): the table is not changed under it (-1), and is ours
+ * again after (0, in the parent); in the child (1), which has only the
+ * forking thread, no other thread holds a lock of it, or of an open file.
+ */
+void fd_atfork(int who)
+{
+	if (who < 0) {
+		LOCK(table_lock);
+	} else if (who == 0) {
+		UNLOCK(table_lock);
+	} else {
+		table_lock[0] = 0;
+		for (int fd = 0; fd < FD_MAX; fd++)
+			if (table[fd])
+				table[fd]->lock[0] = 0;
+	}
+}
+
 void of_put(struct ofile *of)
 {
 	if (of && a_fetch_add(&of->refs, -1) == 1)

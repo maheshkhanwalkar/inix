@@ -13,7 +13,8 @@ After reading this chapter, you will know:
 - how musl's Linux system calls become Inix system calls and messages;
 - how descriptors, paths and file offsets work without a kernel to keep
   them;
-- how processes are started, and how `fork` and `exec` are emulated;
+- how processes are started, how `fork` works, and how `vfork` and
+  `exec` are emulated;
 - how threads, cancellation and epoll work;
 - what is missing, and why.
 
@@ -46,7 +47,8 @@ kernel, servers
 - **Where Inix does something differently,** the musl file is replaced
   by one from `lib/libc/musl/<dir>/` (`MUSL_COPIES` in
   `lib/libc/musl.mk` lists them): process creation (`posix_spawn`,
-  `vfork`), thread cancellation, `__set_thread_area`, `reboot`,
+  `vfork`, and `fork`, which makes libc's own state right around
+  musl's), thread cancellation, `__set_thread_area`, `reboot`,
   `getpass`, `openpty`, `if_nametoindex`, the resolver's fallback name
   servers, and `__tz.c`, so that `/etc/localtime` may be a POSIX TZ
   string and a changed zone file is read again (looked at each half
@@ -146,17 +148,33 @@ environment, descriptors 0 to 2, named handles and working directory.
 - **Waiting** goes through a handle to the child.  Children are kept
   with their handles until `waitpid` reports them (`proc.c`).
 
-### 19.5.2. fork and exec
+### 19.5.2. fork, vfork and exec
 
-The kernel has no `fork`, but ported programs use it, almost always to
-start another program: fork, set up descriptors and signals in the
-child, exec.  The C library supports that pattern
-(`lib/libc/syscall/vfork.c`), much as `vfork` was meant to be used:
+`fork` is the kernel's (Section 11.5.2): a copy of the process, its
+memory shared copy-on-write, its handles, so its descriptors, the
+same.  musl's `fork` runs `pthread_atfork` handlers and takes its own
+locks around the system call; Inix's copy of it
+(`lib/libc/musl/process/fork.c`) adds libc's own state
+(`lib/libc/syscall/fork.c`):
 
-1. `vfork` (and `fork`, which is the same, declared `returns_twice`)
-   saves what exec would pass on and where it was called from, as
-   `setjmp` does, and returns 0.  The "child" runs in the parent's own
-   process and memory.
+- the descriptor table's lock is held across the fork, and in the
+  child, which has only the thread that forked, the open files' locks
+  are free;
+- the parent keeps a handle to the child, as to those `posix_spawn`
+  starts, until `waitpid` reports its exit; the child lets go of its
+  parent's children;
+- `setpgid` and `setsid` work in the child (`setsid` gives it a group
+  of its own: there is one session).
+
+`mmap` of shared anonymous memory makes a memory object, so that it
+stays shared with the children forked.
+
+`vfork` is still the C library's (`lib/libc/syscall/vfork.c`), for a
+child that sets itself up and execs, or exits:
+
+1. `vfork` saves what exec would pass on and where it was called from,
+   as `setjmp` does, and returns 0.  The "child" runs in the parent's
+   own process and memory.
 2. What the child changes, its descriptors, directory, umask, signals
    and environment, it changes for real.
 3. Its `execve` spawns a new process with what it has then.  The
@@ -166,14 +184,14 @@ child, exec.  The C library supports that pattern
    child that `waitpid` reports, with a pid of its own (at or above
    0x40000000), and no process.
 
-What cannot work: a child that goes on beside its parent (a server's
-worker process, privilege separation) runs to its end before the parent
-continues, and since its memory is the parent's, whatever else it
-changes stays changed.  Only one thread vforks at a time.  Ports that
-need a real fork are changed to spawn (Chapter 9).
+A vfork child that goes on beside its parent runs to its end before
+the parent continues, and since its memory is the parent's, whatever
+else it changes stays changed: such a program wants `fork`.  Only one
+thread vforks at a time.
 
-`exec` without `fork` starts the program as a new process, waits for
-it, and exits as it did.
+`exec` outside a vfork child, in a forked child as in any process,
+starts the program as a new process, waits for it, and exits as it
+did: the program has a pid of its own, not the process's.
 
 ## 19.6. Threads
 
@@ -236,12 +254,14 @@ is no frequency to discipline.
   a file fails with `ENODEV`;
 - there is no program break: `brk` says the break is at 0 and never
   moves it, so malloc maps what it needs;
+- a shared, anonymous mapping is a memory object, so that it stays
+  shared with children forked;
 - shared futexes work across processes that map one memory object,
-  since the kernel keys them by physical address.
+  since the kernel keys them by physical address there.
 
 ## 19.9. What is missing
 
-- A real `fork` (Section 19.5.2);
+- an `exec` that keeps the process (Section 19.5.2);
 - shared libraries and `dlopen`: programs are static;
 - set-user-id programs: authd and cron do what they are for;
 - passing descriptors or credentials over local sockets (`SCM_RIGHTS`,

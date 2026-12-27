@@ -223,9 +223,14 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_setpgid:
 		if (vfork_child())
 			return vfork_setpgid(a, b);
-		return (a == 0 || a == lx_getpid()) && (b == 0 || b == lx_getpgid(0)) ? 0 : -EPERM;
-	case SYS_setsid:        return vfork_child() ? lx_getpid() : -EPERM;
+		return lx_setpgid(a, b);
+	case SYS_setsid:        return vfork_child() ? lx_getpid() : lx_setsid();
 	case SYS_execve:        return lx_execve(P(a), P(b), P(c));
+#ifdef SYS_fork
+	case SYS_fork:          return lx_fork();
+#endif
+	case SYS_clone:         /* (musl's _Fork, where there is no SYS_fork) */
+		return a == SIGCHLD && !b ? lx_fork() : -ENOSYS;
 	case SYS_exit:          lx_exit(a);
 	case SYS_exit_group:    lx_exit_group(a);
 	case SYS_wait4:         return lx_wait4(a, P(b), c, P(d));

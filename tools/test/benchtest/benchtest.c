@@ -4,7 +4,7 @@
  * System calls, IPC round trips to a server process (empty, and with
  * bulk data), thread switches through a futex, calls into the real
  * servers (devfs, the VFS and tarfs, pipes), page faults, mappings,
- * spawning, and file throughput.  Prints one line per measurement, the
+ * spawning and forking, and file throughput.  Prints one line per measurement, the
  * time per operation (or MB/s).  Not one of the test cases (the numbers
  * are for people): run it by hand, ideally on an idle system.
  */
@@ -184,6 +184,12 @@ int main(int argc, char **argv)
 	TIME("spawn + wait /bin/true", 200,
 	     pid_t pid; posix_spawn(&pid, "/bin/true", NULL, NULL, (char *[]){ "true", NULL }, environ);
 	     waitpid(pid, NULL, 0));
+	TIME("fork + _exit + wait", 200,
+	     pid_t pid = fork(); if (pid == 0) _exit(0); waitpid(pid, NULL, 0));
+	static volatile char page[4096];
+	TIME("fork, write a page, _exit + wait", 200,
+	     pid_t pid = fork(); if (pid == 0) { page[0] = 2; _exit(0); } waitpid(pid, NULL, 0));
+	(void)page[0];
 
 	throughput("/data/bench", 64);    /* ext2fs */
 	throughput("/boot/bench", 16);    /* msdosfs */

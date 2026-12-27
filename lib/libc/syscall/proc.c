@@ -33,6 +33,7 @@ struct child {
 
 static struct child *children;
 static volatile int children_lock[1];
+static struct child *spare;             /* for fork's child: made before it */
 
 void child_add(int pid, int handle)
 {
@@ -41,6 +42,43 @@ void child_add(int pid, int handle)
 		sys_handle_close(handle);       /* (waitpid still reports it, while it lasts) */
 		return;
 	}
+	*c = (struct child){ pid, handle, NULL };
+	LOCK(children_lock);
+	c->next = children;
+	children = c;
+	UNLOCK(children_lock);
+}
+
+/*
+ * fork (fork.c): an entry for its child is made beforehand (-1), as it
+ * cannot be once malloc's lock is taken; false if there is no memory.
+ * The child (1) is not its parent's children's parent: it lets go of
+ * them.
+ */
+bool child_atfork(int who)
+{
+	if (who < 0) {
+		if (!spare)
+			spare = malloc(sizeof(*spare));
+		return spare != NULL;
+	}
+	if (who > 0) {
+		children_lock[0] = 0;
+		for (struct child *c = children, *next; c; c = next) {
+			next = c->next;
+			sys_handle_close(c->handle);
+			free(c);
+		}
+		children = NULL;
+	}
+	return true;
+}
+
+/* fork's child, pid, and our handle to it: in the entry made before. */
+void child_add_forked(int pid, int handle)
+{
+	struct child *c = spare;
+	spare = NULL;
 	*c = (struct child){ pid, handle, NULL };
 	LOCK(children_lock);
 	c->next = children;
@@ -142,6 +180,17 @@ long lx_getpid(void)
 long lx_getpgid(int pid)
 {
 	return sys_getpgid(pid);
+}
+
+long lx_setpgid(int pid, int pgid)
+{
+	return sys_setpgid(pid, pgid);
+}
+
+/* There is one session: a new one is a process group of our own. */
+long lx_setsid(void)
+{
+	return sys_setpgid(0, 0) < 0 ? -EPERM : sys_getpid();
 }
 
 /* There is one session; its leader is the process's group's. */

@@ -1,8 +1,9 @@
 /*
- * forktest: fork and vfork as programs use them (lib/libc/syscall/
- * vfork.c): the child sets up its descriptors, directory, signals and
- * environment and execs, or exits; the parent's are as they were.  And
- * exec without fork.  Prints "ok" or "FAIL" for each check.
+ * forktest: fork and vfork as programs use them: the child sets up its
+ * descriptors, directory, signals and environment and execs, or exits;
+ * the parent's are as they were.  A forked child that runs beside its
+ * parent, with memory of its own (copy-on-write), memory shared, files
+ * shared.  And exec without fork.  Prints "ok" or "FAIL" for each check.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -12,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -235,9 +238,203 @@ static void groups(void)
 		execlp("sleep", "sleep", "1", (char *)NULL);
 		_exit(127);
 	}
+	setpgid(pid, pid);              /* (as shells do: whichever runs first) */
 	check("setpgid(0, 0) in the child: its own group", getpgid(pid) == pid);
 	check("ours is not", getpgid(0) != pid);
 	waitpid(pid, &st, 0);
+}
+
+/* ------------------------------------------------- a real fork */
+
+static int counter = 1;
+
+/* The child's memory is its own: what either writes, the other does not see. */
+static void own_memory(void)
+{
+	int p[2], st, seen = 0;
+	size_t size = 4 << 20;
+	unsigned char *big = malloc(size);
+	if (!big || pipe(p) < 0)
+		return;
+	for (size_t i = 0; i < size; i++)
+		big[i] = i * 7;
+	pid_t pid = fork();
+	if (pid == 0) {
+		counter = 2;
+		bool kept = true;
+		for (size_t i = 0; i < size; i += 4096)
+			kept &= big[i] == (unsigned char)(i * 7);
+		memset(big, 0xaa, size / 2);    /* (half: the rest stays shared) */
+		int got[2] = { counter, kept };
+		write(p[1], got, sizeof(got));
+		_exit(0);
+	}
+	close(p[1]);
+	int got[2] = { 0, 0 };
+	read(p[0], got, sizeof(got));
+	close(p[0]);
+	waitpid(pid, &st, 0);
+	check("fork: the child sees our memory as it was", got[1] == 1);
+	check("its writes are its own", got[0] == 2 && counter == 1);
+	for (size_t i = 0; i < size; i++)
+		seen += big[i] != (unsigned char)(i * 7);
+	check("our memory, as we left it", seen == 0);
+
+	/* What the kernel writes for the child (a read) goes to its copy. */
+	char buf[16];
+	strcpy(buf, "parent");
+	pipe(p);
+	pid = fork();
+	if (pid == 0) {
+		read(p[0], buf, 6);
+		_exit(!strcmp(buf, "childs") ? 0 : 1);
+	}
+	write(p[1], "childs", 6);
+	close(p[0]);
+	close(p[1]);
+	waitpid(pid, &st, 0);
+	check("read into the child's memory: the child's", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	check("not ours", !strcmp(buf, "parent"));
+	free(big);
+}
+
+/* The child runs beside us: a conversation through two pipes. */
+static void beside(void)
+{
+	int to[2], from[2], st, ok = 0;
+	if (pipe(to) < 0 || pipe(from) < 0)
+		return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		int n;
+		while (read(to[0], &n, sizeof(n)) == sizeof(n) && n >= 0) {
+			n++;
+			write(from[1], &n, sizeof(n));
+		}
+		_exit(0);
+	}
+	close(to[0]);
+	close(from[1]);
+	for (int i = 0; i < 100; i++) {
+		int n = i * 2, back = -1;
+		write(to[1], &n, sizeof(n));
+		ok += read(from[0], &back, sizeof(back)) == sizeof(back) && back == n + 1;
+	}
+	int stop = -1;
+	write(to[1], &stop, sizeof(stop));
+	close(to[1]);
+	close(from[0]);
+	check("fork: the child answers while we go on (100 round trips)", ok == 100);
+	check("and exits when told", waitpid(pid, &st, 0) == pid && WIFEXITED(st));
+}
+
+/* Shared memory stays shared; ids, files and signals as Unix has them. */
+static void shared(void)
+{
+	int st;
+	int *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (m == MAP_FAILED) {
+		check("mmap MAP_SHARED | MAP_ANONYMOUS", false);
+		return;
+	}
+	*m = 1;
+	pid_t me = getpid(), pid = fork();
+	if (pid == 0) {
+		m[0] = 2;
+		m[1] = getpid();
+		m[2] = getppid();
+		_exit(0);
+	}
+	waitpid(pid, &st, 0);
+	check("MAP_SHARED memory: the child's writes are ours", m[0] == 2);
+	check("the child has a pid of its own, ours its parent's", m[1] == pid && pid != me &&
+	      m[2] == me);
+	munmap(m, 4096);
+
+	/* An open file is the same in both: its position too. */
+	char path[] = "/tmp/forktest.XXXXXX", buf[16] = "";
+	int fd = mkstemp(path);
+	write(fd, "ab", 2);
+	pid = fork();
+	if (pid == 0) {
+		write(fd, "cd", 2);
+		_exit(0);
+	}
+	waitpid(pid, &st, 0);
+	write(fd, "ef", 2);
+	pread(fd, buf, sizeof(buf) - 1, 0);
+	check("one file, one position: \"abcdef\"", !strcmp(buf, "abcdef"));
+	close(fd);
+	unlink(path);
+
+	/* mprotect in the child is its own. */
+	char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	page[0] = 'p';
+	pid = fork();
+	if (pid == 0) {
+		mprotect(page, 4096, PROT_READ);
+		mprotect(page, 4096, PROT_READ | PROT_WRITE);
+		page[0] = 'c';
+		_exit(page[0] == 'c' ? 0 : 1);
+	}
+	waitpid(pid, &st, 0);
+	check("mprotect and a write in the child", WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	page[0]++;
+	check("our page still ours to write", page[0] == 'q');
+	munmap(page, 4096);
+
+	/* A signal for a child that waits. */
+	pid = fork();
+	if (pid == 0) {
+		for (;;)
+			pause();
+	}
+	usleep(100000);
+	kill(pid, SIGTERM);
+	check("kill reaches a child that waits", waitpid(pid, &st, 0) == pid &&
+	      WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
+}
+
+static volatile bool churning = true;
+static void *churn(void *arg)
+{
+	(void)arg;
+	while (churning)
+		free(malloc(100));
+	return NULL;
+}
+
+static void *child_thread(void *arg)
+{
+	return arg;
+}
+
+/* Forking while another thread mallocs: the child has its locks, and threads of its own. */
+static void threads(void)
+{
+	pthread_t t;
+	int st, good = 0;
+	if (pthread_create(&t, NULL, churn, NULL))
+		return;
+	for (int i = 0; i < 20; i++) {
+		pid_t pid = fork();
+		if (pid == 0) {
+			void *r = NULL;
+			free(malloc(1000));
+			FILE *f = fopen("/dev/null", "w");
+			fprintf(f, "%d\n", i);
+			fclose(f);
+			pthread_t u;
+			bool ok = !pthread_create(&u, NULL, child_thread, (void *)7) &&
+				  !pthread_join(u, &r) && r == (void *)7;
+			_exit(ok ? 0 : 1);
+		}
+		good += pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) &&
+			WEXITSTATUS(st) == 0;
+	}
+	churning = false;
+	pthread_join(t, NULL);
+	check("fork while a thread mallocs: the child mallocs, opens, makes threads", good == 20);
 }
 
 /* exec without fork: the program in our place, our status its. */
@@ -262,6 +459,10 @@ int main(int argc, char **argv)
 	parent_kept();
 	twice();
 	groups();
+	own_memory();
+	beside();
+	shared();
+	threads();
 	exec_alone(argv[0]);
 	printf("forktest: %d failed\n", failures);
 	return failures != 0;

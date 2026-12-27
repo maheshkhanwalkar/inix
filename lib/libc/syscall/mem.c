@@ -34,8 +34,17 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 	    off % PAGE || ((flags & MAP_FIXED) && (uintptr_t)addr % PAGE))
 		return -EINVAL;
 	prot &= PROT_READ | PROT_WRITE | PROT_EXEC;
+	if ((flags & MAP_ANONYMOUS) && type != MAP_PRIVATE && !at) {
+		/* Shared with the children we fork: a memory object of its own. */
+		long h = sys_memobj_create((len + PAGE - 1) / PAGE * PAGE, 0);
+		if (h < 0)
+			return h;
+		r = sys_vm_map_obj(h, 0, len, prot & (PROT_READ | PROT_WRITE));
+		sys_handle_close(h);    /* (the mapping keeps it) */
+		return r;
+	}
 	if (flags & MAP_ANONYMOUS)
-		return alloc_at(at, len, prot);
+		return alloc_at(at, len, prot);         /* (shared at a fixed place: not) */
 
 	struct ofile *of = fd_get(fd);
 	if (!of)

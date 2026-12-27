@@ -1,7 +1,7 @@
 /*
- * fork and vfork, for what they are mostly used for: a child that sets
- * itself up (its descriptors, directory, signals) and execs, or exits
- * if it cannot.  There is no fork on Inix: posix_spawn makes processes.
+ * vfork, for what it is used for: a child that sets itself up (its
+ * descriptors, directory, signals) and execs, or exits if it cannot.
+ * (fork is the kernel's: fork.c.)
  *
  * vfork.S calls vfork_enter, which keeps what the parent has that exec
  * would pass on, then saves where vfork was called from (as setjmp) and
@@ -12,14 +12,14 @@
  * and environment are put back, and vfork returns again, the new
  * process's pid.  A child that exits instead leaves a "ghost" behind:
  * an exited child that waitpid reports, with no process of its own.
- * fork is vfork (vfork.S): <unistd.h> says it returns twice.
  *
- * What cannot be: a child that goes on beside its parent (a server's
- * worker) runs to its end before the parent goes on.  Its memory is its
- * parent's, so what else it changes stays changed.  Other threads see
- * its descriptors until it is done, and one thread vforks at a time.  A
- * child may vfork in turn (each its own context).  getpid in a child is
- * still the parent's; setsid does nothing (there is one session).
+ * What cannot be (fork is for that): a child that goes on beside its
+ * parent (a server's worker) runs to its end before the parent goes on.
+ * Its memory is its parent's, so what else it changes stays changed.
+ * Other threads see its descriptors until it is done, and one thread
+ * vforks at a time.  A child may vfork in turn (each its own context).
+ * getpid in a child is still the parent's; setsid does nothing (there is
+ * one session).
  *
  * And exec without vfork: the program runs as a new process, which we
  * wait for, and we end as it did (exec_spawned).
@@ -207,6 +207,17 @@ _Noreturn void vfork_exit(int status)
 		UNLOCK(ghosts_lock);
 	}
 	vfork_return(pid, true);
+}
+
+/* fork's child (fork.c): its parent's ghosts are not its children. */
+void ghosts_forget(void)
+{
+	ghosts_lock[0] = 0;
+	for (struct ghost *g = ghosts, *next; g; g = next) {
+		next = g->next;
+		free(g);
+	}
+	ghosts = NULL;
 }
 
 /*

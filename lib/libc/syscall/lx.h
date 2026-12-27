@@ -118,6 +118,8 @@ long lx_getrusage(int who, struct rusage *ru);
 long lx_times(struct tms *t);
 long lx_getrandom(void *buf, size_t n, unsigned flags);
 long lx_getpid(void);
+long lx_setpgid(int pid, int pgid);
+long lx_setsid(void);
 _Noreturn long lx_exit(int status);     /* the thread */
 
 /* signal.c */
@@ -188,17 +190,24 @@ long lx_getsockopt(int fd, int level, int opt, void *val, socklen_t *len);
 
 /* proc.c: a child posix_spawn started, kept by its handle until waited for */
 void child_add(int pid, int handle);
+bool child_atfork(int who);
+void child_add_forked(int pid, int handle);
+
+/* fd.c, fork.c: fork, and keeping libc's own state right across it */
+void fd_atfork(int who);
+long lx_fork(void);
 
 /* spawn.c: execve's process, with what exec passes on; its handle (kept) */
 long spawn_exec(const char *path, char *const argv[], char *const envp[],
 		unsigned flags, int pgid, int *pid);
 
-/* vfork.c: fork and vfork's child, which runs in its parent until it execs */
+/* vfork.c: vfork's child, which runs in its parent until it execs */
 bool vfork_child(void);
 void vfork_keep_sig(int sig);
 long vfork_setpgid(int pid, int pgid);
 _Noreturn void vfork_exit(int status);
 int ghost_reap(int pid, int *status);
+void ghosts_forget(void);
 long lx_execve(const char *path, char *const argv[], char *const envp[]);
 
 #endif

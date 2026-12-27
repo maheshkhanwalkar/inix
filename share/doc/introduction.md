@@ -62,11 +62,10 @@ this handbook follows from them.
 From these follow some properties that differ from a traditional
 Unix:
 
-- There is no `fork` in the kernel.  Processes are created from a
-  program image by `spawn`, with the handles, credentials and
-  namespace the parent chooses.  The C library offers `fork` and
-  `vfork` for the common case of a child that sets itself up and
-  calls `exec` (Chapter 19).
+- Processes are created from a program image by `spawn`, with the
+  handles, credentials and namespace the parent chooses.  `fork` is
+  there too, copying the address space copy-on-write, for programs
+  whose child runs beside them (Chapters 11 and 19).
 - There are no set-user-id programs.  Running a program never raises
   privilege.  What set-user-id is mostly used for, logging in and
   `sudo`, is done by a server, authd, on the caller's behalf.
@@ -99,7 +98,7 @@ where.
 | Networking | Intel e1000 and e1000e Ethernet; Intel Wireless 3165 (WPA2 with `wpa_supplicant`); IPv4 and IPv6, TCP, UDP, ICMP, DHCP and SLAAC; local sockets |
 | Input and output | A framebuffer console with four terminals, the serial line, PS/2 and USB keyboards and mice, keymaps with dead keys |
 | Protection | Users and groups, file permissions, `sudo`, per-process namespaces, jails with resource limits and their own network, DMA confined by the IOMMU (VT-d, AMD-Vi) |
-| C library | musl 1.2.5: POSIX threads, sockets, epoll, `posix_spawn`, a `fork` and `vfork` for children that `exec` |
+| C library | musl 1.2.5: POSIX threads, sockets, epoll, `posix_spawn`, `fork`, and a `vfork` for children that `exec` |
 | Software | A ports tree with LLVM (clang, lld), git, curl, Lua, SQLite, xz and others; programs can be built on Inix itself |
 
 ## 1.6. Limitations
@@ -113,10 +112,10 @@ Inix is a hobby system, and has gaps.  The main ones:
   system call, such as spawning a large program, delays other CPUs
   that want the lock.  Memory is never paged out: when it runs short,
   only the file systems' data cache is taken back.
-- **Processes.**  `fork` works only for children that set themselves
-  up and `exec` (or exit).  A program whose child runs on beside its
-  parent must be changed to spawn it.  Programs are linked statically:
-  there are no shared libraries and no `dlopen`.
+- **Processes.**  `exec` starts the program as a new process rather
+  than in the caller's place, so the program has a pid of its own.
+  Programs are linked statically: there are no shared libraries and no
+  `dlopen`.
 - **Networking.**  TCP has no selective acknowledgements or
   timestamps, and Reno's congestion control, so it is slow on lossy
   paths.  IP fragments are dropped.  IPv6 has no duplicate address

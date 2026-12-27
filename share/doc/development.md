@@ -195,7 +195,7 @@ and end with `<name>: N failed`; the case expects 0:
 | `epolltest` | epoll on pipes and TCP sockets |
 | `ptytest`, `kbdtest`, `inputtest` | pseudo-terminals; keymaps; input events |
 | `musltest` | the C library at work: start-up, stdio, files, threads and TLS, signals, processes, poll, time, local sockets |
-| `forktest` | `fork`, `vfork` and `exec` emulation |
+| `forktest` | `fork` (copy-on-write memory, shared files, threads), `vfork` and `exec` emulation |
 | `iommutest` | that the IOMMU blocks DMA a driver was not given |
 | `tcptest` | TCP between two Internet servers, one in a jail over a link made bad (lost, reordered, duplicated, delayed frames) |
 | `shtest`, `texttest`, `disktest`, `admintest` | shell scripts: the shell's language; the text tools; disks, partitioning and file systems; administration commands |
