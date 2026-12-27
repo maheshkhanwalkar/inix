@@ -61,6 +61,7 @@ it never becomes part of the base tree.
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
+| `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 

@@ -1,0 +1,24 @@
+# bash: the GNU Bourne-again shell.
+name=bash
+version=5.3
+comment="GNU Bourne-again shell"
+license=GPLv3
+www=https://www.gnu.org/software/bash/
+distfiles="https://ftp.gnu.org/gnu/bash/bash-$version.tar.gz"
+depends=devel/ncurses
+run_depends=devel/ncurses
+
+# Its own readline, on ncurses' terminfo; malloc is libc's.
+configure_args="--without-bash-malloc --with-curses --disable-nls"
+# Its helpers, run while building, are older C than a host compiler's
+# default, C23, where bool is a keyword.  What configure cannot find out
+# when cross-compiling: what musl does.  Neither named pipes nor /dev/fd
+# are there: no process substitution.
+configure_env="CC_FOR_BUILD=$HOST_CC CFLAGS_FOR_BUILD=-std=gnu17
+	bash_cv_getcwd_malloc=yes bash_cv_dup2_broken=no bash_cv_pgrp_pipe=no
+	bash_cv_opendir_not_robust=no bash_cv_func_strcoll_broken=no
+	bash_cv_func_snprintf=yes bash_cv_func_vsnprintf=yes
+	bash_cv_printf_a_format=yes bash_cv_wcontinued_broken=no
+	bash_cv_unusable_rtsigs=no bash_cv_must_reinstall_sighandlers=no
+	bash_cv_job_control_missing=present bash_cv_wexitstatus_offset=8
+	bash_cv_sys_named_pipes=missing bash_cv_dev_fd=absent"
