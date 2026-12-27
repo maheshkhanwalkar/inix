@@ -24,6 +24,7 @@ int __libc_start_main(int (*)(int, char **, char **), int, char **,
 extern const Elf64_Ehdr __ehdr_start;   /* (the linker's: the headers are mapped) */
 
 int __ns_handle, __boot_handle;
+int __log_handle;                       /* to write to the kernel's message buffer; 0: none */
 
 static const struct startup_hdr *block;         /* NULL: none (the first process) */
 static const struct startup_handle *named;
@@ -96,6 +97,10 @@ void __libc_start(void *start, size_t len)
 		if (ns > 0)
 			sys_proc_setns(ns);             /* (for /proc/N/ns) */
 		__boot_handle = boot > 0 ? boot : 0;
+		int log = startup_handle("log");
+		__log_handle = log > 0 ? log : 0;
+	} else {
+		__log_handle = KLOG_HANDLE_INIT;        /* (the first process: the kernel's) */
 	}
 	sys_getcred(&cr);
 	sys_getrandom(random, sizeof(random));

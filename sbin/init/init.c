@@ -39,9 +39,13 @@
  *
  * The kernel gives us every device resource (<sys/devres.h>); each
  * driver gets the part it needs, and the PCI drivers get theirs from the
- * pci server.
+ * pci server.  It gives us a log handle too (<sys/klog.h>), and every
+ * server and driver gets a copy, to log to the kernel's message buffer:
+ * our standard output and error, and theirs, are that buffer.  /etc/rc
+ * and login have the console's first terminal instead.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +77,8 @@ static int seat = -1;                   /* the seat's service handle */
 static int logins = -1;                 /* keep_logins' endpoint */
 static int deaths = -1;                 /* supervise()'s endpoint */
 static volatile bool stopping;          /* shutting down: let them die */
+static struct spawn_fd console_fds[3];  /* the console, for /etc/rc and login */
+static int console_nfds;
 
 /*
  * The servers started again when they die: those that clients find by
@@ -119,8 +125,17 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 	const void *image = initrd_find(path, &len);
 	if (!image)
 		return -ENOENT;
-	int r = ep ? spawn_server(image, len, argv, opts, ep)
-		   : spawn_image(image, len, argv, NULL, opts);
+	struct spawn_opts o = opts ? *opts : (struct spawn_opts){ 0 };
+	struct spawn_handle h[SPAWN_MAX_HANDLES];
+	if (ep && o.nhandles < SPAWN_MAX_HANDLES - 2) {
+		/* A server or driver logs to the kernel's message buffer. */
+		for (int i = 0; i < o.nhandles; i++)
+			h[i] = o.handles[i];
+		h[o.nhandles++] = (struct spawn_handle){ "log", KLOG_HANDLE_INIT };
+		o.handles = h;
+	}
+	int r = ep ? spawn_server(image, len, argv, &o, ep)
+		   : spawn_image(image, len, argv, NULL, &o);
 	/* (A driver that ends before announcing found nothing to drive.) */
 	bool nothing = r == -ECHILD && opts && (opts->flags & SPAWN_DRIVER);
 	if (r < 0 && !nothing)
@@ -198,17 +213,22 @@ static int start_driver(const char *path, unsigned flags, const struct spawn_han
 	return r;
 }
 
-/* Use the console for our own standard input and output. */
-static void use_console(int console)
+/*
+ * The console's first terminal, as standard input and output for
+ * /etc/rc and login.  (Ours, and the servers' and drivers', which
+ * inherit them, are the kernel's message buffer.)
+ */
+static void open_console(int console)
 {
 	for (int fd = 0; fd < 3; fd++) {
 		int h = sys_handle_dup(console, 0);
 		int nfd = h < 0 ? -1 : handle_open(h, O_RDWR);
-		if (nfd >= 0 && nfd != fd) {
-			dup2(nfd, fd);
-			close(nfd);
-		}
+		if (nfd < 0 || spawn_fd(nfd, &console_fds[fd]) < 0)
+			return;
+		fcntl(nfd, F_SETFD, FD_CLOEXEC);        /* (for those alone) */
+		console_fds[fd].fd = fd;
 	}
+	console_nfds = 3;
 }
 
 /* Mount file system fs ("path\0description", len bytes) in the system's namespace. */
@@ -229,7 +249,9 @@ static int start_login(int t)
 	char num[4];
 	snprintf(num, sizeof(num), "%d", t + 1);
 	return start("bin/login", (char *[]){ "login", "-t", num, NULL },
-		     &(struct spawn_opts){ .flags = SPAWN_SETPGID }, NULL);
+		     &(struct spawn_opts){ .flags = SPAWN_SETPGID,
+					   .fds = console_nfds ? console_fds : NULL,
+					   .nfds = console_nfds }, NULL);
 }
 
 /*
@@ -335,7 +357,7 @@ static void boot(void *arg)
 	if ((proc = start_driver("sbin/console", SPAWN_DRIVER, con, ncon, &console)) >= 0) {
 		watch("sbin/console", NULL, proc);
 		ns_add("console", 7, console);
-		use_console(console);
+		open_console(console);
 	}
 	start_input(console);
 
@@ -427,7 +449,10 @@ static void boot(void *arg)
 
 	logins = sys_endpoint_create();
 	if (initrd_find("etc/rc", &len)) {
-		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL }, NULL, NULL);
+		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL },
+			       &(struct spawn_opts){ .fds = console_nfds ? console_fds : NULL,
+						      .nfds = console_nfds },
+			       NULL);
 		if (rc >= 0)
 			proc_wait(rc);
 	}
