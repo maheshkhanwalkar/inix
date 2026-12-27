@@ -28,8 +28,8 @@ struct ktimer {
 	int t_overrun;                  /* the overruns of its last signal taken */
 };
 
-/* A process going away: no more timers. */
-void proc_timers_clear(struct proc *p);
+/* A process going away (or exec'ing): no more timers, the alarm too if 'alarm'. */
+void proc_timers_clear(struct proc *p, bool alarm);
 
 /* A timer's signal was taken: remember its overruns (timer_getoverrun). */
 void timer_taken(struct proc *p, const struct ksiginfo *ki);

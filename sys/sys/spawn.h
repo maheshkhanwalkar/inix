@@ -15,6 +15,8 @@
 				   (<sys/proc.h>): it sees only its own */
 #define SPAWN_CLOCK       0x8   /* may change the time of day (<sys/clock.h>);
 				   requires it ourselves */
+#define SPAWN_EXEC        0x10  /* exec: not a new process, but the caller,
+				   which becomes the program (alone) */
 #define SPAWN_MAX_HANDLES 64
 /* The most of argv, envp and the descriptors a process may be given: as
  * Linux's ARG_MAX is in practice (a quarter of its 8 MiB stack), for the

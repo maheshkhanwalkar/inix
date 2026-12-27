@@ -142,6 +142,39 @@ int handle_fork(struct proc *child, struct proc *parent)
 	return 0;
 }
 
+/*
+ * exec: p's handles become objs[0..n) (with their badges), at 1..n, as a
+ * new process's are; the others are closed.  The new are in before the
+ * old go, so that a file passed on is never closed in between.
+ */
+int handle_exec(struct proc *p, struct kobj **objs, const uint64_t *badges, int n)
+{
+	struct handle *old = p->p_handles;
+	int nold = p->p_nhandles, err;
+
+	p->p_handles = NULL;
+	p->p_nhandles = 0;
+	if (n && (err = grow(p, n))) {
+		p->p_handles = old;
+		p->p_nhandles = nold;
+		return err;
+	}
+	for (int i = 0; i < n; i++) {
+		kobj_ref(objs[i]);
+		p->p_handles[i + 1] = (struct handle){ .h_obj = objs[i], .h_badge = badges[i] };
+		ipc_handle_opened(objs[i], badges[i]);
+	}
+	for (int h = 1; h < nold; h++) {
+		if (old[h].h_obj) {
+			ipc_handle_closed(p, old[h].h_obj, old[h].h_badge, !old[h].h_weak);
+			kobj_unref(old[h].h_obj);
+		}
+	}
+	if (old)
+		kmem_free(old, nold * sizeof(*old));
+	return 0;
+}
+
 void handle_close_all(struct proc *p)
 {
 	for (int h = 1; h < p->p_nhandles; h++)

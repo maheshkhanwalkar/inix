@@ -23,6 +23,7 @@ struct vmspace *vmspace_create(void)
 	}
 	TAILQ_INIT(&vs->vs_regions);
 	vs->vs_maxsize = SIZE_MAX;
+	vs->vs_refs = 1;
 	return vs;
 }
 
@@ -433,9 +434,11 @@ bool vm_is_anon(struct vmspace *vs, vaddr_t va)
 	return r && r->r_type == VMR_ANON;
 }
 
-void vmspace_destroy(struct vmspace *vs)
+void vmspace_release(struct vmspace *vs)
 {
 	struct vm_region *r;
+	if (--vs->vs_refs > 0)
+		return;
 	while ((r = TAILQ_FIRST(&vs->vs_regions)))
 		region_release(vs, r);
 	pmap_destroy(vs->vs_pmap);

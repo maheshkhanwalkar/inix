@@ -53,6 +53,8 @@ int handle_close(struct proc *p, int h);
 void handle_close_all(struct proc *p);
 /* A copy of each of parent's handles for child, at the same numbers (fork). */
 int handle_fork(struct proc *child, struct proc *parent);
+/* exec: p's handles become objs (at 1..n); the others are closed. */
+int handle_exec(struct proc *p, struct kobj **objs, const uint64_t *badges, int n);
 
 /* Endpoints (kern_ipc.c). */
 void endpoint_free(struct kobj *o);

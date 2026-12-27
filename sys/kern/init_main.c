@@ -92,9 +92,9 @@ static void start_init(void)
 	p->p_pgid = p->p_pid;           /* the first process group */
 	devres_give_roots(p);           /* all of the devices, to hand out */
 	klog_give(p);                   /* ... and the right to log */
-	int err = exec_load(p, NULL, (uintptr_t)image, size, &entry);
+	int err = exec_load(p->p_vmspace, NULL, (uintptr_t)image, size, &entry);
 	if (!err)
-		err = exec_setup_stack(p, NULL, 0, 0, &sp);
+		err = exec_setup_stack(p, p->p_vmspace, NULL, 0, 0, &sp);
 	if (err)
 		panic("cannot load %s: error %d", CONFIG_INIT_PATH, err);
 	struct thread *td = thread_alloc(p, "init", PRIO_DRIVER);

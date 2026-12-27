@@ -99,6 +99,7 @@ struct thread {
 #define P_CONTNOTE 0x20             /* a continue not yet reported by SYS_wait */
 #define P_WAITED   0x40             /* its exit was reported by SYS_waitpid */
 #define P_CLOCK    0x80             /* may change the time of day (SPAWN_CLOCK) */
+#define P_EXEC     0x100            /* a thread execs: the others are dying */
 
 /* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
 struct proc_watch {
@@ -152,6 +153,7 @@ struct proc {
 	struct ktimer p_itimer;         /* ITIMER_REAL */
 	struct ktimer *p_timers[TIMER_MAX]; /* timer_create's, by id (NULL: free) */
 	struct threadq p_stopq;         /* our threads, while we are stopped */
+	struct threadq p_lastq;         /* our thread in exec, until it is the only one */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
@@ -232,11 +234,11 @@ void proc_exit(struct proc *p, int status); /* status: W_EXITCODE (<sys/wait.h>)
 void proc_zombie(struct proc *p);
 void proc_alarm_clear(struct proc *p);     /* kern_clock.c: its interval timer off */
 
-/* kern_exec.c: load an ELF image from 'src' (NULL: kernel memory). */
+/* kern_exec.c: load an ELF image from 'src' (NULL: kernel memory) into 'to'. */
 struct vmspace;
-int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
+int exec_load(struct vmspace *to, struct vmspace *src, uintptr_t image, size_t len,
 	      uintptr_t *entry);
-int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
-		     size_t len, uintptr_t *sp);
+int exec_setup_stack(struct proc *p, struct vmspace *to, struct vmspace *src,
+		     uintptr_t startup, size_t len, uintptr_t *sp);
 
 #endif

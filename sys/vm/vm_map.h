@@ -56,10 +56,11 @@ struct vmspace {
 	size_t vs_resident;      /* ... of it in memory now (anon pages touched, DMA, objects) */
 	size_t vs_maxsize;       /* ... at most (RLIMIT_AS) */
 	struct domain *vs_domain;  /* its process's, which its memory is charged to */
+	int vs_refs;             /* the processes using it */
 };
 
-struct vmspace *vmspace_create(void);
-void vmspace_destroy(struct vmspace *vs);   /* frees memory, then the pmap */
+struct vmspace *vmspace_create(void);          /* with one reference */
+void vmspace_release(struct vmspace *vs);      /* the last frees memory, then the pmap */
 
 /*
  * Give child (new, empty) a copy of parent (fork): anonymous memory is
@@ -67,7 +68,7 @@ void vmspace_destroy(struct vmspace *vs);   /* frees memory, then the pmap */
  * and gets a copy of its own; memory objects stay shared; device and
  * DMA memory is the parent's alone.  The child is charged for all of
  * it, as for memory it mapped.  On failure (-ENOMEM) the child holds
- * part of it, which vmspace_destroy frees.
+ * part of it, which vmspace_release frees.
  */
 int vmspace_fork(struct vmspace *child, struct vmspace *parent);
 

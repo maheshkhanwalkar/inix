@@ -24,6 +24,13 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 			 uintptr_t arg0, uintptr_t arg1);
 /* The same, as a copy of the current thread's (FPU and TLS too), on another stack, returning 0. */
 void cpu_thread_clone(struct thread *td, uintptr_t stack);
+/*
+ * exec: the current thread starts anew at entry, as cpu_thread_set_user
+ * sets a new one up, with FPU state and TLS pointer reset.  The system
+ * call then returns frame_retval(), which is arg0.
+ */
+void cpu_thread_exec(struct thread *td, uintptr_t entry, uintptr_t stack,
+		     uintptr_t arg0, uintptr_t arg1);
 /* Enable interrupts and wait for one, atomically; returns with them disabled. */
 void cpu_idle(void);
 /* Set the thread pointer (TLS base) of a user thread. */

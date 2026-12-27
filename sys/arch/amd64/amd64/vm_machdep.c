@@ -14,6 +14,14 @@
 void cpu_switchto(uint64_t *old_rsp, uint64_t new_rsp);
 void thread_trampoline(void);
 
+/* Default FPU state: all exceptions masked (FCW 0x37f, MXCSR 0x1f80). */
+static void fpu_default(struct thread *td)
+{
+	memset(td->td_md.md_fpu, 0, sizeof(td->td_md.md_fpu));
+	*(uint16_t *)&td->td_md.md_fpu[0] = 0x37f;
+	*(uint32_t *)&td->td_md.md_fpu[24] = 0x1f80;
+}
+
 /*
  * Build the stack of a new thread so that the first cpu_switchto() to it
  * "returns" into thread_trampoline with the stack pointer at td_frame.
@@ -26,11 +34,7 @@ void cpu_thread_init(struct thread *td)
 	for (int i = 0; i < 6; i++)
 		*--sp = 0;                       /* rbp rbx r12-r15 */
 	td->td_md.md_rsp = (uint64_t)sp;
-
-	/* Default FPU state: all exceptions masked (FCW 0x37f, MXCSR 0x1f80). */
-	memset(td->td_md.md_fpu, 0, sizeof(td->td_md.md_fpu));
-	*(uint16_t *)&td->td_md.md_fpu[0] = 0x37f;
-	*(uint32_t *)&td->td_md.md_fpu[24] = 0x1f80;
+	fpu_default(td);
 }
 
 void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
@@ -47,6 +51,16 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 	f->rdi = arg0;
 	f->rsi = arg1;
 	/* IOPL stays 0: I/O ports go by the TSS bitmap (iomap.c). */
+}
+
+void cpu_thread_exec(struct thread *td, uintptr_t entry, uintptr_t stack,
+		     uintptr_t arg0, uintptr_t arg1)
+{
+	cpu_thread_set_user(td, entry, stack, arg0, arg1);
+	td->td_frame->vector = VEC_FULL_RETURN;         /* iretq: sysret takes rip from rcx */
+	fpu_default(td);
+	__asm__ volatile("fxrstor64 %0" : : "m"(td->td_md.md_fpu));
+	cpu_set_tls(td, 0);
 }
 
 void cpu_thread_clone(struct thread *td, uintptr_t stack)

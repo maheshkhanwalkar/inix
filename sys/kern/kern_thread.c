@@ -47,6 +47,7 @@ void thread_init(void)
 	TAILQ_INIT(&proc0.p_waiters);
 	TAILQ_INIT(&proc0.p_childq);
 	TAILQ_INIT(&proc0.p_stopq);
+	TAILQ_INIT(&proc0.p_lastq);
 	TAILQ_INIT(&proc0.p_callers);
 	LIST_INIT(&proc0.p_endpoints);
 }
@@ -113,6 +114,8 @@ void thread_free(struct thread *td)
 	kmem_free(td, sizeof(*td));
 	if (--p->p_nthreads == 0 && p != &proc0)
 		proc_zombie(p);
+	else if (p->p_nthreads == 1)
+		sched_wake_all(&p->p_lastq, 0);         /* (exec waits for it) */
 }
 
 struct thread *kthread_create(void (*fn)(void *), void *arg, const char *name, int prio)

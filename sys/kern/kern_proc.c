@@ -111,6 +111,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	TAILQ_INIT(&p->p_waiters);
 	TAILQ_INIT(&p->p_childq);
 	TAILQ_INIT(&p->p_stopq);
+	TAILQ_INIT(&p->p_lastq);
 	TAILQ_INIT(&p->p_callers);
 	LIST_INIT(&p->p_endpoints);
 	strlcpy(p->p_name, name, sizeof(p->p_name));
@@ -164,7 +165,7 @@ void proc_exit(struct proc *p, int status)
 		return;
 	p->p_flags |= P_EXITING;
 	p->p_status = status;
-	proc_timers_clear(p);
+	proc_timers_clear(p, true);
 
 	struct thread *td;
 	LIST_FOREACH(td, &p->p_threads, td_plist)
@@ -188,7 +189,7 @@ void proc_zombie(struct proc *p)
 	KASSERT(!p->p_handles && LIST_EMPTY(&p->p_endpoints) && !p->p_itimer.t_when);
 	for (int i = 0; i < TIMER_MAX; i++)
 		KASSERT(!p->p_timers[i]);
-	vmspace_destroy(p->p_vmspace);
+	vmspace_release(p->p_vmspace);
 	p->p_vmspace = NULL;
 	p->p_pmap = NULL;
 	p->p_flags |= P_ZOMBIE;

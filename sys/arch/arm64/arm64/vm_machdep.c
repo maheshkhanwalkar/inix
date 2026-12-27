@@ -42,6 +42,15 @@ void cpu_thread_set_user(struct thread *td, uintptr_t entry, uintptr_t stack,
 	f->x[1] = arg1;
 }
 
+void cpu_thread_exec(struct thread *td, uintptr_t entry, uintptr_t stack,
+		     uintptr_t arg0, uintptr_t arg1)
+{
+	cpu_thread_set_user(td, entry, stack, arg0, arg1);
+	memset(&td->td_md.md_fpu, 0, sizeof(td->td_md.md_fpu));
+	fpu_load(&td->td_md.md_fpu);
+	cpu_set_tls(td, 0);
+}
+
 void cpu_thread_clone(struct thread *td, uintptr_t stack)
 {
 	struct trap_frame *f = td->td_frame;

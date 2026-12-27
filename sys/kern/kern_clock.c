@@ -188,10 +188,12 @@ static void timer_fire(struct ktimer *t)
 							.value = t->t_value });
 }
 
-void proc_timers_clear(struct proc *p)
+void proc_timers_clear(struct proc *p, bool alarm)
 {
-	timer_off(&p->p_itimer);
-	p->p_itimer.t_interval = 0;
+	if (alarm) {
+		timer_off(&p->p_itimer);
+		p->p_itimer.t_interval = 0;
+	}
 	for (int i = 0; i < TIMER_MAX; i++) {
 		if (p->p_timers[i]) {
 			timer_off(p->p_timers[i]);

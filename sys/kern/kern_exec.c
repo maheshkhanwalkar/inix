@@ -1,5 +1,6 @@
 /*
- * Loading ELF executables into a new process.
+ * Loading ELF executables: into a new process (spawn), or into the
+ * caller in place of what it runs (spawn with SPAWN_EXEC: exec).
  *
  * Images are static, non-PIE ELF64 executables.  Each PT_LOAD segment
  * becomes an anonymous region whose file contents are copied straight
@@ -8,6 +9,8 @@
  */
 #include <sys/errno.h>
 #include <sys/exec_elf.h>
+#include <sys/ipc.h>
+#include <sys/kobj.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
@@ -34,7 +37,7 @@ static int read_src(struct vmspace *src, uintptr_t image, size_t len,
 	return vm_copy(NULL, (vaddr_t)buf, src, image + off, n);
 }
 
-int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
+int exec_load(struct vmspace *to, struct vmspace *src, uintptr_t image, size_t len,
 	      uintptr_t *entry)
 {
 	Elf64_Ehdr eh;
@@ -63,12 +66,12 @@ int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
 		vaddr_t end = ALIGN_UP(ph[i].p_vaddr + ph[i].p_memsz, PAGE_SIZE);
 		if (end <= start || end > USER_MMAP_BASE)
 			return -ENOEXEC;
-		if ((err = vm_map_anon(p->p_vmspace, &start, end - start, prot)))
+		if ((err = vm_map_anon(to, &start, end - start, prot)))
 			return err;
 		if (ph[i].p_offset > len || ph[i].p_filesz > len - ph[i].p_offset)
 			return -ENOEXEC;
 		/* Segments may be read-only; the kernel writes through the direct map. */
-		if ((err = vm_copy_init(p->p_vmspace, ph[i].p_vaddr, src,
+		if ((err = vm_copy_init(to, ph[i].p_vaddr, src,
 				   image + ph[i].p_offset, ph[i].p_filesz)))
 			return err;
 	}
@@ -79,15 +82,15 @@ int exec_load(struct proc *p, struct vmspace *src, uintptr_t image, size_t len,
 }
 
 /*
- * Create the main thread's stack and copy the startup block (see
- * <sys/spawn.h>) to its top.  Returns the initial stack pointer, which
+ * Create the main thread's stack in 'to', p's new space, and copy the
+ * startup block (see <sys/spawn.h>) to its top.  Returns the initial stack pointer, which
  * is also where the startup block begins.  The block has room of its
  * own above the stack, which keeps all of its size: a big environment
  * leaves the program as much stack as a small one.  (Pages untouched
  * cost nothing.)
  */
-int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
-		     size_t len, uintptr_t *sp)
+int exec_setup_stack(struct proc *p, struct vmspace *to, struct vmspace *src,
+		     uintptr_t startup, size_t len, uintptr_t *sp)
 {
 	uint64_t want = p->p_rlimit[RLIMIT_STACK].cur;
 	size_t size = want == RLIM_INFINITY ? CONFIG_USER_STACK_KB * 1024ul
@@ -97,14 +100,104 @@ int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 		return -E2BIG;
 	size += ALIGN_UP(len, PAGE_SIZE);
 	vaddr_t base = USER_STACK_TOP - size;
-	int err = vm_map_anon(p->p_vmspace, &base, size, VM_PROT_READ | VM_PROT_WRITE);
+	int err = vm_map_anon(to, &base, size, VM_PROT_READ | VM_PROT_WRITE);
 	if (err)
 		return err;
 	vaddr_t top = ALIGN_DOWN(USER_STACK_TOP - len, 16);
-	if (len && (err = vm_copy(p->p_vmspace, top, src, startup, len)))
+	if (len && (err = vm_copy(to, top, src, startup, len)))
 		return err;
 	*sp = top;
 	return 0;
+}
+
+/*
+ * exec: the caller becomes the program in image, keeping its pid,
+ * parent, process group, credentials, domain, limits, alarm, ignored
+ * signals, signal mask and pending signals, and the handles given (at
+ * 1..n, as a new process has them).  The rest goes: its memory, its
+ * other handles, threads and endpoints (their callers hear EPIPE), its
+ * POSIX timers and signal handlers.
+ *
+ * The program is loaded into a new space first, while failing leaves
+ * the caller as it was.  Past that, the other threads are killed, and
+ * waited for; a thread killed meanwhile (the process killed, or another
+ * thread exec'ing first) gives up.
+ */
+static long exec_self(struct trap_frame *f, const struct spawn_args *a, const char *name,
+		      const int *handles)
+{
+	struct proc *p = curproc;
+	struct thread *td = curthread;
+	struct kobj *objs[SPAWN_MAX_HANDLES];
+	uint64_t badges[SPAWN_MAX_HANDLES];
+	uintptr_t entry, sp;
+	int err;
+
+	if (a->flags != SPAWN_EXEC || a->priority || a->cred || a->limits)
+		return -EINVAL;
+	for (int i = 0; i < a->nhandles; i++)
+		if (!(objs[i] = handle_get(p, handles[i], KOBJ_NONE, &badges[i])))
+			return -EBADF;
+
+	struct vmspace *vs = vmspace_create(), *old = p->p_vmspace;
+	if (!vs)
+		return -ENOMEM;
+	vs->vs_maxsize = p->p_rlimit[RLIMIT_AS].cur;
+	vs->vs_domain = p->p_domain;
+	if ((err = exec_load(vs, old, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
+	    (err = exec_setup_stack(p, vs, old, (uintptr_t)a->startup, a->startup_len, &sp))) {
+		vmspace_release(vs);
+		return err;
+	}
+
+	/* The other threads go (holding on to what we pass, which they may close). */
+	if (p->p_flags & P_EXEC) {
+		vmspace_release(vs);
+		return -EINTR;          /* (another thread execs, and kills us) */
+	}
+	p->p_flags |= P_EXEC;
+	struct thread *other;
+	LIST_FOREACH(other, &p->p_threads, td_plist)
+		if (other != td)
+			thread_kill(other);
+	for (int i = 0; i < a->nhandles; i++)
+		kobj_ref(objs[i]);
+	while (p->p_nthreads > 1 && !td->td_killed)
+		sched_wait(&p->p_lastq);        /* (a signal only wakes us: wait on) */
+	p->p_flags &= ~P_EXEC;
+	if (td->td_killed) {
+		err = -EINTR;
+	} else {
+		ipc_proc_exit(p);               /* our endpoints, and our callers */
+		err = handle_exec(p, objs, badges, a->nhandles);
+	}
+	for (int i = 0; i < a->nhandles; i++)
+		kobj_unref(objs[i]);
+	if (err) {
+		vmspace_release(vs);
+		if (!td->td_killed)
+			proc_exit(p, W_EXITCODE(0, SIGKILL));   /* (past going back) */
+		return err;
+	}
+
+	p->p_ns = 0;                            /* (the program says which, if any) */
+	proc_timers_clear(p, false);
+	for (int sig = 1; sig < NSIG; sig++)
+		if (p->p_sigacts[sig].sa_handler != SIG_IGN)
+			memset(&p->p_sigacts[sig], 0, sizeof(p->p_sigacts[sig]));
+	td->td_altstack = 0;
+	td->td_altstack_size = 0;
+	td->td_cleartid = 0;
+	strlcpy(p->p_name, name, sizeof(p->p_name));
+	strlcpy(td->td_name, name, sizeof(td->td_name));
+
+	/* The new space in, the old one out. */
+	p->p_vmspace = vs;
+	p->p_pmap = vs->vs_pmap;
+	pmap_activate(p->p_pmap);
+	vmspace_release(old);
+	cpu_thread_exec(td, entry, sp, sp, a->startup_len);
+	return frame_retval(f);
 }
 
 /* ---------------------------------------------------- system calls */
@@ -125,6 +218,8 @@ long sys_spawn(struct trap_frame *f)
 		return -EFAULT;
 	if (copyinstr(a.name, name, sizeof(name)) < 0)
 		strlcpy(name, "?", sizeof(name));
+	if (a.flags & SPAWN_EXEC)
+		return exec_self(f, &a, name, handles);
 	if ((a.flags & SPAWN_DRIVER) && !(curproc->p_flags & P_DRIVER))
 		return -EPERM;
 	if ((a.flags & SPAWN_CLOCK) && !(curproc->p_flags & P_CLOCK))
@@ -183,8 +278,9 @@ long sys_spawn(struct trap_frame *f)
 	cred_place(&cred, p->p_domain);         /* (whatever was asked) */
 	res_set_cred(p, &cred);                 /* (no threads to move yet) */
 	struct vmspace *src = curproc->p_vmspace;
-	if ((err = exec_load(p, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
-	    (err = exec_setup_stack(p, src, (uintptr_t)a.startup, a.startup_len, &sp)))
+	if ((err = exec_load(p->p_vmspace, src, frame_arg(f, 0), frame_arg(f, 1), &entry)) ||
+	    (err = exec_setup_stack(p, p->p_vmspace, src, (uintptr_t)a.startup, a.startup_len,
+				    &sp)))
 		goto fail;
 	for (int i = 0; i < a.nhandles; i++)
 		if ((err = handle_install(p, objs[i], badges[i])) < 0)
