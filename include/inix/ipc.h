@@ -77,6 +77,11 @@ static inline long ipc_reply_recv(uint64_t token, int ep, struct ipc_msg *m)
 	return __ipc(SYS_ipc_reply_recv, ep, token, m);
 }
 
+/*
+ * Set bits in ep's notification word, waking a receiver.  Fails with
+ * EPIPE if ep's server is gone: so no bits at all only asks whether it
+ * is.
+ */
 static inline long ipc_notify(int ep, uint64_t bits)
 {
 	return __inix_syscall2(SYS_ipc_notify, ep, bits);

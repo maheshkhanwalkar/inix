@@ -162,6 +162,10 @@ One handle per message is a real limit, and protocols work around it:
 and returns at once.  The owner receives them as a message with label
 `IPC_LABEL_NOTIFY`, the accumulated bits in `w[0]`, and token 0, so no
 reply.  Several notifications before a receive arrive as one.
+If the endpoint's owner has died, `ipc_notify` fails with `EPIPE`, so
+`ipc_notify(ep, 0)`, which sets nothing, asks whether a server is still
+there.  The name service asks it of a name's handle before giving it
+out (Section 13.3).
 
 The kernel uses notifications for everything asynchronous:
 

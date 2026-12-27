@@ -576,10 +576,14 @@ void ipc_notify_obj(struct kobj *o, uint64_t bits)
 long sys_ipc_notify(struct trap_frame *f)
 {
 	struct endpoint *ep = get_endpoint(frame_arg(f, 0), NULL);
+	uint64_t bits = frame_arg(f, 1);
 	if (!ep)
 		return -EBADF;
-	notify(ep, frame_arg(f, 1));
-	return 0;
+	if (!ep->ep_owner)
+		return -EPIPE;          /* its server is gone */
+	if (bits)
+		notify(ep, bits);
+	return 0;                   /* (no bits: only asking that) */
 }
 
 /* ------------------------------------------------------------- interrupts */

@@ -2,7 +2,10 @@
  * The name service: a table from names to handles.  Servers register
  * the (badged) handles clients should use; lookups get a copy.  A lookup
  * may wait for a name that is not registered yet, which keeps the boot
- * order simple: clients can start before the servers they need.
+ * order simple: clients can start before the servers they need.  A name
+ * whose server has died goes, when next looked up or listed, so that a
+ * lookup waits for the server init starts again (init.c) rather than
+ * getting a dead handle.
  *
  * It is also a file system, mounted at /srv (share/doc/namespaces.md):
  * blk/sd0p1 is /srv/blk/sd0p1, and a name's parts before a slash are
@@ -82,6 +85,27 @@ static struct name *find(const char *name)
 	return NULL;
 }
 
+/* Is the name's server gone?  (Notifying it of nothing asks.) */
+static bool dead(const struct name *n)
+{
+	return ipc_notify(n->handle, 0) == -EPIPE;
+}
+
+/* Forget names whose servers are gone; only name, if given.  (Locked.) */
+static void prune(const char *name)
+{
+	for (struct name **np = &names; *np;) {
+		struct name *n = *np;
+		if ((!name || strcmp(n->name, name) == 0) && dead(n)) {
+			*np = n->next;
+			sys_handle_close(n->handle);
+			free(n);
+		} else {
+			np = &n->next;
+		}
+	}
+}
+
 /* Answer with a copy of handle (the reply moves it to the caller). */
 static void reply_handle(uint64_t token, int handle)
 {
@@ -138,6 +162,7 @@ static long lookup(const char *key, bool wait, uint64_t token, struct ipc_msg *r
 	long r = 0;
 
 	acquire();
+	prune(key);
 	struct name *n = find(key);
 	if (n) {
 		/* A copy, since the name may be replaced before we reply. */
@@ -173,6 +198,8 @@ static long list(uint64_t i, struct ipc_msg *reply)
 	long r = -ENOENT;
 
 	acquire();
+	if (i == 0)
+		prune(NULL);
 	for (struct name *n = names; n; n = n->next) {
 		if (i-- == 0) {
 			strcpy(out, n->name);
@@ -250,6 +277,7 @@ static long do_open(const char *path, int flags, struct ipc_msg *reply)
 	int h = -1;
 
 	acquire();
+	prune(path);
 	struct name *n = find(path);
 	if (n && (flags & O_DIRECTORY)) {
 		r = -ENOTDIR;
@@ -283,6 +311,8 @@ static long read_dir(int d, uint64_t cookie, size_t max, struct ipc_msg *reply)
 	size_t len = 0;
 
 	acquire();
+	if (cookie == 0)
+		prune(NULL);
 	for (struct name *n = names; n; n = n->next) {
 		const char *part = below(n->name, dirs[d]);
 		if (!part)

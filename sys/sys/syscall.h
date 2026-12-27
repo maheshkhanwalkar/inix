@@ -30,7 +30,7 @@
 #define SYS_ipc_recv        19
 #define SYS_ipc_reply       20
 #define SYS_ipc_reply_recv  21
-#define SYS_ipc_notify      22   /* (endpoint, bits) */
+#define SYS_ipc_notify      22   /* (endpoint, bits): EPIPE if its owner is gone; 0 bits only asks */
 #define SYS_irq_bind        23   /* (resource, isa irq, endpoint, bits) */
 #define SYS_irq_bind_msi    24   /* (resource, endpoint, bits, uint64_t msg[2]) */
 #define SYS_sysinfo         25   /* (struct sys_sysinfo *) */
