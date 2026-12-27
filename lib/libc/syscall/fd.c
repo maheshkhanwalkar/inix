@@ -12,9 +12,28 @@
 #include "lx.h"
 #include "lock.h"
 
-static struct ofile *table[FD_MAX];
-static bool cloexec[FD_MAX];
+/*
+ * The table: ours, or a vfork child's of its own (see fd_vfork), which
+ * only the thread that vforked sees while the child runs on our memory.
+ */
+struct fdtab {
+	struct ofile *of[FD_MAX];
+	bool cloexec[FD_MAX];
+};
+
+struct fd_vfork {
+	struct fdtab tab;               /* the child's */
+	struct ofile *kept[FD_MAX];     /* ours, as the child began (a reference each) */
+};
+
+static struct fdtab ours;
 static volatile int table_lock[1];
+
+static struct fdtab *T(void)
+{
+	struct fd_vfork *v = vfork_fds();
+	return v ? &v->tab : &ours;
+}
 
 struct ofile *of_new(enum of_type type, int handle, unsigned flags)
 {
@@ -77,10 +96,11 @@ void fd_atfork(int who)
 	} else if (who == 0) {
 		UNLOCK(table_lock);
 	} else {
+		struct fdtab *t = T();
 		table_lock[0] = 0;
 		for (int fd = 0; fd < FD_MAX; fd++)
-			if (table[fd])
-				table[fd]->lock[0] = 0;
+			if (t->of[fd])
+				t->of[fd]->lock[0] = 0;
 	}
 }
 
@@ -97,7 +117,7 @@ struct ofile *fd_get(int fd)
 	if (fd < 0 || fd >= FD_MAX)
 		return NULL;
 	LOCK(table_lock);
-	if ((of = table[fd]))
+	if ((of = T()->of[fd]))
 		a_inc(&of->refs);
 	UNLOCK(table_lock);
 	return of;
@@ -106,9 +126,10 @@ struct ofile *fd_get(int fd)
 /* Put of at fd (the table locked), closing what was there. */
 static struct ofile *place(struct ofile *of, int fd, bool exec)
 {
-	struct ofile *old = table[fd];
-	table[fd] = of;
-	cloexec[fd] = exec;
+	struct fdtab *t = T();
+	struct ofile *old = t->of[fd];
+	t->of[fd] = of;
+	t->cloexec[fd] = exec;
 	return old;
 }
 
@@ -139,8 +160,9 @@ int fd_install(struct ofile *of, int min, bool exec)
 		return -ENOMEM;
 	int max = fd_limit();
 	LOCK(table_lock);
+	struct fdtab *t = T();
 	for (int fd = min < 0 ? 0 : min; fd < max; fd++) {
-		if (!table[fd]) {
+		if (!t->of[fd]) {
 			place(of, fd, exec);
 			UNLOCK(table_lock);
 			return fd;
@@ -164,32 +186,66 @@ int fd_install_at(struct ofile *of, int fd, bool exec)
 	return fd;
 }
 
-/* vfork's (vfork.c): the whole table kept, with references, and put back. */
-void fd_table_save(struct ofile **of, bool *exec)
+/*
+ * vfork (vfork.c): a table for the child, a copy of the one we see.  Its
+ * files are ours, but for those it then opens, whose handles are in the
+ * child's handle table only.  We keep a reference to each of ours, so
+ * that the child, closing them, never closes our handles; NULL if there
+ * is no memory.
+ */
+struct fd_vfork *fd_vfork_new(void)
 {
+	struct fd_vfork *v = malloc(sizeof(*v));
+	if (!v)
+		return NULL;
 	LOCK(table_lock);
+	struct fdtab *t = T();
 	for (int fd = 0; fd < FD_MAX; fd++) {
-		if ((of[fd] = table[fd]))
-			a_inc(&of[fd]->refs);
-		exec[fd] = cloexec[fd];
+		v->tab.of[fd] = v->kept[fd] = t->of[fd];
+		v->tab.cloexec[fd] = t->cloexec[fd];
+		if (t->of[fd])
+			a_fetch_add(&t->of[fd]->refs, 2);
 	}
 	UNLOCK(table_lock);
+	return v;
 }
 
-/* (The table's files take the place of the kept ones in of[], and go.) */
-void fd_table_restore(struct ofile **of, const bool *exec)
+/* A file the child opened, let go of in the parent: its memory only. */
+static void of_forget(struct ofile *of)
 {
-	LOCK(table_lock);
+	if (a_fetch_add(&of->refs, -1) != 1)
+		return;
+	free(of->line);         /* (an epoll instance's memory is lost) */
+	free(of->path);
+	free(of);
+}
+
+static bool kept(const struct fd_vfork *v, const struct ofile *of)
+{
 	for (int fd = 0; fd < FD_MAX; fd++)
-		of[fd] = place(of[fd], fd, exec[fd]);
-	UNLOCK(table_lock);
+		if (v->kept[fd] == of)
+			return true;
+	return false;
+}
+
+/* The child is done (exec'd or exited): what its table holds goes, then v. */
+void fd_vfork_done(struct fd_vfork *v)
+{
+	for (int fd = 0; fd < FD_MAX; fd++) {
+		struct ofile *of = v->tab.of[fd];
+		if (of && kept(v, of))
+			of_put(of);
+		else if (of)
+			of_forget(of);
+	}
 	for (int fd = 0; fd < FD_MAX; fd++)
-		of_put(of[fd]);
+		of_put(v->kept[fd]);
+	free(v);
 }
 
 bool fd_cloexec(int fd)
 {
-	return fd >= 0 && fd < FD_MAX && cloexec[fd];
+	return fd >= 0 && fd < FD_MAX && T()->cloexec[fd];
 }
 
 /* Close those marked close-on-exec, or all. */
@@ -198,7 +254,7 @@ static void close_many(bool all)
 	for (int fd = 0; fd < FD_MAX; fd++) {
 		struct ofile *of = NULL;
 		LOCK(table_lock);
-		if (all || cloexec[fd])
+		if (all || T()->cloexec[fd])
 			of = place(NULL, fd, false);
 		UNLOCK(table_lock);
 		of_put(of);
@@ -275,8 +331,8 @@ long lx_fcntl(int fd, int cmd, long arg)
 		break;
 	case F_SETFD:
 		LOCK(table_lock);
-		if (table[fd] == of)
-			cloexec[fd] = arg & FD_CLOEXEC;
+		if (T()->of[fd] == of)
+			T()->cloexec[fd] = arg & FD_CLOEXEC;
 		UNLOCK(table_lock);
 		break;
 	case F_GETFL:

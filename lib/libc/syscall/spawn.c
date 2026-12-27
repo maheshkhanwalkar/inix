@@ -1,7 +1,8 @@
 /*
  * Starting programs: Inix's spawn (<inix/spawn.h>), which builds the
  * startup block (startup.h) a child's libc unpacks, and posix_spawn on
- * top of it.  There is no fork or exec.
+ * top of it.  With SPAWN_EXEC, the same block for a program that takes
+ * our place: exec.
  *
  * A child is given the descriptors not marked close-on-exec (or those
  * it is told to have), as many as fit in its handles: a copy of each
@@ -172,7 +173,9 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		.cred = opts->cred,
 		.limits = opts->limits,
 	};
+	vfork_hold(block);              /* (exec: see vfork.c) */
 	long r = sys_spawn(image, len, &a);
+	vfork_unhold(block);
 	if (r >= 0 && opts->pid)
 		*opts->pid = a.pid;
 	free(block);
@@ -255,8 +258,12 @@ static int spawn_script(const char *path, const char *image, size_t len, char *c
 	size_t ilen;
 	long r = __read_file(interp, &iimage, &ilen);
 	if (r == 0) {
+		vfork_hold(nargv);
+		vfork_hold(iimage);
 		r = ilen >= 2 && memcmp(iimage, "#!", 2) == 0 ? -ENOEXEC
 			: spawn_image(iimage, ilen, nargv, envp, opts);
+		vfork_unhold(iimage);
+		vfork_unhold(nargv);
 		free(iimage);
 	}
 	free(nargv);
@@ -273,10 +280,12 @@ int spawnve(const char *path, char *const argv[], char *const envp[],
 		r = __read_file(path, &image, &len);
 	if (r < 0)
 		return r;
+	vfork_hold(image);
 	if (len >= 2 && memcmp(image, "#!", 2) == 0)
 		r = spawn_script(path, image, len, argv, envp, opts);
 	else
 		r = spawn_image(image, len, argv, envp, opts);
+	vfork_unhold(image);
 	free(image);
 	return r;
 }
@@ -394,20 +403,15 @@ static void spawn_signals(const posix_spawnattr_t *attr, struct spawn_opts *opts
 }
 
 /*
- * execve's (vfork.c): path as a process given what exec passes on: the
- * descriptors not close-on-exec, the directory, the signals ignored and
- * blocked; in process group pgid with SPAWN_SETPGID.  Its handle, kept
- * for waitpid, or a negative errno.
+ * execve: the kernel's exec (SPAWN_EXEC), the program in our place,
+ * given what exec passes on: the descriptors not close-on-exec, the
+ * directory, the signals ignored and blocked.  Only failing returns.
  */
-long spawn_exec(const char *path, char *const argv[], char *const envp[],
-		unsigned flags, int pgid, int *pid)
+long lx_execve(const char *path, char *const argv[], char *const envp[])
 {
-	struct spawn_opts opts = { .pid = pid, .flags = flags, .pgid = pgid };
+	struct spawn_opts opts = { .flags = SPAWN_EXEC };
 	spawn_signals(NULL, &opts);
-	long r = spawnve(path, argv, envp, &opts);
-	if (r >= 0)
-		child_add(*pid, r);
-	return r;
+	return spawnve(path, argv, envp, &opts);
 }
 
 /*

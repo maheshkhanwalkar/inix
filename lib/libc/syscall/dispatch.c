@@ -220,11 +220,8 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_gettid:        return __pthread_self()->tid;
 	case SYS_getpgid:       return lx_getpgid(a);
 	case SYS_getsid:        return lx_getsid(a);
-	case SYS_setpgid:
-		if (vfork_child())
-			return vfork_setpgid(a, b);
-		return lx_setpgid(a, b);
-	case SYS_setsid:        return vfork_child() ? lx_getpid() : lx_setsid();
+	case SYS_setpgid:       return lx_setpgid(a, b);
+	case SYS_setsid:        return lx_setsid();
 	case SYS_execve:        return lx_execve(P(a), P(b), P(c));
 #ifdef SYS_fork
 	case SYS_fork:          return lx_fork();
@@ -262,10 +259,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_set_robust_list: return 0;     /* (robust mutexes are not recovered) */
 
 	/* Signals, futexes, clocks (signal.c). */
-	case SYS_rt_sigaction:
-		if (b && vfork_child())
-			vfork_keep_sig(a);      /* (put back when the child is done) */
-		return lx_rt_sigaction(a, P(b), P(c), d);
+	case SYS_rt_sigaction:  return lx_rt_sigaction(a, P(b), P(c), d);
 	case SYS_rt_sigprocmask: return lx_rt_sigprocmask(a, P(b), P(c), d);
 	case SYS_rt_sigpending: return lx_rt_sigpending(P(a), b);
 	case SYS_rt_sigsuspend: return lx_rt_sigsuspend(P(a), b);

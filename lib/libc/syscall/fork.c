@@ -27,7 +27,6 @@ void __inix_atfork(int who)
 	} else {
 		fd_atfork(1);
 		child_atfork(1);
-		ghosts_forget();
 	}
 }
 

@@ -437,6 +437,140 @@ static void threads(void)
 	check("fork while a thread mallocs: the child mallocs, opens, makes threads", good == 20);
 }
 
+static void *sleeper(void *arg)
+{
+	(void)arg;
+	for (;;)
+		pause();
+	return NULL;
+}
+
+/* exec in place: the same process, alone, running another program. */
+static void exec_in_place(const char *self)
+{
+	int p[2], st;
+	char buf[32] = "";
+	pipe(p);
+	pid_t pid = fork();
+	if (pid == 0) {
+		pthread_t t;
+		pthread_create(&t, NULL, sleeper, NULL);        /* (exec ends it) */
+		dup2(p[1], 1);
+		execl(self, self, "pid", (char *)NULL);
+		_exit(127);
+	}
+	close(p[1]);
+	read(p[0], buf, sizeof(buf) - 1);
+	close(p[0]);
+	check("exec: the program has our pid", atoi(buf) == pid);
+	check("and our parent", atoi(strchr(buf, ' ') ? strchr(buf, ' ') + 1 : "0") == getpid());
+	check("other threads gone, its status ours", waitpid(pid, &st, 0) == pid &&
+	      WIFEXITED(st) && WEXITSTATUS(st) == 9);
+
+	/* A failed exec leaves us as we were, threads and all. */
+	pthread_t t;
+	static volatile int ran;
+	pthread_create(&t, NULL, sleeper, NULL);
+	char *argv[] = { "x", NULL };
+	ran = execv("/no/such/program", argv) < 0 && errno == ENOENT;
+	check("exec failing: we go on", ran == 1);
+	pthread_cancel(t);
+	pthread_join(t, NULL);
+}
+
+static volatile int shared_word;
+
+/*
+ * vfork: the child runs on our memory while we wait; its descriptors,
+ * directory and umask are its own; it is a process, pid and all.
+ */
+static void vforked(void)
+{
+	int p[2], st;
+	char buf[64] = "", was[256], cwd[256];
+	struct stat before, after;
+
+	getcwd(was, sizeof(was));
+	fstat(1, &before);
+	pipe(p);
+	shared_word = 0;
+	pid_t me = getpid();
+	pid_t pid = vfork();
+	if (pid == 0) {
+		shared_word = getpid() != me && getppid() == me;   /* (ours: we wait) */
+		chdir("/tmp");
+		umask(077);
+		close(p[0]);
+		dup2(p[1], 1);
+		close(p[1]);
+		int fd = open("/dev/null", O_RDONLY);           /* (the child's own) */
+		(void)fd;
+		execlp("sh", "sh", "-c", "pwd", (char *)NULL);
+		_exit(127);
+	}
+	check("vfork: the child, a process of its own, wrote our memory", shared_word == 1);
+	close(p[1]);
+	ssize_t n, got = 0;
+	while ((n = read(p[0], buf + got, sizeof(buf) - 1 - got)) > 0)
+		got += n;
+	close(p[0]);
+	check("its descriptors and directory, for its exec", !strncmp(buf, "/tmp\n", 5));
+	check("its exit status", waitpid(pid, &st, 0) == pid && WIFEXITED(st) &&
+	      WEXITSTATUS(st) == 0);
+	check("our directory kept", getcwd(cwd, sizeof(cwd)) && !strcmp(cwd, was));
+	mode_t m = umask(022);
+	check("our umask kept", m == 022);
+	check("our stdout kept", fstat(1, &after) == 0 && after.st_ino == before.st_ino &&
+	      after.st_dev == before.st_dev);
+	int fd = open("/dev/null", O_RDONLY);
+	check("our descriptors: the child's open is not ours", fd >= 0 && fd < 10);
+	close(fd);
+
+	/* Many in a row: nothing left behind.  (volatile: vfork returns twice.) */
+	volatile int good = 0;
+	for (volatile int i = 0; i < 50; i++) {
+		pid = vfork();
+		if (pid == 0) {
+			execlp("true", "true", (char *)NULL);
+			_exit(127);
+		}
+		good += waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	}
+	check("50 vforks of true", good == 50);
+	fd = open("/dev/null", O_RDONLY);
+	check("and our descriptors as they were", fd >= 0 && fd < 10);
+	close(fd);
+
+	/* An exec that fails, then _exit. */
+	pid = vfork();
+	if (pid == 0) {
+		execlp("no-such-command", "no-such-command", (char *)NULL);
+		_exit(errno == ENOENT ? 8 : 9);
+	}
+	check("vfork, exec failing, _exit(8)", waitpid(pid, &st, 0) == pid && WIFEXITED(st) &&
+	      WEXITSTATUS(st) == 8);
+
+	/* While another thread uses our descriptors. */
+	pthread_t t;
+	churning = true;
+	pthread_create(&t, NULL, churn, NULL);
+	good = 0;
+	for (volatile int i = 0; i < 20; i++) {
+		pid = vfork();
+		if (pid == 0) {
+			close(0);
+			close(1);
+			execlp("true", "true", (char *)NULL);
+			_exit(127);
+		}
+		good += waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 0;
+	}
+	churning = false;
+	pthread_join(t, NULL);
+	check("vfork beside another thread; our stdin and stdout still there",
+	      good == 20 && fstat(0, &after) == 0 && fstat(1, &after) == 0);
+}
+
 /* exec without fork: the program in our place, our status its. */
 static void exec_alone(const char *self)
 {
@@ -448,6 +582,10 @@ static void exec_alone(const char *self)
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "pid")) {
+		printf("%d %d\n", getpid(), getppid());
+		return 9;
+	}
 	if (argc == 2 && !strcmp(argv[1], "exec")) {
 		execlp("sh", "sh", "-c", "echo in our place; exit 6", (char *)NULL);
 		return 1;
@@ -463,6 +601,8 @@ int main(int argc, char **argv)
 	beside();
 	shared();
 	threads();
+	exec_in_place(argv[0]);
+	vforked();
 	exec_alone(argv[0]);
 	printf("forktest: %d failed\n", failures);
 	return failures != 0;

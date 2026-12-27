@@ -83,8 +83,11 @@ int fd_install_at(struct ofile *of, int fd, bool cloexec);
 void fd_close_exec(void);               /* close those marked close-on-exec */
 void fd_close_all(void);                /* (exiting: servers let go of our files) */
 bool fd_cloexec(int fd);
-void fd_table_save(struct ofile **of, bool *cloexec);          /* (vfork.c) */
-void fd_table_restore(struct ofile **of, const bool *cloexec);
+/* vfork.c's: a vfork child's own table, and what the parent does when it is done. */
+struct fd_vfork;
+struct fd_vfork *fd_vfork_new(void);
+void fd_vfork_done(struct fd_vfork *v);
+struct fd_vfork *vfork_fds(void);       /* (vfork.c) the child's, if we are one */
 
 /* path.c */
 int vfs_handle(void);

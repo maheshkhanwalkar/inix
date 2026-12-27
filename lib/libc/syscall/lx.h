@@ -197,17 +197,12 @@ void child_add_forked(int pid, int handle);
 void fd_atfork(int who);
 long lx_fork(void);
 
-/* spawn.c: execve's process, with what exec passes on; its handle (kept) */
-long spawn_exec(const char *path, char *const argv[], char *const envp[],
-		unsigned flags, int pgid, int *pid);
-
-/* vfork.c: vfork's child, which runs in its parent until it execs */
-bool vfork_child(void);
-void vfork_keep_sig(int sig);
-long vfork_setpgid(int pid, int pgid);
-_Noreturn void vfork_exit(int status);
-int ghost_reap(int pid, int *status);
-void ghosts_forget(void);
+/* spawn.c: the kernel's exec */
 long lx_execve(const char *path, char *const argv[], char *const envp[]);
+
+/* vfork.c: a vfork child, which runs on its parent's memory until it execs or exits */
+bool vfork_child(void);
+void vfork_hold(void *p);
+void vfork_unhold(void *p);
 
 #endif
