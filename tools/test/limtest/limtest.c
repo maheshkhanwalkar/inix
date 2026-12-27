@@ -244,8 +244,8 @@ static int jailed(void)
 	void *big = mmap(NULL, left, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	check("[jail] memory within its limit is had", small != MAP_FAILED);
 	check("[jail] past it, not (ENOMEM)", big == MAP_FAILED && errno == ENOMEM);
-	check("[jail] memory objects count too", sys_memobj_create(left) == -ENOMEM);
-	long mo = sys_memobj_create(1 << 20);
+	check("[jail] memory objects count too", sys_memobj_create(left, 0) == -ENOMEM);
+	long mo = sys_memobj_create(1 << 20, 0);
 	sys_domain_info(&di);
 	size_t with = di.used.mem;
 	sys_handle_close(mo);

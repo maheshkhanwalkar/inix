@@ -92,7 +92,8 @@ where the term is described.
 
 **memory object**
 : A kernel object holding pages that several processes may map, by
-  passing its handle.  (Chapter 11)
+  passing its handle.  A discardable one holds a cache, whose pages
+  the kernel takes back when memory runs out.  (Chapter 11)
 
 **name service**
 : init's table of names to handles (`console`, `blk/sd0p1`, ...),

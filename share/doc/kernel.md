@@ -35,8 +35,9 @@ Before reading this chapter, you should have read Chapter 10.
   split only for a workload that measurably suffers.
 - **Demand-zero memory, no paging.**  Anonymous memory gets a zeroed
   page the first time it is touched, so a large mapping costs nothing
-  until used.  Nothing is ever written out to disk, and nothing is
-  reclaimed when memory runs short.
+  until used.  Nothing is ever written out to disk.  What the kernel
+  takes back when memory runs short is servers' caches, which they
+  keep in discardable memory objects (Section 11.4.5).
 - **The kernel never faults on user memory.**  It reaches user memory
   only through `copyin`, `copyout` and `vm_copy`, which walk the page
   tables and fill in pages not touched yet.  So there are no fault
@@ -151,7 +152,29 @@ Memory objects (`sys/sys/memobj.h`, `sys/vm/vm_memobj.c`) are pages
 that several processes map, by passing a handle.  A handle whose badge
 has `MEMOBJ_RDONLY` maps only read-only, however far it is passed on.
 The C library builds `memfd_create`, `mmap(MAP_SHARED)` and
-process-shared futexes on them.
+process-shared futexes on them.  `memobj_read` and `memobj_write`
+copy out of and into an object, without mapping it.
+
+A *discardable* object (`MEMOBJ_DISCARDABLE`) holds a cache: memory
+the kernel may take back rather than fail an allocation.  It starts
+with no pages, is never mapped, only copied in and out of, and may be
+larger than an ordinary one (2 GiB).  When the buddy allocator has no
+block to give, `vm_phys_alloc` calls `memobj_reclaim`, which frees
+pages of discardable objects by the clock algorithm (a page read since
+the hand last passed is spared once), and tries again while any are
+freed.  A page taken back is gone: reading it, or writing part of it,
+fails with `ENOENT`, and the holder fetches the data again and writes
+it whole (`MEMOBJ_FILL`, which gives the page back zeroed first).
+
+Because the copying is done in the kernel, under the kernel lock,
+nothing can take a page back while it is being copied, except the
+copy itself, which may need a page of the caller's memory: an object
+being copied is marked busy, and the clock passes it over.  Because
+the object is never mapped, taking a page back is only freeing it: no
+mapping anywhere has to be found and removed.  The file systems' data
+cache (Section 15.5) is the one user so far.  `sysinfo` reports what
+discardable objects hold as `mem_cached_kib`, which `free` shows as
+cache, available as good as free memory.
 
 ## 11.5. Processes and threads
 
@@ -325,7 +348,7 @@ or a negative errno.
 |---|---|
 | processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
-| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj` |
+| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |

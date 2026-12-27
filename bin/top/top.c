@@ -141,8 +141,8 @@ static void show(bool batch, double interval_ms)
 	printf("up %llu:%02llu:%02llu, %zu processes, %u CPUs, %.0f%% busy\n", up / 3600,
 	       up / 60 % 60, up % 60, ncur, si.ncpus,
 	       interval_ms > 0 ? 100.0 * busy / interval_ms / (si.ncpus ? si.ncpus : 1) : 0.0);
-	printf("memory: %lu KiB, %lu KiB free\n\n", (unsigned long)(si.mem_total >> 10),
-	       (unsigned long)(si.mem_free >> 10));
+	printf("memory: %lu KiB, %lu KiB free, %lu KiB cache\n\n", (unsigned long)(si.mem_total >> 10),
+	       (unsigned long)(si.mem_free >> 10), (unsigned long)si.mem_cached_kib);
 	printf("%5s %-8s %3s %4s %8s %6s %9s  %s\n", "PID", "USER", "PRI", "THR", "RSS(K)", "CPU%",
 	       "TIME", "NAME");
 	int lines = batch ? (int)ncur : rows - 5;

@@ -12,6 +12,7 @@
  * heads a free block of the same order the two merge, repeatedly.
  */
 #include <sys/boot.h>
+#include <sys/memobj.h>
 #include <sys/spinlock.h>
 #include <sys/systm.h>
 #include <vm/vm.h>
@@ -191,7 +192,7 @@ void vm_phys_reclaim_boot_memory(void)
 	printf("vm_phys: reclaimed %zu KiB of loader memory\n", (free_pages - before) * 4);
 }
 
-paddr_t vm_phys_alloc(unsigned order)
+static paddr_t alloc_block(unsigned order)
 {
 	unsigned o;
 
@@ -212,6 +213,22 @@ paddr_t vm_phys_alloc(unsigned order)
 	free_pages -= 1ul << order;
 	spin_unlock(&vm_phys_lock);
 	return (paddr_t)pfn << PAGE_SHIFT;
+}
+
+/*
+ * Out of memory, take back pages of discardable memory objects (caches:
+ * <sys/memobj.h>) and try again, while there are any.  Only with the
+ * kernel lock, which covers the objects (not early in boot, or on the
+ * way in, before the lock is taken).  For a block of more than a page
+ * this may free much of the caches, as the pages freed must merge into
+ * one block: rare (DMA memory), and better than failing.
+ */
+paddr_t vm_phys_alloc(unsigned order)
+{
+	paddr_t pa = alloc_block(order);
+	while (!pa && kernel_locked() && memobj_reclaim(MAX(1ul << order, 32)))
+		pa = alloc_block(order);
+	return pa;
 }
 
 paddr_t vm_phys_alloc_zeroed(unsigned order)

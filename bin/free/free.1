@@ -1,5 +1,7 @@
 .brief show memory usage
 .usage free
 free shows the memory the system has, and how much is used and free, in
-KiB.
+KiB.  Cache is memory the kernel takes back from caches (the file
+systems' data cache) when it runs out; available is free memory and
+cache together, what programs may still have.
 .see ps(1) uptime(1)

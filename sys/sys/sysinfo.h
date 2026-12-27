@@ -19,7 +19,8 @@ struct sys_sysinfo {
 	int64_t boot_time_ns;   /* the time of day less uptime_ns: boot_time in ns,
 				   more exact, and moved as the clock was set */
 	uint32_t iommu;         /* what confines devices' DMA: IOMMU_* */
-	uint32_t pad;
+	uint32_t mem_cached_kib; /* KiB of caches the kernel takes back when it runs out
+				    (discardable memory objects): in use, but as good as free */
 };
 
 /* What confines devices' DMA (struct sys_sysinfo's iommu). */

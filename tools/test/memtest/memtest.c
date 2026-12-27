@@ -8,7 +8,9 @@
  * mappings; and no memory lost after many objects come and go.  And
  * demand-zero memory: a large mapping costs nothing until touched, a
  * page touched (by us, or by the kernel for us) is zeroed, protection
- * holds for pages not touched yet.  Prints "memtest: N failed".
+ * holds for pages not touched yet.  And discardable objects: copied in
+ * and out, never mapped, and their pages taken back when memory runs
+ * out, rather than a process failing.  Prints "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
@@ -112,9 +114,9 @@ static int child_exit_mapped(void)
 
 static void calls(void)
 {
-	check("an empty object is refused", sys_memobj_create(0) == -EINVAL);
-	check("too large an object is refused", sys_memobj_create(MEMOBJ_MAX + 1) == -EINVAL);
-	int h = sys_memobj_create(PAGE + 1);
+	check("an empty object is refused", sys_memobj_create(0, 0) == -EINVAL);
+	check("too large an object is refused", sys_memobj_create(MEMOBJ_MAX + 1, 0) == -EINVAL);
+	int h = sys_memobj_create(PAGE + 1, 0);
 	check("an object is made", h > 0);
 	check("its size is rounded up to pages", sys_memobj_size(h) == 2 * PAGE);
 	check("a misaligned offset is refused", sys_vm_map_obj(h, 100, PAGE, PROT_READ) == -EINVAL);
@@ -168,7 +170,7 @@ static int spawn_child(char *self, const char *what, int rw, int ro)
 
 static void sharing(char *self)
 {
-	int h = sys_memobj_create(2 * PAGE);
+	int h = sys_memobj_create(2 * PAGE, 0);
 	char *p = (char *)sys_vm_map_obj(h, 0, 2 * PAGE, PROT_READ | PROT_WRITE);
 	if (h < 0 || (long)p < 0) {
 		check("an object to share", false);
@@ -203,7 +205,7 @@ static void sharing(char *self)
 /* Growing an object; memfd_create and mmap. */
 static void growing(void)
 {
-	int h = sys_memobj_create(PAGE);
+	int h = sys_memobj_create(PAGE, 0);
 	char *a = (char *)sys_vm_map_obj(h, 0, PAGE, PROT_READ | PROT_WRITE);
 	strcpy(a, "before");
 	check("an object grows", sys_memobj_resize(h, 3 * PAGE + 1) == 0 &&
@@ -256,11 +258,11 @@ static void growing(void)
 static void lifetime(void)
 {
 	const size_t size = 1 << 20;
-	int warm = sys_memobj_create(size);     /* the kernel's tables, grown once */
+	int warm = sys_memobj_create(size, 0);     /* the kernel's tables, grown once */
 	sys_handle_close(warm);
 	uint64_t before = mem_free();
 	for (int i = 0; i < 200; i++) {
-		int h = sys_memobj_create(size);
+		int h = sys_memobj_create(size, 0);
 		char *p = (char *)sys_vm_map_obj(h, 0, size, PROT_READ | PROT_WRITE);
 		if (h < 0 || (long)p < 0) {
 			check("200 objects of 1 MiB", false);
@@ -349,6 +351,115 @@ static void demand_zero(char *self)
 	      resident() <= rss0 + PAGE);
 }
 
+/* -------------------------------------------------------- discardable */
+
+static uint64_t mem_cached(void)
+{
+	struct sys_sysinfo si;
+	sys_sysinfo(&si);
+	return (uint64_t)si.mem_cached_kib << 10;
+}
+
+static void discardable_calls(void)
+{
+	char buf[PAGE], out[PAGE];
+	int h = sys_memobj_create(4 * PAGE, MEMOBJ_DISCARDABLE);
+
+	check("a discardable object", h >= 0);
+	check("starts with no pages", sys_memobj_read(h, 0, buf, 10) == -ENOENT);
+	check("a page not there cannot be written in part",
+	      sys_memobj_write(h, PAGE, "x", 1, 0) == -ENOENT);
+	memset(buf, 'a', PAGE);
+	check("a page written whole is there",
+	      sys_memobj_write(h, PAGE, buf, PAGE, MEMOBJ_FILL) == 0 &&
+	      sys_memobj_read(h, PAGE, out, PAGE) == 0 && memcmp(buf, out, PAGE) == 0);
+	check("and may be written in part",
+	      sys_memobj_write(h, PAGE + 10, "bc", 2, 0) == 0 &&
+	      sys_memobj_read(h, PAGE + 9, out, 4) == 0 && memcmp(out, "abca", 4) == 0);
+	check("a range with a page not there is not read",
+	      sys_memobj_read(h, PAGE - 1, out, 2) == -ENOENT);
+	check("a part filled: the rest of its page is zero",
+	      sys_memobj_write(h, 2 * PAGE, "z", 1, MEMOBJ_FILL) == 0 &&
+	      sys_memobj_read(h, 2 * PAGE, out, 2) == 0 && out[0] == 'z' && out[1] == 0);
+	check("past the end is refused", sys_memobj_read(h, 4 * PAGE - 1, out, 2) == -EINVAL &&
+	      sys_memobj_write(h, 4 * PAGE, buf, 1, MEMOBJ_FILL) == -EINVAL);
+	check("it is never mapped", sys_vm_map_obj(h, 0, PAGE, PROT_READ) == -EINVAL);
+	check("nor resized", sys_memobj_resize(h, 8 * PAGE) == -EINVAL);
+	check("too large is refused",
+	      sys_memobj_create(MEMOBJ_DISCARD_MAX + 1, MEMOBJ_DISCARDABLE) == -EINVAL &&
+	      sys_memobj_create(PAGE, 0x100) == -EINVAL);
+	int ro = sys_handle_dup(h, MEMOBJ_RDONLY);
+	check("a read-only handle reads, and does not write",
+	      sys_memobj_read(ro, PAGE, out, 1) == 0 &&
+	      sys_memobj_write(ro, PAGE, buf, PAGE, MEMOBJ_FILL) == -EPERM);
+	sys_handle_close(ro);
+	sys_handle_close(h);
+
+	/* An ordinary object is read and written so too. */
+	h = sys_memobj_create(PAGE, 0);
+	check("an ordinary object is copied in and out too",
+	      sys_memobj_write(h, 5, "hi", 2, 0) == 0 && sys_memobj_read(h, 4, out, 4) == 0 &&
+	      memcmp(out, "\0hi\0", 4) == 0);
+	sys_handle_close(h);
+}
+
+/*
+ * Half of free memory in a discardable object (at most the largest),
+ * then as much anonymous memory touched as leaves room for only half
+ * the object: only if the kernel takes back pages of it does that work
+ * (else SIGBUS).  The pages left hold what was written.
+ */
+static void discardable_reclaim(void)
+{
+	uint64_t free0 = mem_free();
+	size_t size = free0 / 2 / PAGE * PAGE, n = size / PAGE;
+	if (size > MEMOBJ_DISCARD_MAX)
+		size = MEMOBJ_DISCARD_MAX, n = size / PAGE;
+	int h = sys_memobj_create(size, MEMOBJ_DISCARDABLE);
+	char page[PAGE];
+	bool ok = h >= 0;
+
+	uint64_t cached0 = mem_cached();
+	for (size_t i = 0; i < n && ok; i++) {
+		memset(page, (char)i, PAGE);
+		memcpy(page, &i, sizeof(i));
+		ok = sys_memobj_write(h, i * PAGE, page, PAGE, MEMOBJ_FILL) == 0;
+	}
+	check("half of free memory filled, discardable", ok);
+	check("and counted as cache", mem_cached() >= cached0 + size / 2);
+
+	size_t anon = (free0 - size / 2) / PAGE * PAGE;
+	char *p = mmap(NULL, anon, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check("the rest of memory mapped", p != MAP_FAILED);
+	if (p == MAP_FAILED)
+		return;
+	for (size_t off = 0; off < anon; off += PAGE)
+		p[off] = 1;                     /* (SIGBUS if no page) */
+	check("and touched: the kernel took back pages", 1);
+
+	size_t gone = 0, bad = 0;
+	for (size_t i = 0; i < n; i++) {
+		size_t v;
+		long r = sys_memobj_read(h, i * PAGE, page, PAGE);
+		memcpy(&v, page, sizeof(v));
+		if (r == -ENOENT)
+			gone++;
+		else if (r != 0 || v != i || page[PAGE - 1] != (char)i)
+			bad++;
+	}
+	check("pages were taken back", gone >= n / 4);
+	check("and the rest hold what was written", bad == 0);
+	if (gone < n / 4 || bad)
+		printf("%zu of %zu pages taken back, %zu wrong\n", gone, n, bad);
+	munmap(p, anon);
+	sys_handle_close(h);
+	uint64_t free1 = mem_free();
+	/* (Less the page tables the mapping needed: they stay until the process exits.) */
+	check("and all is free again", free1 + (32 << 20) >= free0);
+	if (free1 + (32 << 20) < free0)
+		printf("%llu KiB missing\n", (unsigned long long)(free0 - free1) >> 10);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && strcmp(argv[1], "write-untouched") == 0)
@@ -364,6 +475,8 @@ int main(int argc, char **argv)
 	growing();
 	lifetime();
 	demand_zero(argv[0]);
+	discardable_calls();
+	discardable_reclaim();
 	printf("memtest: %d failed\n", failures);
 	return failures != 0;
 }

@@ -110,7 +110,7 @@ long memfd_truncate(struct ofile *of, off_t len)
 	if (!of->handle) {
 		if (len == 0)
 			return 0;
-		long h = sys_memobj_create(len);
+		long h = sys_memobj_create(len, 0);
 		if (h < 0)
 			return h;
 		of->handle = h;

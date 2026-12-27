@@ -6,6 +6,7 @@
 #include <sys/cons.h>
 #include <sys/cpu.h>
 #include <sys/errno.h>
+#include <sys/memobj.h>
 #include <sys/iommu.h>
 #include <sys/kernel.h>
 #include <sys/machdep.h>
@@ -33,6 +34,7 @@ long sys_sysinfo(struct trap_frame *f)
 	si.boot_time_ns = realtime_base(si.uptime_ns);
 	si.mem_total = st.total_pages * PAGE_SIZE;
 	si.mem_free = st.free_pages * PAGE_SIZE;
+	si.mem_cached_kib = memobj_cached() * (PAGE_SIZE / 1024);
 	for (unsigned i = 0; i < cpu_count; i++)
 		si.ncpus += cpus[i].online;
 	si.nprocs = nprocs;

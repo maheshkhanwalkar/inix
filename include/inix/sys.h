@@ -66,8 +66,8 @@ static inline long sys_vm_alloc_dma(int device, size_t size, uint64_t *paddr)
 { return __inix_syscall3(SYS_vm_alloc_dma, device, size, (long)paddr); }
 
 /* Memory objects (<sys/memobj.h>): shared memory. */
-static inline long sys_memobj_create(size_t size)
-{ return __inix_syscall1(SYS_memobj_create, size); }
+static inline long sys_memobj_create(size_t size, unsigned flags)
+{ return __inix_syscall2(SYS_memobj_create, size, flags); }
 
 static inline long sys_memobj_size(int h)
 { return __inix_syscall1(SYS_memobj_size, h); }
@@ -79,6 +79,14 @@ static inline long sys_memobj_resize(int h, size_t size)
 /* Map [offset, offset + size) of the object (PROT_READ, PROT_WRITE) at an address of the kernel's choosing. */
 static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
 { return __inix_syscall4(SYS_vm_map_obj, h, offset, size, prot); }
+
+/* Copy out of, or into, the object (a discardable one's way in: -ENOENT if a page was taken back). */
+static inline long sys_memobj_read(int h, uint64_t offset, void *buf, size_t len)
+{ return __inix_syscall4(SYS_memobj_read, h, offset, (long)buf, len); }
+
+static inline long sys_memobj_write(int h, uint64_t offset, const void *buf, size_t len,
+				    unsigned flags)
+{ return __inix_syscall6(SYS_memobj_write, h, offset, (long)buf, len, flags, 0); }
 
 /* Notify endpoint ep with bits when the process waiting on call 'token' exits. */
 static inline long sys_ipc_watch(uint64_t token, int ep, uint64_t bits)

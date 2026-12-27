@@ -19,6 +19,19 @@
  *
  * A mapping counts in the memory of each process that maps it (as ps
  * shows it), the pages once for each mapping.
+ *
+ * Discardable objects (MEMOBJ_DISCARDABLE) hold caches: memory the
+ * kernel may take back when it runs out, rather than fail.  One starts
+ * with no pages, and is never mapped; its holder copies in and out of
+ * it (memobj_write, memobj_read), each call a page's worth or more,
+ * and the kernel takes back pages not used lately (by the clock
+ * algorithm: a page read since the hand last passed is spared once).
+ * A page taken back is gone: reading it, or writing part of it, fails
+ * with ENOENT, and the holder must fetch the data again from wherever
+ * it came from and write it whole (MEMOBJ_FILL, which gives the pages
+ * back, zeroed, first).  The copy is done
+ * under the kernel lock, the object marked busy, so a page is never
+ * taken back while copied.
  */
 #ifndef _SYS_MEMOBJ_H_
 #define _SYS_MEMOBJ_H_
@@ -27,9 +40,17 @@
 
 #define MEMOBJ_RDONLY   0x1             /* in a handle's badge */
 #define MEMOBJ_MAX      (256ul << 20)   /* the largest object, in bytes */
+#define MEMOBJ_DISCARD_MAX (2ul << 30)  /* ... the largest discardable one */
+
+/* memobj_create flags. */
+#define MEMOBJ_DISCARDABLE 0x1          /* a cache the kernel may take pages of */
+
+/* memobj_write flags. */
+#define MEMOBJ_FILL     0x1             /* give back pages taken back, zeroed, first */
 
 #ifdef _KERNEL
 #include <sys/kobj.h>
+#include <sys/queue.h>
 #include <sys/types.h>
 
 struct domain;
@@ -37,11 +58,26 @@ struct domain;
 struct memobj {
 	struct kobj mo_kobj;    /* must be first */
 	size_t mo_npages;
-	paddr_t *mo_pages;
+	paddr_t *mo_pages;              /* (discardable: 0 if not there, MO_REF if read) */
 	struct domain *mo_domain;       /* where it was made: charged for it */
+	bool mo_discardable;
+	bool mo_busy;                   /* being copied: no page is taken back */
+	size_t mo_hand;                 /* where the clock stopped in it */
+	LIST_ENTRY(memobj) mo_dlink;    /* on the list of discardable objects */
 };
 
+#define MO_REF 0x1                      /* in mo_pages: read since the hand passed */
+
 void memobj_free(struct kobj *o);
+
+/*
+ * Out of memory: take back pages of discardable objects, wanting n.
+ * Returns how many were freed (0: none left to take).
+ */
+size_t memobj_reclaim(size_t n);
+
+/* Pages that discardable objects hold now. */
+size_t memobj_cached(void);
 #endif
 
 #endif

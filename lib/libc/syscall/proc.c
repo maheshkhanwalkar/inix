@@ -287,7 +287,8 @@ long lx_sysinfo(struct sysinfo *info)
 	struct sys_sysinfo si;
 	sys_sysinfo(&si);
 	*info = (struct sysinfo){ .uptime = si.uptime_ns / 1000000000, .totalram = si.mem_total,
-				  .freeram = si.mem_free, .procs = si.nprocs, .mem_unit = 1 };
+				  .freeram = si.mem_free,
+				  .bufferram = (uint64_t)si.mem_cached_kib << 10, .procs = si.nprocs, .mem_unit = 1 };
 	return 0;
 }
 

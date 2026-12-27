@@ -114,5 +114,7 @@ long sys_vm_alloc_dma(struct trap_frame *f);
 long sys_memobj_create(struct trap_frame *f);
 long sys_memobj_size(struct trap_frame *f);
 long sys_vm_map_obj(struct trap_frame *f);
+long sys_memobj_read(struct trap_frame *f);
+long sys_memobj_write(struct trap_frame *f);
 
 #endif

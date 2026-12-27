@@ -85,7 +85,9 @@
 #define SYS_domain_info     74   /* (struct domain_info *): our domain's limits */
 #define SYS_realtime        75   /* () -> the time of day, ns since 1970 (<sys/clock.h>) */
 #define SYS_clock_adjust    76   /* (CLOCK_*, ns, struct clock_state *): change it (SPAWN_CLOCK) */
-#define SYS_MAXSYSCALL      77
+#define SYS_memobj_read     77   /* (handle, offset, buf, len) */
+#define SYS_memobj_write    78   /* (handle, offset, buf, len, MEMOBJ_FILL or 0) */
+#define SYS_MAXSYSCALL      79
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */
