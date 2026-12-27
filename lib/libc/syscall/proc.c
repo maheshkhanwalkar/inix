@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <sys/times.h>
@@ -183,6 +184,27 @@ long lx_getpgid(int pid)
 long lx_setpgid(int pid, int pgid)
 {
 	return sys_setpgid(pid, pgid);
+}
+
+/*
+ * prctl: what is so here already.  Nothing can trace a process or dump
+ * its core (it is never "dumpable"), and no program gains privileges by
+ * exec (there are no set-user-id programs).  The rest: EINVAL.
+ */
+long lx_prctl(int option, unsigned long arg)
+{
+	switch (option) {
+	case PR_SET_DUMPABLE:
+		return arg <= 1 ? 0 : -EINVAL;
+	case PR_GET_DUMPABLE:
+		return 0;
+	case PR_SET_NO_NEW_PRIVS:
+		return arg == 1 ? 0 : -EINVAL;
+	case PR_GET_NO_NEW_PRIVS:
+		return 1;
+	default:
+		return -EINVAL;
+	}
 }
 
 long lx_setsid(void)

@@ -120,6 +120,7 @@ long lx_getrandom(void *buf, size_t n, unsigned flags);
 long lx_getpid(void);
 long lx_setpgid(int pid, int pgid);
 long lx_setsid(void);
+long lx_prctl(int option, unsigned long arg);
 _Noreturn long lx_exit(int status);     /* the thread */
 
 /* signal.c */

@@ -193,6 +193,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_symlink:       return lx_symlinkat(P(a), AT_FDCWD, P(b));
 	case SYS_symlinkat:     return lx_symlinkat(P(a), b, P(c));
 	case SYS_umask:         return lx_umask(a);
+	case SYS_prctl:         return lx_prctl(a, b);
 	case SYS_chdir:         return lx_chdir(P(a));
 	case SYS_fchdir:        return lx_fchdir(a);
 	case SYS_getcwd:        return lx_getcwd(P(a), b);
