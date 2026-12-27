@@ -402,6 +402,38 @@ static struct poller *poller(void)
 	return p;
 }
 
+/* Is a descriptor in fds more than once? */
+static bool has_dups(const struct pollfd *fds, nfds_t n)
+{
+	uint64_t seen[WORDS] = { 0 };
+	for (nfds_t i = 0; i < n; i++) {
+		int fd = fds[i].fd;
+		if (fd < 0 || fd >= FD_MAX)
+			continue;
+		if (HAS(seen, fd))
+			return true;
+		ADD(seen, fd);
+	}
+	return false;
+}
+
+/* The events of all of fd's entries. */
+static unsigned all_events(const struct pollfd *fds, nfds_t n, int fd)
+{
+	unsigned events = 0;
+	for (nfds_t i = 0; i < n; i++)
+		if (fds[i].fd == fd)
+			events |= fds[i].events;
+	return events;
+}
+
+/*
+ * A descriptor may be in fds more than once (ssh polls its connection
+ * for reading and for writing in two entries).  Its server is asked for
+ * all of their events each time: the watch is one, under one watcher
+ * id, and an ask for fewer would take the others' away.  Each entry
+ * gets its own events of the answer.
+ */
 long lx_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *ts, const sigset_t *mask,
 	      size_t masksize)
 {
@@ -412,6 +444,7 @@ long lx_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *ts, const sig
 		return -ENOMEM;
 	if (n > FD_MAX)
 		return -EINVAL;
+	bool dups = has_dups(fds, n);
 	for (;;) {
 		long count = 0;
 		for (nfds_t i = 0; i < n; i++) {
@@ -431,7 +464,8 @@ long lx_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *ts, const sig
 				continue;
 			}
 			unsigned want = fds[i].events;
-			fds[i].revents = from_server(ask(of, to_server(want), BIT(fd),
+			unsigned all = dups ? all_events(fds, n, fd) : want;
+			fds[i].revents = from_server(ask(of, to_server(all), BIT(fd),
 							 watcher(p->owner, fd), p->ep),
 						     want | EPOLLERR | EPOLLHUP);
 			of_put(of);

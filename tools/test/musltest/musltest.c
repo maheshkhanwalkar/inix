@@ -360,6 +360,29 @@ static void handler(int sig)
 	got = sig;
 }
 
+static void *write_later(void *arg)
+{
+	usleep(100000);
+	write(*(int *)arg, "z", 1);
+	return NULL;
+}
+
+/* One descriptor in two entries, its input waited for in the first (as ssh polls). */
+static void poll_twice(void)
+{
+	int fds[2];
+	pthread_t t;
+	if (pipe(fds) < 0)
+		return;
+	struct pollfd pf[2] = { { .fd = fds[0], .events = POLLIN }, { .fd = fds[0] } };
+	pthread_create(&t, NULL, write_later, &fds[1]);
+	check("poll: one descriptor twice, woken for the first entry's events",
+	      poll(pf, 2, 3000) == 1 && (pf[0].revents & POLLIN) && pf[1].revents == 0);
+	pthread_join(t, NULL);
+	close(fds[0]);
+	close(fds[1]);
+}
+
 static void processes(void)
 {
 	struct sigaction sa = { .sa_handler = handler };
@@ -389,6 +412,7 @@ static void processes(void)
 	check("poll: readable", poll(&pf, 1, 1000) == 1 && (pf.revents & POLLIN));
 	close(fds[0]);
 	close(fds[1]);
+	poll_twice();
 	nonblocking();
 }
 

@@ -16,7 +16,9 @@
 #include <pthread.h>
 #include <poll.h>
 #include <sys/epoll.h>
+#include <netinet/in.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -566,6 +568,49 @@ static void polled(void)
 	close(b[1]);
 }
 
+/*
+ * A TCP connection polled by the parent, then by a forked child, which
+ * writes and reads it (as sshd's session process does, forked from the
+ * monitor that polled the connection before it).
+ */
+static void tcp_polled(void)
+{
+	int one = 1, st;
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(2300),
+				 .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	int l = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0);
+	setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	if (bind(l, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(l, 1) < 0 ||
+	    connect(c, (struct sockaddr *)&a, sizeof(a)) < 0) {
+		check("a TCP connection to ourselves", false);
+		return;
+	}
+	int s = accept(l, NULL, NULL);
+	char buf[8] = "";
+	struct pollfd pf = { .fd = s, .events = POLLIN };
+	write(c, "x", 1);
+	check("TCP: the parent polls its end", poll(&pf, 1, 5000) == 1 && read(s, buf, 1) == 1);
+
+	pid_t pid = fork();
+	if (pid == 0) {
+		struct pollfd p = { .fd = s, .events = POLLIN | POLLOUT };
+		bool ok = poll(&p, 1, 5000) == 1 && (p.revents & POLLOUT) &&
+			  write(s, "hello", 5) == 5;
+		p.events = POLLIN;
+		ok = ok && poll(&p, 1, 5000) == 1 && read(s, buf, 1) == 1 && buf[0] == 'y';
+		_exit(ok ? 0 : 1);
+	}
+	pf = (struct pollfd){ .fd = c, .events = POLLIN };
+	check("then a forked child's write arrives",
+	      poll(&pf, 1, 5000) == 1 && read(c, buf, sizeof(buf)) == 5 && !memcmp(buf, "hello", 5));
+	write(c, "y", 1);
+	check("and its poll hears of what comes",
+	      waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	close(s);
+	close(c);
+	close(l);
+}
+
 static volatile int shared_word;
 
 /*
@@ -693,6 +738,7 @@ int main(int argc, char **argv)
 	exec_in_place(argv[0]);
 	vforked();
 	polled();
+	tcp_polled();
 	exec_alone(argv[0]);
 	printf("forktest: %d failed\n", failures);
 	return failures != 0;
