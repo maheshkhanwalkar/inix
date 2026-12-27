@@ -3,7 +3,8 @@
  *
  *   - retransmission timeouts from measured round trips (RFC 6298),
  *     backing off exponentially;
- *   - slow start, congestion avoidance and fast retransmit (RFC 5681);
+ *   - slow start, congestion avoidance and fast retransmit (RFC 5681),
+ *     the window growing by the bytes acknowledged (RFC 3465);
  *   - Nagle's algorithm (off with TCP_NODELAY);
  *   - segments that arrive early are kept until the gap is filled;
  *   - zero windows are probed;
@@ -88,6 +89,7 @@ struct tcb {
 	uint32_t mss;
 	uint8_t snd_scale, rcv_scale;   /* window scales: the peer's, ours (0: none) */
 	uint32_t cwnd, ssthresh;
+	uint32_t ca_acked;              /* bytes acknowledged towards cwnd's next segment */
 	int dupacks;
 
 	/* Receiving. */
@@ -933,12 +935,22 @@ static bool ack_input(struct tcb *tp, uint32_t seq, uint32_t ack, uint32_t win, 
 		}
 	} else {
 		uint32_t acked = ack - tp->snd_una;
-		if (tp->dupacks >= 3)
+		/*
+		 * The congestion window grows by the bytes acknowledged
+		 * (RFC 3465), not by acknowledgements: an inet peer
+		 * acknowledges each batch of frames once, so one may cover
+		 * many segments.  In slow start, by what it covers (RFC
+		 * 3465's limit of two segments an ACK would undo that);
+		 * after, by a segment for each window's worth.
+		 */
+		if (tp->dupacks >= 3) {
 			tp->cwnd = tp->ssthresh;        /* recovered */
-		else if (tp->cwnd < tp->ssthresh)
-			tp->cwnd += umin(acked, tp->mss);
-		else
-			tp->cwnd += umax(1, tp->mss * tp->mss / tp->cwnd);
+		} else if (tp->cwnd < tp->ssthresh) {
+			tp->cwnd += acked;
+		} else if ((tp->ca_acked += acked) >= tp->cwnd) {
+			tp->ca_acked -= tp->cwnd;
+			tp->cwnd += tp->mss;
+		}
 		tp->cwnd = umin(tp->cwnd, 1u << 30);
 		tp->dupacks = 0;
 		if (tp->timing && SEQ_GT(ack, tp->rtt_seq)) {

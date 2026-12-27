@@ -118,7 +118,8 @@ Inix is a hobby system, and has gaps.  The main ones:
   parent must be changed to spawn it.  Programs are linked statically:
   there are no shared libraries and no `dlopen`.
 - **Networking.**  TCP has no selective acknowledgements or
-  timestamps, so it recovers from losses slowly.  IP fragments are dropped.  IPv6 has no duplicate address
+  timestamps, and Reno's congestion control, so it is slow on lossy
+  paths.  IP fragments are dropped.  IPv6 has no duplicate address
   detection, MLD, privacy addresses or DHCPv6.  Wi-Fi uses legacy
   rates only (54 Mb/s), without WPA3-only networks or roaming.
 - **Local sockets** have names that are not files, so directory

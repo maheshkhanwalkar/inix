@@ -143,19 +143,28 @@ one, and one that loses, reorders and duplicates frames:
 `-m send` and `-m recv` move data one way only, the far end checking
 it, which is how to measure throughput:
 
-| One way, 8 MB, one connection | 64 KiB windows | Scaled windows |
-|---|---|---|
-| 20 ms round trip | 2.2 MB/s | 6.3 MB/s |
-| 50 ms round trip | 0.89 MB/s | 2.6 MB/s |
-| 1% loss, 20 ms round trip | 0.36 MB/s | 0.35 MB/s |
+| One way, 8 MB, one connection | 64 KiB windows | Scaled windows | And counting bytes |
+|---|---|---|---|
+| 20 ms round trip | 2.2 MB/s | 6.3 MB/s | 18 MB/s |
+| 50 ms round trip | 0.89 MB/s | 2.6 MB/s | 7.8 MB/s |
+| 1% loss, 20 ms round trip | 0.36 MB/s | 0.35 MB/s | 0.85 MB/s |
+
+The last column is the congestion window growing by the bytes each
+acknowledgement covers (RFC 3465) rather than by a segment for each:
+inet acknowledges a batch of frames at once, so counting
+acknowledgements held the sender back.  With loss, the limit is Reno's
+own: each loss halves the window, so a path that loses p of its
+segments carries about 1.2 MSS / (RTT × √p), whatever the link.
 
 ### 16.3.5. What is not done
 
 - IP fragments are dropped, and inet never sends any (it sets "don't
   fragment").
 - TCP timestamps, selective acknowledgements, urgent data and
-  keepalives.  Without SACK, losses are mostly recovered by timeout,
-  which is slow.
+  keepalives.  Congestion control is Reno's, which halves the window
+  at each loss, so lossy paths run far below the link's speed.  (SACK
+  and NewReno were tried, and gained under 20% on the harness: the
+  halving, not the recovery, is the limit.)
 - IPv6 duplicate address detection, multicast listener reports (MLD),
   privacy addresses, DHCPv6, and more than one default router.
 
