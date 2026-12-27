@@ -145,10 +145,9 @@ Inix as Linux with musl (the target triple is
 `x86_64-inix-linux-musl` or `aarch64-inix-linux-musl`), so configure
 scripts work with `--host`.  What to watch for:
 
-- **`exec` is a new process.**  `fork` is real (copy-on-write), but
-  `exec` starts the program as a new process, which the caller waits
-  for and then exits as: the program's pid is not the caller's
-  (Chapter 19).
+- **epoll sets after `fork`.**  `fork`, `vfork` and `exec` are as on
+  Unix, but an epoll set is each process's own after a fork, rather
+  than one instance shared (Chapter 19).
 - **Static linking only.**  There are no shared libraries and no
   `dlopen`.  `devel/pkgconf`'s `pkg-config` gives static link flags by
   default.

@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <poll.h>
+#include <sys/epoll.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -478,6 +480,47 @@ static void exec_in_place(const char *self)
 	pthread_join(t, NULL);
 }
 
+/*
+ * An epoll set and poll across fork: each process's its own, each
+ * hearing of its files (the child's own endpoints, the parent's watches
+ * left alone).
+ */
+static void polled(void)
+{
+	int a[2], b[2], st;
+	pipe(a);
+	pipe(b);
+	int ep = epoll_create1(0);
+	struct epoll_event ev = { .events = EPOLLIN, .data.u32 = 1 }, got;
+	epoll_ctl(ep, EPOLL_CTL_ADD, a[0], &ev);
+	check("epoll before fork: nothing ready", epoll_wait(ep, &got, 1, 0) == 0);
+
+	pid_t pid = fork();
+	if (pid == 0) {
+		/* Told to go on (b), then waits for a[0] with epoll, and with poll. */
+		char c;
+		struct pollfd pf = { .fd = b[0], .events = POLLIN };
+		bool ok = poll(&pf, 1, 5000) == 1 && read(b[0], &c, 1) == 1;
+		ok = ok && epoll_wait(ep, &got, 1, 5000) == 1 && got.data.u32 == 1;
+		_exit(ok ? 0 : 1);
+	}
+	usleep(50000);
+	write(b[1], "x", 1);
+	usleep(50000);
+	write(a[1], "y", 1);
+	check("the child's epoll and poll hear of their files",
+	      waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+	check("and ours still", epoll_wait(ep, &got, 1, 1000) == 1 && got.data.u32 == 1);
+	char c;
+	read(a[0], &c, 1);
+	check("then nothing again", epoll_wait(ep, &got, 1, 0) == 0);
+	close(ep);
+	close(a[0]);
+	close(a[1]);
+	close(b[0]);
+	close(b[1]);
+}
+
 static volatile int shared_word;
 
 /*
@@ -603,6 +646,7 @@ int main(int argc, char **argv)
 	threads();
 	exec_in_place(argv[0]);
 	vforked();
+	polled();
 	exec_alone(argv[0]);
 	printf("forktest: %d failed\n", failures);
 	return failures != 0;

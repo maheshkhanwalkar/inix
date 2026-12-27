@@ -114,6 +114,7 @@ extern int __log_handle;                /* (syslog.c) */
 
 /* epoll.c, mem.c */
 void epoll_free(struct epoll *e);
+void epoll_atfork(struct ofile *of);    /* fork's child: of's set, or (NULL) poll's */
 long memfd_truncate(struct ofile *of, off_t len);
 
 #endif

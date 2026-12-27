@@ -57,11 +57,6 @@ where the term is described.
 : A single open file shown at a path in a namespace, such as a
   session's `/dev/tty`.  (Chapter 14)
 
-**ghost**
-: The exited child that the C library's `vfork` emulation leaves when
-  a vfork child exits instead of exec'ing: a pid `waitpid` reports,
-  with no process behind it.  (Chapter 19)
-
 **handle**
 : A small integer indexing a process's handle table, naming a kernel
   object: a process, an endpoint, a device resource or a memory object.

@@ -84,10 +84,20 @@ static void of_release(struct ofile *of)
 	free(of);
 }
 
+/* Is fd the first descriptor of its open file in t? */
+static bool first(const struct fdtab *t, int fd)
+{
+	for (int i = 0; i < fd; i++)
+		if (t->of[i] == t->of[fd])
+			return false;
+	return true;
+}
+
 /*
  * fork (fork.c): the table is not changed under it (-1), and is ours
  * again after (0, in the parent); in the child (1), which has only the
- * forking thread, no other thread holds a lock of it, or of an open file.
+ * forking thread, no other thread holds a lock of it, or of an open file,
+ * and its epoll sets and poll need endpoints of their own (epoll.c).
  */
 void fd_atfork(int who)
 {
@@ -98,9 +108,15 @@ void fd_atfork(int who)
 	} else {
 		struct fdtab *t = T();
 		table_lock[0] = 0;
-		for (int fd = 0; fd < FD_MAX; fd++)
-			if (t->of[fd])
-				t->of[fd]->lock[0] = 0;
+		for (int fd = 0; fd < FD_MAX; fd++) {
+			struct ofile *of = t->of[fd];
+			if (!of)
+				continue;
+			of->lock[0] = 0;
+			if (of->type == OF_EPOLL && first(t, fd))
+				epoll_atfork(of);
+		}
+		epoll_atfork(NULL);
 	}
 }
 

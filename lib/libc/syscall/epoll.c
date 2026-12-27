@@ -17,6 +17,12 @@
  * the files that fired, were added or changed, or (level-triggered)
  * were reported last time.  poll and select ask all their files each
  * call, then wait, with one endpoint for each thread.
+ *
+ * A forked child cannot hear on its parent's endpoints, and must not
+ * replace its parent's watches: it has endpoints of its own, and its
+ * pid in its watcher ids, and each epoll set asks all its files again
+ * (epoll_atfork).  The sets are then the child's, not shared as Linux
+ * shares them.
  */
 #include <errno.h>
 #include <poll.h>
@@ -46,9 +52,10 @@ static unsigned new_owner(void)
 	return a_fetch_add((volatile int *)&next_owner, 1) & 0xfffff;
 }
 
+static uint64_t pid;            /* ours, once asked (0 again in a forked child) */
+
 static uint64_t watcher(unsigned owner, int fd)
 {
-	static uint64_t pid;
 	if (!pid)
 		pid = sys_getpid();
 	return pid << 32 | (uint64_t)owner << 12 | fd;
@@ -346,9 +353,38 @@ static void poller_free(void *p)
 	free(p);
 }
 
+static bool poll_keyed;
+
 static void poll_init(void)
 {
-	pthread_key_create(&poll_key, poller_free);
+	poll_keyed = pthread_key_create(&poll_key, poller_free) == 0;
+}
+
+/*
+ * fork's child (fork.c): fresh endpoints, for the forking thread's poll
+ * and for each epoll set of=*, whose members are all asked again at the
+ * next wait.  (The copies of the parent's endpoints are closed.)
+ */
+void epoll_atfork(struct ofile *of)
+{
+	if (!of) {
+		pid = 0;
+		struct poller *p = poll_keyed ? pthread_getspecific(poll_key) : NULL;
+		if (p) {
+			sys_handle_close(p->ep);
+			p->ep = sys_endpoint_create();
+			if (p->ep < 0) {
+				pthread_setspecific(poll_key, NULL);
+				free(p);
+			}
+		}
+		return;
+	}
+	struct epoll *e = of->epoll;
+	e->lock[0] = 0;
+	sys_handle_close(e->ep);
+	of->handle = e->ep = sys_endpoint_create();     /* (failing: waits fail) */
+	memcpy(e->recheck, e->members, sizeof(e->recheck));
 }
 
 static struct poller *poller(void)

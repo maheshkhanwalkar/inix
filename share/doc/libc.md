@@ -13,8 +13,8 @@ After reading this chapter, you will know:
 - how musl's Linux system calls become Inix system calls and messages;
 - how descriptors, paths and file offsets work without a kernel to keep
   them;
-- how processes are started, how `fork` works, and how `vfork` and
-  `exec` are emulated;
+- how processes are started, and what libc adds to the kernel's
+  `fork`, `vfork` and `exec`;
 - how threads, cancellation and epoll work;
 - what is missing, and why.
 
@@ -166,32 +166,36 @@ locks around the system call; Inix's copy of it
 - `setpgid` and `setsid` work in the child (`setsid` gives it a group
   of its own: there is one session).
 
+- the child's epoll sets and the forking thread's `poll` get endpoints
+  of their own, since a process cannot receive on another's, and the
+  sets ask all their files again at the next wait.  A set is then each
+  process's own, where on Linux parent and child share one instance.
+
 `mmap` of shared anonymous memory makes a memory object, so that it
 stays shared with the children forked.
 
-`vfork` is still the C library's (`lib/libc/syscall/vfork.c`), for a
-child that sets itself up and execs, or exits:
+`execve` is the kernel's exec (`spawn` with `SPAWN_EXEC`, Section
+11.5.2), given the startup block a spawned program would get: the
+descriptors not marked close-on-exec, the directory, the signals
+ignored and blocked.  The program takes the process's place, pid and
+all.
 
-1. `vfork` saves what exec would pass on and where it was called from,
-   as `setjmp` does, and returns 0.  The "child" runs in the parent's
-   own process and memory.
-2. What the child changes, its descriptors, directory, umask, signals
-   and environment, it changes for real.
-3. Its `execve` spawns a new process with what it has then.  The
-   parent's state is put back, and `vfork` returns again, with the new
-   process's pid.
-4. A child that exits instead of exec'ing leaves a *ghost*: an exited
-   child that `waitpid` reports, with a pid of its own (at or above
-   0x40000000), and no process.
+`vfork` is the kernel's fork with `FORK_VFORK`: the child is a process
+of its own, but runs on its parent's memory while the thread that
+vforked waits.  What libc keeps in that memory and a vfork child
+changes as it sets itself up is kept apart (`lib/libc/syscall/vfork.c`):
 
-A vfork child that goes on beside its parent runs to its end before
-the parent continues, and since its memory is the parent's, whatever
-else it changes stays changed: such a program wants `fork`.  Only one
-thread vforks at a time.
+- the child has a descriptor table of its own, a copy of the parent's
+  that only the vforking thread sees, so the parent's other threads go
+  on with theirs.  The files it opens are the child's (their handles
+  are in its handle table); when it is done, the parent forgets them;
+- the parent's directory and umask are put back when the child is done;
+- what the child's exec reads the program into is freed by the parent
+  afterwards, as the exec does not return.
 
-`exec` outside a vfork child, in a forked child as in any process,
-starts the program as a new process, waits for it, and exits as it
-did: the program has a pid of its own, not the process's.
+What else the child changes in memory stays changed, as vfork's rule
+has it.  `exit` in a vfork child is `_exit`.  Only one thread of a
+process vforks at a time.
 
 ## 19.6. Threads
 
@@ -261,7 +265,6 @@ is no frequency to discipline.
 
 ## 19.9. What is missing
 
-- an `exec` that keeps the process (Section 19.5.2);
 - shared libraries and `dlopen`: programs are static;
 - set-user-id programs: authd and cron do what they are for;
 - passing descriptors or credentials over local sockets (`SCM_RIGHTS`,

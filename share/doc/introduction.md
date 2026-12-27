@@ -98,7 +98,7 @@ where.
 | Networking | Intel e1000 and e1000e Ethernet; Intel Wireless 3165 (WPA2 with `wpa_supplicant`); IPv4 and IPv6, TCP, UDP, ICMP, DHCP and SLAAC; local sockets |
 | Input and output | A framebuffer console with four terminals, the serial line, PS/2 and USB keyboards and mice, keymaps with dead keys |
 | Protection | Users and groups, file permissions, `sudo`, per-process namespaces, jails with resource limits and their own network, DMA confined by the IOMMU (VT-d, AMD-Vi) |
-| C library | musl 1.2.5: POSIX threads, sockets, epoll, `posix_spawn`, `fork`, and a `vfork` for children that `exec` |
+| C library | musl 1.2.5: POSIX threads, sockets, epoll, `posix_spawn`, `fork`, `vfork`, `exec` |
 | Software | A ports tree with LLVM (clang, lld), git, curl, Lua, SQLite, xz and others; programs can be built on Inix itself |
 
 ## 1.6. Limitations
@@ -112,10 +112,9 @@ Inix is a hobby system, and has gaps.  The main ones:
   system call, such as spawning a large program, delays other CPUs
   that want the lock.  Memory is never paged out: when it runs short,
   only the file systems' data cache is taken back.
-- **Processes.**  `exec` starts the program as a new process rather
-  than in the caller's place, so the program has a pid of its own.
-  Programs are linked statically: there are no shared libraries and no
-  `dlopen`.
+- **Processes.**  Programs are linked statically: there are no shared
+  libraries and no `dlopen`.  After `fork`, an epoll set is each
+  process's own, not one instance shared.
 - **Networking.**  TCP has no selective acknowledgements or
   timestamps, and Reno's congestion control, so it is slow on lossy
   paths.  IP fragments are dropped.  IPv6 has no duplicate address
