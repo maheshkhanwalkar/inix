@@ -26,6 +26,7 @@ static bool notrunc, sync_blocks, noerror, do_fsync, quiet, progress;
 static long long in_full, in_part, out_full, out_part, bytes;
 static struct timespec started;
 
+/* fmt has two %s: arg, then what errno says. */
 static void die(const char *fmt, const char *arg)
 {
 	fprintf(stderr, "dd: ");
@@ -79,8 +80,10 @@ static void write_out(int fd, const char *buf, size_t n)
 		ssize_t w = write(fd, buf, n);
 		if (w < 0 && errno == EINTR)
 			continue;
+		if (w == 0)
+			errno = ENOSPC;         /* (nothing written: no room) */
 		if (w <= 0)
-			die("write: %s", errno ? "" : "nothing written");
+			die("%s: %s", "write");
 		if ((long long)w == obs)
 			out_full++;
 		else
@@ -168,7 +171,7 @@ int main(int argc, char **argv)
 		free(junk);
 	}
 	if (seek && lseek(out, seek * obs, SEEK_CUR) < 0)
-		die("seek: %s", "");
+		die("%s: %s", "seek");
 
 	clock_gettime(CLOCK_MONOTONIC, &started);
 	char *ibuf = malloc(ibs), *obuf = malloc(obs);
@@ -225,7 +228,7 @@ int main(int argc, char **argv)
 	if (ofill)
 		write_out(out, obuf, ofill);
 	if (do_fsync && fsync(out) < 0)
-		die("fsync: %s", "");
+		die("%s: %s", "fsync");
 	if (progress)
 		fputc('\n', stderr);
 	report();
