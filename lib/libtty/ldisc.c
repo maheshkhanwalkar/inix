@@ -131,10 +131,16 @@ void ldisc_input(struct ldisc *t, const char *buf, size_t len)
 
 /* --------------------------------------------------------------- readers */
 
-/* May this reader have input now? */
+/*
+ * May this reader have input now?  Job control is among the groups of
+ * the terminal's session, that of whoever set its foreground group: a
+ * process of another session (a terminal multiplexer's server, reading
+ * its client's terminal) reads when it likes, as on Unix a process
+ * whose controlling terminal this is not.
+ */
 static bool foreground(const struct ldisc *t, const struct ldisc_reader *r)
 {
-	return t->fg_pgrp <= 0 || r->pgid == t->fg_pgrp;
+	return t->fg_pgrp <= 0 || r->pgid == t->fg_pgrp || r->sid != t->sid;
 }
 
 static void drop_reader(struct ldisc *t, int i)
@@ -205,7 +211,7 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 			return -EAGAIN;
 		struct ldisc_reader r = { req->token,
 					  req->w[1] < LDISC_INPUT ? req->w[1] : LDISC_INPUT,
-					  sys_getpgid(pid) };
+					  sys_getpgid(pid), sys_getsid(pid) };
 		if (!foreground(t, &r) && !t->hungup) {
 			sys_kill(-r.pgid, SIGTTIN);     /* a background job: stop it */
 			if (req->w[2] & IO_NOWAIT)
@@ -236,9 +242,13 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 		case IOCTL_TTY_RAW:
 			t->raw = req->w[1] != 0;
 			return 0;
-		case IOCTL_TTY_SETPGRP:
+		case IOCTL_TTY_SETPGRP: {
+			struct cred cr;
+			int pid = sys_ipc_cred(req->token, &cr);
 			t->fg_pgrp = req->w[1];
+			t->sid = pid > 0 ? sys_getsid(pid) : 0;
 			return 0;
+		}
 		case IOCTL_TTY_GETPGRP:
 			reply->w[1] = t->fg_pgrp;
 			return 0;

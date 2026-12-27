@@ -34,6 +34,7 @@ struct ldisc_reader {
 	uint64_t token;
 	size_t max;
 	int pgid;                       /* the reader's process group */
+	int sid;                        /* ... and session */
 };
 
 struct ldisc {
@@ -54,6 +55,7 @@ struct ldisc {
 	bool raw;
 	int esc_state;                  /* swallowing an escape sequence */
 	int fg_pgrp;                    /* foreground process group, 0: none */
+	int sid;                        /* the session of whoever set it */
 	bool hungup;                    /* the other side is gone: reads end */
 
 	struct ldisc_reader readers[LDISC_READERS];

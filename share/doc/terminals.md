@@ -146,7 +146,11 @@ than a layer of its own.
 - **Only the foreground process group reads.**  Others get `SIGTTIN`,
   which stops them, and their reads wait until they are in the
   foreground.  The shell sets the foreground group to the job it waits
-  for, which is what `jobs`, `fg` and `bg` work with.
+  for, which is what `jobs`, `fg` and `bg` work with.  This is among
+  the groups of the terminal's session: that of whoever set the
+  foreground group.  A process of another session reads when it likes,
+  as on Unix one whose controlling terminal this is not: a terminal
+  multiplexer's server, reading the terminal its client handed it.
 - **Readers that find no input wait**: the server defers their reply
   until input comes.
 - **For epoll** a terminal is always writable, and readable when a read
