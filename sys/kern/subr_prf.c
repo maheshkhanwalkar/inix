@@ -36,11 +36,36 @@ void console_register(struct console *con)
 	klog_unlock(flags);
 }
 
+/*
+ * A server has the consoles of this name (NULL: none): from the next
+ * record on, which is returned, they are its to write.  (A device two
+ * writers share mixes their output character by character.)
+ */
+uint64_t console_release(const char *name)
+{
+	unsigned long flags = klog_lock();
+	for (struct console *c = consoles; c; c = c->next)
+		if (name && strcmp(c->name, name) == 0)
+			c->released = true;
+	uint64_t seq = klog_next_seq();
+	klog_unlock(flags);
+	return seq;
+}
+
+/* The machine stops: what the kernel says last, it writes itself. */
+void console_reclaim(void)
+{
+	unsigned long flags = klog_lock();
+	for (struct console *c = consoles; c; c = c->next)
+		c->released = false;
+	klog_unlock(flags);
+}
+
 /* (Under the buffer's lock.) */
 void console_write(const char *buf, size_t len)
 {
 	for (struct console *c = consoles; c; c = c->next)
-		if (c->enabled)
+		if (c->enabled && (!c->released || panicking))
 			c->write(c, buf, len);
 }
 

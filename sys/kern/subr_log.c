@@ -130,6 +130,12 @@ void klog_putc(char c)
 }
 
 /* The records a console registered now should show (under the lock). */
+/* The next record's number.  (Under klog_lock.) */
+uint64_t klog_next_seq(void)
+{
+	return klog_seq;
+}
+
 void klog_replay(void (*write)(void *arg, const char *buf, size_t len), void *arg)
 {
 	char text[KLOG_TEXT_MAX];

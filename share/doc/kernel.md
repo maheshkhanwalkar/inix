@@ -78,8 +78,11 @@ from the firmware.  `kmain` (`sys/kern/init_main.c`) then:
 
 The kernel's messages go to its message buffer (Section 11.17), which
 shows them on the serial line and framebuffer.  Once the console
-server takes the screen it calls `console_release`; after that the
-framebuffer console draws only a panic, which takes the screen back.
+server takes the screen and the serial port it calls `console_release`
+for each; after that the kernel writes there only a panic, which takes
+them back, and the server shows the buffer's records itself.  (Two
+writers on one serial port mix their output a character at a time: a
+log line written in the middle of a shell's prompt broke both.)
 
 ## 11.4. Memory
 
@@ -588,8 +591,9 @@ they are written, since `printf` runs under locks an endpoint cannot be
 touched under.  Root may have four endpoints watching.
 
 The kernel's consoles, the serial line and the framebuffer, show the
-records at the console level or more urgent; the console server shows
-the same on its first terminal.  The level is `info` at first, leaving
+records at the console level or more urgent, until the console server
+takes them over (`console_release`, Section 11.3), which shows the same
+on its first terminal and the serial port.  The level is `info` at first, leaving
 out `debug`.  `klog_level` sets it (root alone) or asks it: `dmesg -n`.
 A panic is shown whatever the level.
 

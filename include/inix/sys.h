@@ -267,8 +267,8 @@ static inline long sys_set_tls(void *base)
 static inline long sys_proc_watch(int proc, int ep, uint64_t bits)
 { return __inix_syscall3(SYS_proc_watch, proc, ep, bits); }
 
-static inline long sys_console_release(void)
-{ return __inix_syscall0(SYS_console_release); }
+static inline long sys_console_release(unsigned what)
+{ return __inix_syscall1(SYS_console_release, what); }
 
 /* Credentials (see <sys/ucred.h>). */
 static inline long sys_getcred(struct cred *cr)

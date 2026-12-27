@@ -12,10 +12,13 @@ struct console {
 	const char *name;
 	void (*write)(struct console *con, const char *buf, size_t len);
 	bool enabled;
+	bool released;          /* a server has it: written only in a panic */
 	struct console *next;
 };
 
 void console_register(struct console *con);
+uint64_t console_release(const char *name);
+void console_reclaim(void);
 void console_write(const char *buf, size_t len);
 
 /* Framebuffer console (sys/dev/fbcon.c, CONFIG_FB_CONSOLE). */

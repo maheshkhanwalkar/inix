@@ -11,8 +11,10 @@
  * also copied to the first serial port, and takes its input; without a
  * framebuffer it is the only one.  (The serial port is the machine's, as
  * the kernel tells: a PC's 16550 at I/O ports, or ARM's PL011, memory
- * mapped.)  A handle's badge
- * says which terminal it is (CON_OPEN gives one); each speaks the file
+ * mapped.)  The kernel's log lines are ours to show, on terminal 0's
+ * screen and the serial port: one writer, so that they and the
+ * terminal's output come out whole, not mixed character by character.
+ * A handle's badge says which terminal it is (CON_OPEN gives one); each speaks the file
  * protocol.
  *
  * Who may do what goes by badge.  The service handle is in the name
@@ -69,6 +71,7 @@
 #define KLOG_POLL     100000000ull  /* (every 100 ms) */
 
 static uint64_t klog_seq;           /* the next kernel log record for terminal 0 */
+static uint64_t serial_seq = UINT64_MAX;    /* the first that is ours on the serial port */
 static void klog_show(void);
 
 #define NTERMS      4
@@ -403,33 +406,39 @@ static void init_framebuffer(const struct sys_bootinfo *bi)
 	vt_size(&cols, &rows);
 	for (int i = 0; i < NTERMS; i++)
 		terms[i].ld.cols = cols, terms[i].ld.rows = rows;
-	sys_console_release();      /* the kernel stops drawing */
+	sys_console_release(CONSOLE_SCREEN);        /* the kernel stops drawing */
 	klog_show();                /* what the kernel has said so far */
 	vt_show(terms[0].vt);
 }
 
 /*
- * The kernel's message buffer's records, new since we last looked, on
- * terminal 0's screen, those as urgent as the kernel's consoles show
- * (the kernel itself writes them on the serial port): without a serial
- * port, they are seen nowhere else.
+ * The kernel's message buffer's records, new since we last looked, those
+ * as urgent as the kernel's consoles show: on terminal 0's screen (all
+ * of them, from boot), and on the serial port those since we took it
+ * (the kernel wrote the ones before).
  */
 static void klog_show(void)
 {
 	static char klog[32768] __attribute__((aligned(KLOG_ALIGN)));
 	bool any = false;
 	long n;
-	if (!terms[0].vt)
-		return;
 	long level = sys_klog_level(-1);
 	while ((n = sys_klog_read(klog, sizeof(klog), &klog_seq)) > 0) {
 		const struct klog_rec *r = (const void *)klog, *end = (const void *)(klog + n);
 		for (; r < end; r = KLOG_NEXT(r)) {
 			if (KLOG_LEVEL(r->pri) > level)
 				continue;
-			vt_write(terms[0].vt, r->text, r->len);
-			vt_write(terms[0].vt, "\n", 1);
-			any = true;
+			if (r->seq >= serial_seq) {
+				for (unsigned i = 0; i < r->len; i++)
+					serial_putc(r->text[i]);
+				serial_putc('\r');
+				serial_putc('\n');
+			}
+			if (terms[0].vt) {
+				vt_write(terms[0].vt, r->text, r->len);
+				vt_write(terms[0].vt, "\n", 1);
+				any = true;
+			}
 		}
 	}
 	if (any)
@@ -468,8 +477,14 @@ int main(void)
 		serial_enable_input();
 		serial_input();
 	}
-	if (terms[0].vt && sys_klog_watch(endpoint, NOTIFY_KLOG) < 0)
+	if (serial) {
+		long seq = sys_console_release(CONSOLE_SERIAL);
+		if (seq >= 0)
+			serial_seq = seq;
+	}
+	if (sys_klog_watch(endpoint, NOTIFY_KLOG) < 0)
 		thread_create(klog_ticker, NULL, 16384);
+	klog_show();                /* (what came since the screen's) */
 	server_announce(endpoint);
 	server_run(endpoint, buf, sizeof(buf), request);
 }

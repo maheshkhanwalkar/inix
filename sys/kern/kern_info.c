@@ -6,6 +6,7 @@
 #include <sys/cons.h>
 #include <sys/cpu.h>
 #include <sys/errno.h>
+#include <sys/klog.h>
 #include <sys/memobj.h>
 #include <sys/iommu.h>
 #include <sys/kernel.h>
@@ -68,12 +69,16 @@ long sys_bootinfo(struct trap_frame *f)
 	return copyout(&b, (void *)frame_arg(f, 0), sizeof(b));
 }
 
+/* (what: CONSOLE_SCREEN, CONSOLE_SERIAL; see <sys/klog.h>) */
 long sys_console_release(struct trap_frame *f)
 {
+	unsigned what = frame_arg(f, 0);
+
 	if (!(curproc->p_flags & P_DRIVER))
 		return -EPERM;
-	fbcon_disable();
-	return 0;
+	if (what & CONSOLE_SCREEN)
+		fbcon_disable();
+	return console_release(what & CONSOLE_SERIAL ? "serial" : NULL);
 }
 
 /*
@@ -88,6 +93,7 @@ long sys_reboot(struct trap_frame *f)
 		return -EPERM;
 	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
+	console_reclaim();
 	printf("%s\n", how == RB_AUTOBOOT ? "rebooting" :
 	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	clock_shutdown();

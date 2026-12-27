@@ -38,7 +38,7 @@
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
 #define SYS_proc_info       28   /* (after pid, struct proc_info *) -> its pid */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
-#define SYS_console_release 30   /* (): kernel stops drawing on screen [driver] */
+#define SYS_console_release 30   /* (what): kernel stops writing on screen/serial [driver] */
 #define SYS_proc_watch      31   /* (process handle, endpoint, bits): notify on exit */
 #define SYS_getcred         32   /* (struct cred *) */
 #define SYS_setcred         33   /* (const struct cred *)             [root] */
