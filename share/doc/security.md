@@ -225,9 +225,10 @@ that misbehaves:
   first come, first served.  Users in a jail with its own inet share
   one quarter of its sockets between them, as they are all charged to
   the jail's maker.
-- **Memory exhaustion.**  Memory is not reclaimed from servers' caches,
-  and a page that cannot be had raises `SIGBUS` in whoever touched it,
-  which may be a server.
+- **Memory exhaustion.**  Only the file systems' data cache is taken
+  back when memory runs out (the block caches and other servers' memory
+  are not), and past that a page that cannot be had raises `SIGBUS` in
+  whoever touched it, which may be a server.
 - **The big kernel lock** means a process can slow others by making
   long system calls, such as spawning large programs over and over.
 - **No trusted path.**  A program can draw a fake login prompt on its

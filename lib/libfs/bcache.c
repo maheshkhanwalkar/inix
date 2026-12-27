@@ -381,24 +381,32 @@ int bcache_io(uint64_t off, void *buf, size_t len, bool write)
  * whatever wrote the blocks (the block cache, a journal) and whatever
  * the blocks have since become.
  *
- * The cache takes memory as it fills, up to a quarter of the machine's,
- * and only while an eighth is still free: past that, it reuses its own
- * oldest blocks.  It gives nothing back (the kernel cannot ask it to).
+ * The blocks' contents are in a discardable memory object (see
+ * <sys/memobj.h>), each in a slot of whole pages: memory the kernel
+ * takes back, a page at a time, when it runs out.  So the cache may
+ * grow to half of the machine's memory, and take what nothing else is
+ * using; a block whose page was taken is found missing when it is next
+ * read or updated (ENOENT), forgotten, and read again from the disk.
+ * Here are only the table and the list, in which a block keeps its slot
+ * for good.
  *
  * Readers may be several at once; data_lock covers the table, the list
- * and the blocks' contents, which are copied in and out under it.
+ * and the copying in and out of the slots.
  */
 struct dblk {
 	uint64_t blkno;
+	size_t slot;                    /* where in the object its contents are */
 	struct dblk *hnext, *lprev, *lnext;
-	char data[];
 };
+
+#define DPAGE 4096                      /* (the slots' unit) */
 
 static pthread_mutex_t data_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct dblk **dhash;
 static struct dblk dlru;                /* list head: dlru.lnext is the oldest */
 static size_t dbuckets, dcount, dmax;   /* dmax 0: no cache */
-static uint64_t mem_total;
+static size_t dslot;                    /* bytes of the object a block takes */
+static int dobj;                        /* the object */
 
 static void data_init(void)
 {
@@ -406,20 +414,15 @@ static void data_init(void)
 
 	if (bsize > IPC_MAX_BULK || sys_sysinfo(&si) < 0)
 		return;
-	mem_total = si.mem_total;
-	dmax = mem_total / 4 / bsize;
+	dslot = (bsize + DPAGE - 1) / DPAGE * DPAGE;
+	size_t size = si.mem_total / 2 < MEMOBJ_DISCARD_MAX ? si.mem_total / 2 : MEMOBJ_DISCARD_MAX;
+	dmax = size / dslot;
 	for (dbuckets = 64; dbuckets < dmax; dbuckets *= 2)
 		;
-	if (!(dhash = calloc(dbuckets, sizeof(*dhash))))
+	if (!dmax || !(dhash = calloc(dbuckets, sizeof(*dhash))) ||
+	    (dobj = sys_memobj_create(dmax * dslot, MEMOBJ_DISCARDABLE)) < 0)
 		dmax = 0;
 	dlru.lnext = dlru.lprev = &dlru;
-}
-
-/* Whether the cache may take more memory (else it reuses its own). */
-static bool data_may_grow(void)
-{
-	struct sys_sysinfo si;
-	return dcount < dmax && sys_sysinfo(&si) == 0 && si.mem_free > mem_total / 8;
 }
 
 static struct dblk **dbucket(uint64_t blkno)
@@ -427,7 +430,7 @@ static struct dblk **dbucket(uint64_t blkno)
 	return &dhash[(blkno * 0x9e3779b97f4a7c15ull >> 32) & (dbuckets - 1)];
 }
 
-/* (data_lock held, for these four) */
+/* (data_lock held, for these) */
 static struct dblk *dlookup(uint64_t blkno)
 {
 	for (struct dblk *d = *dbucket(blkno); d; d = d->hnext)
@@ -447,13 +450,13 @@ static void dtouch(struct dblk *d)
 	dlru.lprev = d;
 }
 
-/* A block to hold blkno (its contents for the caller to fill), or NULL. */
-static struct dblk *dnew(uint64_t blkno, bool grow)
+/* A block to hold blkno (its contents for the caller to write), or NULL. */
+static struct dblk *dnew(uint64_t blkno)
 {
 	struct dblk *d = NULL;
 
-	if (grow && dcount < dmax && (d = malloc(sizeof(*d) + bsize))) {
-		dcount++;
+	if (dcount < dmax && (d = malloc(sizeof(*d)))) {
+		d->slot = dcount++;
 		d->lprev = d->lnext = d;        /* (for dtouch) */
 	} else if (dlru.lnext != &dlru) {
 		d = dlru.lnext;                 /* the oldest */
@@ -473,7 +476,7 @@ static struct dblk *dnew(uint64_t blkno, bool grow)
 	return d;
 }
 
-/* Forget a block (its write failed: what the disk holds is unknown). */
+/* Forget a block (taken back, or its write failed: the disk's is unknown). */
 static void ddrop(struct dblk *d)
 {
 	for (struct dblk **p = dbucket(d->blkno); *p; p = &(*p)->hnext) {
@@ -492,13 +495,29 @@ static void ddrop(struct dblk *d)
 	dlru.lnext = d;
 }
 
+/* Copy n bytes at in out of the block: false if its pages were taken back. */
+static bool dget(struct dblk *d, unsigned in, void *p, size_t n)
+{
+	return sys_memobj_read(dobj, (uint64_t)d->slot * dslot + in, p, n) == 0;
+}
+
+/*
+ * Copy n bytes at in into the block, all of it (whole: pages taken back
+ * are given new ones), or a part (false if its pages were taken back).
+ * The block is forgotten if that fails.
+ */
+static void dput(struct dblk *d, unsigned in, const void *p, size_t n, bool whole)
+{
+	if (sys_memobj_write(dobj, (uint64_t)d->slot * dslot + in, p, n, whole ? MEMOBJ_FILL : 0))
+		ddrop(d);
+}
+
 /* len bytes at device offset off were written (ok) or may have been. */
 static void data_written(struct bdev *d, uint64_t off, const char *src, size_t len, bool ok,
 			 bool add)
 {
 	if (!dmax || d != dev)
 		return;
-	bool grow = add && ok && data_may_grow();
 	pthread_mutex_lock(&data_lock);
 	while (len > 0) {
 		uint64_t blkno = off / bsize;
@@ -508,8 +527,8 @@ static void data_written(struct bdev *d, uint64_t off, const char *src, size_t l
 
 		if (c && !ok)
 			ddrop(c);
-		else if (c || (add && ok && n == bsize && (c = dnew(blkno, grow))))
-			memcpy(c->data + in, src, n);
+		else if (c || (add && ok && n == bsize && (c = dnew(blkno))))
+			dput(c, in, src, n, n == bsize);
 		off += n;
 		src += n;
 		len -= n;
@@ -544,8 +563,7 @@ static int data_read(uint64_t off, char *p, size_t len)
 			return -EINVAL;
 		pthread_mutex_lock(&data_lock);
 		struct dblk *c = dlookup(blkno);
-		if (c) {
-			memcpy(p, c->data + in, n);
+		if (c && dget(c, in, p, n)) {
 			dtouch(c);
 			pthread_mutex_unlock(&data_lock);
 			off += n;
@@ -553,6 +571,8 @@ static int data_read(uint64_t off, char *p, size_t len)
 			len -= n;
 			continue;
 		}
+		if (c)
+			ddrop(c);               /* (taken back) */
 		/* The blocks wanted that are not here, as many as a transfer moves. */
 		uint64_t want = (in + len + bsize - 1) / bsize, k = 1;
 		if (want > IPC_MAX_BULK / bsize)
@@ -565,12 +585,11 @@ static int data_read(uint64_t off, char *p, size_t len)
 
 		if ((r = transfer(dev, blkno * spb, k * spb, tmp, false, false)) < 0)
 			return r;
-		bool grow = data_may_grow();
 		pthread_mutex_lock(&data_lock);
 		for (uint64_t i = 0; i < k; i++) {
 			/* (Another reader may have brought it in meanwhile.) */
-			if (!dlookup(blkno + i) && (c = dnew(blkno + i, grow)))
-				memcpy(c->data, tmp + i * bsize, bsize);
+			if (!dlookup(blkno + i) && (c = dnew(blkno + i)))
+				dput(c, 0, tmp + i * bsize, bsize, true);
 		}
 		pthread_mutex_unlock(&data_lock);
 		n = k * bsize - in < len ? k * bsize - in : len;

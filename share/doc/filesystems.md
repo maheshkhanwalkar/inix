@@ -208,10 +208,16 @@ never disagrees with the disk, whatever its block has become since it
 was cached: a freed file block reused for metadata, or a journal
 replay, keeps it right without the file system having to say anything.
 
-The cache takes memory as it fills, up to a quarter of the machine's,
-and only while an eighth is still free; beyond that, it reuses its own
-oldest blocks.  It gives nothing back: the kernel has no way to ask a
-server for memory.
+The blocks' contents are kept in a discardable memory object (Section
+11.4.5), each block in a slot of whole pages; the server keeps only
+the table and the list.  So the cache may grow to half of the
+machine's memory (at most 2 GiB), taking what nothing else uses: when
+memory runs out, the kernel takes back the pages read least lately,
+and the allocation that ran short goes on.  A block whose pages were
+taken is found missing (`ENOENT`) the next time it is read or
+updated; it is forgotten and read again from the disk.  Hits cost a
+system call each, to copy the block out, which measured no slower
+than the `memcpy` it replaced.
 
 ## 15.6. Block devices
 

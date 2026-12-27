@@ -111,8 +111,8 @@ Inix is a hobby system, and has gaps.  The main ones:
   has run only in QEMU.
 - **The kernel** has one big lock and is not preemptible.  A long
   system call, such as spawning a large program, delays other CPUs
-  that want the lock.  Memory is never paged out, and nothing reclaims
-  memory when it runs short.
+  that want the lock.  Memory is never paged out: when it runs short,
+  only the file systems' data cache is taken back.
 - **Processes.**  `fork` works only for children that set themselves
   up and `exec` (or exit).  A program whose child runs on beside its
   parent must be changed to spawn it.  Programs are linked statically:

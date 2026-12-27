@@ -82,7 +82,8 @@ This is a hobby system, and it has gaps:
   sound, no graphics acceleration).  Without an IOMMU, a driver that
   uses DMA can reach all of memory through its device.
 - **Kernel:** a big kernel lock, no preemption in the kernel, and no
-  reclaiming of memory from servers' caches.
+  paging: the only memory reclaimed is caches kept in discardable
+  memory objects (the file systems' data cache).
 - **Processes:** no real `fork` (the C library emulates fork-then-exec),
   static programs only, and no set-user-id programs (servers do what
   they are mostly for).

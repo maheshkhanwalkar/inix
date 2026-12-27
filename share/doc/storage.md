@@ -159,7 +159,8 @@ calls `fsync`.
 Both the metadata and the file data that a file system reads are
 cached in memory (Chapter 15).  A file read again, such as the
 compiler at each run, comes from memory.  The data cache grows to at
-most a quarter of the machine's memory, while an eighth is free.
+most half of the machine's memory, and the kernel takes it back as
+other programs need memory: `free` shows it as cache.
 
 ## 6.8. Checking file systems
 
