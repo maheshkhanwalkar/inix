@@ -461,7 +461,11 @@ def main():
 
         start = con.mark()
         con.type_serial('poweroff\r')
-        if not con.wait(r'powering off', start) or con.qemu.wait(timeout=TIMEOUT) is None:
+        # The machine stopping is what counts.  (Its "powering off" may
+        # not be whole: the kernel says it while the console may still
+        # be writing init's line, and the two interleave.)
+        con.wait(r'powering off', start)
+        if con.qemu.wait(timeout=TIMEOUT) is None:
             print('FAIL poweroff')
             failed += 1
         else:
