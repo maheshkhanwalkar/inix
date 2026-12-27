@@ -1,0 +1,149 @@
+/*
+ * libdrmsrv: the common part of graphics drivers, which serve Linux's
+ * DRM interface (contrib/drm) over IPC (<inix/drm.h>), as Linux's DRM
+ * core does for its drivers (share/doc/drivers.md, 17.9).
+ *
+ * A driver describes its hardware as DRM's mode objects: CRTCs (each a
+ * scanout, which shows a framebuffer in a mode, with its primary
+ * plane), encoders and connectors (the outputs, with the modes the
+ * monitor takes).  It gives the operations below, and drm_serve does
+ * the rest: it serves /dev/dri/card0 as a file system (libfs, with its
+ * device operations), each open of it a client with buffers of its own
+ * (GEM handles), framebuffers, and the events it reads (page flips);
+ * the master, the one client that may set modes (the first to open, or
+ * SET_MASTER when there is none); the properties; and mmap of buffers
+ * (FILE_MAP).  Requests are served one at a time.
+ *
+ * What is done: dumb buffers, framebuffers of one plane (XRGB8888 and
+ * ARGB8888), legacy mode setting (SETCRTC, PAGE_FLIP, DIRTYFB),
+ * universal planes (a primary plane for each CRTC, and its "type"), and
+ * DPMS.  Not yet: atomic mode setting, cursors, gamma, overlay planes,
+ * PRIME (buffers shared between devices and processes), vblank events
+ * paced to the display (a flip's event comes when the flip is done).
+ */
+#ifndef _INIX_DRMSRV_H_
+#define _INIX_DRMSRV_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+
+#define DRM_MAX_MODES   16              /* a connector's */
+
+/* A plane's "type" property (Linux's values, which are not in its interface headers). */
+#define DRM_PLANE_TYPE_OVERLAY  0
+#define DRM_PLANE_TYPE_PRIMARY  1
+#define DRM_PLANE_TYPE_CURSOR   2
+
+/* A buffer (GEM object): memory the device reaches, which clients map. */
+struct drm_bo {
+	unsigned refs;          /* handles to it, and framebuffers of it */
+	int memobj;             /* its memory: a DMA memory object, the driver's */
+	uint64_t size;
+	uint32_t width, height, bpp, pitch;     /* a dumb buffer's */
+	uint64_t offset;        /* where clients mmap it (DRM_IOCTL_MODE_MAP_DUMB) */
+	void *priv;             /* the driver's */
+};
+
+struct drm_file;
+
+struct drm_fb {
+	uint32_t id;
+	struct drm_file *owner;
+	struct drm_bo *bo;
+	uint32_t width, height, format, pitch, offset;
+	void *priv;             /* the driver's */
+};
+
+struct drm_plane {
+	uint32_t id;
+	uint32_t type;                  /* DRM_PLANE_TYPE_* */
+	struct drm_crtc *crtc;          /* where it is shown, and what: */
+	struct drm_fb *fb;
+};
+
+struct drm_crtc {
+	uint32_t id;
+	unsigned index;
+	struct drm_plane primary;
+	uint32_t x, y;                  /* of the framebuffer, at the top left */
+	bool active;
+	struct drm_mode_modeinfo mode;
+	struct drm_connector *connector;
+	void *priv;             /* the driver's */
+};
+
+struct drm_encoder {
+	uint32_t id, type;
+	struct drm_crtc *crtc;          /* the CRTC it is fed by, and can be */
+};
+
+struct drm_connector {
+	uint32_t id, type, type_id;
+	struct drm_encoder *encoder;
+	bool connected;
+	uint32_t mm_width, mm_height;
+	struct drm_mode_modeinfo modes[DRM_MAX_MODES];  /* the preferred first */
+	unsigned nmodes;
+	uint64_t dpms;                  /* DRM_MODE_DPMS_* */
+	void *priv;             /* the driver's */
+};
+
+struct drm_driver {
+	const char *name, *desc, *date;         /* DRM_IOCTL_VERSION's */
+	int major, minor, patchlevel;
+	uint32_t max_width, max_height;         /* of a framebuffer */
+
+	/*
+	 * A dumb buffer, bo->width by bo->height at bo->bpp bits a pixel:
+	 * set its pitch, size and memobj (a DMA memory object: the device
+	 * reaches it), and priv.  0 or -errno.
+	 */
+	int (*dumb_create)(struct drm_bo *bo);
+	void (*bo_free)(struct drm_bo *bo);     /* the last reference went */
+
+	/* Optional: a framebuffer is made of a buffer, and goes. */
+	int (*fb_create)(struct drm_fb *fb);
+	void (*fb_free)(struct drm_fb *fb);
+
+	/*
+	 * Show fb on crtc from (x, y) in mode, out of connector; fb NULL:
+	 * show nothing (the others too are NULL).  0 or -errno.
+	 */
+	int (*set_crtc)(struct drm_crtc *crtc, struct drm_fb *fb, uint32_t x, uint32_t y,
+			const struct drm_mode_modeinfo *mode, struct drm_connector *connector);
+	/* What is drawn in fb changed, in the clips (n 0: anywhere): show it. */
+	int (*dirty)(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned n);
+	/* Show fb on crtc instead of what is there (as big, the same format). */
+	int (*page_flip)(struct drm_crtc *crtc, struct drm_fb *fb);
+	/* Optional: look at the connectors again (connected, modes). */
+	void (*detect)(void);
+};
+
+/*
+ * The mode objects, made before drm_serve: a CRTC (with its primary
+ * plane), an encoder fed by it, and a connector out of the encoder
+ * (DRM_MODE_CONNECTOR_*, numbered 1, 2, ... by type).
+ */
+struct drm_crtc *drm_add_crtc(void);
+struct drm_encoder *drm_add_encoder(uint32_t type, struct drm_crtc *crtc);
+struct drm_connector *drm_add_connector(uint32_t type, struct drm_encoder *encoder);
+
+/*
+ * The connector's modes: the preferred one, w by h at 60 Hz, then the
+ * usual ones smaller than it.  (For a display that takes any size, as a
+ * virtual machine's does.)
+ */
+void drm_connector_modes(struct drm_connector *c, uint32_t w, uint32_t h);
+
+/* A mode of w by h at refresh Hz, with the timings of VESA's CVT, reduced blanking. */
+void drm_mode_make(struct drm_mode_modeinfo *m, uint32_t w, uint32_t h, uint32_t refresh);
+
+/*
+ * Serve /dev/dri, the directory with card0 in it, as a file system for
+ * whoever started us to mount (announced to it, as a server is).
+ */
+void drm_serve(const struct drm_driver *d) __attribute__((noreturn));
+
+#endif

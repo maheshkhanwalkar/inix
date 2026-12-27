@@ -67,3 +67,12 @@ config WPA_SUPPLICANT
 	  Adds net/wpa_supplicant to the ports installed in /local, which
 	  joins WPA2 networks with the keys in /etc/wpa_supplicant.conf
 	  (/etc/rc starts it): built from source with the image.
+
+config DRV_VIRTIO_GPU
+	bool "virtio GPU driver (virtio-gpu: virtual machines' display)"
+	default y
+	help
+	  The virtio GPU of virtual machines (QEMU's virtio-gpu-pci and
+	  virtio-vga), its 2D part: Linux's DRM interface at /dev/dri/card0,
+	  for programs that set modes and show framebuffers (libdrm's
+	  modetest; later the console, and Wayland).

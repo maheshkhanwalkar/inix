@@ -123,7 +123,8 @@ type of its own:
 - `sync`, to write back what changed (a commit), and `sync_due`, to say
   whether one is due now: optional;
 - `concurrent`: a flag, set if lookups and reads may run in several
-  threads at once.
+  threads at once;
+- `open`, `request` and `release`, for devices (below): optional.
 
 It then calls `fs_serve(&ops)`, and libfs does the rest:
 
@@ -168,6 +169,17 @@ It then calls `fs_serve(&ops)`, and libfs does the rest:
   each other, as on Linux.  A lock that must wait is answered later
   (`SERVER_DEFER`).  A dead process's locks are freed when the kernel
   says it is gone (`ipc_watch`).
+- **Devices.**  A driver may serve its devices as a small file system
+  of its own, as graphics drivers serve `/dev/dri` (Chapter 17,
+  Section 17.9).  With the device operations, each open of a node that
+  is not a directory gets state of its own from `open`, after the
+  permission checks (a device may be opened for writing without a
+  `write` operation).  Every request on the open file goes to
+  `request` first, handle and all, which answers those it knows
+  (`FILE_IOCTL`, `FILE_MAP`, `FILE_POLL`, its own `FILE_READ`, perhaps
+  later, with `SERVER_DEFER`) and returns `ENOSYS` for the rest, which
+  libfs answers as for any file.  `release` is called when the open
+  file goes.
 
 ## 15.5. The caches
 
@@ -242,7 +254,9 @@ Chapter 17 describes the drivers and libblk, which serves both.
 
 devfs (`servers/devfs`) is `/dev`: `null`, `zero`, `full`, `random`,
 `urandom`, and a stand-in `tty` that a session's terminal covers
-(Chapter 14).  It is a fixed table of character devices, mode 0666.
+(Chapter 14).  It is a fixed table of character devices, mode 0666,
+and an empty directory, `dri`, where init mounts the graphics driver
+(Chapter 17, Section 17.9).
 
 procfs (`servers/procfs`) is `/proc`: a directory for each process,
 with `status` (key-value lines: name, ids, threads, memory, state),

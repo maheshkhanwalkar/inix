@@ -49,6 +49,7 @@ it waits.  Each gets exactly the handles it needs:
 | 9 | ahci, nvme | `pci`; driver rights | `blk/sd0`, `blk/nvme0n1p1`, `blk/boot`, ... |
 | 10 | usb | `pci`, `seat`; driver rights | `blk/usb0`, ... |
 | 11 | e1000, iwm | `pci`; driver rights | `nic/en0`, `nic/wl0`, `wlan/wl0` |
+| | virtio-gpu | `pci`; driver rights; mounted at `/dev/dri` | |
 | 12 | switch | | `switch`, `net/en0`, ... |
 | 13 | inet | | `inet` |
 | 14 | authd | | `auth` |

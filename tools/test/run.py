@@ -20,6 +20,8 @@ A cases file is a list of cases:
     expected                a regular expression
     ...
     ! command               a QEMU monitor command (mouse_move 10 5, ...)
+    @ device x,y=rrggbb ... what QEMU's display device (its id) shows:
+                            those pixels of a screendump of it
 
 The expected lines of a command must each match (re.search) a line of
 what it printed, in order.  <Tab> in a command types a Tab, for the
@@ -240,6 +242,32 @@ class Console:
             sock.sendall((command + '\n').encode())
             time.sleep(0.2)
 
+    def screen(self, spec):
+        """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong."""
+        device, *pixels = spec.split()
+        path = '%s.%s.ppm' % (self.monitor, device)
+        if os.path.exists(path):
+            os.unlink(path)
+        self.monitor_command('screendump %s %s' % (path, device))
+        image = None
+        for _ in range(50):     # (QEMU writes it after answering)
+            image = read_ppm(path)
+            if image:
+                break
+            time.sleep(0.2)
+        if not image:
+            return 'no screendump of %s' % device
+        w, h, data = image
+        for p in pixels:
+            xy, want = p.split('=')
+            x, y = map(int, xy.split(','))
+            if x >= w or y >= h:
+                return '%d,%d is outside the %dx%d screen' % (x, y, w, h)
+            got = data[3 * (y * w + x):3 * (y * w + x) + 3].hex()
+            if got != want.lower():
+                return 'pixel %d,%d of %s is %s, not %s' % (x, y, device, got, want)
+        return None
+
     def run(self, command, keyboard=False, timeout=TIMEOUT):
         """Type a command line; what it printed, or None if no prompt came back.
 
@@ -302,6 +330,20 @@ def qcode(c):
     raise ValueError('cannot type %r on the keyboard' % c)
 
 
+def read_ppm(path):
+    """A binary PPM (P6, 8 bits): (width, height, RGB bytes), or None if not all there."""
+    try:
+        data = open(path, 'rb').read()
+    except OSError:
+        return None
+    m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', data)
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    pixels = data[m.end():]
+    return (w, h, pixels) if len(pixels) >= 3 * w * h else None
+
+
 def parse(path):
     """The cases: [(name, machines, timeout, [(command, how, [expected])])]."""
     cases = []
@@ -316,7 +358,7 @@ def parse(path):
             cases.append((m.group(1), machines, timeout, []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
-        elif line[:2] in ('$ ', '% ', '! '):
+        elif line[:2] in ('$ ', '% ', '! ', '@ '):
             command = line[2:].replace('<Tab>', '\t').replace('<Esc>', '\x1b')
             cases[-1][3].append((command.replace('<Enter>', '\r'), line[0], []))
         elif not cases[-1][3]:
@@ -399,6 +441,11 @@ def main():
                     break
                 if how == '!':
                     con.monitor_command(command)
+                    continue
+                if how == '@':
+                    why = con.screen(command)
+                    if why:
+                        break
                     continue
                 out = con.run(command, how == '%', timeout)
                 if out is None:

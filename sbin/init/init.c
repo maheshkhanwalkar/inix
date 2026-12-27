@@ -442,6 +442,15 @@ static void boot(void *arg)
 			sys_handle_close(nics);
 		}
 	}
+	/* The graphics driver serves its devices as a file system, at /dev/dri. */
+	if (initrd_find("sbin/virtio-gpu", &len)) {
+		int gpu;
+		to_pci.handle = sys_handle_dup(pci, 0);
+		if ((proc = start_driver("sbin/virtio-gpu", SPAWN_DRIVER, &to_pci, 1, &gpu)) >= 0) {
+			watch("sbin/virtio-gpu", NULL, proc);
+			mount_fs("/dev/dri\0virtio-gpu", 19, gpu);
+		}
+	}
 	serve("switch");
 	serve("inet");
 	serve("auth");

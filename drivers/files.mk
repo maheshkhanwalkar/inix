@@ -5,6 +5,7 @@ PROGS-$(CONFIG_DRV_NVME) += drivers/nvme
 PROGS-$(CONFIG_DRV_E1000) += drivers/e1000
 PROGS-$(CONFIG_DRV_USB) += drivers/usb
 PROGS-$(CONFIG_DRV_IWM) += drivers/iwm
+PROGS-$(CONFIG_DRV_VIRTIO_GPU) += drivers/virtio-gpu
 
 drivers/i8042_SRCS := drivers/i8042/i8042.c
 drivers/i8042_DEST := sbin/i8042
@@ -29,3 +30,7 @@ drivers/iwm_SRCS := drivers/iwm/iwm.c drivers/iwm/trans.c drivers/iwm/fw.c drive
 	drivers/iwm/mlme.c drivers/iwm/data.c
 drivers/iwm_DEST := sbin/iwm
 drivers/iwm_LIBS := libpci
+
+drivers/virtio-gpu_SRCS := drivers/virtio-gpu/virtio-gpu.c
+drivers/virtio-gpu_DEST := sbin/virtio-gpu
+drivers/virtio-gpu_LIBS := libdrmsrv libfs libvirtio libpci

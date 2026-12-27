@@ -16,6 +16,7 @@ After reading this chapter, you will know:
   driver;
 - how libblk turns a disk driver into block devices;
 - how the AHCI, NVMe, USB, e1000, Intel Wi-Fi and PS/2 drivers work;
+- how graphics drivers serve Linux's DRM interface, and the virtio GPU's;
 - how to start on a new driver.
 
 Before reading this chapter, you should have read Chapter 11, Section
@@ -33,8 +34,10 @@ A driver is a process started by init, at priority 8, with:
 - a **handle to announce itself on**, once its devices are ready.
 
 It then serves its devices under names in `/srv`: block devices in
-`blk/`, network controllers in `nic/`, wireless control in `wlan/`, or,
-for input drivers, sends events to the seat.
+`blk/`, network controllers in `nic/`, wireless control in `wlan/`;
+or, for input drivers, sends events to the seat; or, for graphics
+drivers, serves its devices as a small file system, which init mounts
+at `/dev/dri` (Section 17.9).
 
 | Mechanism | System calls | Notes |
 |---|---|---|
@@ -276,7 +279,96 @@ comes down again without going up is the keyboard repeating it.
 
 The usb driver's keyboards and mice speak to the seat the same way.
 
-## 17.9. Writing a driver
+## 17.9. Graphics: DRM over IPC
+
+Graphics drivers speak Linux's interface to its graphics drivers, the
+Direct Rendering Manager (DRM: `contrib/drm`), so that the programs
+written for it work unchanged: libdrm, Mesa, Wayland compositors.  On
+Linux it is a set of ioctls on `/dev/dri/card0`.  On Inix the driver is
+a process, and the C library carries each ioctl to it as a message.
+
+**The device file.**  A graphics driver serves its devices as a file
+system of its own, a directory with `card0` in it, which init mounts at
+`/dev/dri` (devfs has an empty directory there for it).  It is built on
+libfs's device operations (Chapter 15): each `open` of `card0` gets
+state of its own, as each open of a DRM device on Linux is a client
+with its own buffers, and every request on the open file comes to the
+driver first.  The file is mode 0666, as nothing yet keeps one user's
+programs from another's screen; Chapter 18's seat will hand the screen
+between sessions.
+
+**Requests.**  An ioctl whose type is DRM's (`'d'`) is a `FILE_IOCTL`
+with the request number in `w0` and the argument, a struct, as bulk
+data, going as far as the request's direction says (`_IOC_WRITE`,
+`_IOC_READ`).  Many of the structs point at arrays (the resources'
+ids, a connector's modes, a property's values), and a pointer means
+nothing in another process, so the arrays travel after the struct,
+each padded to 8 bytes, as a table in the C library says for each
+request (`lib/libc/syscall/drm.c`, `<inix/drm.h>`):
+
+- an array going to the driver is sent whole, its length taken from
+  the struct;
+- for an array coming back, the length in the struct says how much
+  room there is.  The driver sets it to how many there are, as Linux's
+  does, and sends as many as fit; the library copies them to where the
+  program's pointer points.
+
+The driver uses the same table, from the C library it is linked with,
+to find the arrays and to pack its reply.  A request and its reply
+each fit in `IPC_MAX_BULK` (64 KiB), else `E2BIG`.
+
+**Buffers.**  A buffer (a GEM object, on Linux) is a DMA memory object
+(Section 11.10): the device reaches its pages, and programs map it.
+`mmap` of `card0`, at the offset `DRM_IOCTL_MODE_MAP_DUMB` gave, is a
+`FILE_MAP` request, which the driver answers with a handle to the
+buffer's object, read-only unless the mapping writes; the C library
+maps it (Chapter 19).  The driver tells the device the object's pages
+with `memobj_pages`.
+
+**libdrmsrv** (`lib/libdrmsrv`, `<inix/drmsrv.h>`) is what Linux's DRM
+core is to its drivers.  A driver describes its hardware as DRM's mode
+objects (CRTCs, each showing a framebuffer through its primary plane,
+encoders, and connectors with their modes), gives a few operations
+(make a dumb buffer, show a framebuffer on a CRTC, show what changed
+in one, flip a CRTC to another), and calls `drm_serve`.  libdrmsrv
+does the rest: the object ids, the clients and their GEM handles, the
+framebuffers (which go with the client that made them, turning off
+whatever shows them), the properties, the events a client reads (a
+page flip's), and the master, the one client that may set modes.  The
+first to open the card is the master, as on Linux, until it closes it
+or drops it; another may take it then (`SET_MASTER`).
+
+| Done | Not yet |
+|---|---|
+| dumb buffers, mapped | PRIME: buffers shared between devices and processes |
+| framebuffers of one plane, XRGB8888 and ARGB8888 | other formats, modifiers |
+| legacy mode setting: `SETCRTC`, `PAGE_FLIP`, `DIRTYFB` | atomic mode setting |
+| universal planes (a primary for each CRTC), DPMS | overlay and cursor planes, gamma |
+| a page flip's event, when the flip is done | events paced to the display's refresh |
+
+**virtio-gpu** (`drivers/virtio-gpu`) drives the virtio GPU of virtual
+machines (QEMU's `virtio-gpu-pci` and `virtio-vga`), its 2D part,
+through libvirtio (`lib/libvirtio`, `<inix/virtio.h>`: virtio's modern
+PCI transport and split virtqueues).  Each of the device's scanouts is
+a CRTC with a virtual encoder and connector, whose modes are the size
+of the host's window, then the usual smaller ones.  A buffer is also a
+resource on the host, of the same size, whose memory ("backing") is
+the buffer's object.  The host does not see what is drawn there until
+it is told: showing a framebuffer is a copy of what changed into the
+host's resource (`TRANSFER_TO_HOST_2D`), then `SET_SCANOUT` and
+`RESOURCE_FLUSH`.  So a program must say what it drew (`DIRTYFB`) or
+flip to the buffer it drew in.  Commands go one at a time on the
+control queue, each waited for.
+
+The tests run QEMU with a virtio GPU beside the display the console
+uses (`make test`'s `QEMU_GPU_TEST_DEVICES`).  `drmtest` draws, sets a
+mode, flips and says what changed, then leaves its picture up, and the
+test case checks pixels of a screendump of it (`@ gpu x,y=rrggbb` in a
+cases file: Chapter 21).  The boot loader takes the firmware's graphics
+output with a framebuffer, not the virtio GPU's (whose firmware driver
+draws only through its calls), for the console.
+
+## 17.10. Writing a driver
 
 The shape of a new PCI driver:
 

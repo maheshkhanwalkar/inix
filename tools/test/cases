@@ -85,7 +85,7 @@ $ rm /tmp/killed
 
 == /dev (devfs)
 $ ls /dev | wc -l
-^ *6 *$
+^ *7 *$
 $ echo hello > /dev/null && cat /dev/null | wc -c
 ^ *0 *$
 
@@ -508,6 +508,17 @@ $ /tests/iommutest
 ^iommutest: 0 failed$
 $ sudo -u user /tests/iommutest user; echo $?
 ^0$
+
+== graphics: the virtio GPU through DRM (drmtest; a screendump of what it shows)
+$ ls /dev/dri
+^card0$
+$ /tests/drmtest
+^drmtest: 1024x768, \d+ modes$
+^drmtest: 0 failed$
+# The four quarters, the square said to have changed, not the other (still red).
+@ gpu 10,10=ff0000 1000,10=00ff00 10,700=0000ff 1000,700=ffffff 110,110=ff00ff 310,110=ff0000
+$ /tests/drmtest stop
+^drmtest: 0 failed$
 
 == manual pages (man)
 $ man true

@@ -48,8 +48,8 @@ looks like this, with arrows meaning "sends requests to":
 - **File systems** (tarfs, ext2fs, msdosfs, devfs, procfs) serve files.
   Opening one gives the program a handle to the file system itself, so
   later reads and writes do not pass through the VFS.
-- **Drivers** (ahci, nvme, usb, e1000, iwm, i8042) own devices, through
-  the device resources init or pci gave them.  The pci server owns the
+- **Drivers** (ahci, nvme, usb, e1000, iwm, i8042, virtio-gpu) own
+  devices, through the device resources init or pci gave them.  The pci server owns the
   PCI configuration space and hands each function to one driver.
 - **Other servers** each own one kind of object: pipes, local sockets,
   pseudo-terminals, TCP/IP sockets, terminals, input, credentials, the
@@ -130,7 +130,8 @@ a descriptor and `close` go straight to the file's server.
    each to announce itself before going on: the console, the seat and
    the PS/2 driver; the VFS and tarfs (the root); `/srv`, devfs and
    procfs; pipe, local and pty; pci and the drivers it serves (ahci,
-   nvme, usb, e1000, iwm); then the switch, inet, authd and timed.
+   nvme, usb, e1000, iwm, virtio-gpu); then the switch, inet, authd and
+   timed.
 4. **`/etc/rc`** sets the keymap, mounts the boot disk's partitions at
    `/boot` and `/data`, binds the data partition's directories over the
    read-only root's, and starts syslogd, cron and, if configured,

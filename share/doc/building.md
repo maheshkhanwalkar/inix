@@ -99,7 +99,7 @@ The options, by file:
 | `Kconfig` | the architecture (amd64 or arm64); the toolchain (GCC, Clang with GNU binutils, or Clang with LLVM's tools) and a cross prefix; optimization flags; debug information; warnings as errors |
 | `sys/Kconfig` | SMP and the CPU limit (64); the clock rate (100 Hz); the time slice (5 ticks); the thread limit (4096); the main thread's stack (256 KiB); the IOMMU; init's path; kernel assertions (`DIAGNOSTIC`); the kernel log's size; the serial and framebuffer consoles |
 | `sys/stand/efiboot/Kconfig` | the loader's preferred screen size (1920x1080) |
-| `drivers/Kconfig` | the drivers: i8042 (PS/2), ahci (SATA), nvme, e1000, usb (xHCI, hubs, keyboards, mice, disks), iwm (Intel Wireless 3165), and whether the image carries the Wi-Fi firmware and `wpa_supplicant` |
+| `drivers/Kconfig` | the drivers: i8042 (PS/2), ahci (SATA), nvme, e1000, usb (xHCI, hubs, keyboards, mice, disks), iwm (Intel Wireless 3165), virtio-gpu (virtual machines' display), and whether the image carries the Wi-Fi firmware and `wpa_supplicant` |
 | `servers/Kconfig` | msdosfs, ext2fs, inet, pty, pipe, local |
 | `share/Kconfig` | the disk image: the sizes of the EFI system partition and the data partition, the data partition's file system, the ports installed in `/local`, and whether the image can build ports itself |
 

@@ -8,6 +8,8 @@
  *   urandom   the same
  *   tty       a stand-in, until a session binds its terminal over it
  *             (see auth_session in <inix/auth.h>): I/O fails with ENXIO
+ *   dri/      an empty directory, where init mounts the graphics
+ *             driver's devices (card0: share/doc/drivers.md, 17.9)
  *
  * /dev/tty is each session's own because each login has a namespace of
  * its own (share/doc/namespaces.md): login mounts its terminal there,
@@ -15,8 +17,9 @@
  * servers, sudo's commands) it is this stand-in, as a process without
  * a controlling terminal finds on Unix.
  *
- * All are character devices, mode 0666, belonging to root.  There is
- * nothing to create, remove or keep, so the server is a fixed table.
+ * The devices are character devices, mode 0666, belonging to root.
+ * There is nothing to create, remove or keep, so the server is a fixed
+ * table.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -25,7 +28,7 @@
 #include <sys/stat.h>
 #include <inix/fs.h>
 
-enum kind { K_DIR, K_NULL, K_ZERO, K_FULL, K_RANDOM, K_TTY };
+enum kind { K_DIR, K_NULL, K_ZERO, K_FULL, K_RANDOM, K_TTY, K_MOUNT };
 
 struct fs_node {
 	const char *name;
@@ -36,6 +39,7 @@ static struct fs_node root = { "", K_DIR };
 static struct fs_node devices[] = {
 	{ "null", K_NULL }, { "zero", K_ZERO }, { "full", K_FULL },
 	{ "random", K_RANDOM }, { "urandom", K_RANDOM }, { "tty", K_TTY },
+	{ "dri", K_MOUNT },
 };
 #define NDEVICES (sizeof(devices) / sizeof(devices[0]))
 
@@ -60,11 +64,16 @@ static ino_t ino(const struct fs_node *n)
 	return n == &root ? 1 : 2 + (ino_t)(n - devices);
 }
 
+static bool is_dir(const struct fs_node *n)
+{
+	return n->kind == K_DIR || n->kind == K_MOUNT;
+}
+
 static int d_stat(struct fs_node *n, struct stat *st)
 {
 	*st = (struct stat){
-		.st_ino = ino(n), .st_nlink = n == &root ? 2 : 1, .st_blksize = 4096,
-		.st_mode = n == &root ? S_IFDIR | 0755 : S_IFCHR | 0666,
+		.st_ino = ino(n), .st_nlink = is_dir(n) ? 2 : 1, .st_blksize = 4096,
+		.st_mode = is_dir(n) ? S_IFDIR | 0755 : S_IFCHR | 0666,
 	};
 	return 0;
 }
@@ -74,6 +83,7 @@ static ssize_t d_read(struct fs_node *n, off_t off, void *buf, size_t len)
 	(void)off;
 	switch (n->kind) {
 	case K_DIR:
+	case K_MOUNT:
 		return -EISDIR;
 	case K_NULL:
 		return 0;
@@ -111,11 +121,13 @@ static int d_truncate(struct fs_node *n, off_t len)
 
 static int d_readdir(struct fs_node *n, uint64_t *cookie, struct fs_dirbuf *b)
 {
+	if (n->kind == K_MOUNT)
+		return 0;                       /* (empty) */
 	if (n != &root)
 		return -ENOTDIR;
 	for (; *cookie < NDEVICES; (*cookie)++) {
 		const struct fs_node *d = &devices[*cookie];
-		if (!fs_dirbuf_add(b, ino(d), DT_CHR, d->name, strlen(d->name)))
+		if (!fs_dirbuf_add(b, ino(d), is_dir(d) ? DT_DIR : DT_CHR, d->name, strlen(d->name)))
 			break;
 	}
 	return 0;
