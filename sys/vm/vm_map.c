@@ -112,7 +112,7 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 	for (vaddr_t va = r->r_start; va < r->r_end; ) {
 		paddr_t pa = pmap_remove(vs->vs_pmap, va);
 		if (pa && r->r_type == VMR_ANON)
-			vm_phys_free(pa, 0);
+			vm_page_release(pa);    /* (freed with the last space to map it) */
 		if (pa && r->r_type != VMR_PHYS)
 			vs->vs_resident -= PAGE_SIZE;
 		va = pa ? va + PAGE_SIZE : pmap_next(vs->vs_pmap, va, r->r_end);
@@ -333,12 +333,104 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot)
 		if (r->r_start < addr)
 			continue;
 		r->r_prot = prot;
-		for (vaddr_t va = r->r_start; va < r->r_end; )
-			va = pmap_protect(vs->vs_pmap, va, prot) ? va + PAGE_SIZE
-				: pmap_next(vs->vs_pmap, va, r->r_end);
+		for (vaddr_t va = r->r_start; va < r->r_end; ) {
+			paddr_t pa;
+			if (!pmap_extract(vs->vs_pmap, va, &pa, NULL)) {
+				va = pmap_next(vs->vs_pmap, va, r->r_end);
+				continue;
+			}
+			/* (A page shared copy-on-write is written only once copied.) */
+			bool shared = r->r_type == VMR_ANON && vm_page_shared(pa);
+			pmap_protect(vs->vs_pmap, va, shared ? prot & ~VM_PROT_WRITE : prot);
+			va += PAGE_SIZE;
+		}
 	}
 	pmap_update(vs->vs_pmap);
 	return 0;
+}
+
+/*
+ * One region of the parent's, in the child: anonymous memory shared copy
+ * on write (pages not touched yet stay so in both), a memory object's
+ * pages shared as they are.
+ */
+static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_region *pr)
+{
+	size_t size = pr->r_end - pr->r_start;
+	vaddr_t addr = pr->r_start;
+	struct vm_region *r;
+	int err;
+
+	if (pr->r_type == VMR_ANON) {
+		if ((err = charge(child, size)))
+			return err;
+		if (!(r = region_insert(child, &addr, size))) {
+			if (child->vs_domain)
+				domain_uncharge_mem(child->vs_domain, size);
+			return -ENOMEM;
+		}
+	} else {
+		if (!fits(child, size) || !(r = region_insert(child, &addr, size)))
+			return -ENOMEM;
+		kobj_ref(&pr->r_obj->mo_kobj);
+	}
+	r->r_type = pr->r_type;
+	r->r_prot = pr->r_prot;
+	r->r_maxprot = pr->r_maxprot;
+	r->r_obj = pr->r_obj;
+	child->vs_size += size;         /* (from here, region_release undoes it all) */
+
+	paddr_t pa;
+	for (vaddr_t va = pr->r_start; va < pr->r_end; va += PAGE_SIZE) {
+		if (!pmap_extract(parent->vs_pmap, va, &pa, NULL)) {
+			va = pmap_next(parent->vs_pmap, va, pr->r_end) - PAGE_SIZE;
+			continue;
+		}
+		int prot = r->r_prot;
+		if (r->r_type == VMR_ANON) {
+			if (vm_page_share(pa)) {
+				prot &= ~VM_PROT_WRITE;
+				pmap_protect(parent->vs_pmap, va, prot);
+			} else {
+				/* (Shared too widely to count: a copy of its own.) */
+				paddr_t copy = vm_phys_alloc(0);
+				if (!copy)
+					return -ENOMEM;
+				memcpy(phys_to_virt(copy), phys_to_virt(pa), PAGE_SIZE);
+				pa = copy;
+			}
+		}
+		if (pmap_enter(child->vs_pmap, va, pa, prot, 0)) {
+			if (r->r_type == VMR_ANON)
+				vm_page_release(pa);
+			return -ENOMEM;
+		}
+		child->vs_resident += PAGE_SIZE;
+	}
+	return 0;
+}
+
+int vmspace_fork(struct vmspace *child, struct vmspace *parent)
+{
+	struct vm_region *r;
+	int err = 0;
+
+	TAILQ_FOREACH(r, &parent->vs_regions, r_link) {
+		if (r->r_type == VMR_DMA || r->r_type == VMR_PHYS)
+			continue;               /* (a device is one process's) */
+		if ((err = fork_region(child, parent, r)))
+			break;
+	}
+	/* The parent's pages are read-only now, everywhere it runs. */
+	pmap_update(parent->vs_pmap);
+	return err;
+}
+
+/* Is va in anonymous memory, its space's own (not a memory object's)? */
+bool vm_is_anon(struct vmspace *vs, vaddr_t va)
+{
+	struct vm_region *r = region_find(vs, va);
+	return r && r->r_type == VMR_ANON;
 }
 
 void vmspace_destroy(struct vmspace *vs)
@@ -350,20 +442,53 @@ void vmspace_destroy(struct vmspace *vs)
 	kmem_free(vs, sizeof(*vs));
 }
 
-/* ------------------------------------------------------- demand zero */
+/* ------------------------------------------- demand zero, copy on write */
+
+/*
+ * Anonymous page pa, at va in r, is to be written: if another space maps
+ * it too (fork), it becomes a copy of our own; if not (any more), it is
+ * ours already, and only needs the region's protection back.
+ */
+static int unshare(struct vmspace *vs, struct vm_region *r, vaddr_t va, paddr_t pa)
+{
+	if (vm_page_shared(pa)) {
+		paddr_t copy = vm_phys_alloc(0);
+		if (!copy)
+			return -ENOMEM;
+		memcpy(phys_to_virt(copy), phys_to_virt(pa), PAGE_SIZE);
+		pmap_remove(vs->vs_pmap, va);
+		if (pmap_enter(vs->vs_pmap, va, copy, r->r_prot, 0)) {
+			pmap_enter(vs->vs_pmap, va, pa, r->r_prot & ~VM_PROT_WRITE, 0);
+			vm_phys_free(copy, 0);
+			return -ENOMEM;
+		}
+		vm_page_release(pa);
+	} else {
+		pmap_protect(vs->vs_pmap, va, r->r_prot);
+	}
+	/* Our other threads must not go on reading the page the other space keeps. */
+	pmap_update(vs->vs_pmap);
+	return 0;
+}
 
 /* force: whatever the region's protection (loading programs). */
 static int fault(struct vmspace *vs, vaddr_t va, int access, bool force)
 {
+	paddr_t pa;
+	int prot;
+
 	va = ALIGN_DOWN(va, PAGE_SIZE);
 	struct vm_region *r = va < USER_TOP ? region_find(vs, va) : NULL;
 	if (!r)
 		return -EFAULT;
 	if (r->r_type != VMR_ANON || (!force && (!r->r_prot || (access & ~r->r_prot))))
 		return -EACCES;         /* (the others are mapped whole: not for this access) */
-	if (pmap_extract(vs->vs_pmap, va, NULL, NULL))
+	if (pmap_extract(vs->vs_pmap, va, &pa, &prot)) {
+		if ((access & VM_PROT_WRITE) && (!(prot & VM_PROT_WRITE) || vm_page_shared(pa)))
+			return unshare(vs, r, va, pa);
 		return 0;               /* (another thread got there first) */
-	paddr_t pa = vm_phys_alloc_zeroed(0);
+	}
+	pa = vm_phys_alloc_zeroed(0);
 	if (!pa)
 		return -ENOMEM;
 	if (pmap_enter(vs->vs_pmap, va, pa, r->r_prot, 0)) {
@@ -395,14 +520,14 @@ static int translate(struct vmspace *vs, vaddr_t va, bool write, bool force,
 
 	if (va >= USER_TOP)
 		return -EFAULT;
-	if (!pmap_extract(vs->vs_pmap, va, &pa, &prot)) {
+	/* (A write to a page shared copy-on-write, or read-only, asks fault() too.) */
+	if (!pmap_extract(vs->vs_pmap, va, &pa, &prot) ||
+	    (write && (!(prot & VM_PROT_WRITE) || vm_page_shared(pa)))) {
 		if ((err = fault(vs, va, write ? VM_PROT_WRITE : VM_PROT_READ, force)))
 			return err == -ENOMEM ? err : -EFAULT;
 		if (!pmap_extract(vs->vs_pmap, va, &pa, &prot))
 			return -EFAULT;         /* (a region with no access, forced) */
 	}
-	if (write && !force && !(prot & VM_PROT_WRITE))
-		return -EFAULT;
 	*avail = PAGE_SIZE - (va & (PAGE_SIZE - 1));
 	*kva = phys_to_virt(pa);
 	return 0;

@@ -73,18 +73,19 @@ static void kernel_exception(struct trap_frame *f, const char *what)
 
 /*
  * A page not there: demand-zero memory touched for the first time gets
- * its page (vm_fault).  Returns 0 if the thread may go on, else the
- * reason it may not (-EFAULT, -EACCES, -ENOMEM).
+ * its page (vm_fault).  A page there, written: it may be shared copy on
+ * write (fork), and get a copy of its own.  Returns 0 if the thread may
+ * go on, else the reason it may not (-EFAULT, -EACCES, -ENOMEM).
  */
 static int page_fault(const struct trap_frame *f)
 {
 	unsigned fsc = ISS_FSC(f->esr) & ~3u;   /* (without the level) */
-	if (fsc == FSC_PERMISSION)
-		return -EACCES;                 /* (there, but not for this) */
-	if (fsc != FSC_TRANSLATION)
-		return -EFAULT;
 	int access = ESR_EC(f->esr) == EC_IABT_EL0 ? VM_PROT_EXECUTE :
 		     f->esr & ISS_WNR ? VM_PROT_WRITE : VM_PROT_READ;
+	if (fsc == FSC_PERMISSION && access != VM_PROT_WRITE)
+		return -EACCES;                 /* (there, but not for this) */
+	if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION)
+		return -EFAULT;
 	return vm_fault(curproc->p_vmspace, f->far, access);
 }
 

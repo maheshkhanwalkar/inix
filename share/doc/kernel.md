@@ -42,11 +42,12 @@ Before reading this chapter, you should have read Chapter 10.
   only through `copyin`, `copyout` and `vm_copy`, which walk the page
   tables and fill in pages not touched yet.  So there are no fault
   handlers inside the kernel, and no partially completed copies to undo.
-- **No fork.**  Processes are made from an ELF image by `spawn`.  The
-  parent chooses the child's handles, credentials, namespace, process
-  group and priority.  Copying an address space only to replace it at
-  once is work the kernel never does; the C library provides `fork`
-  for programs that need it (Chapter 19).
+- **Spawn first, fork by copy-on-write.**  Processes are made from an
+  ELF image by `spawn`.  The parent chooses the child's handles,
+  credentials, namespace, process group and priority.  `fork` is there
+  for programs whose child runs on beside them; it copies nothing until
+  it must: the address space is shared copy-on-write, and the handle
+  table is copied (Section 11.5.2).
 - **Bounded tables.**  Threads have a fixed table (4096 by default),
   handle tables grow to at most 4096 entries, and small kernel objects
   come from per-size free lists that are never returned to the page
@@ -140,7 +141,10 @@ given, and changing part of a region splits it.
 A page fault on a page not present, in anonymous memory whose
 protection allows the access, maps a zeroed page and the thread goes
 on (`vm_fault`); `vm_copy` does the same when the kernel touches the
-page first.  Memory is charged, against `RLIMIT_AS` and the domain's
+page first.  A write to a page shared copy-on-write (after `fork`,
+Section 11.5.2) faults too, as the page is read-only, and gives the
+writer a copy of its own; `vm_copy` again does the same for the
+kernel's writes.  Memory is charged, against `RLIMIT_AS` and the domain's
 limit (Section 11.13), when it is mapped, so the limits are commit
 limits and `mmap` is where a process hears no.  The machine's free
 memory is not reserved, though: a page that cannot be had when first
@@ -203,7 +207,40 @@ for the 100 MB clang under KVM, even with the file in the file
 system's cache.  No pages are shared between processes running
 the same program.
 
-### 11.5.2. Life and death
+### 11.5.2. fork
+
+`fork` (`sys/kern/kern_fork.c`) makes a copy of the calling process:
+
+- **Memory** is shared copy-on-write (`vmspace_fork`): each page the
+  parent has is mapped read-only in both, and counted (a 16-bit count
+  per page frame, beside the page allocator's own byte).  The first to
+  write it gets a copy of its own; the last to keep it gets it back
+  writable without a copy.  Pages not touched yet stay demand-zero in
+  both.  Memory objects stay shared.  DMA and device memory are the
+  parent's alone: a device is one process's.  The child is charged for
+  all of its memory, as if it had mapped it.
+- **Handles** are copied, each at its number, since the child's memory
+  (the C library's descriptor table) names them so.  Open files,
+  pipes and sockets are then the same in both, file positions
+  included, which the file servers keep by badge.  Endpoints stay
+  their maker's to receive from: the child may call them, not serve
+  them.
+- **One thread**, the caller's: its registers, FPU state, TLS pointer,
+  signal mask and alternate signal stack.  It returns 0; the parent
+  gets a handle to the child, and its pid.
+- Credentials, domain, process group, limits, signal actions and the
+  namespace are the parent's.  Pending signals, timers and CPU time
+  start anew.
+
+`setpgid` moves the caller, or a child of its, to another process
+group, or a new one of its own.
+
+A futex word in anonymous memory is keyed by its address space and
+address, shared or not, so that a parent and child mapping the same
+page copy-on-write never take each other's wakeups.  Only in memory
+objects are shared futexes keyed by the page.
+
+### 11.5.3. Life and death
 
 Processes go through a fixed life cycle (`sys/kern/kern_proc.c`):
 
@@ -225,7 +262,7 @@ proc_create -> threads run -> proc_exit -> last thread gone
   answered, so a server learns when a client has died without saying
   goodbye (Chapter 12).
 
-### 11.5.3. Threads
+### 11.5.4. Threads
 
 Threads (`sys/kern/kern_thread.c`) are named by a thread id: the index
 into the thread table, plus a generation in the upper bits, so a stale
@@ -348,7 +385,7 @@ or a negative errno.
 
 | Group | Calls |
 |---|---|
-| processes | `spawn`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid` |
+| processes | `spawn`, `fork`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |

@@ -386,6 +386,42 @@ long sys_ipc_watch(struct trap_frame *f)
 	return proc_watch(p, ep, frame_arg(f, 2));
 }
 
+/*
+ * Is there a process in group pgid that we see (to join it)?  As in
+ * POSIX, a group lasts until its last process is reaped: the first
+ * command of a pipeline may be done before the last is started.
+ */
+bool pgrp_exists(int pgid)
+{
+	struct proc *p;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p->p_pgid == pgid && p != &proc0 && domain_sees(curproc->p_domain, p->p_domain))
+			return true;
+	return false;
+}
+
+/*
+ * setpgid(pid, pgid): put process pid (0: us), which is us or a child of
+ * ours, in group pgid (0: its own, numbered as it is), a new one of its
+ * own or one there is.  (There is one session, so any group will do.)
+ */
+long sys_setpgid(struct trap_frame *f)
+{
+	int pid = frame_arg(f, 0), pgid = frame_arg(f, 1);
+	struct proc *p = pid ? proc_find(pid) : curproc;
+
+	if (pid < 0 || pgid < 0)
+		return -EINVAL;
+	if (!p || (p != curproc && p->p_ppid != curproc->p_pid) || (p->p_flags & P_ZOMBIE))
+		return -ESRCH;
+	if (!pgid)
+		pgid = p->p_pid;
+	if (pgid != p->p_pid && !pgrp_exists(pgid))
+		return -EPERM;
+	p->p_pgid = pgid;
+	return 0;
+}
+
 long sys_getpgid(struct trap_frame *f)
 {
 	struct proc *p = frame_arg(f, 0) ? proc_find(frame_arg(f, 0)) : curproc;

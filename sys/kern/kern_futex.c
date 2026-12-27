@@ -51,7 +51,13 @@ static bool key_of(struct vmspace *vs, uintptr_t addr, bool shared, struct futex
 {
 	paddr_t pa;
 
-	if (!shared) {
+	/*
+	 * A word in anonymous memory is its space's own, shared or not: the
+	 * page it is in may be shared copy-on-write with another space (fork),
+	 * which must not take its wakeups.  Memory objects' pages are shared
+	 * for good, and are the key.
+	 */
+	if (!shared || vm_is_anon(vs, addr)) {
 		*k = (struct futex_key){ vs, addr };
 		return true;
 	}

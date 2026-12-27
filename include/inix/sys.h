@@ -96,6 +96,12 @@ static inline long sys_ipc_watch(uint64_t token, int ep, uint64_t bits)
 
 static inline long sys_spawn(const void *image, size_t len, const struct spawn_args *a)
 { return __inix_syscall3(SYS_spawn, (long)image, len, (long)a); }
+/* A copy of us: a handle to it, its pid in *pid; 0 in the copy (flags: 0). */
+static inline long sys_fork(unsigned flags, int *pid)
+{ return __inix_syscall2(SYS_fork, flags, (long)pid); }
+/* Put process pid (0: us), us or a child of ours, in group pgid (0: its own). */
+static inline long sys_setpgid(int pid, int pgid)
+{ return __inix_syscall2(SYS_setpgid, pid, pgid); }
 
 /* The process's status once it exits (options: WNOHANG, WUNTRACED; <sys/wait.h>). */
 static inline long sys_wait(int proc, int options)

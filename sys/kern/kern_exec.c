@@ -109,21 +109,6 @@ int exec_setup_stack(struct proc *p, struct vmspace *src, uintptr_t startup,
 
 /* ---------------------------------------------------- system calls */
 
-/*
- * Is there a process in group pgid (to join it)?  As in POSIX, a group
- * lasts until its last process is reaped: the first command of a
- * pipeline may be done before the last is started.
- */
-/* Is pgid a process group we see? */
-static bool pgrp_exists(int pgid)
-{
-	struct proc *p;
-	LIST_FOREACH(p, &allproc, p_list)
-		if (p->p_pgid == pgid && p != &proc0 && domain_sees(curproc->p_domain, p->p_domain))
-			return true;
-	return false;
-}
-
 long sys_spawn(struct trap_frame *f)
 {
 	struct spawn_args a;

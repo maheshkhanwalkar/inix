@@ -227,6 +227,7 @@ void futex_wake_exit(struct vmspace *vs, uintptr_t addr);
 /* kern_proc.c */
 struct proc *proc_create(const char *name, unsigned flags);
 struct proc *proc_find(int pid);             /* NULL if there is none */
+bool pgrp_exists(int pgid);                  /* a group we see? */
 void proc_exit(struct proc *p, int status); /* status: W_EXITCODE (<sys/wait.h>) */
 void proc_zombie(struct proc *p);
 void proc_alarm_clear(struct proc *p);     /* kern_clock.c: its interval timer off */

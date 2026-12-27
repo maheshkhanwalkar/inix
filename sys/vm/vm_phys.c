@@ -27,6 +27,7 @@ struct free_block {
 
 static struct free_block *free_lists[VM_PHYS_MAX_ORDER + 1];
 static uint8_t *meta;
+static uint16_t *shares;                /* per page: spaces mapping it but one (fork) */
 static size_t max_pfn;
 static size_t total_pages, free_pages;
 static spinlock_t vm_phys_lock = SPINLOCK_INIT;
@@ -109,8 +110,12 @@ void vm_phys_init(void)
 			max_pfn = pfn_of(r->base + r->size);
 	}
 
-	/* Carve the array out of the first usable range above 1 MiB that fits. */
-	size_t meta_size = ALIGN_UP(max_pfn, PAGE_SIZE);
+	/*
+	 * Carve the arrays (meta's byte and shares' count per page) out of the
+	 * first usable range above 1 MiB that fits.
+	 */
+	size_t meta_size = ALIGN_UP(max_pfn * (sizeof(*meta) + sizeof(*shares)) + sizeof(*shares),
+				    PAGE_SIZE);
 	paddr_t meta_pa = 0;
 	for (uint32_t i = 0; i < boot_info.mem_count && !meta_pa; i++) {
 		const struct boot_mem_range *r = &boot_mem[i];
@@ -122,6 +127,7 @@ void vm_phys_init(void)
 		panic("vm_phys: no room for page metadata");
 	meta = phys_to_virt(meta_pa);
 	memset(meta, 0, meta_size);
+	shares = (uint16_t *)ALIGN_UP((uintptr_t)(meta + max_pfn), sizeof(*shares));
 
 	for (uint32_t i = 0; i < boot_info.mem_count; i++) {
 		const struct boot_mem_range *r = &boot_mem[i];
@@ -246,6 +252,35 @@ void vm_phys_free(paddr_t pa, unsigned order)
 	KDASSERT(!(meta[pfn_of(pa)] & FREE_HEAD));
 	free_block(pfn_of(pa), order);
 	spin_unlock(&vm_phys_lock);
+}
+
+/*
+ * (The counts change under the kernel lock, as address spaces do; a
+ * page shared is never freed by anything else.)
+ */
+bool vm_page_share(paddr_t pa)
+{
+	size_t pfn = pfn_of(pa);
+	KDASSERT(pfn < max_pfn);
+	if (shares[pfn] == UINT16_MAX)
+		return false;
+	shares[pfn]++;
+	return true;
+}
+
+bool vm_page_shared(paddr_t pa)
+{
+	size_t pfn = pfn_of(pa);
+	return pfn < max_pfn && shares[pfn];
+}
+
+void vm_page_release(paddr_t pa)
+{
+	size_t pfn = pfn_of(pa);
+	if (pfn < max_pfn && shares[pfn])
+		shares[pfn]--;
+	else
+		vm_phys_free(pa, 0);
 }
 
 unsigned vm_phys_order(size_t bytes)

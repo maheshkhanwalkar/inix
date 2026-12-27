@@ -118,6 +118,30 @@ int handle_close(struct proc *p, int h)
 	return 0;
 }
 
+/*
+ * Give child (with none yet) a copy of each of parent's handles, at the
+ * same number (fork: the child's memory names them so).
+ */
+int handle_fork(struct proc *child, struct proc *parent)
+{
+	KASSERT(!child->p_handles);
+	if (!parent->p_nhandles)
+		return 0;
+	int err = grow(child, parent->p_nhandles - 1);
+	if (err)
+		return err;
+	for (int h = 1; h < parent->p_nhandles; h++) {
+		struct handle *ph = &parent->p_handles[h];
+		if (!ph->h_obj)
+			continue;
+		kobj_ref(ph->h_obj);
+		child->p_handles[h] = *ph;
+		if (!ph->h_weak)
+			ipc_handle_opened(ph->h_obj, ph->h_badge);
+	}
+	return 0;
+}
+
 void handle_close_all(struct proc *p)
 {
 	for (int h = 1; h < p->p_nhandles; h++)

@@ -62,6 +62,19 @@ struct vmspace *vmspace_create(void);
 void vmspace_destroy(struct vmspace *vs);   /* frees memory, then the pmap */
 
 /*
+ * Give child (new, empty) a copy of parent (fork): anonymous memory is
+ * shared copy-on-write, each page read-only in both until one writes it
+ * and gets a copy of its own; memory objects stay shared; device and
+ * DMA memory is the parent's alone.  The child is charged for all of
+ * it, as for memory it mapped.  On failure (-ENOMEM) the child holds
+ * part of it, which vmspace_destroy frees.
+ */
+int vmspace_fork(struct vmspace *child, struct vmspace *parent);
+
+/* Is va in anonymous memory (for futexes: such a word is the space's own)? */
+bool vm_is_anon(struct vmspace *vs, vaddr_t va);
+
+/*
  * Create regions.  *addr is the requested address, or 0 to let the kernel
  * choose; on success it holds the chosen address.  Returns 0 or -errno.
  */

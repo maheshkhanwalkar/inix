@@ -51,6 +51,8 @@ int handle_install_weak(struct proc *p, struct kobj *o, uint64_t badge);
 struct kobj *handle_get(struct proc *p, int h, enum kobj_type type, uint64_t *badge);
 int handle_close(struct proc *p, int h);
 void handle_close_all(struct proc *p);
+/* A copy of each of parent's handles for child, at the same numbers (fork). */
+int handle_fork(struct proc *child, struct proc *parent);
 
 /* Endpoints (kern_ipc.c). */
 void endpoint_free(struct kobj *o);

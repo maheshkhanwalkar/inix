@@ -89,7 +89,9 @@
 #define SYS_memobj_write    78   /* (handle, offset, buf, len, MEMOBJ_FILL or 0) */
 #define SYS_klog_watch      79   /* (endpoint, bits): notify when there are records [root] */
 #define SYS_klog_level      80   /* (level or -1) -> the consoles' level before [root] */
-#define SYS_MAXSYSCALL      81
+#define SYS_fork            81   /* (flags, int *pid) -> child handle, or 0 in the child */
+#define SYS_setpgid         82   /* (pid, pgid): ours or a child's group */
+#define SYS_MAXSYSCALL      83
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

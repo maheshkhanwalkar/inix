@@ -112,12 +112,13 @@ static void kernel_exception(struct trap_frame *f)
 
 /*
  * A page not there: demand-zero memory touched for the first time gets
- * its page (vm_fault).  Returns 0 if the thread may go on, else the
- * reason it may not (-EFAULT, -EACCES, -ENOMEM).
+ * its page (vm_fault).  A page there, written: it may be shared copy on
+ * write (fork), and get a copy of its own.  Returns 0 if the thread may
+ * go on, else the reason it may not (-EFAULT, -EACCES, -ENOMEM).
  */
 static int page_fault(const struct trap_frame *f, uint64_t addr)
 {
-	if (f->error & PF_P)
+	if ((f->error & PF_P) && !(f->error & PF_W))
 		return -EACCES;         /* (there, but not for this) */
 	int access = f->error & PF_W ? VM_PROT_WRITE :
 		     f->error & PF_I ? VM_PROT_EXECUTE : VM_PROT_READ;
