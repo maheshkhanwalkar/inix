@@ -15,6 +15,7 @@ static struct {
 	intr_fn fn;
 	void *arg;
 } handlers[GIC_MAX_IRQS];
+static bool level[GIC_MAX_IRQS];        /* a device's line, not an MSI */
 static spinlock_t intr_lock = SPINLOCK_INIT;
 
 static void resched_ipi(void *arg)
@@ -39,7 +40,12 @@ void intr_init(void)
 	intr_set_handler(IPI_HALT, halt_ipi, NULL);
 }
 
-/* A device's line: its GIC id (32 and up), edge-triggered. */
+/*
+ * A device's line: its GIC id (32 and up).  The board's devices (the
+ * PL011 on QEMU's virt) raise a level while they want attention, which
+ * as an edge could be missed for good: a level that stayed raised from
+ * before the driver's last look until after it never makes a new edge.
+ */
 int intr_establish_isa(int irq, intr_fn fn, void *arg)
 {
 	if (irq < 32 || irq >= GIC_MAX_IRQS)
@@ -50,8 +56,9 @@ int intr_establish_isa(int irq, intr_fn fn, void *arg)
 		return -EBUSY;
 	}
 	intr_set_handler(irq, fn, arg);
+	level[irq] = true;
 	spin_unlock(&intr_lock);
-	gic_enable(irq, true);
+	gic_enable(irq, false);
 	return irq;
 }
 
@@ -83,7 +90,21 @@ void intr_disestablish(int irq)
 	spin_lock(&intr_lock);
 	handlers[irq].fn = NULL;
 	handlers[irq].arg = NULL;
+	level[irq] = false;
 	spin_unlock(&intr_lock);
+}
+
+bool intr_mask_level(int irq)
+{
+	if (!level[irq])
+		return false;
+	gic_disable(irq);
+	return true;
+}
+
+void intr_unmask(int irq)
+{
+	gic_enable(irq, false);
 }
 
 /*

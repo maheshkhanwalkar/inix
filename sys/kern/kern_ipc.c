@@ -47,6 +47,7 @@ struct endpoint {
 	uint64_t ep_notify;             /* pending notification bits */
 	LIST_ENTRY(endpoint) ep_link;   /* owner's p_endpoints */
 	struct watch *ep_watches;       /* watched badges (see <sys/ipc.h>) */
+	bool ep_masked;                 /* a level line of ours is masked */
 };
 
 /* A watched badge: how many handles have it (0: released, not yet told). */
@@ -59,10 +60,19 @@ struct watch {
 /* Device interrupts bound to endpoints. */
 #define MAX_IRQ_BINDINGS 64
 
+/*
+ * An interrupt delivered to an endpoint as notification bits.  A level-
+ * triggered line is masked when it fires (it stays raised until the
+ * driver has served the device), and unmasked when the driver comes
+ * back to receive after taking the notification: by then it has served
+ * the device, and if the device wants more the line fires again.
+ */
 struct irq_binding {
 	struct endpoint *ib_ep;         /* NULL: free */
 	uint64_t ib_bits;
 	int ib_intr;
+	bool ib_masked;                 /* a level line, masked since it fired */
+	bool ib_told;                   /* ... and its notification taken */
 };
 
 static struct irq_binding irq_bindings[MAX_IRQ_BINDINGS];
@@ -128,6 +138,7 @@ static void unbind_irqs(struct endpoint *ep)
 		if (irq_bindings[i].ib_ep == ep) {
 			intr_disestablish(irq_bindings[i].ib_intr);
 			irq_bindings[i].ib_ep = NULL;
+			irq_bindings[i].ib_masked = irq_bindings[i].ib_told = false;
 		}
 	}
 }
@@ -363,6 +374,30 @@ static void deliver_notification(struct endpoint *ep, struct trap_frame *df)
 	FRAME_IPC_TOKEN(df) = 0;
 	FRAME_IPC_BADGE(df) = 0;
 	ep->ep_notify = 0;
+	if (ep->ep_masked)
+		for (int i = 0; i < MAX_IRQ_BINDINGS; i++)
+			if (irq_bindings[i].ib_ep == ep && irq_bindings[i].ib_masked)
+				irq_bindings[i].ib_told = true;
+}
+
+/*
+ * The owner of ep is back to receive: its level lines whose
+ * notification it took are served, and unmasked.
+ */
+static void unmask_lines(struct endpoint *ep)
+{
+	ep->ep_masked = false;
+	for (int i = 0; i < MAX_IRQ_BINDINGS; i++) {
+		struct irq_binding *b = &irq_bindings[i];
+		if (b->ib_ep != ep || !b->ib_masked)
+			continue;
+		if (b->ib_told) {
+			b->ib_masked = b->ib_told = false;
+			intr_unmask(b->ib_intr);
+		} else {
+			ep->ep_masked = true;   /* (not taken yet) */
+		}
+	}
 }
 
 /* ------------------------------------------------------------- operations */
@@ -382,6 +417,8 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 	/* Calls we took before are answered or put aside by now. */
 	td->td_ipc_recvs++;
 	release_interrupts(td);
+	if (ep->ep_masked)
+		unmask_lines(ep);
 	while (!got) {
 		if (ep->ep_notify) {
 			deliver_notification(ep, f);
@@ -596,8 +633,13 @@ long sys_ipc_notify(struct trap_frame *f)
 static void irq_notify(void *arg)
 {
 	struct irq_binding *b = arg;
-	if (b->ib_ep)
-		notify(b->ib_ep, b->ib_bits);
+	if (!b->ib_ep)
+		return;
+	if (intr_mask_level(b->ib_intr)) {
+		b->ib_masked = true;
+		b->ib_ep->ep_masked = true;
+	}
+	notify(b->ib_ep, b->ib_bits);
 }
 
 /*

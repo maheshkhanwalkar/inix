@@ -386,9 +386,15 @@ objects each covering a range of one kind:
   the running process's ports (`sys/arch/amd64/amd64/iomap.c`).  User
   code runs at IOPL 0, so it cannot turn interrupts off.
 - **Interrupts** become notifications on the endpoint the driver bound
-  them to: messages, received like any other.  The kernel masks
-  nothing for the driver to acknowledge, so on arm64 device lines are
-  configured edge-triggered.
+  them to: messages, received like any other.  A level-triggered
+  line (arm64's device lines, as the board's devices raise them) is
+  masked when it fires, and unmasked when the driver comes back to
+  receive on that endpoint after taking the notification: by then it
+  has served the device, and a device still wanting attention raises
+  it again.  So a driver acknowledges nothing; it only goes back to
+  receiving.  (As edges, a level raised from before the driver's last
+  look until after it would never have fired again.)  amd64's ISA
+  lines and MSIs are edges, never masked.
 - **Driver rights.**  The `SPAWN_DRIVER` flag gives a process the right
   to DMA memory without an IOMMU, and to the boot information.  Only a
   process that has these rights can pass them on.

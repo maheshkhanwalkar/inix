@@ -113,6 +113,16 @@ void intr_disestablish(int vec)
 	spin_unlock(&intr_lock);
 }
 
+/* (Every interrupt we route is an edge: ISA lines and MSIs.) */
+bool intr_mask_level(int vec)
+{
+	return false;
+}
+
+void intr_unmask(int vec)
+{
+}
+
 /*
  * Interrupts that must be handled without the kernel lock, because the
  * CPU holding it may be waiting for us.  Returns true if handled.
