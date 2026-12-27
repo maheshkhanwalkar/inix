@@ -199,13 +199,24 @@ static void echo(struct ldisc *ld, const char *s, size_t len)
 }
 
 /* What came in (a FIFO's worth at a time, at most: never without end). */
+/*
+ * What came in on the serial port.  The PL011's interrupt is a level,
+ * high while there is input, but the kernel has it as an edge: one that
+ * stayed high from before the last character we read until after
+ * (input arriving as we read) would never interrupt again.  So it is
+ * masked while we read: unmasked with input waiting, it rises anew.
+ */
 static void serial_input(void)
 {
 	int c;
+	if (serial_type == SERIAL_PL011)
+		pl011[UART_IMSC] &= ~(INT_RX | INT_RT);
 	for (int i = 0; i < 256 && (c = serial_getc()) >= 0; i++) {
 		char ch = c;
 		ldisc_input(&terms[0].ld, &ch, 1);
 	}
+	if (serial_type == SERIAL_PL011)
+		pl011[UART_IMSC] |= INT_RX | INT_RT;
 }
 
 /* ------------------------------------------------------------- requests */
