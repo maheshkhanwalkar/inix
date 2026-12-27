@@ -1,0 +1,13 @@
+# tmux: a terminal multiplexer.  Its server, forked from the first
+# client, keeps the sessions; clients give it their terminal over a
+# local socket (SCM_RIGHTS).
+name=tmux
+version=3.8a
+comment="Terminal multiplexer"
+license=ISC
+www=https://github.com/tmux/tmux
+distfiles="https://github.com/tmux/tmux/releases/download/$version/tmux-$version.tar.gz"
+depends="devel/libevent devel/ncurses"
+run_depends=devel/ncurses
+
+configure_args="--disable-utf8proc"

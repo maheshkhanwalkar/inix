@@ -1,0 +1,14 @@
+# libevent: event notification (epoll, timers, signals) for servers and
+# terminal programs, tmux's among them.
+name=libevent
+version=2.1.13
+comment="Event notification library"
+license=BSD-3-Clause
+www=https://libevent.org/
+distfiles="https://github.com/libevent/libevent/releases/download/release-$version-stable/libevent-$version-stable.tar.gz"
+wrksrc=libevent-$version-stable
+
+# Static, without OpenSSL (LibreSSL is the base's; nothing here needs
+# libevent's TLS) and without its samples and tests.
+configure_args="--disable-shared --disable-openssl --disable-samples \
+	--disable-libevent-regress --disable-debug-mode"

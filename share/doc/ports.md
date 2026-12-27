@@ -51,6 +51,7 @@ it never becomes part of the base tree.
 | `devel/git` | Git |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
+| `devel/libevent` | event notification (epoll, timers, signals) |
 | `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
 | `devel/ncurses` | curses, terminfo, and the terminal database |
 | `devel/pkgconf` | pkg-config |
@@ -61,6 +62,7 @@ it never becomes part of the base tree.
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
 | `sysutils/less` | less |
+| `sysutils/tmux` | tmux, the terminal multiplexer |
 
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.

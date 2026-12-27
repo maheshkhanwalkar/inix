@@ -17,6 +17,7 @@ $ ls /local/var/db/pkg | cat
 ^onetrue-awk$
 ^pkgconf$
 ^sqlite$
+^tmux$
 ^xz$
 ^zlib$
 ^zstd$
@@ -136,6 +137,27 @@ $ TERM=xterm-256color tput colors; TERM=inix tput colors
 $ seq 1 5 | less | tail -n 1; less -V | head -n 1
 ^5$
 ^less 710
+
+== tmux (sysutils/tmux): a server forked off, sessions, panes, a client attached (60 s)
+$ tmux -V
+^tmux 3\.8a$
+$ tmux -S /tmp/tm new-session -d -s one -x 80 -y 24 sh; tmux -S /tmp/tm ls
+^one: 1 windows
+$ tmux -S /tmp/tm send-keys -t one 'echo hi from $((6*7))' Enter; sleep 1; tmux -S /tmp/tm capture-pane -p -t one | grep 'from 42'
+^hi from 42$
+# (a pane's /dev/tty is its own terminal, not ours)
+$ tmux -S /tmp/tm send-keys -t one 'echo to-tty > /dev/tty' Enter; sleep 1; tmux -S /tmp/tm capture-pane -p -t one | grep -c '^to-tty'
+^1$
+$ tmux -S /tmp/tm split-window -t one sh; tmux -S /tmp/tm list-panes -t one | wc -l
+^\s*2\s*$
+# (a client attached, on a pane's terminal: its terminal passed to the server)
+$ tmux -S /tmp/b new -d -s x sh; tmux -S /tmp/b send-keys -t x 'echo inner-$((1+1))' Enter; tmux -S /tmp/tm new -d -s y -x 80 -y 24 'TMUX= tmux -S /tmp/b attach -t x'; sleep 2; tmux -S /tmp/b list-clients | wc -l; tmux -S /tmp/tm capture-pane -p -t y | grep -c '^inner-2'
+^\s*1\s*$
+^1$
+$ tmux -S /tmp/tm capture-pane -p -t y | tail -n 1 | grep -o '\[x\] 0:sh'
+^\[x\] 0:sh$
+$ tmux -S /tmp/b kill-server; tmux -S /tmp/tm kill-server; sleep 1; tmux -S /tmp/tm ls 2>&1 | head -n 1
+^(no server running|error connecting)
 
 # Built on Inix, with pkg-config's flags: zlib, ncurses and libedit.
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)

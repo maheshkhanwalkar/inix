@@ -1,9 +1,7 @@
 # What configure scripts would get wrong about Inix (ports/README.md):
 # they are cross-building, and so cannot try things out.
 
-# fork and vfork work for a child that execs or exits (Inix's C library
-# runs it in its parent until then: lib/libc/syscall/vfork.c), which is
-# what programs mostly fork for.
+# fork and vfork work (the kernel's, as on Unix).
 ac_cv_func_fork=yes
 ac_cv_func_fork_works=yes
 ac_cv_func_vfork=yes
@@ -22,3 +20,9 @@ ac_cv_func_timerfd_create=no
 ac_cv_header_sys_inotify_h=no
 ac_cv_func_inotify_init=no
 ac_cv_func_inotify_init1=no
+
+# libc has BSD's sys_signame, but declares it in <inix/signame.h>, not
+# <signal.h> where BSD programs look: a link test finds it, and the
+# compile then fails.
+ac_cv_search_sys_signame=no
+ac_cv_have_decl_sys_signame=no
