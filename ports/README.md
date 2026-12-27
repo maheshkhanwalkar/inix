@@ -27,7 +27,7 @@ sees Inix as Linux with musl: programs are static, and configure
 scripts work with `--host`.
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
-    make host-tools             CMake and Ninja (for ports that use them;
+    make host-tools             CMake, Meson and Ninja (for ports that use them;
                                 made when such a port is built, if not there)
 
 The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
@@ -102,9 +102,10 @@ Its variables:
 | `comment`, `license`, `www` | for the package's `+MANIFEST` |
 | `distfiles` | URLs, kept in `$DISTDIR` once fetched |
 | `wrksrc` | the directory they unpack to, if not `name-version` |
-| `style` | `configure` (the default), `cmake`, `make` or `none` |
+| `style` | `configure` (the default), `cmake`, `meson`, `make` or `none` |
 | `configure_args`, `configure_env` | for `./configure` |
 | `cmake_args` | for `cmake` |
+| `meson_args` | for `meson setup` (with the SDK only: Meson is not ported) |
 | `make_args`, `make_target`, `install_target` | for `make` |
 | `depends` | ports it is built with, installed first into the SDK (on one line: make reads it) |
 | `run_depends` | ports it needs installed to run |

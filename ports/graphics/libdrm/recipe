@@ -1,0 +1,18 @@
+# libdrm: the library over Linux's DRM interface, which Inix's graphics
+# drivers serve (share/doc/drivers.md, Section 17.9), and its test
+# programs: modetest, which lists what a card has and sets modes.
+name=libdrm
+version=2.4.134
+comment="Library for the Direct Rendering Manager interface"
+license=MIT
+www=https://gitlab.freedesktop.org/mesa/libdrm
+distfiles="https://dri.freedesktop.org/libdrm/libdrm-$version.tar.xz"
+style=meson
+
+# The core only: no hardware drivers' libraries (there are no drivers
+# for them), no udev, no manual pages (they need docutils).
+meson_args="-Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled \
+	-Dvmwgfx=disabled -Domap=disabled -Dexynos=disabled -Dfreedreno=disabled \
+	-Dtegra=disabled -Dvc4=disabled -Detnaviv=disabled -Dcairo-tests=disabled \
+	-Dman-pages=disabled -Dvalgrind=disabled -Dudev=false -Dtests=true \
+	-Dinstall-test-programs=true"

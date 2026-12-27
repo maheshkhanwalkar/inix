@@ -57,6 +57,7 @@ it never becomes part of the base tree.
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
+| `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
 | `lang/lua` | Lua |
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
@@ -106,8 +107,8 @@ One port can be built on its own:
 
     host$ make port P=lang/lua       # the package, in build/packages
 
-Ports that build with CMake need CMake and Ninja on the host; `make
-host-tools` installs them in a Python virtual environment under the
+Ports that build with CMake or Meson need them and Ninja on the host;
+`make host-tools` installs them in a Python virtual environment under the
 build directory, and building such a port does so if needed.
 
 > **Note:** some ports take long to build.  `devel/llvm` builds all
