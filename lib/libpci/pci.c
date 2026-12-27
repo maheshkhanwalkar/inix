@@ -1,4 +1,5 @@
 /* PCI for drivers: requests to the pci server (see <inix/pci.h>). */
+#include <errno.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
 #include <inix/proto.h>
@@ -81,15 +82,24 @@ int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits)
 	return ipc_rpc(d->handle, &m);
 }
 
-void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa)
+int pci_dma_resource(struct pci_dev *d)
 {
 	if (!d->dma) {
 		struct ipc_msg m = { .tag = PCI_DEVICE };
-		if (ipc_rpc(d->handle, &m) < 0 || !(m.tag & IPC_TAG_HANDLE))
-			return NULL;
+		long r = ipc_rpc(d->handle, &m);
+		if (r < 0)
+			return r;
+		if (!(m.tag & IPC_TAG_HANDLE))
+			return -ENXIO;
 		d->dma = m.w[3];
 	}
-	long va = sys_vm_alloc_dma(d->dma, size, pa);
+	return d->dma;
+}
+
+void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa)
+{
+	int res = pci_dma_resource(d);
+	long va = res < 0 ? res : sys_vm_alloc_dma(res, size, pa);
 	return va < 0 ? NULL : (void *)va;
 }
 

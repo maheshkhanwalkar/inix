@@ -71,6 +71,14 @@ static inline long sys_vm_alloc_dma(int device, size_t size, uint64_t *paddr)
 static inline long sys_memobj_create(size_t size, unsigned flags)
 { return __inix_syscall2(SYS_memobj_create, size, flags); }
 
+/* An object the PCI function (a DEVRES_PCI resource) reaches too: MEMOBJ_DMA. */
+static inline long sys_memobj_create_dma(size_t size, int device)
+{ return __inix_syscall3(SYS_memobj_create, size, MEMOBJ_DMA, device); }
+
+/* The physical addresses of pages first.. of a DMA object, for its device. */
+static inline long sys_memobj_pages(int h, size_t first, uint64_t *out, size_t n, int device)
+{ return __inix_syscall6(SYS_memobj_pages, h, first, (long)out, n, device, 0); }
+
 static inline long sys_memobj_size(int h)
 { return __inix_syscall1(SYS_memobj_size, h); }
 

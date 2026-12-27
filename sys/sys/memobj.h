@@ -32,6 +32,15 @@
  * back, zeroed, first).  The copy is done
  * under the kernel lock, the object marked busy, so a page is never
  * taken back while copied.
+ *
+ * DMA objects (MEMOBJ_DMA, made with a PCI function's device resource)
+ * are ordinary ones whose pages that function may also reach, as it
+ * does vm_alloc_dma memory: a GPU's buffers, which programs map and the
+ * device reads.  Their pages are not contiguous; the driver, holding
+ * the function's resource, gets their physical addresses with
+ * memobj_pages to tell the device.  When the object goes, its pages are
+ * taken from the device before they are freed.  The driver must keep a
+ * handle for as long as the device may use them.  They do not grow.
  */
 #ifndef _SYS_MEMOBJ_H_
 #define _SYS_MEMOBJ_H_
@@ -44,6 +53,7 @@
 
 /* memobj_create flags. */
 #define MEMOBJ_DISCARDABLE 0x1          /* a cache the kernel may take pages of */
+#define MEMOBJ_DMA      0x2             /* a PCI function reaches its pages too */
 
 /* memobj_write flags. */
 #define MEMOBJ_FILL     0x1             /* give back pages taken back, zeroed, first */
@@ -61,7 +71,9 @@ struct memobj {
 	paddr_t *mo_pages;              /* (discardable: 0 if not there, MO_REF if read) */
 	struct domain *mo_domain;       /* where it was made: charged for it */
 	bool mo_discardable;
+	bool mo_dma;                    /* mapped for device mo_dev (MEMOBJ_DMA) */
 	bool mo_busy;                   /* being copied: no page is taken back */
+	uint32_t mo_dev;
 	size_t mo_hand;                 /* where the clock stopped in it */
 	LIST_ENTRY(memobj) mo_dlink;    /* on the list of discardable objects */
 };

@@ -1,5 +1,7 @@
 /* Memory objects (see <sys/memobj.h>) and their system calls. */
+#include <sys/devres.h>
 #include <sys/errno.h>
+#include <sys/iommu.h>
 #include <sys/kmem.h>
 #include <sys/memobj.h>
 #include <sys/proc.h>
@@ -21,9 +23,13 @@ static size_t cached_pages;             /* ... and hold now */
 void memobj_free(struct kobj *o)
 {
 	struct memobj *m = (struct memobj *)o;
-	for (size_t i = 0; i < m->mo_npages; i++)
-		if (m->mo_pages[i])
-			vm_phys_free(m->mo_pages[i] & ~(paddr_t)MO_REF, 0);
+	for (size_t i = 0; i < m->mo_npages; i++) {
+		if (!m->mo_pages[i])
+			continue;
+		if (m->mo_dma)          /* (the device's first: the unit's caches flushed) */
+			iommu_unmap(m->mo_dev, m->mo_pages[i], PAGE_SIZE);
+		vm_phys_free(m->mo_pages[i] & ~(paddr_t)MO_REF, 0);
+	}
 	if (m->mo_discardable) {
 		for (size_t i = 0; i < m->mo_npages; i++)
 			cached_pages -= m->mo_pages[i] != 0;
@@ -79,20 +85,53 @@ static struct memobj *memobj_alloc(size_t size, bool discardable)
 }
 
 /*
- * (size, flags) -> handle to a new object of that many bytes (rounded
- * up to pages); flags: MEMOBJ_DISCARDABLE.
+ * Give device dev the object's pages.  As for vm_alloc_dma: where an
+ * IOMMU confines the device, its resource is permission enough; where
+ * none does, the device reaches all memory anyway, and only a process
+ * with driver rights may have DMA memory.
+ */
+static int memobj_map_dma(struct memobj *m, uint32_t dev)
+{
+	if (!iommu_confines(dev) && !(curproc->p_flags & P_DRIVER))
+		return -EPERM;
+	m->mo_dma = true;
+	m->mo_dev = dev;
+	for (size_t i = 0; i < m->mo_npages; i++) {
+		int err = iommu_map(dev, m->mo_pages[i], PAGE_SIZE);
+		if (err < 0 && err != -ENODEV) {
+			while (i-- > 0)
+				iommu_unmap(dev, m->mo_pages[i], PAGE_SIZE);
+			m->mo_dma = false;
+			return err;
+		}
+	}
+	return 0;
+}
+
+/*
+ * (size, flags, device) -> handle to a new object of that many bytes
+ * (rounded up to pages); flags: MEMOBJ_DISCARDABLE, or MEMOBJ_DMA with
+ * the PCI function's device resource.
  */
 long sys_memobj_create(struct trap_frame *f)
 {
 	size_t size = frame_arg(f, 0);
 	unsigned flags = frame_arg(f, 1);
-	bool discardable = flags & MEMOBJ_DISCARDABLE;
+	bool discardable = flags & MEMOBJ_DISCARDABLE, dma = flags & MEMOBJ_DMA;
+	uint32_t dev = 0;
+	int err;
 	if (size == 0 || size > (discardable ? MEMOBJ_DISCARD_MAX : MEMOBJ_MAX) ||
-	    (flags & ~MEMOBJ_DISCARDABLE))
+	    (flags & ~(MEMOBJ_DISCARDABLE | MEMOBJ_DMA)) || (discardable && dma))
 		return -EINVAL;
+	if (dma && (err = devres_pci_function(frame_arg(f, 2), &dev)))
+		return err;
 	struct memobj *m = memobj_alloc(ALIGN_UP(size, PAGE_SIZE), discardable);
 	if (!m)
 		return -ENOMEM;
+	if (dma && (err = memobj_map_dma(m, dev))) {
+		memobj_free(&m->mo_kobj);
+		return err;
+	}
 	int h = handle_install(curproc, &m->mo_kobj, 0);
 	if (h < 0)
 		memobj_free(&m->mo_kobj);
@@ -115,7 +154,7 @@ long sys_memobj_resize(struct trap_frame *f)
 		return -EBADF;
 	if (badge & MEMOBJ_RDONLY)
 		return -EPERM;
-	if (size > MEMOBJ_MAX || m->mo_discardable)
+	if (size > MEMOBJ_MAX || m->mo_discardable || m->mo_dma)
 		return -EINVAL;
 	size_t n = ALIGN_UP(size, PAGE_SIZE) / PAGE_SIZE;
 	if (n <= m->mo_npages)
@@ -177,6 +216,33 @@ long sys_vm_map_obj(struct trap_frame *f)
 	int maxprot = VM_PROT_READ | (badge & MEMOBJ_RDONLY ? 0 : VM_PROT_WRITE);
 	int err = vm_map_obj(curproc->p_vmspace, &addr, m, off / PAGE_SIZE, size, prot, maxprot);
 	return err ? err : (long)addr;
+}
+
+/*
+ * (handle, first, paddr_t *out, n, device): the physical addresses of
+ * pages first.. of a DMA object, for the device it was made for, whose
+ * resource the caller must hold.  Returns how many were given.
+ */
+long sys_memobj_pages(struct trap_frame *f)
+{
+	struct memobj *m = (struct memobj *)handle_get(curproc, frame_arg(f, 0), KOBJ_MEMOBJ, NULL);
+	size_t first = frame_arg(f, 1), n = frame_arg(f, 3);
+	paddr_t *out = (paddr_t *)frame_arg(f, 2);
+	uint32_t dev;
+
+	if (!m)
+		return -EBADF;
+	int err = devres_pci_function(frame_arg(f, 4), &dev);
+	if (err)
+		return err;
+	if (!m->mo_dma || dev != m->mo_dev)
+		return -EPERM;
+	if (first >= m->mo_npages)
+		return -EINVAL;
+	n = MIN(n, m->mo_npages - first);
+	if (copyout(m->mo_pages + first, out, n * sizeof(paddr_t)))
+		return -EFAULT;
+	return n;
 }
 
 /* ------------------------------------------------------------ copying */

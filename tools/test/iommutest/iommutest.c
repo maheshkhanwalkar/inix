@@ -8,7 +8,9 @@
  * A copy to the device and back arrives; a read from memory not mapped
  * for it is blocked, and the kernel reports it; and so is a read from
  * memory that was the device's, once it is freed (so the IOMMU's cache
- * of it was flushed).  Only reads go astray
+ * of it was flushed).  A DMA memory object (a GPU's buffer) is reached
+ * by its device in each of its pages, its addresses are its driver's
+ * alone, and the device loses it when it goes.  Only reads go astray
  * here: if the IOMMU let them through, nothing would be harmed.
  *
  * Without an IOMMU there is nothing to try, and we say so.  Prints
@@ -17,6 +19,7 @@
  *   iommutest          the checks
  *   iommutest user     (as a user) exit 0 if /srv/pci gives us nothing
  */
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -88,6 +91,41 @@ static int reports(const struct pci_dev *d)
 	return n;
 }
 
+/*
+ * A DMA memory object: each page reached (through the bounce page a, at
+ * pa), its pages' addresses given only for it, and lost when it goes.
+ */
+static void dma_objects(struct pci_dev *d, uint8_t *a, uint64_t pa)
+{
+	int res = pci_dma_resource(d);
+	long h = sys_memobj_create_dma(2 * PAGE, res);
+	uint8_t *obj = h < 0 ? MAP_FAILED : (void *)sys_vm_map_obj(h, 0, 2 * PAGE,
+								    PROT_READ | PROT_WRITE);
+	uint64_t pages[2] = { 0 };
+	check("a DMA memory object, mapped", h >= 0 && (long)obj > 0);
+	if (h < 0 || (long)obj <= 0)
+		return;
+	check("its pages' addresses, for its device", sys_memobj_pages(h, 0, pages, 2, res) == 2 &&
+	      pages[0] && pages[1]);
+	obj[PAGE] = 0x5a;
+	obj[PAGE + 1] = 0xa5;
+	memset(a, 0, PAGE);
+	bool done = dma(pages[1], EDU_BUF, 64, false) && dma(EDU_BUF, pa, 64, true);
+	check("the device reads its second page", done && a[0] == 0x5a && a[1] == 0xa5);
+
+	long plain = sys_memobj_create(PAGE, 0);
+	uint64_t p;
+	check("an ordinary object's are not given", plain >= 0 &&
+	      sys_memobj_pages(plain, 0, &p, 1, res) == -EPERM);
+	sys_handle_close(plain);
+
+	int before = reports(d);
+	sys_vm_free(obj, 2 * PAGE);
+	sys_handle_close(h);
+	check("once it goes, the device is stopped reading it",
+	      dma(pages[1], EDU_BUF, 64, false) && reports(d) > before);
+}
+
 /* edu, from /srv/pci; false if there is none (for us). */
 static bool find_edu(struct pci_dev *d)
 {
@@ -150,6 +188,8 @@ int main(int argc, char **argv)
 	memset(a, 0, PAGE);
 	check("and the rest still is", done && dma(EDU_BUF, pa, 64, true) && a[0] == 3 &&
 	      a[1] == 10);
+
+	dma_objects(&d, a, pa);
 
 	pci_release(&d);
 	printf("iommutest: %d failed\n", failures);

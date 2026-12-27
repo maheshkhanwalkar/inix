@@ -54,7 +54,7 @@
 #define SYS_devres_create   43   /* (resource, base, size) -> handle to that part */
 #define SYS_devres_info     44   /* (resource, struct devres_info *) */
 #define SYS_ioport_enable   45   /* (resource): we may use its I/O ports */
-#define SYS_memobj_create   46   /* (size) -> handle: <sys/memobj.h> */
+#define SYS_memobj_create   46   /* (size, flags, device) -> handle: <sys/memobj.h> */
 #define SYS_memobj_size     47   /* (handle) -> size */
 #define SYS_vm_map_obj      48   /* (handle, offset, size, prot) -> addr */
 #define SYS_ipc_watch       49   /* (reply token, endpoint, bits): notify when the caller exits */
@@ -93,7 +93,8 @@
 #define SYS_setpgid         82   /* (pid, pgid): ours or a child's group */
 #define SYS_setsid          83   /* () -> pid: a new session and group, ours */
 #define SYS_getsid          84   /* (pid, 0: us) -> its session */
-#define SYS_MAXSYSCALL      85
+#define SYS_memobj_pages    85   /* (handle, first, paddr_t *out, n, device): a DMA object's pages */
+#define SYS_MAXSYSCALL      86
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

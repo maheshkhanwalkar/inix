@@ -161,6 +161,17 @@ The C library builds `memfd_create`, `mmap(MAP_SHARED)` and
 process-shared futexes on them.  `memobj_read` and `memobj_write`
 copy out of and into an object, without mapping it.
 
+A *DMA* object (`MEMOBJ_DMA`, made with a PCI function's device
+resource) is an ordinary one whose pages that function reaches too, as
+it does `vm_alloc_dma` memory: a GPU's buffers, which programs map and
+the device reads.  Its pages are not contiguous.  The driver, holding
+the function's resource, gets their physical addresses with
+`memobj_pages`, and nobody else can.  The permission is
+`vm_alloc_dma`'s: the resource where an IOMMU confines the device,
+driver rights too where none does.  When the object goes, its pages
+are unmapped for the device, and the unit's caches flushed, before
+they are freed.  A DMA object does not grow.
+
 A *discardable* object (`MEMOBJ_DISCARDABLE`) holds a cache: memory
 the kernel may take back rather than fail an allocation.  It starts
 with no pages, is never mapped, only copied in and out of, and may be
@@ -410,7 +421,7 @@ or a negative errno.
 |---|---|
 | processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid`, `getsid`, `setsid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
-| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write` |
+| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write`, `memobj_pages` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |

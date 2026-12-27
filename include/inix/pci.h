@@ -78,4 +78,11 @@ int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits);
  */
 void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa);
 
+/*
+ * The function's device resource (DEVRES_PCI), for the DMA system
+ * calls: memory objects it reaches (sys_memobj_create_dma) and their
+ * pages' addresses (sys_memobj_pages).  Negative: none.
+ */
+int pci_dma_resource(struct pci_dev *d);
+
 #endif

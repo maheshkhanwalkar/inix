@@ -29,6 +29,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_vm_map_phys] = sys_vm_map_phys,
 	[SYS_vm_alloc_dma] = sys_vm_alloc_dma,
 	[SYS_memobj_create] = sys_memobj_create,
+	[SYS_memobj_pages] = sys_memobj_pages,
 	[SYS_memobj_size] = sys_memobj_size,
 	[SYS_vm_map_obj] = sys_vm_map_obj,
 	[SYS_memobj_read] = sys_memobj_read,

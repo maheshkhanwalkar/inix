@@ -42,6 +42,7 @@ for input drivers, sends events to the seat.
 | I/O ports | `ioport_enable(res)` | amd64; then plain `in` and `out` |
 | interrupts | `irq_bind(res, ep, bits)`, `irq_bind_msi` | a notification on the driver's endpoint |
 | DMA | `vm_alloc_dma(pci, size, &pa)` | physically contiguous, mapped for the function in its IOMMU domain |
+| shared DMA | `memobj_create_dma(size, pci)`, `memobj_pages` | a memory object the function reaches too, page by page: buffers programs map |
 
 Because a driver is a process, it can be killed, debugged with
 `printf`, and its failures are its own: a driver that crashes takes its
