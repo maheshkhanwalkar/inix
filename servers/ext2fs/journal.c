@@ -205,6 +205,8 @@ static int load(void)
 
 enum pass { SCAN, REVOKE, REPLAY };
 
+static bool replay_ro;                  /* replay over the disk, in memory (bdev_overlay) */
+
 static struct revoked {
 	uint64_t blk;
 	uint32_t seq;
@@ -297,7 +299,9 @@ static int walk(enum pass pass, uint32_t blk, uint32_t seq, uint32_t *end)
 						if (flags & TAG_ESCAPE)
 							put_be32(data, JBD2_MAGIC);
 						binval(fsblk, 1);
-						if ((r = bdev_write(&dev, fsblk * spb, spb, data)) < 0)
+						r = replay_ro ? bdev_overlay(&dev, fsblk * spb, spb, data)
+							      : bdev_write(&dev, fsblk * spb, spb, data);
+						if (r < 0)
 							goto out;
 					}
 				}
@@ -335,12 +339,18 @@ out:
 	return r;
 }
 
-/* Replay the committed transactions in the journal, and empty it. */
-int journal_recover(void)
+/*
+ * Replay the committed transactions in the journal, and empty it.  Or,
+ * read-only, replay them in memory: reads of the blocks they hold give
+ * what they hold, and the disk, journal and all, is left as it is (for
+ * whoever mounts it writable next to recover).
+ */
+int journal_recover(bool readonly)
 {
 	int r = load();
 	if (r < 0)
 		return r;
+	replay_ro = readonly;
 	uint32_t start = be32(jsb + JS_START), seq = be32(jsb + JS_SEQUENCE), end = seq;
 	if (start) {
 		if (start < jfirst || start >= jend)
@@ -349,13 +359,16 @@ int journal_recover(void)
 		    (r = walk(REVOKE, start, seq, &end)) < 0 ||
 		    (r = walk(REPLAY, start, seq, &end)) < 0)
 			return r;
-		fprintf(stderr, "ext2fs: journal: replayed %u transactions\n", end - seq);
+		fprintf(stderr, "ext2fs: journal: replayed %u transactions%s\n", end - seq,
+			readonly ? " in memory (read-only)" : "");
 		if (jincompat & JI_FAST_COMMIT)
 			fprintf(stderr, "ext2fs: journal: fast commits are not replayed\n");
 	}
 	free(revoked);
 	revoked = NULL;
 	nrevoked = revoked_cap = 0;
+	if (readonly)
+		return 0;
 	put_be32(jsb + JS_START, 0);
 	put_be32(jsb + JS_SEQUENCE, end + 1);
 	if ((r = bdev_sync(&dev)) < 0 || (r = jsb_write()) < 0)

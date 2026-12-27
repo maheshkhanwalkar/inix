@@ -319,4 +319,10 @@ disk ahead of its commit, and must not land in a block that a crash
 would give back to the file it was freed from.  When space runs short,
 a request that may allocate commits first, so that waiting frees are
 had again.  A journal left by a crash is replayed at mount, as jbd2
-replays it, checksums included.
+replays it, checksums included.  Mounting read-only, the server writes
+nothing, not even the journal: it replays the journal in memory, into
+an overlay over the device (`bdev_overlay`, in libfs), so that reading
+a block the journal holds gives the journal's copy.  The disk keeps its
+journal for the next writable mount to replay.  So a read-only mount
+works on a write-protected disk, and on one mounted writable elsewhere
+(whose journal always says it needs recovery), without touching it.

@@ -166,7 +166,9 @@ calls `fsync`.
 - **ext4 and ext3** commit each batch as one transaction in the
   journal, writing file data before the metadata that points to it
   (as ext4's ordered mode does).  After a crash, the journal is
-  replayed at the next mount, and the file system is consistent.
+  replayed at the next mount, and the file system is consistent.  A
+  read-only mount replays it in memory and writes nothing, leaving
+  the journal for the next writable mount.
 - **ext2 and FAT** have no journal.  After a crash, check them with
   `fsck` before mounting them again.
 

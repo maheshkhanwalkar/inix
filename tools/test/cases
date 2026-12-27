@@ -199,6 +199,26 @@ $ mount -r -t msdosfs blk/usb0p1 /tmp/m && cat /tmp/m/hello.txt && umount /tmp/m
 $ umount /mnt && mount -t msdosfs blk/usb0p1 /mnt && echo mounted again && umount /mnt
 ^mounted again$
 
+== a journal replayed in memory, read-only (60 s)
+# (journal.img.gz: f reads "on the disk", 12 bytes, and an unreplayed
+# transaction makes its block "from the journal".  The last mount is of
+# /data's partition, mounted, whose journal says it needs recovery.
+# What the image goes over, the USB disk's start, is put back after.)
+$ dd if=/srv/blk/usb0p1 of=/tmp/usb.save bs=65536 count=64 2>/dev/null; gzip -dc /tests/journal.img.gz | dd of=/srv/blk/usb0p1 bs=65536 2>/dev/null; mkdir -p /tmp/j; mount -r -t ext2fs blk/usb0p1 /tmp/j && cat /tmp/j/f && echo && umount /tmp/j
+^ext2fs: journal: replayed 1 transactions in memory \(read-only\)$
+^from the jou$
+$ mount -r -t ext2fs blk/usb0p1 /tmp/j && cat /tmp/j/f && echo && umount /tmp/j
+^ext2fs: journal: replayed 1 transactions in memory
+$ mount -t ext2fs blk/usb0p1 /tmp/j && cat /tmp/j/f && echo && umount /tmp/j
+^ext2fs: journal: replayed 1 transactions$
+$ mount -r -t ext2fs blk/usb0p1 /tmp/j && cat /tmp/j/f && echo && umount /tmp/j; echo done
+^from the jou$
+^done$
+$ mount -r -t ext2fs blk/bootp2 /tmp/j && ls /tmp/j | grep -c '^etc$' && umount /tmp/j
+^1$
+$ dd if=/tmp/usb.save of=/srv/blk/usb0p1 bs=65536 2>/dev/null && rm /tmp/usb.save && mount -r -t msdosfs blk/usb0p1 /tmp/j && cat /tmp/j/hello.txt && umount /tmp/j
+^the USB disk$
+
 == USB (usb): a disk behind a hub, a keyboard and a mouse plugged in
 $ lsblk
 ^usb0 +35 .* QEMU HARDDISK

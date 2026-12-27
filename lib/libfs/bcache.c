@@ -61,6 +61,77 @@ static void data_written(struct bdev *d, uint64_t off, const char *src, size_t l
 			 bool add);
 
 /*
+ * Overlays (bdev_overlay): blocks of 'span' sectors, in a hash table by
+ * their number (sector / span), each with the data reads give instead
+ * of the disk's.
+ */
+struct ovl_blk {
+	uint64_t blk;
+	struct ovl_blk *next;
+	char data[];
+};
+
+struct bdev_overlay {
+	uint64_t span;                  /* sectors in a block */
+	size_t nbuckets;
+	struct ovl_blk *buckets[];
+};
+
+#define OVL_BUCKETS 1024
+
+static struct ovl_blk **ovl_bucket(struct bdev_overlay *o, uint64_t blk)
+{
+	return &o->buckets[(blk * 0x9e3779b97f4a7c15ull >> 32) % o->nbuckets];
+}
+
+int bdev_overlay(struct bdev *d, uint64_t sector, uint64_t count, const void *data)
+{
+	struct bdev_overlay *o = d->overlay;
+	if (!o) {
+		if (!count || !(o = calloc(1, sizeof(*o) + OVL_BUCKETS * sizeof(o->buckets[0]))))
+			return count ? -ENOMEM : -EINVAL;
+		o->span = count;
+		o->nbuckets = OVL_BUCKETS;
+		d->overlay = o;
+	}
+	if (count != o->span || sector % o->span || sector > d->sectors ||
+	    count > d->sectors - sector)
+		return -EINVAL;
+	size_t bytes = count * d->sector_size;
+	uint64_t blk = sector / o->span;
+	struct ovl_blk *b = *ovl_bucket(o, blk);
+	while (b && b->blk != blk)
+		b = b->next;
+	if (!b) {
+		if (!(b = malloc(sizeof(*b) + bytes)))
+			return -ENOMEM;
+		b->blk = blk;
+		b->next = *ovl_bucket(o, blk);
+		*ovl_bucket(o, blk) = b;
+	}
+	memcpy(b->data, data, bytes);
+	return 0;
+}
+
+/* n sectors at 'sector' were read into buf: put the overlays over them. */
+static void overlay_read(struct bdev *d, uint64_t sector, uint64_t n, char *buf)
+{
+	struct bdev_overlay *o = d->overlay;
+	unsigned ss = d->sector_size;
+	for (uint64_t blk = sector / o->span; blk * o->span < sector + n; blk++) {
+		struct ovl_blk *b = *ovl_bucket(o, blk);
+		while (b && b->blk != blk)
+			b = b->next;
+		if (!b)
+			continue;
+		/* The part of the block within what was read. */
+		uint64_t s0 = blk * o->span, s1 = s0 + o->span;
+		uint64_t from = s0 > sector ? s0 : sector, to = s1 < sector + n ? s1 : sector + n;
+		memcpy(buf + (from - sector) * ss, b->data + (from - s0) * ss, (to - from) * ss);
+	}
+}
+
+/*
  * Move sectors, in pieces of at most IPC_MAX_BULK.  Whatever is written
  * goes into cached copies of the file data too (add: whole blocks not
  * cached yet join the cache), so that the cache never disagrees with
@@ -89,6 +160,8 @@ static int transfer(struct bdev *d, uint64_t sector, uint64_t count, void *buf, 
 		long r = ipc_rpc(d->handle, &m);
 		if (r == 0 && !write && m.rlen != bytes)
 			r = -EIO;
+		if (r == 0 && !write && d->overlay)
+			overlay_read(d, sector, n, buf);
 		if (write)
 			data_written(d, sector * d->sector_size, buf, bytes, r == 0, add);
 		if (r < 0)

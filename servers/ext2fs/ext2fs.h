@@ -267,7 +267,8 @@ void dir_link_dec(struct fs_node *dir);
 
 /* journal.c */
 extern bool journaling;                 /* each sync is a transaction */
-int journal_recover(void);
+/* Replay the journal: onto the disk, or (readonly) in memory, the disk untouched. */
+int journal_recover(bool readonly);
 int journal_open(void);
 int journal_commit(void);
 bool journal_nearly_full(void);

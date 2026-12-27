@@ -23,7 +23,8 @@
  *               external journal, ...
  *   refused     features it cannot read (inline data, encryption,
  *               meta_bg, ...)
- * A journal that needs recovery is replayed at mount.  With a journal,
+ * A journal that needs recovery is replayed at mount: onto the disk, or
+ * mounting read-only, in memory, the disk left alone.  With a journal,
  * each commit (libfs makes them every few seconds, and on fsync and
  * sync) is one transaction (journal.c).
  *
@@ -768,7 +769,7 @@ static int mount_fs(bool *ro)
 			fprintf(stderr, "ext2fs: needs recovery, but has no journal\n");
 			return -EIO;
 		}
-		if ((r = journal_recover()) < 0) {
+		if ((r = journal_recover(*ro)) < 0) {
 			fprintf(stderr, "ext2fs: cannot recover the journal: %s\n", strerror(-r));
 			return r;
 		}
@@ -776,7 +777,7 @@ static int mount_fs(bool *ro)
 		if ((r = read_super()) < 0 || (r = groups_load()) < 0)
 			return r;
 		sb.feature_incompat &= ~INCOMPAT_RECOVER;
-		if ((r = super_write()) < 0 || (r = bflush()) < 0)
+		if (!*ro && ((r = super_write()) < 0 || (r = bflush()) < 0))
 			return r;
 	}
 

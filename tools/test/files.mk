@@ -12,3 +12,10 @@ $(DESTDIR)/tests/$(1): tools/test/$(1)/$(1).sh
 	$(Q)cp $$< $$@ && chmod 755 $$@
 endef
 $(foreach s,$(TEST_SCRIPTS),$(eval $(call test-script,$(s))))
+
+# Data for make test, made here: an ext4 file system whose journal needs
+# recovery (with the host's e2fsprogs, as tools/mkimage.sh uses).
+TEST_DATA := journal.img.gz
+$(DESTDIR)/tests/journal.img.gz: tools/test/journal/mkjournal.sh
+	@mkdir -p $(dir $@)
+	$(Q)tools/test/journal/mkjournal.sh $@

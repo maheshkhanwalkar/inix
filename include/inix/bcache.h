@@ -20,11 +20,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct bdev_overlay;
+
 struct bdev {
 	int handle;                     /* the device in the block driver */
 	uint64_t sectors;
 	unsigned sector_size;
 	bool readonly;
+	struct bdev_overlay *overlay;   /* (bdev_overlay) */
 };
 
 /*
@@ -37,6 +40,14 @@ int bdev_open(struct bdev *d, const char *name, bool readonly);
 int bdev_read(struct bdev *d, uint64_t sector, uint64_t count, void *buf);
 int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf);
 int bdev_sync(struct bdev *d);
+/*
+ * From now on, reading the 'count' sectors at 'sector' gives a copy of
+ * data, not what the disk holds: what a file system mounted read-only
+ * would have written, to show it without writing (a journal replayed
+ * in memory).  Overlays are of one size, the first one's, and aligned
+ * to it; a second of the same sectors replaces the first.  0 or -errno.
+ */
+int bdev_overlay(struct bdev *d, uint64_t sector, uint64_t count, const void *data);
 
 struct buf {
 	uint64_t blkno;
