@@ -27,6 +27,16 @@
  * must then keep whatever they change (a table of nodes in use and their
  * counts, say) under locks of their own; the block cache has its own.
  * Without 'concurrent', requests are served one at a time.
+ *
+ * Devices.  A driver may serve its devices as a small file system of
+ * its own (graphics drivers' /dev/dri), with the three device
+ * operations: open gives each open of a node (not a directory) state of
+ * its own, after libfs has checked the permissions; request is given
+ * every request on the open file first (with a handle, if one came),
+ * and answers those it knows: FILE_IOCTL, FILE_MAP, FILE_POLL, its own
+ * FILE_READ; it returns -ENOSYS for the rest, which libfs answers as for
+ * any file.  It may answer later (SERVER_DEFER, <inix/server.h>).
+ * release is called when the last handle to the open file goes.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -39,6 +49,8 @@
 #include <sys/types.h>
 
 struct fs_node;                         /* defined by each file system */
+struct cred;
+struct ipc_msg;
 
 /* Building FILE_READDIR replies. */
 struct fs_dirbuf {
@@ -93,6 +105,11 @@ struct fs_ops {
 	/* Optional: called on unmount (with no files open), before the final sync. */
 	int (*unmount)(void);
 
+	/* Optional: devices (above). */
+	int (*open)(struct fs_node *node, int flags, const struct cred *cr, void **file);
+	long (*request)(void *file, struct ipc_msg *req, void *buf, struct ipc_msg *reply);
+	void (*release)(void *file);
+
 	bool concurrent;                /* looking requests may run together (above) */
 };
 
@@ -101,7 +118,6 @@ struct fs_ops {
  * included), as the VFS says: for a file system whose contents depend on
  * the asker, as /proc's on the process domain.  NULL at other times.
  */
-struct cred;
 const struct cred *fs_caller(void);
 
 #define COMMIT_SECONDS 5               /* the longest a change waits for its commit */

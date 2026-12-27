@@ -66,6 +66,8 @@ struct open_file {
 	int flags;
 	uint32_t gen;               /* of the slot: one more for each file */
 	struct position *pos;
+	bool device;                /* opened by ops->open, with ... */
+	void *state;                /* ... its state */
 };
 
 static const struct fs_ops *ops;
@@ -212,8 +214,8 @@ static void put(struct fs_node *n)
 		ops->put(n);
 }
 
-/* A new open file: its badge, or -errno. */
-static int64_t file_new(struct fs_node *n, int flags)
+/* A new open file (with a device's state): its badge, or -errno. */
+static int64_t file_new(struct fs_node *n, int flags, bool device, void *state)
 {
 	size_t i;
 	int64_t r;
@@ -241,7 +243,7 @@ static int64_t file_new(struct fs_node *n, int flags)
 		goto out;
 	}
 	pos->offset = 0;
-	files[i] = (struct open_file){ n, flags, files[i].gen + 1, pos };
+	files[i] = (struct open_file){ n, flags, files[i].gen + 1, pos, device, state };
 	r = FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
 out:
 	pthread_mutex_unlock(&files_lock);
@@ -479,31 +481,38 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 	/* A new file is opened as asked, whatever its mode says. */
 	unsigned want = (acc != O_WRONLY ? MAY_READ : 0) |
 			(acc != O_RDONLY || (flags & O_TRUNC) ? MAY_WRITE : 0);
+	bool device = ops->open && !S_ISDIR(st.st_mode);
 	if (!created && (err = may(&st, cr, want)))
 		goto fail;
-	if (acc != O_RDONLY && !ops->write) {
+	if (acc != O_RDONLY && !ops->write && !device) {
 		err = -EROFS;
 		goto fail;
 	}
 	if ((flags & O_TRUNC) && acc != O_RDONLY &&
 	    (err = ops->truncate ? ops->truncate(n, 0) : -EROFS))
 		goto fail;
+	void *state = NULL;
+	if (device && (err = ops->open(n, flags, cr, &state)))
+		goto fail;
 
-	int64_t badge = file_new(n, flags);
+	int64_t badge = file_new(n, flags, device, state);
 	if (badge < 0) {
 		err = badge;
-		goto fail;
+		goto fail_device;
 	}
 	int h = sys_handle_dup_watched(endpoint, badge);
 	if (h < 0) {
 		struct open_file f;
 		file_get(badge, &f, true);
 		err = h;
-		goto fail;
+		goto fail_device;
 	}
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;
 	return 0;
+fail_device:
+	if (device && ops->release)
+		ops->release(state);
 fail:
 	put(n);
 	if (created && ops->unlink)
@@ -756,12 +765,16 @@ static void position_done(struct position *pos, off_t to, struct ipc_msg *reply)
 	pthread_mutex_unlock(&pos->lock);
 }
 
-static long file_request(const struct open_file *f, const struct ipc_msg *req, char *buf,
+static long file_request(const struct open_file *f, struct ipc_msg *req, char *buf,
 			 struct ipc_msg *reply)
 {
 	struct stat st;
 	long r;
 
+	if (f->device && (r = ops->request(f->state, req, buf, reply)) != -ENOSYS)
+		return r;
+	if (req->tag & IPC_TAG_HANDLE)
+		return -EINVAL;                 /* (only a device takes handles) */
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_READ: {
 		size_t len = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
@@ -873,6 +886,8 @@ static long file_request(const struct open_file *f, const struct ipc_msg *req, c
 	}
 	case FILE_IOCTL:
 		return -ENOTTY;
+	case FILE_POLL:
+		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* (a device's that never waits) */
 	default:
 		return -ENOSYS;
 	}
@@ -889,6 +904,8 @@ static void released(void)
 			continue;               /* (a failed open's) */
 		if (ops->stat(f.node, &st) == 0)
 			lock_drop(st.st_ino, LOCK_FILE_OWNER | badge);
+		if (f.device && ops->release)
+			ops->release(f.state);
 		put(f.node);            /* (the last of a file unlinked while open frees it) */
 		changed();
 	}
@@ -957,8 +974,8 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 			lock_reap();    /* a process holding (or waiting for) a lock died */
 		return 0;
 	}
-	if (req->tag & IPC_TAG_HANDLE)
-		return -EINVAL;                 /* we never take handles */
+	if ((req->tag & IPC_TAG_HANDLE) && (req->badge == BADGE_SERVICE || !ops->request))
+		return -EINVAL;                 /* (only a device takes handles) */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
 		return do_unmount(req, reply);
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == FILE_SYNC)
@@ -998,7 +1015,7 @@ static void add_worker(void)
 
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE)
+	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE && !ops->request)
 		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
 	if (ops->concurrent && __atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST) == 0)
 		add_worker();
