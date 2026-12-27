@@ -451,7 +451,7 @@ $ wifi join 2>&1; echo "exit $?"
 $ /tests/epolltest
 ^epolltest: 0 failed$
 
-== shared memory (memtest)
+== shared memory (memtest) (60 s)
 $ /tests/memtest
 ^memtest: 0 failed$
 
