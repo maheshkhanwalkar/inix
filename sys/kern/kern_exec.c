@@ -191,7 +191,8 @@ static long exec_self(struct trap_frame *f, const struct spawn_args *a, const ch
 	strlcpy(p->p_name, name, sizeof(p->p_name));
 	strlcpy(td->td_name, name, sizeof(td->td_name));
 
-	/* The new space in, the old one out. */
+	/* The new space in, the old one out (or our parent's, back to it). */
+	proc_vfork_done(p);
 	p->p_vmspace = vs;
 	p->p_pmap = vs->vs_pmap;
 	pmap_activate(p->p_pmap);

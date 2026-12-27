@@ -56,7 +56,7 @@ struct vmspace {
 	size_t vs_resident;      /* ... of it in memory now (anon pages touched, DMA, objects) */
 	size_t vs_maxsize;       /* ... at most (RLIMIT_AS) */
 	struct domain *vs_domain;  /* its process's, which its memory is charged to */
-	int vs_refs;             /* the processes using it */
+	int vs_refs;             /* processes using it (more than one: vfork) */
 };
 
 struct vmspace *vmspace_create(void);          /* with one reference */

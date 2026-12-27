@@ -18,12 +18,18 @@
  * - Credentials, domain, process group, limits, priority, signal
  *   actions and the namespace are the parent's; pending signals, timers
  *   and CPU time start anew.
+ *
+ * vfork (FORK_VFORK) is the same, but for memory: the child runs on its
+ * parent's, the very same space, and the parent's thread waits until
+ * the child has exec'd or exited (proc_vfork_done).  Nothing is copied
+ * or charged; the parent's other threads run on.
  */
 #include <sys/errno.h>
 #include <sys/kobj.h>
 #include <sys/machdep.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
+#include <sys/spawn.h>
 #include <sys/sysproto.h>
 #include <sys/systm.h>
 #include <sys/wait.h>
@@ -31,17 +37,27 @@
 #include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
+/* p (a vfork child) is off its parent's memory: exec'd, or gone. */
+void proc_vfork_done(struct proc *p)
+{
+	if (p->p_flags & P_VFORK) {
+		p->p_flags &= ~P_VFORK;
+		sched_wake_all(&p->p_vforkq, 0);
+	}
+}
+
 /*
  * fork(flags, int *pid) -> in the parent, a handle to the child (whose
- * pid goes to *pid); in the child, 0.  No flags yet.
+ * pid goes to *pid); in the child, 0.  flags: FORK_VFORK.
  */
 long sys_fork(struct trap_frame *f)
 {
 	struct proc *parent = curproc;
 	struct thread *self = curthread;
+	unsigned flags = frame_arg(f, 0);
 	int err;
 
-	if (frame_arg(f, 0))
+	if (flags & ~FORK_VFORK)
 		return -EINVAL;
 	if ((err = domain_proc_check(parent->p_domain)) || (err = res_thread_check(parent)))
 		return err;
@@ -55,8 +71,16 @@ long sys_fork(struct trap_frame *f)
 		err = -EFAULT;
 		goto fail;
 	}
-	if ((err = vmspace_fork(p->p_vmspace, parent->p_vmspace)) ||
-	    (err = handle_fork(p, parent)))
+	if (flags & FORK_VFORK) {
+		vmspace_release(p->p_vmspace);
+		p->p_vmspace = parent->p_vmspace;
+		p->p_pmap = p->p_vmspace->vs_pmap;
+		p->p_vmspace->vs_refs++;
+		p->p_flags |= P_VFORK;
+	} else if ((err = vmspace_fork(p->p_vmspace, parent->p_vmspace))) {
+		goto fail;
+	}
+	if ((err = handle_fork(p, parent)))
 		goto fail;
 
 	struct thread *td = thread_alloc(p, self->td_name, self->td_prio);
@@ -75,6 +99,14 @@ long sys_fork(struct trap_frame *f)
 		return h;
 	}
 	sched_add(td);
+
+	/* vfork: wait for the child to let go of our memory (only death ends it sooner). */
+	if (flags & FORK_VFORK) {
+		kobj_ref(&p->p_kobj);           /* (our handle may be closed meanwhile) */
+		while ((p->p_flags & P_VFORK) && !self->td_killed)
+			sched_wait(&p->p_vforkq);
+		kobj_unref(&p->p_kobj);
+	}
 	return h;
 
 fail:

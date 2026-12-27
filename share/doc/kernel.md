@@ -44,9 +44,9 @@ Before reading this chapter, you should have read Chapter 10.
   handlers inside the kernel, and no partially completed copies to undo.
 - **Spawn first, fork by copy-on-write.**  Processes are made from an
   ELF image by `spawn`.  The parent chooses the child's handles,
-  credentials, namespace, process group and priority.  `fork` is there
-  for programs whose child runs on beside them; it copies nothing until
-  it must: the address space is shared copy-on-write, and the handle
+  credentials, namespace, process group and priority.  `fork`, `vfork`
+  and `exec` are there for Unix programs; fork copies nothing until it
+  must: the address space is shared copy-on-write, and the handle
   table is copied (Section 11.5.2).
 - **Bounded tables.**  Threads have a fixed table (4096 by default),
   handle tables grow to at most 4096 entries, and small kernel objects
@@ -207,7 +207,7 @@ for the 100 MB clang under KVM, even with the file in the file
 system's cache.  No pages are shared between processes running
 the same program.
 
-### 11.5.2. fork
+### 11.5.2. fork, vfork and exec
 
 `fork` (`sys/kern/kern_fork.c`) makes a copy of the calling process:
 
@@ -231,6 +231,23 @@ the same program.
 - Credentials, domain, process group, limits, signal actions and the
   namespace are the parent's.  Pending signals, timers and CPU time
   start anew.
+
+`fork` with `FORK_VFORK` is vfork: the child runs on its parent's
+address space itself (it is counted, not copied), and the calling
+thread waits until the child has exec'd or exited.  Nothing is
+copied or charged.
+
+`spawn` with `SPAWN_EXEC` is exec: the caller becomes the program
+(`exec_self`).  The program is loaded into a new address space first,
+so a failure leaves the caller as it was.  Then the other threads are
+killed, and waited for; the handles given take slots 1..n, as a new
+process's do, and the others are closed (the new ones are in before
+the old go, so a file passed on is never closed in between); the
+process's endpoints are killed, as at exit.  Caught signals go back to
+their defaults, POSIX timers go, and the TLS pointer and FPU state are
+reset.  The pid, parent, process group, credentials, domain, limits,
+alarm, ignored and blocked signals stay.  A vfork child that execs
+lets go of its parent's space, and the parent goes on.
 
 `setpgid` moves the caller, or a child of its, to another process
 group, or a new one of its own.
@@ -385,7 +402,7 @@ or a negative errno.
 
 | Group | Calls |
 |---|---|
-| processes | `spawn`, `fork`, `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid` |
+| processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |

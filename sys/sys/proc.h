@@ -100,6 +100,7 @@ struct thread {
 #define P_WAITED   0x40             /* its exit was reported by SYS_waitpid */
 #define P_CLOCK    0x80             /* may change the time of day (SPAWN_CLOCK) */
 #define P_EXEC     0x100            /* a thread execs: the others are dying */
+#define P_VFORK    0x200            /* a vfork child, on its parent's memory */
 
 /* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
 struct proc_watch {
@@ -154,6 +155,7 @@ struct proc {
 	struct ktimer *p_timers[TIMER_MAX]; /* timer_create's, by id (NULL: free) */
 	struct threadq p_stopq;         /* our threads, while we are stopped */
 	struct threadq p_lastq;         /* our thread in exec, until it is the only one */
+	struct threadq p_vforkq;        /* P_VFORK: our parent's thread, until we let go */
 	int p_stopsig;                  /* what stopped us */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
@@ -230,6 +232,7 @@ void futex_wake_exit(struct vmspace *vs, uintptr_t addr);
 struct proc *proc_create(const char *name, unsigned flags);
 struct proc *proc_find(int pid);             /* NULL if there is none */
 bool pgrp_exists(int pgid);                  /* a group we see? */
+void proc_vfork_done(struct proc *p);        /* kern_fork.c: off its parent's memory */
 void proc_exit(struct proc *p, int status); /* status: W_EXITCODE (<sys/wait.h>) */
 void proc_zombie(struct proc *p);
 void proc_alarm_clear(struct proc *p);     /* kern_clock.c: its interval timer off */

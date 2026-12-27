@@ -112,6 +112,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	TAILQ_INIT(&p->p_childq);
 	TAILQ_INIT(&p->p_stopq);
 	TAILQ_INIT(&p->p_lastq);
+	TAILQ_INIT(&p->p_vforkq);
 	TAILQ_INIT(&p->p_callers);
 	LIST_INIT(&p->p_endpoints);
 	strlcpy(p->p_name, name, sizeof(p->p_name));
@@ -189,6 +190,7 @@ void proc_zombie(struct proc *p)
 	KASSERT(!p->p_handles && LIST_EMPTY(&p->p_endpoints) && !p->p_itimer.t_when);
 	for (int i = 0; i < TIMER_MAX; i++)
 		KASSERT(!p->p_timers[i]);
+	proc_vfork_done(p);
 	vmspace_release(p->p_vmspace);
 	p->p_vmspace = NULL;
 	p->p_pmap = NULL;

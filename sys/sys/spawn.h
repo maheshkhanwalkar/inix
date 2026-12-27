@@ -18,6 +18,14 @@
 #define SPAWN_EXEC        0x10  /* exec: not a new process, but the caller,
 				   which becomes the program (alone) */
 #define SPAWN_MAX_HANDLES 64
+
+/*
+ * fork's flags.  FORK_VFORK: the child shares our memory (no copy at
+ * all), and the calling thread waits until the child has exec'd or
+ * exited.  What the child may do with our memory meanwhile is vfork's
+ * rule: little.
+ */
+#define FORK_VFORK        0x1
 /* The most of argv, envp and the descriptors a process may be given: as
  * Linux's ARG_MAX is in practice (a quarter of its 8 MiB stack), for the
  * shells of configure scripts, whose subshells are given all their state. */
