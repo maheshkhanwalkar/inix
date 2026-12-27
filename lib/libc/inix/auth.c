@@ -255,11 +255,9 @@ static long sudo(const char *user, const char *password, const char *cwd,
 		struct spawn_fd sf;
 		if (spawn_fd(fd, &sf) < 0)
 			continue;
-		struct ipc_msg m = { .tag = AUTH_SUDO_FD, .w = { fd, sf.flags, sf.offset } };
-		if (sf.handle) {
-			m.tag |= IPC_TAG_HANDLE;
-			m.w[3] = sf.handle;
-		}
+		unsigned kind = sf.memobj ? SUDO_FD_MEMOBJ : sf.klog ? SUDO_FD_KLOG : 0;
+		struct ipc_msg m = { .tag = AUTH_SUDO_FD | IPC_TAG_HANDLE,
+				     .w = { fd | kind, sf.flags, sf.offset, sf.handle } };
 		if ((r = ipc_rpc(auth, &m)) < 0 && !mask && again(r, auth) &&
 		    (auth = server()) >= 0)
 			r = ipc_rpc(auth, &m);

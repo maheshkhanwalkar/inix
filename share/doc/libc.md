@@ -72,7 +72,7 @@ An open file is one of five kinds:
 | Kind | What it is |
 |---|---|
 | `OF_FILE` | a handle to the server implementing it: a file, pipe, terminal or socket.  Reads and writes are IPC calls on it. |
-| `OF_KLOG` | the kernel log, write-only, so init can print before any server runs |
+| `OF_KLOG` | the kernel's message buffer, write-only, through a log handle (Section 11.17): each line a record, the daemon facility's, at `err` from standard error and `info` otherwise.  A line written in parts is kept until its end. |
 | `OF_EPOLL` | an epoll instance; its handle is the instance's endpoint |
 | `OF_MEMOBJ` | a `memfd_create` file: a memory object, made at the first `ftruncate` |
 | `OF_PROC` | a process descriptor (`proc_fd`): readable once the process exits |

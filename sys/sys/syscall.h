@@ -8,7 +8,7 @@
 #ifndef _SYS_SYSCALL_H_
 #define _SYS_SYSCALL_H_
 
-#define SYS_debug_write      0   /* (buf, len): write to the kernel log */
+#define SYS_klog_write       0   /* (log handle, pri, buf, len): <sys/klog.h> */
 #define SYS_exit             1   /* (status): terminate the process */
 #define SYS_thread_create    2   /* (entry, stack, arg) -> tid */
 #define SYS_thread_exit      3   /* () */
@@ -34,7 +34,7 @@
 #define SYS_irq_bind        23   /* (resource, isa irq, endpoint, bits) */
 #define SYS_irq_bind_msi    24   /* (resource, endpoint, bits, uint64_t msg[2]) */
 #define SYS_sysinfo         25   /* (struct sys_sysinfo *) */
-#define SYS_klog_read       26   /* (buf, len, pos or NULL) -> bytes */
+#define SYS_klog_read       26   /* (buf, len, uint64_t *seq) -> bytes of records */
 #define SYS_bootinfo        27   /* (struct sys_bootinfo *)         [driver] */
 #define SYS_proc_info       28   /* (after pid, struct proc_info *) -> its pid */
 #define SYS_set_tls         29   /* (base): thread pointer (%fs on amd64) */
@@ -87,7 +87,9 @@
 #define SYS_clock_adjust    76   /* (CLOCK_*, ns, struct clock_state *): change it (SPAWN_CLOCK) */
 #define SYS_memobj_read     77   /* (handle, offset, buf, len) */
 #define SYS_memobj_write    78   /* (handle, offset, buf, len, MEMOBJ_FILL or 0) */
-#define SYS_MAXSYSCALL      79
+#define SYS_klog_watch      79   /* (endpoint, bits): notify when there are records [root] */
+#define SYS_klog_level      80   /* (level or -1) -> the consoles' level before [root] */
+#define SYS_MAXSYSCALL      81
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

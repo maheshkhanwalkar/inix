@@ -10,9 +10,9 @@
  * and process group, with the caller's descriptors 0-2 and a fresh
  * environment.  The caller is given the process handle to wait for.
  *
- *   AUTH_SUDO_FD    one of the caller's descriptors 0-2: w0 the number,
- *                   w1 its flags, w2 its offset, and its handle (none:
- *                   the kernel log)
+ *   AUTH_SUDO_FD    one of the caller's descriptors 0-2: w0 the number
+ *                   (and SUDO_FD_* for what its handle is), w1 its
+ *                   flags, w2 its offset, and its handle
  *   AUTH_SUDO_RUN   "user\0password\0cwd\0TERM\0path\0argv...", with w0
  *                   the caller's process group and w1 the descriptors
  *                   it sent (bit n: fd n).  An empty password is none.
@@ -88,7 +88,7 @@ static struct slot *slot_find(int pid, uid_t uid, bool create)
 
 static long sudo_fd(struct ipc_msg *req, const struct cred *cr, int pid)
 {
-	unsigned fd = req->w[0];
+	unsigned fd = req->w[0] & SUDO_FD_NUM;
 	if (fd >= NFDS)
 		return -EINVAL;
 	struct slot *s = slot_find(pid, cr->uid, true);
@@ -96,7 +96,9 @@ static long sudo_fd(struct ipc_msg *req, const struct cred *cr, int pid)
 		sys_handle_close(s->fds[fd].handle);
 	int h = server_take_handle(req);
 	s->fds[fd] = (struct spawn_fd){ .fd = fd, .handle = h > 0 ? h : 0,
-					.flags = req->w[1], .offset = req->w[2] };
+					.flags = req->w[1], .offset = req->w[2],
+					.memobj = !!(req->w[0] & SUDO_FD_MEMOBJ),
+					.klog = !!(req->w[0] & SUDO_FD_KLOG) };
 	s->mask |= 1u << fd;
 	return 0;
 }

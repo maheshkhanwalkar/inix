@@ -14,6 +14,7 @@
 #include <inix/sys/devres.h>
 #include <inix/sys/futex.h>
 #include <inix/sys/ipc.h>
+#include <inix/sys/klog.h>
 #include <inix/sys/memobj.h>
 #include <inix/sys/rlimit.h>
 #include <inix/sys/syscall.h>
@@ -22,8 +23,9 @@
 #include <inix/sys/ucred.h>
 #include <machine/syscall.h>
 
-static inline long sys_debug_write(const void *buf, size_t len)
-{ return __inix_syscall2(SYS_debug_write, (long)buf, len); }
+/* The kernel's message buffer (<inix/sys/klog.h>): a line or more, at pri (LOG_*). */
+static inline long sys_klog_write(int log, int pri, const void *buf, size_t len)
+{ return __inix_syscall4(SYS_klog_write, log, pri, (long)buf, len); }
 
 static inline _Noreturn void sys_exit(int status)
 { __inix_syscall1(SYS_exit, status); __builtin_unreachable(); }
@@ -205,11 +207,18 @@ static inline long sys_sysinfo(struct sys_sysinfo *si)
 { return __inix_syscall1(SYS_sysinfo, (long)si); }
 
 /*
- * The kernel log: its last len bytes (pos NULL), or what came after
- * *pos (bytes ever written), up to len bytes, moving *pos on.
+ * The records of the kernel's message buffer numbered *seq or later
+ * (from the oldest kept, if that one is gone), as many as fit in len
+ * bytes; *seq moves past them.
  */
-static inline long sys_klog_read(char *buf, size_t len, uint64_t *pos)
-{ return __inix_syscall3(SYS_klog_read, (long)buf, len, (long)pos); }
+static inline long sys_klog_read(void *buf, size_t len, uint64_t *seq)
+{ return __inix_syscall3(SYS_klog_read, (long)buf, len, (long)seq); }
+/* Notify endpoint ep with bits when there are new records (bits 0: stop). */
+static inline long sys_klog_watch(int ep, uint64_t bits)
+{ return __inix_syscall2(SYS_klog_watch, ep, bits); }
+/* The level the consoles show records at (LOG_*), before: set it, or (-1) ask. */
+static inline long sys_klog_level(int level)
+{ return __inix_syscall1(SYS_klog_level, level); }
 
 static inline long sys_bootinfo(struct sys_bootinfo *bi)
 { return __inix_syscall1(SYS_bootinfo, (long)bi); }

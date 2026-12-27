@@ -76,11 +76,10 @@ from the firmware.  `kmain` (`sys/kern/init_main.c`) then:
    for the whole machine;
 10. becomes the boot CPU's idle thread.
 
-The kernel's messages go to a ring buffer, which `dmesg` reads
-(`SYS_klog_read`), and to the serial line and framebuffer.  Once the
-console server takes the screen it calls `console_release`; after
-that the framebuffer console draws only a panic, which takes the
-screen back.
+The kernel's messages go to its message buffer (Section 11.17), which
+shows them on the serial line and framebuffer.  Once the console
+server takes the screen it calls `console_release`; after that the
+framebuffer console draws only a panic, which takes the screen back.
 
 ## 11.4. Memory
 
@@ -310,9 +309,9 @@ threads.
 
 Kernel objects are named by handles: small integers indexing a
 per-process table (`sys/sys/kobj.h`, `sys/kern/kern_handle.c`).  There
-are four kinds of object: processes, endpoints, device resources and
-memory objects.  Objects are reference-counted, one reference per
-handle.
+are five kinds of object: processes, endpoints, device resources,
+memory objects and the log (Section 11.17).  Objects are
+reference-counted, one reference per handle.
 
 Every handle carries a *badge*, a 64-bit value set when the handle is
 made and never changed after:
@@ -355,7 +354,8 @@ or a negative errno.
 | credentials and limits | `getcred`, `setcred`, `rlimit`, `domain_info`, `cputime` |
 | signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack` |
 | time | `clock`, `realtime`, `clock_adjust`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
-| other | `futex`, `getrandom`, `sysinfo`, `klog_read`, `reboot`, `debug_write` |
+| the log | `klog_write`, `klog_read`, `klog_watch`, `klog_level` |
+| other | `futex`, `getrandom`, `sysinfo`, `reboot` |
 
 User code calls them through `<inix/sys.h>`, thin wrappers that return
 the kernel's result as it is.  Programs do not call them directly: the
@@ -546,3 +546,44 @@ makes no system call.
 when there is one.  Otherwise it uses a state stirred with the cycle
 counter and the clock, good enough for hash seeds but not for
 cryptography, and the kernel says so once, at the first such call.
+
+## 11.17. The message buffer
+
+The kernel keeps a log, its message buffer (`sys/sys/klog.h`,
+`sys/kern/subr_log.c`): a ring of records, one line each, of the
+kernel's own `printf`s and of the system's servers and drivers.  It is
+the system's log until syslogd has it, so it must hold everything from
+boot until then: 128 KiB by default (`KERNEL_LOG_SIZE`).  A new record
+that does not fit pushes the oldest out.
+
+A record holds the text (at most 256 bytes: a longer line is cut), a
+priority as syslog's (facility and level), and what the kernel adds:
+a number, one more than the record before's, the time since boot, and
+the writer's process id and name, which the writer cannot choose.  The
+kernel's own lines are `kern.info`, from process 0, "kernel".
+
+Writing (`klog_write(log, pri, buf, len)`) needs a log handle, a kernel
+object of which there is one, never freed.  The kernel gives init one,
+in handle 5 (`KLOG_HANDLE_INIT`); init hands out copies to the servers
+and drivers it starts.  A program without one logs through syslogd's
+socket instead.  Writing never waits and needs no server, so a driver
+can log from its first instruction, and the VFS in the middle of a
+request.  Each line of what is written is a record.  A process may
+write 50 lines a second, after a burst of 200, so one in a loop cannot
+push the others' records out; what it loses is counted, in a record of
+its own once it may write again.
+
+Reading (`klog_read(buf, len, &seq)`) gives whole records numbered
+`seq` or later, and moves `seq` on.  If those are gone, it starts at the
+oldest kept: the reader sees how many it missed from the numbers.
+Anyone may read.  `klog_watch(endpoint, bits)` has the kernel notify an
+endpoint when there are new records: on the next clock tick, not as
+they are written, since `printf` runs under locks an endpoint cannot be
+touched under.  Root may have four endpoints watching.
+
+The kernel's consoles, the serial line and the framebuffer, show the
+records at the console level or more urgent; the console server shows
+the same on its first terminal.  The level is `info` at first, leaving
+out `debug`.  `klog_level` sets it (root alone) or asks it: `dmesg -n`.
+A panic is shown whatever the level.
+

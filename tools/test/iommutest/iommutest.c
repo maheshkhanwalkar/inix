@@ -70,17 +70,21 @@ static bool dma(uint64_t src, uint64_t dst, size_t len, bool to_ram)
  */
 static int reports(const struct pci_dev *d)
 {
-	static char log[65536];
-	char what[64];
+	static char log[65536] __attribute__((aligned(KLOG_ALIGN)));
+	char what[64], text[KLOG_TEXT_MAX + 1];
+	uint64_t seq = 0;
 	int n = 0;
+	long len;
 	usleep(300000);                 /* (the IOMMUs are looked at 10 times a second) */
-	long len = sys_klog_read(log, sizeof(log) - 1, NULL);
-	if (len < 0)
-		return 0;
-	log[len] = '\0';
 	snprintf(what, sizeof(what), "device %02x:%02x.%x: blocked DMA read", d->bus, d->dev, d->fn);
-	for (const char *p = log; (p = strstr(p, what)); p++)
-		n++;
+	while ((len = sys_klog_read(log, sizeof(log), &seq)) > 0) {
+		const struct klog_rec *r = (const void *)log, *end = (const void *)(log + len);
+		for (; r < end; r = KLOG_NEXT(r)) {
+			snprintf(text, sizeof(text), "%.*s", (int)r->len, r->text);
+			if (strstr(text, what))
+				n++;
+		}
+	}
 	return n;
 }
 

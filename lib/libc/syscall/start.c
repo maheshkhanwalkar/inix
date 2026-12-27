@@ -42,7 +42,9 @@ static int start_main(int argc, char **argv, char **envp)
 	if (block) {
 		const struct startup_fd *fds = (const void *)(block + 1);
 		for (uint32_t i = 0; i < block->nfds; i++) {
-			struct ofile *of = of_new(fds[i].type, fds[i].handle, fds[i].flags);
+			struct ofile *of = fds[i].type == OF_KLOG ?
+					   of_new_klog(fds[i].handle, fds[i].fd) :
+					   of_new(fds[i].type, fds[i].handle, fds[i].flags);
 			if (of) {
 				of->offset = fds[i].offset;
 				fd_install_at(of, fds[i].fd, false);   /* (a bad one: gone) */
@@ -63,8 +65,11 @@ static int start_main(int argc, char **argv, char **envp)
 			sigprocmask(SIG_SETMASK, &mask, NULL);
 	} else {
 		/* No startup block (the first process): log to the kernel. */
-		for (int fd = 0; fd < 3; fd++)
-			fd_install_at(of_new(OF_KLOG, 0, O_WRONLY), fd, false);
+		for (int fd = 0; fd < 3; fd++) {
+			int log = sys_handle_dup(KLOG_HANDLE_INIT, 0);
+			if (log > 0)
+				fd_install_at(of_new_klog(log, fd), fd, false);
+		}
 	}
 	return main(argc, argv, envp);
 }

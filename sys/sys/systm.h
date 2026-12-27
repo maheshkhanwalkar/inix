@@ -12,9 +12,6 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 extern volatile int panicking;
 void panic(const char *fmt, ...) __printflike(1, 2) __dead;
 
-/* Copy up to 'size' bytes of the kernel log ring buffer, oldest first. */
-size_t klog_read(char *buf, size_t size, uint64_t *pos);
-
 /*
  * The kernel lock.  Inix uses one lock for the whole kernel, as seL4 does
  * on multiprocessors: every path through the microkernel is short and

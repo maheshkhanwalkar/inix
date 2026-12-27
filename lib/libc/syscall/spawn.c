@@ -36,14 +36,14 @@ extern char **__environ;
 /* Can a child have it?  An epoll instance, a process, an empty memfd, are ours alone. */
 static bool passed(const struct ofile *of)
 {
-	return of->type == OF_FILE || of->type == OF_KLOG || (of->type == OF_MEMOBJ && of->handle);
+	return (of->type == OF_FILE || of->type == OF_KLOG || of->type == OF_MEMOBJ) && of->handle;
 }
 
 static struct spawn_fd describe(int fd, const struct ofile *of)
 {
-	return (struct spawn_fd){ .fd = fd, .handle = of->type == OF_KLOG ? 0 : of->handle,
+	return (struct spawn_fd){ .fd = fd, .handle = of->handle,
 				  .flags = of_flags(of) & ~O_TTY_RAW, .memobj = of->type == OF_MEMOBJ,
-				  .offset = of->offset };
+				  .klog = of->type == OF_KLOG, .offset = of->offset };
 }
 
 int spawn_fd(int fd, struct spawn_fd *out)
@@ -117,14 +117,13 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 	if (npass < 0 || npass > SPAWN_MAX_HANDLES - nhandles)
 		return -EMFILE;
 	for (int i = 0; i < npass; i++) {
-		fds[nfds] = (struct startup_fd){ .fd = pass[i].fd, .flags = pass[i].flags,
-						 .offset = pass[i].offset, .type = OF_KLOG };
-		if (pass[i].handle) {
-			handles[nhandles++] = pass[i].handle;
-			fds[nfds].type = pass[i].memobj ? OF_MEMOBJ : OF_FILE;
-			fds[nfds].handle = nhandles;
-		}
-		nfds++;
+		if (!pass[i].handle)
+			continue;               /* (none: the child has no such descriptor) */
+		handles[nhandles++] = pass[i].handle;
+		fds[nfds++] = (struct startup_fd){
+			.fd = pass[i].fd, .flags = pass[i].flags, .offset = pass[i].offset,
+			.type = pass[i].klog ? OF_KLOG : pass[i].memobj ? OF_MEMOBJ : OF_FILE,
+			.handle = nhandles };
 	}
 
 	size_t named_at = sizeof(struct startup_hdr) + nfds * sizeof(struct startup_fd);

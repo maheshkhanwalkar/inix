@@ -2,7 +2,7 @@
  * Kernel objects and handles.
  *
  * Processes refer to kernel objects (endpoints, processes, device
- * resources, memory objects) through small
+ * resources, memory objects, the log) through small
  * integer handles, indices into a per-process table, much like file
  * descriptors.  Each handle carries a badge: an opaque value chosen when
  * the handle was minted, which IPC delivers to the receiver so servers
@@ -25,6 +25,7 @@ enum kobj_type {
 	KOBJ_ENDPOINT,
 	KOBJ_DEVRES,                /* device resource, <sys/devres.h> */
 	KOBJ_MEMOBJ,                /* memory object, <sys/memobj.h> */
+	KOBJ_LOG,                   /* the right to log, <sys/klog.h> */
 };
 
 struct kobj {
@@ -54,6 +55,7 @@ void handle_close_all(struct proc *p);
 /* Endpoints (kern_ipc.c). */
 void endpoint_free(struct kobj *o);
 void ipc_notify_obj(struct kobj *ep, uint64_t bits);
+bool ipc_endpoint_alive(struct kobj *ep);          /* its owner is still there */
 void ipc_handle_opened(struct kobj *o, uint64_t badge);
 void ipc_handle_closed(struct proc *p, struct kobj *o, uint64_t badge, bool counted);
 void ipc_proc_exit(struct proc *p);

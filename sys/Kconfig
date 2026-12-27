@@ -58,9 +58,13 @@ config DIAGNOSTIC
 	  little speed.
 
 config KERNEL_LOG_SIZE
-	int "Kernel log buffer size in bytes"
+	int "Kernel message buffer size in bytes"
 	range 4096 1048576
-	default 32768
+	default 131072
+	help
+	  The kernel's message buffer holds the kernel's lines and the
+	  system servers' and drivers' (<sys/klog.h>).  It must hold all
+	  of them from boot until syslogd has read them.
 
 menu "Kernel consoles"
 

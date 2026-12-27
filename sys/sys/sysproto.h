@@ -100,8 +100,10 @@ long sys_set_tid_address(struct trap_frame *f);
 long sys_clone(struct trap_frame *f);
 
 /* subr_prf.c */
-long sys_debug_write(struct trap_frame *f);
+long sys_klog_write(struct trap_frame *f);
 long sys_klog_read(struct trap_frame *f);
+long sys_klog_watch(struct trap_frame *f);
+long sys_klog_level(struct trap_frame *f);
 
 /* vm/vm_syscalls.c */
 long sys_vm_alloc(struct trap_frame *f);

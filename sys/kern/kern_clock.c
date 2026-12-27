@@ -7,6 +7,7 @@
 #include <sys/errno.h>
 #include <sys/iommu.h>
 #include <sys/kernel.h>
+#include <sys/klog.h>
 #include <sys/kmem.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
@@ -32,6 +33,7 @@ void hardclock(void)
 		/* (Slewing alone would leave it behind, or ahead.) */
 		if ((tod_flags & CLOCK_F_SYNCED) && ticks % (RTC_SAVE_S * hz) == 0)
 			resettodr();
+		klog_tick();     /* new log records: tell the readers */
 	}
 	sched_clock();
 }

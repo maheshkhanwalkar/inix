@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <syslog.h>
 #include <inix/sys.h>
 #include "atomic.h"
 #include "fd.h"
@@ -27,6 +28,18 @@ struct ofile *of_new(enum of_type type, int handle, unsigned flags)
 	return of;
 }
 
+/*
+ * A kernel log file on log handle log (ours now), for descriptor fd:
+ * its lines are the daemon facility's, at err from standard error.
+ */
+struct ofile *of_new_klog(int log, int fd)
+{
+	struct ofile *of = of_new(OF_KLOG, log, O_WRONLY);
+	if (of)
+		of->pri = LOG_DAEMON | (fd == 2 ? LOG_ERR : LOG_INFO);
+	return of;
+}
+
 static void of_release(struct ofile *of)
 {
 	switch (of->type) {
@@ -42,6 +55,10 @@ static void of_release(struct ofile *of)
 			sys_handle_close(of->handle);
 		break;
 	case OF_KLOG:
+		klog_flush(of);         /* (a last line without its newline) */
+		free(of->line);
+		if (of->handle)
+			sys_handle_close(of->handle);
 		break;
 	}
 	free(of->path);

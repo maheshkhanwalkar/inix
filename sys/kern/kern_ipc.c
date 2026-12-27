@@ -573,6 +573,11 @@ void ipc_notify_obj(struct kobj *o, uint64_t bits)
 	notify((struct endpoint *)o, bits);
 }
 
+bool ipc_endpoint_alive(struct kobj *o)
+{
+	return ((struct endpoint *)o)->ep_owner != NULL;
+}
+
 long sys_ipc_notify(struct trap_frame *f)
 {
 	struct endpoint *ep = get_endpoint(frame_arg(f, 0), NULL);

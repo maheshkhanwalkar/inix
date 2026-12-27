@@ -139,6 +139,73 @@ static long of_pread(struct ofile *of, void *buf, size_t n, off_t off)
 	return of_read_at(of, buf, n, off, NULL);
 }
 
+/* ---------------------------------------------------- kernel log files */
+
+/* Write n bytes of lines to the kernel's message buffer. */
+static long klog_send(const struct ofile *of, const char *p, size_t n)
+{
+	while (n > 0) {
+		long r = sys_klog_write(of->handle, of->pri, p, n);
+		if (r <= 0)
+			return r ? r : -EIO;
+		p += r;
+		n -= r;
+	}
+	return 0;
+}
+
+/* (Under of->lock.) */
+static long flush_line(struct ofile *of)
+{
+	size_t n = of->line_len;
+	of->line_len = 0;
+	return klog_send(of, of->line, n);
+}
+
+void klog_flush(struct ofile *of)
+{
+	LOCK(of->lock);
+	if (of->line_len)
+		flush_line(of);
+	UNLOCK(of->lock);
+}
+
+/*
+ * Write to a kernel log file: each line a record.  A line written in
+ * parts (printf("a"), then printf("b\n")) is kept until its end comes,
+ * so it is one record; whole lines go as they are.
+ */
+static long klog_write(struct ofile *of, const void *buf, size_t n)
+{
+	const char *p = buf, *end = p + n;
+	long r = 0;
+
+	LOCK(of->lock);
+	if (!of->line && !(of->line = malloc(KLOG_TEXT_MAX))) {
+		r = klog_send(of, p, n);        /* (no memory: as it comes) */
+		p = end;
+	}
+	while (r == 0 && p < end) {
+		const char *last = memrchr(p, '\n', end - p);
+		if (!of->line_len && last) {
+			r = klog_send(of, p, last + 1 - p);
+			p = last + 1;
+			continue;
+		}
+		const char *nl = memchr(p, '\n', end - p);
+		size_t take = (nl ? (size_t)(nl + 1 - p) : (size_t)(end - p));
+		if (take > KLOG_TEXT_MAX - of->line_len)
+			take = KLOG_TEXT_MAX - of->line_len;
+		memcpy(of->line + of->line_len, p, take);
+		of->line_len += take;
+		p += take;
+		if (of->line[of->line_len - 1] == '\n' || of->line_len == KLOG_TEXT_MAX)
+			r = flush_line(of);
+	}
+	UNLOCK(of->lock);
+	return r < 0 ? r : (long)n;
+}
+
 /*
  * Write at off (-1: at the end); all of it, unless an error stops it or
  * (O_NONBLOCK) the file takes no more now.  *pos as for of_read_at.
@@ -147,15 +214,8 @@ static long of_write_at(struct ofile *of, const void *buf, size_t n, off_t off, 
 {
 	size_t done = 0;
 
-	if (of->type == OF_KLOG) {
-		while (done < n) {
-			long r = sys_debug_write((const char *)buf + done, n - done);
-			if (r <= 0)
-				return done ? (long)done : r;
-			done += r;
-		}
-		return done;
-	}
+	if (of->type == OF_KLOG)
+		return klog_write(of, buf, n);
 	if (of->type != OF_FILE)
 		return -EINVAL;
 	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)

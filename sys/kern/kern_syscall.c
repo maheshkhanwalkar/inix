@@ -16,7 +16,7 @@
 typedef long (*syscall_fn)(struct trap_frame *f);
 
 static syscall_fn const sysent[SYS_MAXSYSCALL] = {
-	[SYS_debug_write] = sys_debug_write,
+	[SYS_klog_write] = sys_klog_write,
 	[SYS_exit] = sys_exit,
 	[SYS_thread_create] = sys_thread_create,
 	[SYS_thread_exit] = sys_thread_exit,
@@ -70,6 +70,8 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_irq_bind_msi] = sys_irq_bind_msi,
 	[SYS_sysinfo] = sys_sysinfo,
 	[SYS_klog_read] = sys_klog_read,
+	[SYS_klog_watch] = sys_klog_watch,
+	[SYS_klog_level] = sys_klog_level,
 	[SYS_bootinfo] = sys_bootinfo,
 	[SYS_proc_info] = sys_proc_info,
 	[SYS_proc_info_in] = sys_proc_info_in,

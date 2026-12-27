@@ -248,10 +248,13 @@ struct io_dirent {
  * with the process id and handle of the command authd started, or
  * EPERM (no rule allows it), EAGAIN (send the password too) or EACCES.
  */
-#define AUTH_SUDO_FD    0x0702  /* w0: fd, w1: flags, w2: offset; its handle (none: the kernel log) */
+#define AUTH_SUDO_FD    0x0702  /* w0: fd | SUDO_FD_*, w1: flags, w2: offset; its handle */
 #define AUTH_SUDO_RUN   0x0703  /* bulk: "user\0password\0cwd\0TERM\0path\0argv..."; w0: our
 				   process group, w1: the fds sent (bits) -> pid, a process handle */
 #define AUTH_SUDO_LIST  0x0704  /* -> bulk: the rules for the caller, one a line */
+#define SUDO_FD_MEMOBJ  0x100   /* (AUTH_SUDO_FD) the handle is a memory object's */
+#define SUDO_FD_KLOG    0x200   /* ... a log handle */
+#define SUDO_FD_NUM     0xff
 
 /*
  * The time server (timed, /srv/time), which alone changes the time of

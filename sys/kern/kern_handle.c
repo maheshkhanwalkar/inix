@@ -37,6 +37,7 @@ void kobj_unref(struct kobj *o)
 	case KOBJ_MEMOBJ:
 		memobj_free(o);
 		break;
+	case KOBJ_LOG:                  /* (never: the kernel keeps a reference) */
 	default:
 		panic("kobj_unref: bad object type %d", o->ko_type);
 	}

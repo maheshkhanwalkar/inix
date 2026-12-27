@@ -7,7 +7,8 @@
  * dup() shares and which carries the offset and the status flags.  An
  * open file is mostly a handle to the server implementing it (OF_FILE),
  * and reads and writes become IPC calls on that handle.  Kernel log
- * files let the first process print before any server runs.
+ * files write lines to the kernel's message buffer, through a log
+ * handle: the system's servers and drivers have them, from init.
  *
  * Threads may use and close descriptors at once: a caller gets an open
  * file with a reference (fd_get) and gives it back (of_put), so a file
@@ -26,7 +27,7 @@
 void fd_set_limit(uint64_t cur);        /* RLIMIT_NOFILE's soft limit is now cur */
 
 enum of_type {
-	OF_KLOG = 1,            /* write only: the kernel log */
+	OF_KLOG = 1,            /* write only: the kernel log; handle: a log handle */
 	OF_FILE = 2,            /* served over IPC (files, pipes, terminals, sockets) */
 	OF_EPOLL = 3,           /* an epoll instance (epoll.c); handle: its endpoint */
 	OF_MEMOBJ = 4,          /* memfd_create (mem.c); handle: the object, 0: none yet */
@@ -40,12 +41,15 @@ struct ofile {
 	int handle;
 	unsigned flags;         /* O_ACCMODE and the status flags (O_APPEND, O_NONBLOCK) */
 	off_t offset;
-	volatile int lock[1];   /* for offset */
+	volatile int lock[1];   /* for offset (OF_KLOG: for line) */
 	volatile int refs;      /* descriptors and callers using it */
 	char *path;             /* what it was opened as (absolute), or NULL */
 	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
 	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
+	int pri;                /* OF_KLOG: the lines' LOG_* facility and level */
+	char *line;             /* ... a line begun, not yet written (NULL: none yet) */
+	size_t line_len;
 };
 
 /* of->flags: a terminal set raw (io.c), not a Linux flag. */
@@ -71,6 +75,7 @@ static inline void of_change_flags(struct ofile *of, unsigned clear, unsigned se
 
 /* fd.c */
 struct ofile *of_new(enum of_type type, int handle, unsigned flags);
+struct ofile *of_new_klog(int log, int fd);     /* (stdout's lines are info, stderr's err) */
 void of_put(struct ofile *of);
 struct ofile *fd_get(int fd);           /* with a reference, or NULL */
 int fd_install(struct ofile *of, int min, bool cloexec);   /* takes over of's reference */
@@ -92,6 +97,7 @@ struct io_stat;
 long file_close(int handle);            /* FILE_CLOSE, then the handle */
 void stat_from_io(struct stat *st, const struct io_stat *io);
 long of_stat(struct ofile *of, struct stat *st);
+void klog_flush(struct ofile *of);      /* write the line begun, if any */
 long open_pair(int server, uint32_t create, uint32_t other, unsigned flags0, unsigned flags1,
 	       int fds[2], int flags);
 long lx_close(int fd);

@@ -21,6 +21,7 @@ kern-y += sys/kern/kern_sig.c
 kern-y += sys/kern/kern_syscall.c
 kern-y += sys/kern/kern_thread.c
 kern-y += sys/kern/subr_kmem.c
+kern-y += sys/kern/subr_log.c
 kern-y += sys/kern/subr_prf.c
 
 kern-y += sys/vm/vm_kern.c

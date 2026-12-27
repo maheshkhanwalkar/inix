@@ -7,6 +7,7 @@
 #include <sys/cons.h>
 #include <sys/devres.h>
 #include <sys/iommu.h>
+#include <sys/klog.h>
 #include <vm/vm.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
@@ -90,6 +91,7 @@ static void start_init(void)
 		panic("cannot create init");
 	p->p_pgid = p->p_pid;           /* the first process group */
 	devres_give_roots(p);           /* all of the devices, to hand out */
+	klog_give(p);                   /* ... and the right to log */
 	int err = exec_load(p, NULL, (uintptr_t)image, size, &entry);
 	if (!err)
 		err = exec_setup_stack(p, NULL, 0, 0, &sp);

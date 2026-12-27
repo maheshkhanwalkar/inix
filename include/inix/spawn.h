@@ -18,9 +18,10 @@ struct spawn_handle {
  */
 struct spawn_fd {
 	int fd;                 /* 0-2 */
-	int handle;             /* the file's handle; 0: the kernel log */
+	int handle;             /* the file's handle (0: none, the child has no such fd) */
 	unsigned flags;         /* O_* */
 	unsigned memobj;        /* the handle is a memory object's (a memfd) */
+	unsigned klog;          /* ... a log handle (a kernel log file) */
 	long long offset;
 };
 

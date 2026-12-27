@@ -68,7 +68,7 @@
 #define NOTIFY_KLOG   0x4           /* time to look for new kernel messages */
 #define KLOG_POLL     100000000ull  /* (every 100 ms) */
 
-static uint64_t klog_pos;           /* how much of the kernel log terminal 0 has shown */
+static uint64_t klog_seq;           /* the next kernel log record for terminal 0 */
 static void klog_show(void);
 
 #define NTERMS      4
@@ -409,25 +409,34 @@ static void init_framebuffer(const struct sys_bootinfo *bi)
 }
 
 /*
- * Kernel messages, new since we last looked, on terminal 0's screen
+ * The kernel's message buffer's records, new since we last looked, on
+ * terminal 0's screen, those as urgent as the kernel's consoles show
  * (the kernel itself writes them on the serial port): without a serial
  * port, they are seen nowhere else.
  */
 static void klog_show(void)
 {
-	static char klog[32768];
+	static char klog[32768] __attribute__((aligned(KLOG_ALIGN)));
 	bool any = false;
 	long n;
 	if (!terms[0].vt)
 		return;
-	while ((n = sys_klog_read(klog, sizeof(klog), &klog_pos)) > 0) {
-		vt_write(terms[0].vt, klog, n);
-		any = true;
+	long level = sys_klog_level(-1);
+	while ((n = sys_klog_read(klog, sizeof(klog), &klog_seq)) > 0) {
+		const struct klog_rec *r = (const void *)klog, *end = (const void *)(klog + n);
+		for (; r < end; r = KLOG_NEXT(r)) {
+			if (KLOG_LEVEL(r->pri) > level)
+				continue;
+			vt_write(terms[0].vt, r->text, r->len);
+			vt_write(terms[0].vt, "\n", 1);
+			any = true;
+		}
 	}
 	if (any)
 		vt_flush(terms[0].vt);
 }
 
+/* (If the kernel cannot tell us of new records.) */
 static void klog_ticker(void *arg)
 {
 	(void)arg;
@@ -459,7 +468,7 @@ int main(void)
 		serial_enable_input();
 		serial_input();
 	}
-	if (terms[0].vt)
+	if (terms[0].vt && sys_klog_watch(endpoint, NOTIFY_KLOG) < 0)
 		thread_create(klog_ticker, NULL, 16384);
 	server_announce(endpoint);
 	server_run(endpoint, buf, sizeof(buf), request);
