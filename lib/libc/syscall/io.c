@@ -619,16 +619,19 @@ static long tc_set(struct ofile *of, const struct termios *t)
 /*
  * TIOCSCTTY: the terminal on fd is ours, as a session's: at /dev/tty in
  * a namespace of our own, layered on the one we had (what login does
- * for a session, auth_session).  There is no controlling terminal in
- * the kernel; this is what one is for, to programs that open /dev/tty
- * (forkpty's child, a terminal multiplexer's shell).
+ * for a session, auth_session), and our process group in its
+ * foreground.  There is no controlling terminal in the kernel; this is
+ * what one is for, to programs that open /dev/tty (forkpty's child, a
+ * terminal multiplexer's shell) or wait to be in the foreground (an
+ * interactive bash).
  */
-static long set_ctty(int fd)
+static long set_ctty(int fd, struct ofile *of)
 {
+	struct ipc_msg m;
 	int ns = ns_fork();
 	if (ns < 0 || ns_set(ns) < 0 || vfs_mount_file("/dev/tty", fd, "terminal") < 0)
 		return -errno;
-	return 0;
+	return tty_ioctl(of, IOCTL_TTY_SETPGRP, lx_getpgid(0), 0, &m);
 }
 
 long lx_ioctl(int fd, unsigned long req, long arg)
@@ -673,7 +676,7 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m) < 0 ? -ENOTTY : 0;   /* (nothing to do) */
 		break;
 	case TIOCSCTTY:
-		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m) < 0 ? -ENOTTY : set_ctty(fd);
+		r = tty_ioctl(of, IOCTL_TTY_SIZE, 0, 0, &m) < 0 ? -ENOTTY : set_ctty(fd, of);
 		break;
 	case FIONBIO:
 		of_change_flags(of, O_NONBLOCK, *(const int *)arg ? O_NONBLOCK : 0);

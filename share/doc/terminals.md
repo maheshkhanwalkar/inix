@@ -162,7 +162,8 @@ foreground process group.  The C library builds `tcgetattr`,
 `tcsetattr`, `tcsetpgrp` and `TIOCGWINSZ` on them.
 
 `/dev/tty` is the session's terminal: login and su mount it there in
-the session's namespace (Chapter 14, Section 14.6.1).  `getpass` still
+the session's namespace (Chapter 14, Section 14.6.1), and so does
+`TIOCSCTTY` (forkpty's child), in a namespace of the caller's own.  `getpass` still
 reads standard input, so that a password may be piped in.
 
 ## 18.7. Pseudo-terminals
