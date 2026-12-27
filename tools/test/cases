@@ -359,7 +359,8 @@ $ rm /tmp/empty /tmp/tcp /tmp/udp; netstat | grep 777
 TIME_WAIT
 $ netstat | grep 777 | grep -c LISTEN
 ^0$
-$ netstat | grep -c udp
+# (but timed's NTP query, if it is polling just then)
+$ netstat | grep udp | grep -vc ':123 '
 ^0$
 
 == fetch: HTTP, and HTTPS with LibreSSL (run.py's servers, a test CA)
