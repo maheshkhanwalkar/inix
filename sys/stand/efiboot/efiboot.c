@@ -211,12 +211,40 @@ static int mask_shift(uint32_t mask)
 	return mask ? __builtin_ctz(mask) : 0;
 }
 
-static void setup_framebuffer(struct boot_framebuffer *fb)
+/*
+ * The graphics output with a framebuffer: the first, of those the
+ * firmware has, that is not drawn on by its calls alone (as its driver
+ * for a virtio GPU is, where QEMU has one beside the display we use).
+ * Without one with a framebuffer, the first.
+ */
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *find_gop(void)
 {
 	static const EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, *first = NULL;
+	EFI_HANDLE *handles;
+	UINTN n;
 
-	if (EFI_ERROR(bs->locate_protocol(&gop_guid, NULL, (void **)&gop))) {
+	if (EFI_ERROR(bs->locate_handle_buffer(ByProtocol, &gop_guid, NULL, &n, &handles)))
+		return NULL;
+	for (UINTN i = 0; i < n; i++) {
+		if (EFI_ERROR(bs->handle_protocol(handles[i], &gop_guid, (void **)&gop)))
+			continue;
+		if (!first)
+			first = gop;
+		if (gop->mode->info->pixel_format != PixelBltOnly && gop->mode->frame_buffer_base) {
+			first = gop;
+			break;
+		}
+	}
+	bs->free_pool(handles);
+	return first;
+}
+
+static void setup_framebuffer(struct boot_framebuffer *fb)
+{
+	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = find_gop();
+
+	if (!gop) {
 		log("inix-boot: no graphics output, continuing without a display\n");
 		return;
 	}

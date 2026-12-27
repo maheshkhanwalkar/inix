@@ -116,10 +116,13 @@ typedef struct {
 	void *close_protocol;
 	void *open_protocol_information;
 	void *protocols_per_handle;
-	void *locate_handle_buffer;
+	EFI_STATUS (EFIAPI *locate_handle_buffer)(int search_type, const EFI_GUID *proto,
+						  void *key, UINTN *count, EFI_HANDLE **handles);
 	EFI_STATUS (EFIAPI *locate_protocol)(const EFI_GUID *proto, void *registration,
 					     void **iface);
 } EFI_BOOT_SERVICES;
+
+#define ByProtocol 2                    /* locate_handle_buffer's search type */
 
 /* --------------------------------------------------- runtime services */
 
