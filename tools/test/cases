@@ -187,6 +187,18 @@ $ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/n
 ^the test disk$
 ^on sata$
 
+== a disk is written by one at a time (blk claims)
+$ mount -t ext2fs blk/bootp2 /mnt
+^ext2fs: blk/bootp2: in use
+$ mkfs.ext2 /srv/blk/boot
+^mkfs.ext2: /srv/blk/boot: in use
+$ mkdir -p /tmp/m; mount -t msdosfs /srv/blk/usb0p1 /mnt && mount -t msdosfs blk/usb0 /tmp/m
+^msdosfs: blk/usb0: in use
+$ mount -r -t msdosfs blk/usb0p1 /tmp/m && cat /tmp/m/hello.txt && umount /tmp/m
+^the USB disk$
+$ umount /mnt && mount -t msdosfs blk/usb0p1 /mnt && echo mounted again && umount /mnt
+^mounted again$
+
 == USB (usb): a disk behind a hub, a keyboard and a mouse plugged in
 $ lsblk
 ^usb0 +35 .* QEMU HARDDISK

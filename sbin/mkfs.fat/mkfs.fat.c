@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <inix/server.h>
 
 static int fd;
 static const char *device;
@@ -165,6 +166,9 @@ int main(int argc, char **argv)
 	struct stat st;
 	if (fstat(fd, &st) < 0)
 		die("%s: %s", device, strerror(errno));
+	/* A disk: ours alone to write while we do (not mounted, nor made twice). */
+	if (S_ISBLK(st.st_mode) && (errno = -blk_claim_fd(fd)) != 0)
+		die("%s: %s", device, errno == EBUSY ? "in use (mounted?)" : strerror(errno));
 	if (S_ISBLK(st.st_mode) && st.st_blksize >= 512 && st.st_blksize <= 4096)
 		ss = st.st_blksize;
 	uint64_t total = st.st_size / ss;

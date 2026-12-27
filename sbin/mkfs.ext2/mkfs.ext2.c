@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <inix/server.h>
 #include "../../servers/ext2fs/ext2fs.h"
 
 /* What csum.c uses. */
@@ -413,6 +414,9 @@ int main(int argc, char **argv)
 	struct stat st;
 	if (fstat(fd, &st) < 0)
 		die("%s: %s", device, strerror(errno));
+	/* A disk: ours alone to write while we do (not mounted, nor made twice). */
+	if (S_ISBLK(st.st_mode) && (errno = -blk_claim_fd(fd)) != 0)
+		die("%s: %s", device, errno == EBUSY ? "in use (mounted?)" : strerror(errno));
 	uint64_t size = st.st_size;
 	if (!bs)
 		bs = size < 512ull << 20 ? 1024 : 4096;

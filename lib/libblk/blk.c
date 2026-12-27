@@ -12,6 +12,16 @@
  * FILE_SYNC), in bytes at any offset, so that programs can open
  * /srv/blk/<name> and use read, write and lseek on it (dd, mkfs, fsck).
  * A write that covers part of a sector reads the sector first.
+ *
+ * Whoever writes a file system claims its device (BLK_CLAIM): a file
+ * system server mounting it writable, mkfs, fsck repairing it.  A
+ * claim is a handle of its own, with a watched badge, which lasts until
+ * its holder closes it or dies.  While it does, the device and every
+ * device overlapping it (the disk a partition is on, the partitions of
+ * a disk, and the same disk under its blk/boot name) may not be
+ * claimed again, nor written through any other handle: so a file
+ * system is never mounted twice, and never written under a server's
+ * feet.  Reading is always allowed.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -25,6 +35,8 @@
 
 #define MAX_DEVICES 64
 #define MAX_PARTS   16
+#define MAX_CLAIMS  64
+#define BADGE_CLAIM 0x10000             /* + the claim's slot: a claim's badge */
 
 struct blkdev {
 	struct blk_disk *disk;
@@ -36,6 +48,10 @@ struct blkdev {
 
 static struct blkdev devices[MAX_DEVICES];
 static int ndevices;
+
+/* Claims: the device each is of (-1: free). */
+static int claims[MAX_CLAIMS];
+static int blk_ep;
 
 /* A write's data, while the disk's buffer is read into for a partial sector. */
 static uint8_t write_data[BLK_BUF_SIZE];
@@ -194,13 +210,62 @@ static long file_stat(struct blkdev *b, struct ipc_msg *m)
 	return 0;
 }
 
-static long blk_request(struct blkdev *b, const struct ipc_msg *req, const void *buf,
+/* Whether two devices share sectors (a disk and its partitions do). */
+static bool overlap(int a, int b)
+{
+	const struct blkdev *x = &devices[a], *y = &devices[b];
+	return x->disk == y->disk && x->start < y->start + y->count &&
+	       y->start < x->start + x->count;
+}
+
+/* Whether a claim other than 'mine' (-1: none) covers sectors of device i. */
+static bool claimed(int i, int mine)
+{
+	for (int c = 0; c < MAX_CLAIMS; c++)
+		if (c != mine && claims[c] >= 0 && overlap(claims[c], i))
+			return true;
+	return false;
+}
+
+/* BLK_CLAIM: a handle to device i, with a watched badge. */
+static long claim(int i, struct ipc_msg *m)
+{
+	if (claimed(i, -1))
+		return -EBUSY;
+	for (int c = 0; c < MAX_CLAIMS; c++) {
+		if (claims[c] >= 0)
+			continue;
+		int h = sys_handle_dup_watched(blk_ep, BADGE_CLAIM + c);
+		if (h < 0)
+			return h;
+		claims[c] = i;
+		m->tag = IPC_TAG_HANDLE;
+		m->w[3] = h;
+		return 0;
+	}
+	return -EBUSY;
+}
+
+/* Claims whose handles are all closed (IPC_NOTIFY_RELEASED). */
+static void released(void)
+{
+	uint64_t badge;
+	while (sys_badge_released(blk_ep, &badge) == 0)
+		if (badge >= BADGE_CLAIM && badge - BADGE_CLAIM < MAX_CLAIMS)
+			claims[badge - BADGE_CLAIM] = -1;
+}
+
+/* A request on device b, through claim 'mine' (-1: not a claim). */
+static long blk_request(struct blkdev *b, int mine, const struct ipc_msg *req, const void *buf,
 			struct ipc_msg *m)
 {
 	struct blk_disk *d = b->disk;
 	uint64_t lba = req->w[0], count = req->w[1];
+	unsigned label = IPC_LABEL(req->tag);
 
-	switch (IPC_LABEL(req->tag)) {
+	if ((label == BLK_WRITE || label == FILE_WRITE) && claimed(b - devices, mine))
+		return -EBUSY;
+	switch (label) {
 	case BLK_INFO:
 		m->w[1] = b->count;
 		m->w[2] = d->sector_size;
@@ -234,6 +299,8 @@ static long blk_request(struct blkdev *b, const struct ipc_msg *req, const void 
 		return file_write(b, req->w[0], buf, req->rlen);
 	case FILE_STAT:
 		return file_stat(b, m);
+	case BLK_CLAIM:
+		return claim(b - devices, m);
 	case FILE_CLOSE:
 		return 0;
 	case FILE_IOCTL:
@@ -243,22 +310,41 @@ static long blk_request(struct blkdev *b, const struct ipc_msg *req, const void 
 	}
 }
 
-/* Requests on a disk or partition: the badge is 2 + its index. */
+/*
+ * Requests on a disk or partition: the badge is 2 + its index, or a
+ * claim's (BADGE_CLAIM + its slot).
+ */
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (req->badge < 2 || req->badge - 2 >= (uint64_t)ndevices)
+	int i, mine = -1;
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
+		return 0;
+	}
+	if (req->badge >= BADGE_CLAIM && req->badge - BADGE_CLAIM < MAX_CLAIMS &&
+	    claims[req->badge - BADGE_CLAIM] >= 0) {
+		mine = req->badge - BADGE_CLAIM;
+		i = claims[mine];
+	} else if (req->badge >= 2 && req->badge - 2 < (uint64_t)ndevices) {
+		i = req->badge - 2;
+	} else {
 		return -EBADF;
+	}
 	unsigned label = IPC_LABEL(req->tag);
 	if (label != BLK_INFO && label != FILE_STAT && label != FILE_CLOSE &&
 	    !caller_is_root(req->token))
 		return -EPERM;
-	return blk_request(&devices[req->badge - 2], req, buf, reply);
+	return blk_request(&devices[i], mine, req, buf, reply);
 }
 
 int blk_serve(int ep, void *rbuf)
 {
 	if (ndevices == 0)
 		return -ENODEV;
+	blk_ep = ep;
+	for (int c = 0; c < MAX_CLAIMS; c++)
+		claims[c] = -1;
 	for (int i = 0; i < ndevices; i++) {
 		const char *names[] = { devices[i].name, devices[i].alias };
 		for (int j = 0; j < 2 && names[j][0]; j++) {

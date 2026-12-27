@@ -5,8 +5,11 @@
 .usage mount -a|-p olddir directory
 .args disk dir
 mount lists what is mounted, or mounts the file system on a block
-device (such as blk/bootp1, see lsblk(1)) at a directory.  The file
-system's server is /sbin/type; it runs until it is unmounted.
+device (such as blk/bootp1 or /srv/blk/bootp1, see lsblk(1)) at a
+directory.  The file system's server is /sbin/type; it runs until it is
+unmounted.  A device mounted writable is the server's alone: it cannot
+be mounted writable again, under any of its names, nor written by
+anything else, until it is unmounted (mount says it is in use).
 Both are in the caller's namespace (see ns(1)): only root may change the
 system's, and anyone their own.  A login session has a namespace of its
 own, so what root mounts there only that session sees; sudo mount

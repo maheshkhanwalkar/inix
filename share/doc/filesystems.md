@@ -226,6 +226,16 @@ registered in `/srv/blk`.  The protocol is `BLK_INFO` (the sector count
 and size), `BLK_READ`, `BLK_WRITE` and `BLK_SYNC` (flush the disk's
 cache), at most 64 KiB per request, and only root may use it.  Each
 block device is also a file, for `dd`, `gpt`, `mkfs.*` and `fsck.*`.
+
+`BLK_CLAIM` makes a device ours alone to write: it returns a new
+handle, with a watched badge, and while any copy of it is open the
+device and every device that overlaps it (a disk and its partitions,
+and the boot disk under its `blk/boot` names) can be neither claimed
+again nor written through any other handle (`EBUSY`).  A file system
+server claims its device unless it mounts read-only (`bdev_open`), and
+`mkfs.*` and repairing `fsck.*` claim theirs (`blk_claim_fd`).  The
+claim goes when its holder closes it or dies, as the driver hears
+from the kernel (`IPC_NOTIFY_RELEASED`).
 Chapter 17 describes the drivers and libblk, which serves both.
 
 ## 15.7. devfs and procfs

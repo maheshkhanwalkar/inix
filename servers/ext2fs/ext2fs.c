@@ -834,7 +834,12 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	csum_init();
-	if ((r = bdev_open(&dev, device)) < 0 || (r = mount_fs(&readonly)) < 0) {
+	if ((r = bdev_open(&dev, device, readonly)) < 0) {
+		fprintf(stderr, "ext2fs: %s: %s\n", device,
+			r == -EBUSY ? "in use (mounted, or being made or checked)" : strerror(-r));
+		return 1;
+	}
+	if ((r = mount_fs(&readonly)) < 0) {
 		fprintf(stderr, "ext2fs: %s: %s\n", device,
 			r == -EINVAL ? "not an ext2, ext3 or ext4 file system" : strerror(-r));
 		return 1;

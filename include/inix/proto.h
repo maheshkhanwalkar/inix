@@ -421,6 +421,11 @@ struct io_dirent {
 #define BLK_READ        0x0401  /* w0: first sector, w1: count -> bulk */
 #define BLK_WRITE       0x0402  /* w0: first sector, w1: count, bulk */
 #define BLK_SYNC        0x0403  /* write the disk's cache to the medium */
+#define BLK_CLAIM       0x0404  /* -> w3: a handle to the device, ours alone to write:
+				   -EBUSY if it, or a device overlapping it, is
+				   claimed already.  Until the handle's last copy is
+				   closed, other claims of it or of what overlaps it
+				   fail, and so do writes through other handles */
 
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */

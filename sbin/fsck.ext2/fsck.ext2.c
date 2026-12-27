@@ -29,7 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <inix/server.h>
 #include "../../servers/ext2fs/ext2fs.h"
 
 /* What csum.c uses. */
@@ -902,6 +904,11 @@ int main(int argc, char **argv)
 	fd = open(device, repair ? O_RDWR : O_RDONLY);
 	if (fd < 0)
 		fail("%s: %s", device, strerror(errno));
+	/* Repairing a disk: ours alone to write while we do (not mounted). */
+	struct stat st;
+	if (repair && fstat(fd, &st) == 0 && S_ISBLK(st.st_mode) &&
+	    (errno = -blk_claim_fd(fd)) != 0)
+		fail("%s: %s", device, errno == EBUSY ? "in use (mounted?)" : strerror(errno));
 	csum_init();
 
 	read_at(1024, &sb, sizeof(sb));

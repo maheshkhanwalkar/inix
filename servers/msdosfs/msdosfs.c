@@ -1378,7 +1378,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: msdosfs [-r] device\n");
 		return 2;
 	}
-	if ((r = bdev_open(&dev, device)) < 0 || (r = mount_fs()) < 0) {
+	if ((r = bdev_open(&dev, device, readonly)) < 0) {
+		fprintf(stderr, "msdosfs: %s: %s\n", device,
+			r == -EBUSY ? "in use (mounted, or being made or checked)" : strerror(-r));
+		return 1;
+	}
+	if ((r = mount_fs()) < 0) {
 		fprintf(stderr, "msdosfs: %s: %s\n", device,
 			r == -EINVAL ? "not a FAT file system" : strerror(-r));
 		return 1;

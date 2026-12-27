@@ -33,11 +33,20 @@
 
 /* ------------------------------------------------------ block devices */
 
-int bdev_open(struct bdev *d, const char *name)
+int bdev_open(struct bdev *d, const char *name, bool readonly)
 {
+	if (strncmp(name, "/srv/", 5) == 0)
+		name += 5;                      /* (/srv shows the name service) */
 	int h = ns_lookup(name, false);
 	if (h < 0)
 		return h;
+	if (!readonly) {
+		int c = blk_claim(h);
+		sys_handle_close(h);
+		if (c < 0)
+			return c;
+		h = c;
+	}
 	struct ipc_msg m = { .tag = BLK_INFO };
 	long r = ipc_rpc(h, &m);
 	if (r < 0) {

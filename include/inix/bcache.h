@@ -27,8 +27,12 @@ struct bdev {
 	bool readonly;
 };
 
-/* Open a block device by its name service name, e.g. "blk/sd0p1". */
-int bdev_open(struct bdev *d, const char *name);
+/*
+ * Open a block device by its name service name, e.g. "blk/sd0p1", or
+ * its path, "/srv/blk/sd0p1"; claimed (BLK_CLAIM) to write on, unless
+ * 'readonly'.  -EBUSY if it is claimed already (mounted).
+ */
+int bdev_open(struct bdev *d, const char *name, bool readonly);
 /* Transfer whole sectors (any number); 0 or -errno. */
 int bdev_read(struct bdev *d, uint64_t sector, uint64_t count, void *buf);
 int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf);

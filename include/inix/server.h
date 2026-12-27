@@ -25,6 +25,16 @@ int handle_open(int handle, int flags);
 int fd_handle(int fd);
 
 /*
+ * Claim a block device to write a file system on (BLK_CLAIM): returns
+ * a handle to it that is ours alone to write, or -EBUSY if it, or a
+ * device overlapping it, is claimed (mounted, or being made or
+ * repaired).  blk_claim_fd makes the descriptor of an open device that
+ * claim, in place.
+ */
+int blk_claim(int handle);
+int blk_claim_fd(int fd);
+
+/*
  * Start a server: spawn it and wait until it announces its endpoint
  * with server_announce().  Returns the process handle and stores a
  * handle to the server's endpoint in *ep; fails with -ECHILD if the

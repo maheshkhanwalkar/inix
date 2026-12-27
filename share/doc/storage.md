@@ -121,7 +121,21 @@ system, name its type, its block device and a directory:
 
 `mount -t type` starts the file system's server, `/sbin/type`, for
 that device.  The server runs until the file system is unmounted; it
-then writes everything back and exits.
+then writes everything back and exits.  The device may be named as
+the name service has it (`blk/sd1p2`) or by its path
+(`/srv/blk/sd1p2`).  `lsblk` shows each partition's type: on a disk
+Inix was installed on, the first partition is the EFI system partition,
+which is FAT (`msdosfs`), and the second ext2.
+
+A file system mounted writable has its device to itself.  Its server
+claims the device, and while it holds the claim the device can be
+neither mounted writable again, under any of its names (the boot disk
+is also `blk/boot`), nor written by anyone else: `mount`, `mkfs` and
+`fsck` say the device is in use, and `dd` and `gpt` get `EBUSY`.  The
+same goes for every device that overlaps it: a mounted partition's
+disk cannot be repartitioned or reformatted.  `mkfs` and `fsck -y`
+claim the device they work on in the same way.  Reading is always
+allowed, and so is a read-only mount.
 
 Mounting is per namespace (Chapter 8).  Each login session has a
 namespace of its own, so a mount made in a session is seen only in

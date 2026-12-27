@@ -25,7 +25,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <inix/server.h>
 
 #define ATTR_VOLUME   0x08
 #define ATTR_DIR      0x10
@@ -394,6 +396,11 @@ int main(int argc, char **argv)
 	fd = open(device, repair ? O_RDWR : O_RDONLY);
 	if (fd < 0)
 		fail("%s: %s", device, strerror(errno));
+	/* Repairing a disk: ours alone to write while we do (not mounted). */
+	struct stat st;
+	if (repair && fstat(fd, &st) == 0 && S_ISBLK(st.st_mode) &&
+	    (errno = -blk_claim_fd(fd)) != 0)
+		fail("%s: %s", device, errno == EBUSY ? "in use (mounted?)" : strerror(errno));
 
 	uint8_t boot[512];
 	read_at(0, boot, sizeof(boot));
