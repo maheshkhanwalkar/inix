@@ -834,6 +834,10 @@ $ grep -c ' inix kernel: .*a small microkernel$' /var/log/messages; dmesg | grep
 ^1$
 $ dmesg -v | grep 'a small microkernel$' | sed 's/^\[ *[0-9.]*\] //'
 ^kernel\[0\] info: .*a small microkernel$
+# (and drivers', as facility kern, under their own names)
+$ grep -c ' nvme\[[0-9]*\]: nvme0n1: QEMU NVMe Ctrl' /var/log/messages; dmesg -v | grep 'nvme0n1: QEMU' | sed 's/^\[ *[0-9.]*\] //'
+^1$
+^nvme\[[0-9]+\] info: nvme: nvme0n1: QEMU NVMe Ctrl
 # (a file moved aside is made again)
 $ mv /var/log/messages /tmp/messages; kill -HUP $(pgrep syslogd); sleep 1; logger -t test after; sleep 1; cat /var/log/messages
  test: after$

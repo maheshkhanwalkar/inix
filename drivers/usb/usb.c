@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <time.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -179,7 +180,7 @@ static int hub_attach(struct usb_dev *h, const struct usb_endpoint_desc *in)
 	for (unsigned p = 1; p <= hub->nports; p++)
 		hub_request(h, REQ_SET_FEATURE, PORT_POWER, p);
 	usb_sleep(hub->power_ms + 20);
-	printf("usb: %s: hub, %u ports\n", h->name, hub->nports);
+	syslog(LOG_INFO, "%s: hub, %u ports", h->name, hub->nports);
 	return 0;
 }
 
@@ -319,7 +320,7 @@ static void attach(struct xhci *hc, struct usb_dev *parent, int port, int speed,
 
 	char product[48];
 	get_string(dev, dev->desc.iProduct, product, sizeof(product));
-	printf("usb: %s: %04x:%04x %s(%s speed)\n", dev->name, dev->desc.idVendor,
+	syslog(LOG_INFO, "%s: %04x:%04x %s(%s speed)", dev->name, dev->desc.idVendor,
 	       dev->desc.idProduct, product[0] ? strcat(product, " ") : "",
 	       speed_name(speed));
 
@@ -336,7 +337,7 @@ static void attach(struct xhci *hc, struct usb_dev *parent, int port, int speed,
 	struct found f = { 0 };
 	find_interfaces(dev, cfg, len, &f);
 	if (f.nintf == 0) {
-		printf("usb: %s: nothing we have a driver for\n", dev->name);
+		syslog(LOG_INFO, "%s: nothing we have a driver for", dev->name);
 		return;                 /* (kept: its port is taken) */
 	}
 	if (xhci_configure(dev, f.eps, f.neps, NULL) < 0 ||
@@ -359,7 +360,7 @@ static void attach(struct xhci *hc, struct usb_dev *parent, int port, int speed,
 	}
 	return;
 fail:
-	printf("usb: %s: does not answer as it should\n", dev->name);
+	syslog(LOG_WARNING, "%s: does not answer as it should", dev->name);
 	/* (Kept: its port is taken, until it is unplugged.) */
 }
 
@@ -371,7 +372,7 @@ static void detach(struct usb_dev *dev)
 				detach(dev->hub->child[p]);
 				dev->hub->child[p] = NULL;
 			}
-	printf("usb: %s: gone\n", dev->name);
+	syslog(LOG_INFO, "%s: gone", dev->name);
 	hid_detach(dev);
 	xhci_disable(dev);
 	/* (The device stays: a disk's driver may still look at it.) */
@@ -437,6 +438,7 @@ static void explore_thread(void *arg)
 
 int main(void)
 {
+	openlog(NULL, 0, LOG_KERN);
 	int ep = sys_endpoint_create();
 	irq_ep = sys_endpoint_create();
 	if (ep < 0 || irq_ep < 0)

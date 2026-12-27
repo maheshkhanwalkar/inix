@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
 #include <inix/proto.h>
@@ -336,6 +337,7 @@ int main(void)
 	struct pci_dev dev = { 0 };
 	bool any_polled = false;
 
+	openlog(NULL, 0, LOG_KERN);
 	if ((endpoint = sys_endpoint_create()) < 0)
 		return 1;
 	/* Network controllers (class 2, Ethernet 0) from Intel that we know. */
@@ -351,7 +353,7 @@ int main(void)
 		if (!nic_init(n, &dev))
 			continue;
 		snprintf(n->name, sizeof(n->name), "en%d", nnics);
-		printf("e1000: %s: %04x:%04x, %02x:%02x:%02x:%02x:%02x:%02x%s\n", n->name,
+		syslog(LOG_INFO, "%s: %04x:%04x, %02x:%02x:%02x:%02x:%02x:%02x%s", n->name,
 		       dev.vendor, dev.device, n->mac[0], n->mac[1], n->mac[2], n->mac[3],
 		       n->mac[4], n->mac[5], n->polled ? ", polled" : "");
 		any_polled |= n->polled;

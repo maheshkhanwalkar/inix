@@ -36,7 +36,7 @@
  * made to write anywhere in memory, which root may not do.
  */
 #include <errno.h>
-#include <stdio.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
 #include <inix/proto.h>
@@ -457,12 +457,13 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 
 int main(void)
 {
+	openlog(NULL, 0, LOG_DAEMON);
 	memory = startup_handle("memory");
 	io_space = startup_handle("io");
 	msi = startup_handle("msi");
 	devices = startup_handle("devices");
 	if (!config_init()) {
-		printf("pci: no access to the configuration space\n");
+		syslog(LOG_ERR, "no access to the configuration space");
 		return 1;
 	}
 	scan();

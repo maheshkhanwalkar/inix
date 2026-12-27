@@ -12,9 +12,9 @@
  * what the firmware says meanwhile never backs up.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <time.h>
 #include <inix/ipc.h>
 #include <inix/sys.h>
@@ -98,7 +98,7 @@ bool iwm_nic_lock(struct iwm_softc *sc)
 		sc->nic_locks++;
 		return true;
 	}
-	printf("%s: the card does not wake up\n", sc->name);
+	syslog(LOG_ERR, "%s: the card does not wake up", sc->name);
 	return false;
 }
 
@@ -168,7 +168,7 @@ static int dma_alloc(struct iwm_softc *sc, struct iwm_dma *d, size_t size)
 	if (!d->va)
 		return -ENOMEM;
 	if (d->pa + size > 1ull << 36) {
-		printf("%s: DMA memory above 64 GiB, out of the card's reach\n", sc->name);
+		syslog(LOG_ERR, "%s: DMA memory above 64 GiB, out of the card's reach", sc->name);
 		return -ENOMEM;
 	}
 	return 0;
@@ -237,7 +237,7 @@ int iwm_hw_attach(struct iwm_softc *sc)
 	if (!err)
 		err = alloc_rx_ring(sc, &sc->rxq);
 	if (err) {
-		printf("%s: no DMA memory\n", sc->name);
+		syslog(LOG_ERR, "%s: no DMA memory", sc->name);
 		return err;
 	}
 	iwm_write(sc, IWM_CSR_INT, 0xffffffff);         /* nothing pending */
@@ -334,14 +334,14 @@ static void error_log(struct iwm_softc *sc)
 	uint32_t t[30];
 	if (sc->error_event_table < 0x800000 || read_mem(sc, sc->error_event_table, t, 30) ||
 	    !t[0]) {
-		printf("%s: firmware error, no error log\n", sc->name);
+		syslog(LOG_ERR, "%s: firmware error, no error log", sc->name);
 		return;
 	}
 	const char *name = "ADVANCED_SYSASSERT";
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
 		if (names[i].id == (t[1] & 0x0fffffff))
 			name = names[i].name;
-	printf("%s: firmware error %#x (%s), pc %#x, data %#x %#x %#x, last command %#x\n",
+	syslog(LOG_ERR, "%s: firmware error %#x (%s), pc %#x, data %#x %#x %#x, last command %#x",
 	       sc->name, t[1], name, t[20], t[7], t[8], t[9], t[29]);
 }
 
@@ -382,7 +382,7 @@ static void iwm_intr(struct iwm_softc *sc)
 
 	if (r1 & IWM_CSR_INT_BIT_RF_KILL) {
 		if (check_rfkill(sc))
-			printf("%s: the radio is switched off\n", sc->name);
+			syslog(LOG_NOTICE, "%s: the radio is switched off", sc->name);
 	}
 	if (r1 & IWM_CSR_INT_BIT_SW_ERR) {
 		error_log(sc);
@@ -390,7 +390,7 @@ static void iwm_intr(struct iwm_softc *sc)
 		return;
 	}
 	if (r1 & IWM_CSR_INT_BIT_HW_ERR) {
-		printf("%s: hardware error\n", sc->name);
+		syslog(LOG_ERR, "%s: hardware error", sc->name);
 		sc->hw_error = true;
 		return;
 	}
@@ -570,7 +570,7 @@ static int apm_init(struct iwm_softc *sc)
 	setbits(sc, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE);
 	if (!poll_bit(sc, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY,
 		      IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY, 25000)) {
-		printf("%s: the card's clock does not come up\n", sc->name);
+		syslog(LOG_ERR, "%s: the card's clock does not come up", sc->name);
 		return -ETIMEDOUT;
 	}
 
@@ -602,7 +602,7 @@ static void apm_stop(struct iwm_softc *sc)
 	setbits(sc, IWM_CSR_RESET, IWM_CSR_RESET_REG_FLAG_STOP_MASTER);
 	if (!poll_bit(sc, IWM_CSR_RESET, IWM_CSR_RESET_REG_FLAG_MASTER_DISABLED,
 		      IWM_CSR_RESET_REG_FLAG_MASTER_DISABLED, 100))
-		printf("%s: DMA does not stop\n", sc->name);
+		syslog(LOG_ERR, "%s: DMA does not stop", sc->name);
 	clrbits(sc, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE);
 }
 
@@ -862,7 +862,7 @@ static int load_chunk(struct iwm_softc *sc, uint32_t dst, const uint8_t *chunk, 
 
 	int err = iwm_wait(sc, &sc->fw_chunk_done, 1000000000ull) ? 0 : -ETIMEDOUT;
 	if (err)
-		printf("%s: firmware chunk at %#x (%u bytes) did not load\n", sc->name, dst, len);
+		syslog(LOG_ERR, "%s: firmware chunk at %#x (%u bytes) did not load", sc->name, dst, len);
 	if (extended) {
 		int err2 = clear_bits_prph(sc, IWM_LMPM_CHICK, IWM_LMPM_CHICK_EXTENDED_ADDR_SPACE);
 		if (!err)
@@ -891,7 +891,7 @@ static int load_firmware(struct iwm_softc *sc, int type)
 				     s->len - off : IWM_FH_MEM_TB_MAX_LENGTH;
 			int err = load_chunk(sc, s->devoff + off, s->data + off, n);
 			if (err) {
-				printf("%s: firmware section %d of %d did not load\n", sc->name,
+				syslog(LOG_ERR, "%s: firmware section %d of %d did not load", sc->name,
 				       i, img->count);
 				return err;
 			}
@@ -902,7 +902,7 @@ static int load_firmware(struct iwm_softc *sc, int type)
 	iwm_write(sc, IWM_CSR_RESET, 0);                /* go */
 
 	if (!iwm_wait(sc, &sc->alive, 1000000000ull) || !sc->alive_ok) {
-		printf("%s: the firmware did not start%s\n", sc->name,
+		syslog(LOG_ERR, "%s: the firmware did not start%s", sc->name,
 		       sc->alive ? " (it said it failed)" : "");
 		return -EIO;
 	}
@@ -914,7 +914,7 @@ static int start_fw(struct iwm_softc *sc, int type)
 	iwm_write(sc, IWM_CSR_INT, ~0u);
 	int err = nic_init(sc);
 	if (err) {
-		printf("%s: the card does not initialise\n", sc->name);
+		syslog(LOG_ERR, "%s: the card does not initialise", sc->name);
 		return err;
 	}
 	/* The radio switch's handshake bits clear; the load interrupt only. */
@@ -987,7 +987,7 @@ int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 	if (paylen > room) {
 		/* (One such room: such a command waits for its answer.) */
 		if (paylen > IWM_MAX_CMD_PAYLOAD_SIZE || hcmd->flags & IWM_CMD_ASYNC) {
-			printf("%s: command %#x too long (%zu bytes)\n", sc->name, hcmd->id, paylen);
+			syslog(LOG_ERR, "%s: command %#x too long (%zu bytes)", sc->name, hcmd->id, paylen);
 			return -EINVAL;
 		}
 		cmd = big_cmd.va;
@@ -1042,8 +1042,8 @@ int iwm_send_cmd(struct iwm_softc *sc, struct iwm_host_cmd *hcmd)
 		/* (What the card and our rings look like, for a report.) */
 		const struct iwm_rb_status *stat = sc->rxq.stat.va;
 		const uint32_t *ict = sc->ict_dma.va;
-		printf("%s: no answer to command %#x (%zu bytes): INT %#x mask %#x FH %#x "
-		       "GP %#x, ICT %u %#x, rx %u/%u, queued %d\n", sc->name, hcmd->id, paylen,
+		syslog(LOG_ERR, "%s: no answer to command %#x (%zu bytes): INT %#x mask %#x FH %#x "
+		       "GP %#x, ICT %u %#x, rx %u/%u, queued %d", sc->name, hcmd->id, paylen,
 		       iwm_read(sc, IWM_CSR_INT), iwm_read(sc, IWM_CSR_INT_MASK),
 		       iwm_read(sc, IWM_CSR_FH_INT_STATUS), iwm_read(sc, IWM_CSR_GP_CNTRL),
 		       sc->ict_cur, ict[sc->ict_cur], stat->closed_rb_num & 0xfff, sc->rxq.cur,
@@ -1255,7 +1255,7 @@ static void tx_done(struct iwm_softc *sc, const struct iwm_rx_packet *pkt)
 	uint32_t status = r->status.status & IWM_TX_STATUS_MSK;
 	bool ok = status == IWM_TX_STATUS_SUCCESS || status == IWM_TX_STATUS_DIRECT_DONE;
 	if (!ok && (r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_MGT)
-		printf("%s: a frame (%#x) was not acknowledged (status %#x)\n", sc->name,
+		syslog(LOG_WARNING, "%s: a frame (%#x) was not acknowledged (status %#x)", sc->name,
 		       r->frame_ctrl & 0xff, status);
 	if ((r->frame_ctrl & FC0_TYPE_MASK) == FC0_TYPE_DATA) {
 		if (ok) {
@@ -1319,7 +1319,7 @@ static void alive(struct iwm_softc *sc, const struct iwm_rx_packet *pkt)
 		sc->sched_base = r->scd_base_ptr;
 		sc->alive_ok = r->status == IWM_ALIVE_STATUS_OK;
 	} else {
-		printf("%s: alive message of %u bytes, not understood\n", sc->name, n);
+		syslog(LOG_ERR, "%s: alive message of %u bytes, not understood", sc->name, n);
 		sc->alive_ok = false;
 	}
 	sc->alive = true;
@@ -1378,7 +1378,7 @@ static void rx_pkt(struct iwm_softc *sc, uint8_t *buf)
 			break;
 		case IWM_REPLY_ERROR: {
 			const struct iwm_error_resp *r = (const void *)pkt->data;
-			printf("%s: firmware error %#x, command %#x\n", sc->name, r->error_type,
+			syslog(LOG_ERR, "%s: firmware error %#x, command %#x", sc->name, r->error_type,
 			       r->cmd_id);
 			break;
 		}

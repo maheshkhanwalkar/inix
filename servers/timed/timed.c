@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -239,11 +240,12 @@ int main(void)
 	static char buf[TIME_SERVER_MAX + sizeof(struct time_status)];
 	int ep = sys_endpoint_create();
 
+	openlog(NULL, 0, LOG_DAEMON);
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
 	/* If inet dies under a query, the query fails; the next has the new one. */
 	signal(SIGPIPE, SIG_IGN);
 	if (thread_create(poller, NULL, 0) < 0)
-		fprintf(stderr, "timed: no thread to keep the clock by NTP\n");
+		syslog(LOG_ERR, "no thread to keep the clock by NTP");
 	server_run(ep, buf, TIME_SERVER_MAX, request);
 }

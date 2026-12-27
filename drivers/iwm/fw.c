@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include "iwm.h"
 
 #define IWM_MAX_SCAN_CHANNELS 52
@@ -81,13 +82,13 @@ int iwm_read_firmware(struct iwm_softc *sc)
 	snprintf(path, sizeof(path), "%s/%s", IWM_FW_DIR, sc->fw_name);
 	int err = read_file(sc, path);
 	if (err) {
-		printf("%s: cannot read %s: %s\n", sc->name, path, strerror(-err));
+		syslog(LOG_ERR, "%s: cannot read %s: %s", sc->name, path, strerror(-err));
 		return err;
 	}
 
 	const struct iwm_tlv_ucode_header *hdr = (const void *)sc->fw_raw;
 	if (sc->fw_size < sizeof(*hdr) || hdr->zero != 0 || hdr->magic != IWM_TLV_UCODE_MAGIC) {
-		printf("%s: %s is not firmware for this card\n", sc->name, path);
+		syslog(LOG_ERR, "%s: %s is not firmware for this card", sc->name, path);
 		err = -EINVAL;
 		goto fail;
 	}
@@ -190,7 +191,7 @@ int iwm_read_firmware(struct iwm_softc *sc)
 		}
 		case IWM_UCODE_TLV_PAGING:
 			/* (Only 8000-series firmware pages: not ours.) */
-			printf("%s: firmware wants paging, which is not done\n", sc->name);
+			syslog(LOG_ERR, "%s: firmware wants paging, which is not done", sc->name);
 			err = -ENOTSUP;
 			break;
 		default:
@@ -210,7 +211,7 @@ int iwm_read_firmware(struct iwm_softc *sc)
 		err = -EINVAL;
 	if (!err)
 		return 0;
-	printf("%s: %s: not understood (record type %u)\n", sc->name, path, type);
+	syslog(LOG_ERR, "%s: %s: not understood (record type %u)", sc->name, path, type);
 fail:
 	free(sc->fw_raw);
 	sc->fw_raw = NULL;
@@ -320,12 +321,12 @@ int iwm_nvm_init(struct iwm_softc *sc)
 	int swlen = nvm_read_section(sc, IWM_NVM_SECTION_TYPE_SW, sw, IWM_NVM_MAX_SECTION);
 	if (hwlen < 0 || swlen < 0) {
 		err = hwlen < 0 ? hwlen : swlen;
-		printf("%s: cannot read the card's configuration (NVM)\n", sc->name);
+		syslog(LOG_ERR, "%s: cannot read the card's configuration (NVM)", sc->name);
 		goto out;
 	}
 	if ((size_t)hwlen < (IWM_HW_ADDR + 3) * 2 ||
 	    (size_t)swlen < (NVM_CHANNELS + IWM_MAX_CHANNELS) * 2) {
-		printf("%s: the card's configuration (NVM) is too short\n", sc->name);
+		syslog(LOG_ERR, "%s: the card's configuration (NVM) is too short", sc->name);
 		err = -EIO;
 		goto out;
 	}
@@ -404,7 +405,7 @@ static int send_phy_db(struct iwm_softc *sc)
 {
 	struct iwm_phy_db *db = &sc->phy_db;
 	if (!db->cfg.size || !db->calib_nch.size) {
-		printf("%s: no calibration from the init firmware\n", sc->name);
+		syslog(LOG_ERR, "%s: no calibration from the init firmware", sc->name);
 		return -EIO;
 	}
 	int err = send_phy_db_entry(sc, IWM_PHY_DB_CFG, &db->cfg);
@@ -555,7 +556,7 @@ int iwm_run_init_ucode(struct iwm_softc *sc)
 	if (err)
 		return err;
 	if ((err = send_bt_init_conf(sc))) {
-		printf("%s: Bluetooth coexistence not set up\n", sc->name);
+		syslog(LOG_WARNING, "%s: Bluetooth coexistence not set up", sc->name);
 		return err;
 	}
 	if ((err = iwm_nvm_init(sc)))
@@ -566,7 +567,7 @@ int iwm_run_init_ucode(struct iwm_softc *sc)
 	    (err = send_phy_cfg(sc)))
 		return err;
 	if (!iwm_wait(sc, &sc->init_complete, 2000000000ull)) {
-		printf("%s: the init firmware did not finish calibrating\n", sc->name);
+		syslog(LOG_ERR, "%s: the init firmware did not finish calibrating", sc->name);
 		return -ETIMEDOUT;
 	}
 	return 0;
@@ -645,7 +646,7 @@ int iwm_init_hw(struct iwm_softc *sc)
 	return 0;
 fail:
 	iwm_nic_unlock(sc);
-	printf("%s: the runtime firmware's setup failed (%s): %s\n", sc->name, step,
+	syslog(LOG_ERR, "%s: the runtime firmware's setup failed (%s): %s", sc->name, step,
 	       strerror(-err));
 	return err;
 }

@@ -9,9 +9,9 @@
  * the question is repeated every second, three times.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -418,7 +418,7 @@ static bool if_attach(int endpoint, uint64_t first_bit, const char *name, int h)
 	if (ep >= 0)
 		sys_handle_close(ep);   /* the driver has its own copy */
 	if (r < 0) {
-		printf("inet: cannot attach to %s\n", name);
+		syslog(LOG_ERR, "cannot attach to %s", name);
 		sys_handle_close(h);
 		return false;
 	}

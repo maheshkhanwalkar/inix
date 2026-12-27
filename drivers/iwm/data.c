@@ -14,8 +14,8 @@
  * does, then take them off.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/sys.h>
 #include "iwm.h"
@@ -35,7 +35,7 @@ void iwm_event(struct iwm_softc *sc, unsigned type, const void *hdr, size_t hdrl
 	struct wlan_event e = { .type = type, .len = hdrlen + len + len2 };
 	size_t size = wlan_event_size(&e);
 	if (sc->evlen + size > sizeof(sc->evbuf)) {
-		printf("%s: an event (%u) was lost: nobody fetches them\n", sc->name, type);
+		syslog(LOG_WARNING, "%s: an event (%u) was lost: nobody fetches them", sc->name, type);
 		return;
 	}
 	uint8_t *p = sc->evbuf + sc->evlen;

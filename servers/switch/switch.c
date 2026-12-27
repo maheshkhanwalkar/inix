@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -513,7 +514,7 @@ static void add_link(const char *name, int nic)
 	nlinks++;
 	return;
 fail:
-	printf("switch: cannot attach to nic/%s\n", name);
+	syslog(LOG_ERR, "cannot attach to nic/%s", name);
 	sys_handle_close(nic);
 }
 
@@ -523,6 +524,7 @@ int main(void)
 	char name[64], nics[MAX_LINKS][4 + sizeof(links[0].name)];      /* nic/... */
 	int n = 0;
 
+	openlog(NULL, 0, LOG_DAEMON);
 	if ((endpoint = sys_endpoint_create()) < 0)
 		return 1;
 	/* The names first: registering ours would move them in the list. */

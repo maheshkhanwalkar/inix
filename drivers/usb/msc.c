@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/blkdev.h>
 #include <inix/server.h>
 #include <inix/sys.h>
@@ -225,7 +226,7 @@ static void add_lun(struct usb_dev *dev, const struct usb_interface_desc *intf, 
 		desc[i] = '\0';
 
 	if (!unit_ready(d)) {
-		printf("usb: %s: %s: no medium\n", dev->name, desc);
+		syslog(LOG_NOTICE, "%s: %s: no medium", dev->name, desc);
 		goto fail;
 	}
 	static const uint8_t cap10[10] = { 0x25 };
@@ -241,7 +242,7 @@ static void add_lun(struct usb_dev *dev, const struct usb_interface_desc *intf, 
 		size = be32(d->io + 136);
 	}
 	if (size < 512 || size > 4096 || (size & (size - 1))) {
-		printf("usb: %s: %s: %u byte blocks: not supported\n", dev->name, desc, size);
+		syslog(LOG_WARNING, "%s: %s: %u byte blocks: not supported", dev->name, desc, size);
 		goto fail;
 	}
 
@@ -255,7 +256,7 @@ static void add_lun(struct usb_dev *dev, const struct usb_interface_desc *intf, 
 	snprintf(d->disk.desc, sizeof(d->disk.desc), "%s", desc);
 	char name[16];
 	snprintf(name, sizeof(name), "usb%d", ndisks);
-	printf("usb: %s: %s: %s, %llu MiB (%u byte blocks)\n", dev->name, name, desc,
+	syslog(LOG_INFO, "%s: %s: %s, %llu MiB (%u byte blocks)", dev->name, name, desc,
 	       (unsigned long long)((last + 1) * size >> 20), size);
 	disks[ndisks++] = d;
 	/* (libblk reads the partition table: our lock is the main thread's.) */
@@ -271,7 +272,7 @@ int msc_attach(struct usb_dev *dev, const struct usb_interface_desc *intf,
 	       const struct usb_endpoint_desc *in, const struct usb_endpoint_desc *out)
 {
 	if (usb_started) {
-		printf("usb: %s: a disk plugged in after the start: not served (yet)\n",
+		syslog(LOG_NOTICE, "%s: a disk plugged in after the start: not served (yet)",
 		       dev->name);
 		return -EBUSY;
 	}

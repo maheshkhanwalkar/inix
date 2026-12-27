@@ -226,9 +226,13 @@ their facility and level:
   They have a log handle from init, and syslog(3) writes to the
   kernel's message buffer instead (Section 11.17), which never waits
   and needs no server.  Their standard output and error go there too,
-  a line a record.  A thread of syslogd's reads the buffer, from boot
-  on, as the kernel tells it there are new records, and writes each
-  with the time it was written and the process id the kernel saw:
+  a line a record.  Drivers log as the facility `kern`, authd as
+  `auth` and the other servers and init as `daemon`.  (File systems
+  that mount(8) starts, ext2fs and msdosfs, have no log handle: they
+  report on the standard error mount gave them.)  A thread of
+  syslogd's reads the buffer, from boot on, as the kernel tells it
+  there are new records, and writes each with the time it was written
+  and the process id the kernel saw:
 
         Dec 27 09:14:02 inix nvme[9]: nvme0n1: QEMU NVMe Ctrl, 1024 MiB
         Dec 27 09:14:05 inix kernel: iommu: devices' DMA is confined

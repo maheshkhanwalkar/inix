@@ -5,9 +5,9 @@
  * Following OpenBSD's iwm(4) (ISC licence).
  */
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/wlan.h>
 #include "iwm.h"
 
@@ -117,7 +117,7 @@ int iwm_scan(struct iwm_softc *sc)
 	bool done = iwm_wait(sc, &sc->scan_done, SCAN_TIMEOUT_NS);
 	sc->scanning = false;
 	if (!done) {
-		printf("%s: the scan did not finish\n", sc->name);
+		syslog(LOG_WARNING, "%s: the scan did not finish", sc->name);
 		return -ETIMEDOUT;
 	}
 	return 0;

@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/blkdev.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -83,8 +84,8 @@ static bool wait_reg(volatile uint8_t *base, unsigned reg, uint32_t mask, uint32
  */
 static void port_report(volatile uint8_t *regs, int num, const char *what, uint64_t since)
 {
-	printf("ahci: port %d: %s after %llu ms: TFD %#x SSTS %#x SIG %#x CMD %#x IS %#x "
-	       "SERR %#x CI %#x\n", num, what,
+	syslog(LOG_WARNING, "port %d: %s after %llu ms: TFD %#x SSTS %#x SIG %#x CMD %#x "
+	       "IS %#x SERR %#x CI %#x", num, what,
 	       (unsigned long long)((sys_clock() - since) / 1000000), rd(regs, PX_TFD),
 	       rd(regs, PX_SSTS), rd(regs, PX_SIG), rd(regs, PX_CMD), rd(regs, PX_IS),
 	       rd(regs, PX_SERR), rd(regs, PX_CI));
@@ -301,7 +302,7 @@ static struct port *port_init(struct hba *hba, int num)
 		goto fail;
 	return p;
 fail:
-	printf("ahci: port %d: cannot bring up the disk\n", num);
+	syslog(LOG_ERR, "port %d: cannot bring up the disk", num);
 	free(p);
 	return NULL;
 }
@@ -317,7 +318,7 @@ static void add_disk(struct port *p)
 		.transfer = disk_transfer, .flush = disk_flush,
 	};
 	snprintf(p->disk.desc, sizeof(p->disk.desc), "%s", p->model);
-	printf("ahci: %s: %s, %llu MiB (%u byte sectors)\n", name, p->model,
+	syslog(LOG_INFO, "%s: %s, %llu MiB (%u byte sectors)", name, p->model,
 	       (unsigned long long)(p->sectors * p->sector_size >> 20), p->sector_size);
 	blk_add_disk(&p->disk, name);
 }
@@ -329,7 +330,7 @@ static void hba_init(const struct pci_dev *dev)
 		return;
 	hba->pci = *dev;
 	if (!(hba->buf = pci_dma_alloc(&hba->pci, BUF_SIZE, &hba->buf_phys))) {
-		printf("ahci: no DMA memory\n");
+		syslog(LOG_ERR, "no DMA memory");
 		return;
 	}
 	pci_write16(dev, PCI_COMMAND,
@@ -351,7 +352,7 @@ static void hba_init(const struct pci_dev *dev)
 
 	uint32_t pi = rd(hba->regs, HBA_PI), vs = rd(hba->regs, HBA_VS);
 	/* (The version: major, minor and sub-minor digits, 1.3.1 as 0x10301.) */
-	printf("ahci: %04x:%04x, AHCI %x.%x%s%.0x, ports %#x, CAP %#x CAP2 %#x%s\n",
+	syslog(LOG_INFO, "%04x:%04x, AHCI %x.%x%s%.0x, ports %#x, CAP %#x CAP2 %#x%s",
 	       dev->vendor, dev->device, vs >> 16, vs >> 8 & 0xff, vs & 0xff ? "." : "",
 	       vs & 0xff, pi, rd(hba->regs, HBA_CAP),
 	       rd(hba->regs, HBA_CAP2), hba->irq_ep < 0 ? ", polling" : "");
@@ -370,6 +371,7 @@ int main(void)
 	struct pci_dev dev = { 0 };
 	int ep = sys_endpoint_create();
 
+	openlog(NULL, 0, LOG_KERN);
 	if (ep < 0)
 		return 1;
 

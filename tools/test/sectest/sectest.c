@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
@@ -81,6 +82,17 @@ static void kernel_checks(char *self)
 	int status = proc >= 0 ? proc_wait(proc) : 0;
 	check("returning past the end of user space kills the process",
 	      proc >= 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+
+	/* The kernel's message buffer is for those init gave a log handle. */
+	bool wrote = false;
+	for (int h = 0; h < 256; h++)
+		wrote |= sys_klog_write(h, LOG_ERR, "sectest\n", 8) >= 0;
+	check("no handle of ours writes the kernel's message buffer", !wrote);
+	check("nor do we set what it shows on the console", sys_klog_level(LOG_DEBUG) == -EPERM);
+	int ep = sys_endpoint_create();
+	check("nor are we told of what is written to it",
+	      ep >= 0 && sys_klog_watch(ep, 1) == -EPERM);
+	sys_handle_close(ep);
 }
 
 /* ----------------------------------------------------------- the console */

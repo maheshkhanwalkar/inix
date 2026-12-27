@@ -16,8 +16,8 @@
  * and starts the next.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/input.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -140,7 +140,7 @@ static void report(struct usb_dev *dev, void *ctx, int result)
 	if (!h->used || h->dev != dev || dev->gone)
 		return;
 	if (result < 0) {
-		printf("usb: %s: the %s stopped answering\n", dev->name,
+		syslog(LOG_WARNING, "%s: the %s stopped answering", dev->name,
 		       h->keyboard ? "keyboard" : "mouse");
 		return;
 	}
@@ -182,7 +182,7 @@ int hid_attach(struct usb_dev *dev, const struct usb_interface_desc *intf,
 		h->used = false;
 		return -EIO;
 	}
-	printf("usb: %s: %s\n", dev->name, h->keyboard ? "keyboard" : "mouse");
+	syslog(LOG_INFO, "%s: %s", dev->name, h->keyboard ? "keyboard" : "mouse");
 	return 0;
 }
 

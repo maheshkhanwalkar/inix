@@ -18,8 +18,8 @@
  * offer the access point neither HT nor WMM.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/sys.h>
 #include "iwm.h"
 
@@ -430,7 +430,7 @@ static int exchange(struct iwm_softc *sc, int (*send)(struct iwm_softc *), const
 		if (sc->hw_error)
 			return -EIO;
 	}
-	printf("%s: no answer to our %s request\n", sc->name, what);
+	syslog(LOG_WARNING, "%s: no answer to our %s request", sc->name, what);
 	return -ETIMEDOUT;
 }
 
@@ -474,7 +474,7 @@ void iwm_rx_mgmt(struct iwm_softc *sc, const uint8_t *frame, size_t len)
 	case FC0_SUBTYPE_DISASSOC:
 		if (blen >= 2 && sc->state >= WLAN_STATE_ASSOCIATED && !sc->leave_pending) {
 			uint16_t reason = body[0] | body[1] << 8;
-			printf("%s: the access point sent us away (%s, reason %u)\n", sc->name,
+			syslog(LOG_NOTICE, "%s: the access point sent us away (%s, reason %u)", sc->name,
 			       subtype == FC0_SUBTYPE_DEAUTH ? "deauthenticated" : "disassociated",
 			       reason);
 			sc->leave_pending = true;
@@ -608,13 +608,13 @@ int iwm_join(struct iwm_softc *sc, const struct wlan_assoc *a, const uint8_t *ie
 
 refused:
 	if (err == -ECONNREFUSED)
-		printf("%s: %s refused (status %u)\n", sc->name, step, sc->mgmt_status);
+		syslog(LOG_WARNING, "%s: %s refused (status %u)", sc->name, step, sc->mgmt_status);
 	reject(sc, err == -ECONNREFUSED ? sc->mgmt_status : IEEE80211_REASON_UNSPECIFIED,
 	       err == -ETIMEDOUT);
 	iwm_leave(sc, IEEE80211_REASON_UNSPECIFIED, true, false);
 	return err;
 fail:
-	printf("%s: joining failed (%s): %s\n", sc->name, step, strerror(-err));
+	syslog(LOG_WARNING, "%s: joining failed (%s): %s", sc->name, step, strerror(-err));
 	reject(sc, IEEE80211_REASON_UNSPECIFIED, false);
 	iwm_leave(sc, IEEE80211_REASON_UNSPECIFIED, true, false);
 	return err;
@@ -646,7 +646,7 @@ void iwm_leave(struct iwm_softc *sc, uint16_t reason, bool local, bool tell)
 	for (int i = 0; i < 4; i++)
 		sc->gtk[i].valid = false;
 	if (was_up) {
-		printf("%s: link down\n", sc->name);
+		syslog(LOG_NOTICE, "%s: link down", sc->name);
 		iwm_link_changed(sc);
 	}
 
@@ -678,7 +678,7 @@ void iwm_leave(struct iwm_softc *sc, uint16_t reason, bool local, bool tell)
 void iwm_missed_beacons(struct iwm_softc *sc, uint32_t missed)
 {
 	if (sc->state >= WLAN_STATE_ASSOCIATED && missed > BMISS_LIMIT && !sc->leave_pending) {
-		printf("%s: no beacons from the access point (%u missed)\n", sc->name, missed);
+		syslog(LOG_WARNING, "%s: no beacons from the access point (%u missed)", sc->name, missed);
 		sc->leave_pending = true;
 		sc->leave_reason = IEEE80211_REASON_INACTIVE;
 		sc->leave_local = true;
@@ -736,7 +736,7 @@ int iwm_set_key(struct iwm_softc *sc, const struct wlan_key *k)
 	if (!err && (status & IWM_ADD_STA_STATUS_MASK) != IWM_ADD_STA_SUCCESS)
 		err = -EIO;
 	if (err) {
-		printf("%s: the %s key was not taken: %s\n", sc->name,
+		syslog(LOG_ERR, "%s: the %s key was not taken: %s", sc->name,
 		       k->pairwise ? "pairwise" : "group", strerror(-err));
 		return err;
 	}

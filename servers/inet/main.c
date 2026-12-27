@@ -18,8 +18,8 @@
  * thread every TICK_MS, and one bit per interface from its driver.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -231,6 +231,7 @@ int main(void)
 {
 	static uint8_t buf[IPC_MAX_BULK];
 
+	openlog(NULL, 0, LOG_DAEMON);
 	if ((endpoint = sys_endpoint_create()) < 0)
 		return 1;
 	now_ms = sys_clock() / 1000000;

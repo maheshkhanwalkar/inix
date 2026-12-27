@@ -30,6 +30,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include "sudoers.h"
 
 #define SUDOERS_LINE 1024
@@ -41,7 +42,7 @@ static int lineno;
 
 static void complain(const char *what)
 {
-	fprintf(stderr, "authd: %s:%d: %s\n", SUDOERS, lineno, what);
+	syslog(LOG_ERR, "%s:%d: %s", SUDOERS, lineno, what);
 }
 
 bool in_group(const struct passwd *pw, const char *group)

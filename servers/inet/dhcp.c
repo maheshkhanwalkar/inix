@@ -10,9 +10,9 @@
  *
  * DHCP replies to port 68 come here from UDP (no socket involved).
  */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <arpa/inet.h>
 #include <inix/sys.h>
 #include "inet.h"
@@ -122,7 +122,7 @@ static void restart(struct netif *ifp)
 {
 	struct dhcp *d = ifp->dhcp;
 	if (ifp->info.addr) {
-		printf("inet: %s: lost its address\n", ifp->info.name);
+		syslog(LOG_WARNING, "%s: lost its address", ifp->info.name);
 		if_configure(ifp, 0, 0);
 		if (d->router && gateway == d->router)
 			gateway = 0;
@@ -234,7 +234,7 @@ static void bind_lease(struct netif *ifp, const struct dhcp_msg *msg, const uint
 		char buf[16];
 		strcpy(buf, inet_ntoa(ia));
 		ia.s_addr = router;
-		printf("inet: %s: %s/%d from DHCP, gateway %s\n", ifp->info.name, buf,
+		syslog(LOG_INFO, "%s: %s/%d from DHCP, gateway %s", ifp->info.name, buf,
 		       __builtin_popcount(mask), router ? inet_ntoa(ia) : "none");
 	}
 }

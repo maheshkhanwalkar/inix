@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 #include <inix/ipc.h>
 #include <inix/passwd.h>
@@ -306,6 +307,7 @@ int main(void)
 	static char buf[16 * 1024];             /* (sudo's arguments) */
 	int ep = sys_endpoint_create();
 
+	openlog(NULL, 0, LOG_AUTH);
 	/* Commands we start for sudo are their callers' to wait for. */
 	signal(SIGCHLD, SIG_IGN);
 	if (ep < 0 || server_announce(ep) < 0)

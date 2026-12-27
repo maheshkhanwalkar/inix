@@ -23,9 +23,9 @@
  * Everything here is called with usb_lock held; waits let it go.
  */
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/pci.h>
 #include <inix/sys.h>
 #include "usb.h"
@@ -237,7 +237,7 @@ static int command(struct xhci *hc, uint64_t param, uint32_t control, int *slot)
 	hc->cmd_busy = false;
 	pthread_cond_broadcast(&usb_cond);
 	if (code == -ETIMEDOUT)
-		printf("usb%d: a command (type %u) timed out\n", hc->index,
+		syslog(LOG_WARNING, "usb%d: a command (type %u) timed out", hc->index,
 		       TRB_GET_TYPE(control));
 	return code;
 }
@@ -334,7 +334,7 @@ void xhci_events(struct xhci *hc)
 	if (rd(hc->op, OP_USBSTS) & STS_HSE) {
 		static bool said;
 		if (!said)
-			printf("usb%d: host system error\n", hc->index);
+			syslog(LOG_ERR, "usb%d: host system error", hc->index);
 		said = true;
 	}
 }
@@ -624,7 +624,7 @@ struct usb_dev *xhci_address(struct xhci *hc, struct usb_dev *parent, int port, 
 	int slot;
 	if (command(hc, 0, TRB_TYPE(T_ENABLE_SLOT), &slot) != CC_SUCCESS ||
 	    slot <= 0 || slot > (int)hc->nslots) {
-		printf("usb%d: no slot for a device\n", hc->index);
+		syslog(LOG_WARNING, "usb%d: no slot for a device", hc->index);
 		return NULL;
 	}
 	struct slot *s = &hc->slots[slot];
@@ -669,7 +669,7 @@ struct usb_dev *xhci_address(struct xhci *hc, struct usb_dev *parent, int port, 
 	ep0[4] = EP_AVG_TRB(8);
 	hc->dcbaa[slot] = s->out_phys;
 	if (command(hc, s->in_phys, TRB_TYPE(T_ADDRESS) | TRB_SLOT(slot), NULL) != CC_SUCCESS) {
-		printf("usb%d: a device on port %d does not take an address\n", hc->index, port);
+		syslog(LOG_WARNING, "usb%d: a device on port %d does not take an address", hc->index, port);
 		goto fail;
 	}
 
@@ -795,7 +795,7 @@ static void take_from_bios(struct xhci *hc, uint32_t hcc1)
 			if (v & LEGACY_BIOS) {
 				wr(hc->cap, off, v | LEGACY_OS);
 				if (!wait_reg(hc->cap, off, LEGACY_BIOS, 0, 1000)) {
-					printf("usb%d: the firmware keeps the controller; taking it\n",
+					syslog(LOG_NOTICE, "usb%d: the firmware keeps the controller; taking it",
 					       hc->index);
 					wr(hc->cap, off, (rd(hc->cap, off) & ~LEGACY_BIOS) | LEGACY_OS);
 				}
@@ -846,7 +846,7 @@ struct xhci *xhci_init(struct pci_dev *pci, int index, int irq_ep, uint64_t irq_
 	hc->nports = HCS1_PORTS(hcs1);
 	hc->ctx_size = hcc1 & HCC1_CSZ ? 64 : 32;
 	if (!(hcc1 & HCC1_AC64))
-		printf("usb%d: only 32-bit DMA addresses: not supported\n", index);
+		syslog(LOG_ERR, "usb%d: only 32-bit DMA addresses: not supported", index);
 
 	take_from_bios(hc, hcc1);
 	intel_route_ports(hc);
@@ -859,7 +859,7 @@ struct xhci *xhci_init(struct pci_dev *pci, int index, int irq_ep, uint64_t irq_
 	wr(hc->op, OP_USBCMD, CMD_HCRST);
 	if (!wait_reg(hc->op, OP_USBCMD, CMD_HCRST, 0, 2000) ||
 	    !wait_reg(hc->op, OP_USBSTS, STS_CNR, 0, 2000)) {
-		printf("usb%d: the controller does not reset\n", index);
+		syslog(LOG_ERR, "usb%d: the controller does not reset", index);
 		goto fail;
 	}
 
@@ -898,11 +898,11 @@ struct xhci *xhci_init(struct pci_dev *pci, int index, int irq_ep, uint64_t irq_
 	wr(hc->rt, RT_IMOD, 160);                       /* 40 us between interrupts */
 	wr(hc->rt, RT_IMAN, IMAN_IE);
 	if (pci_enable_msi(pci, irq_ep, irq_bit) < 0)
-		printf("usb%d: no MSI, polling\n", index);
+		syslog(LOG_WARNING, "usb%d: no MSI, polling", index);
 
 	wr(hc->op, OP_USBCMD, CMD_RUN | CMD_INTE);
 	if (!wait_reg(hc->op, OP_USBSTS, STS_HCH, 0, 100)) {
-		printf("usb%d: the controller does not run\n", index);
+		syslog(LOG_ERR, "usb%d: the controller does not run", index);
 		goto fail;
 	}
 
@@ -912,11 +912,11 @@ struct xhci *xhci_init(struct pci_dev *pci, int index, int irq_ep, uint64_t irq_
 			wr(hc->op, OP_PORTSC(p), (portsc(hc, p) & PORT_KEEP) | PORT_PP);
 		usb_sleep(100);
 	}
-	printf("usb%d: xHCI %x.%02x, %u ports, %u slots\n", index, hc->version >> 8,
+	syslog(LOG_INFO, "usb%d: xHCI %x.%02x, %u ports, %u slots", index, hc->version >> 8,
 	       hc->version & 0xff, hc->nports, hc->nslots);
 	return hc;
 nomem:
-	printf("usb%d: no DMA memory\n", index);
+	syslog(LOG_ERR, "usb%d: no DMA memory", index);
 fail:
 	/* (Its DMA memory stays: the controller may still own it.) */
 	wr(hc->op, OP_USBCMD, 0);

@@ -3,9 +3,9 @@
  * exists.  It is a POSIX ustar archive: 512 byte headers, each followed
  * by the file's data padded to 512 bytes.
  */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/sys.h>
 #include "init.h"
 
@@ -20,7 +20,7 @@ void initrd_init(void)
 	if ((r = sys_bootinfo(&bi)) < 0 ||
 	    (r = sys_vm_map_phys(DEVRES_ROOT_MEM, bi.initrd_phys & ~0xffful,
 				 bi.initrd_size + (bi.initrd_phys & 0xfff), MAP_CACHED)) < 0) {
-		printf("init: cannot map the initrd: %ld\n", r);
+		syslog(LOG_ERR, "cannot map the initrd: %ld", r);
 		return;
 	}
 	initrd = (const char *)r + (bi.initrd_phys & 0xfff);

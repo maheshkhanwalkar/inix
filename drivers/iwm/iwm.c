@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -45,7 +46,7 @@ static int attach(struct iwm_softc *sc, const struct pci_dev *dev, const char *f
 	sc->name = "iwm0";
 	sc->fw_name = fw;
 	if (!(sc->regs = pci_map_bar(dev, 0, MAP_UNCACHED, NULL))) {
-		printf("%s: cannot map its registers\n", sc->name);
+		syslog(LOG_ERR, "%s: cannot map its registers", sc->name);
 		return -ENOMEM;
 	}
 	/* (No PCI retry timeout: its retries would hold the CPU out of C3.) */
@@ -69,31 +70,31 @@ static int start(struct iwm_softc *sc, const char *what)
 {
 	int err = iwm_start_hw(sc);
 	if (err) {
-		printf("%s: the card does not come up (%s)\n", sc->name, strerror(-err));
+		syslog(LOG_ERR, "%s: the card does not come up (%s)", sc->name, strerror(-err));
 		return err;
 	}
 	err = iwm_run_init_ucode(sc);
 	iwm_stop_device(sc);
 	if (err) {
-		printf("%s: the init firmware failed (%s)\n", sc->name, strerror(-err));
+		syslog(LOG_ERR, "%s: the init firmware failed (%s)", sc->name, strerror(-err));
 		return err;
 	}
 	const struct iwm_nvm *n = &sc->nvm;
 	const uint8_t *a = n->hw_addr;
-	printf("%s: %s, rev %#x, firmware %s, address %02x:%02x:%02x:%02x:%02x:%02x\n",
+	syslog(LOG_INFO, "%s: %s, rev %#x, firmware %s, address %02x:%02x:%02x:%02x:%02x:%02x",
 	       sc->name, what, sc->hw_rev, sc->fw_ver, a[0], a[1], a[2], a[3], a[4], a[5]);
-	printf("%s: NVM version %#x, %s%s%s%s%s\n", sc->name, n->version,
+	syslog(LOG_INFO, "%s: NVM version %#x, %s%s%s%s%s", sc->name, n->version,
 	       n->band_24ghz ? "2.4 GHz" : "", n->band_24ghz && n->band_52ghz ? " and " : "",
 	       n->band_52ghz ? "5 GHz" : "", n->ht ? ", 802.11n" : "", n->vht ? ", 802.11ac" : "");
 	if (sc->rfkill) {
-		printf("%s: the radio is switched off\n", sc->name);
+		syslog(LOG_NOTICE, "%s: the radio is switched off", sc->name);
 		return -ENETDOWN;
 	}
 	if ((err = iwm_init_hw(sc))) {
 		iwm_stop_device(sc);
 		return err;
 	}
-	printf("%s: %u channels, ready\n", sc->name, sc->nvm.n_channels);
+	syslog(LOG_INFO, "%s: %u channels, ready", sc->name, sc->nvm.n_channels);
 	return 0;
 }
 
@@ -125,7 +126,7 @@ static uint64_t tick(uint64_t now)
 			fw_since = now;
 		if (access(path, R_OK) != 0) {
 			if (fw_since && now - fw_since >= FW_WAIT_S * 1000000000ull) {
-				printf("%s: no firmware (%s): the iwm-firmware package installs it\n",
+				syslog(LOG_ERR, "%s: no firmware (%s): the iwm-firmware package installs it",
 				       sc->name, path);
 				fw_since = ~0ull / 2;   /* (said once; still looking) */
 			}
@@ -135,7 +136,7 @@ static uint64_t tick(uint64_t now)
 			return 0;               /* (said why; stays down) */
 		sc->state = WLAN_STATE_IDLE;
 		if (iwm_irq_thread(sc, server_ep, NOTIFY_IRQ) < 0)
-			printf("%s: no interrupt thread: polled\n", sc->name);
+			syslog(LOG_WARNING, "%s: no interrupt thread: polled", sc->name);
 		iwm_link_changed(sc);           /* (our address, for the switch) */
 		return sys_clock() + IDLE_NS;
 	}
@@ -291,10 +292,10 @@ static long wlan_request(struct iwm_softc *sc, struct ipc_msg *req, uint8_t *buf
 		 * The steps of joining, and keys, are wpa_supplicant's to log.
 		 */
 		if (open)
-			printf("%s: link up, in \"%.*s\" (channel %u)\n", sc->name,
+			syslog(LOG_NOTICE, "%s: link up, in \"%.*s\" (channel %u)", sc->name,
 			       sc->ni.ssid_len, sc->ni.ssid, sc->ni.channel);
 		else
-			printf("%s: link down\n", sc->name);
+			syslog(LOG_NOTICE, "%s: link down", sc->name);
 		iwm_link_changed(sc);
 		return 0;
 	}
@@ -329,7 +330,7 @@ static void register_as(int ep, uint64_t badge, const char *name)
 {
 	int h = sys_handle_dup(ep, badge);
 	if (h < 0 || ns_register(name, h) < 0)
-		printf("%s: cannot register %s\n", softc.name, name);
+		syslog(LOG_ERR, "%s: cannot register %s", softc.name, name);
 	if (h >= 0)
 		sys_handle_close(h);
 }
@@ -340,6 +341,7 @@ int main(void)
 	struct pci_dev dev = { 0 };
 	int ep = sys_endpoint_create();
 
+	openlog(NULL, 0, LOG_KERN);
 	if (ep < 0)
 		return 1;
 	server_ep = ep;

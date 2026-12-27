@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <inix/blkdev.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -252,7 +253,7 @@ static void add_namespace(struct ctrl *c, int index, uint32_t nsid)
 	if (nsze == 0)
 		return;                                 /* not attached */
 	if (LBAF_MS(lbaf) || shift < 9 || shift > 16) {
-		printf("nvme: nvme%dn%u: block format not supported\n", index, nsid);
+		syslog(LOG_WARNING, "nvme%dn%u: block format not supported", index, nsid);
 		return;
 	}
 
@@ -270,7 +271,7 @@ static void add_namespace(struct ctrl *c, int index, uint32_t nsid)
 
 	char name[16];
 	snprintf(name, sizeof(name), "nvme%dn%u", index, nsid);
-	printf("nvme: %s: %s, %llu MiB (%u byte blocks)\n", name, c->model,
+	syslog(LOG_INFO, "%s: %s, %llu MiB (%u byte blocks)", name, c->model,
 	       (unsigned long long)(nsze << shift >> 20), 1u << shift);
 	blk_add_disk(&n->disk, name);
 }
@@ -309,7 +310,7 @@ static void ctrl_init(struct pci_dev *dev)
 
 	uint64_t cap = rd64(c, NVME_CAP);
 	if (!CAP_CSS_NVM(cap) || CAP_MPSMIN(cap) != 0) {
-		printf("nvme%d: not supported (CAP %#llx)\n", index, (unsigned long long)cap);
+		syslog(LOG_ERR, "nvme%d: not supported (CAP %#llx)", index, (unsigned long long)cap);
 		goto fail;
 	}
 	c->dstrd = 4u << CAP_DSTRD(cap);
@@ -323,7 +324,7 @@ static void ctrl_init(struct pci_dev *dev)
 	c->prps = pci_dma_alloc(&c->pci, PAGE, &c->prps_phys);
 	if (!c->buf || !c->prps || !queue_alloc(c, &c->admin, 0, size) ||
 	    !queue_alloc(c, &c->io, 1, size)) {
-		printf("nvme%d: no DMA memory\n", index);
+		syslog(LOG_ERR, "nvme%d: no DMA memory", index);
 		goto fail;
 	}
 	for (unsigned i = 1; i < BLK_BUF_SIZE / PAGE; i++)
@@ -336,15 +337,15 @@ static void ctrl_init(struct pci_dev *dev)
 		if (c->irq_ep >= 0)
 			sys_handle_close(c->irq_ep);
 		c->irq_ep = -1;
-		printf("nvme%d: no MSI, polling\n", index);
+		syslog(LOG_WARNING, "nvme%d: no MSI, polling", index);
 	}
 
 	if (!ctrl_enable(c, cap)) {
-		printf("nvme%d: the controller does not come up\n", index);
+		syslog(LOG_ERR, "nvme%d: the controller does not come up", index);
 		goto fail;
 	}
 	if (identify(c, CNS_CTRL, 0) < 0 || !create_io_queues(c)) {
-		printf("nvme%d: the controller does not answer\n", index);
+		syslog(LOG_ERR, "nvme%d: the controller does not answer", index);
 		goto fail;
 	}
 	get_model(c);
@@ -374,6 +375,7 @@ int main(void)
 	struct pci_dev dev = { 0 };
 	int ep = sys_endpoint_create();
 
+	openlog(NULL, 0, LOG_KERN);
 	if (ep < 0)
 		return 1;
 

@@ -289,7 +289,14 @@ The shape of a new PCI driver:
    input.
 4. Announce yourself with `server_announce` once the devices are
    registered.
-5. Add it to init's start list (`sbin/init/init.c`), with a handle to
+5. Log with syslog(3), after `openlog(NULL, 0, LOG_KERN)` in `main`:
+   a line per message, without a newline, with the device's name first
+   (`nvme0n1: QEMU NVMe Ctrl, 1024 MiB`).  The level says how much it
+   matters: `LOG_ERR` for what loses a device, `LOG_WARNING` for what
+   it gets over, `LOG_NOTICE` for changes of state (a link up or
+   down), `LOG_INFO` for what was found.  The consoles show `info` and
+   above; `LOG_DEBUG` goes only to the log (Section 11.17).
+6. Add it to init's start list (`sbin/init/init.c`), with a handle to
    the pci server and, if it does DMA, driver rights.
 
 Test with QEMU's emulation of the device, under both amd64 and arm64

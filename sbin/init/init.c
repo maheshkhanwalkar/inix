@@ -139,7 +139,7 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 	/* (A driver that ends before announcing found nothing to drive.) */
 	bool nothing = r == -ECHILD && opts && (opts->flags & SPAWN_DRIVER);
 	if (r < 0 && !nothing)
-		printf("init: cannot start %s: %s\n", path, strerror(-r));
+		syslog(LOG_ERR, "cannot start %s: %s", path, strerror(-r));
 	return r;
 }
 
@@ -204,7 +204,7 @@ static int start_driver(const char *path, unsigned flags, const struct spawn_han
 		if (h[i].handle < 0)
 			r = h[i].handle;
 	if (r < 0)
-		printf("init: cannot start %s: %s\n", path, strerror(-r));
+		syslog(LOG_ERR, "cannot start %s: %s", path, strerror(-r));
 	else
 		r = start(path, argv, &o, ep);
 	for (int i = 0; i < n; i++)
@@ -238,7 +238,7 @@ static void mount_fs(const char *what, size_t len, int fs)
 			     .sbuf = what, .slen = len };
 	long r = fs < 0 ? fs : ipc_rpc(vfs, &m);
 	if (r < 0)
-		printf("init: cannot mount %s: %s\n", what, strerror(-r));
+		syslog(LOG_ERR, "cannot mount %s: %s", what, strerror(-r));
 	if (fs >= 0)
 		sys_handle_close(fs);
 }
@@ -316,7 +316,7 @@ static void start_input(int console)
 		int session = n > 0 ? get_handle(seat, SEAT_SESSION, 1, n) : (int)n;
 		m = (struct ipc_msg){ .tag = CON_SEAT | IPC_TAG_HANDLE, .w = { 0, 0, 0, session } };
 		if (session < 0 || (r = ipc_rpc(console, &m)) < 0)
-			printf("init: the console has no keyboard: %s\n",
+			syslog(LOG_WARNING, "the console has no keyboard: %s",
 			       strerror(session < 0 ? -session : -r));
 		if (session >= 0)
 			sys_handle_close(session);
@@ -566,7 +566,7 @@ long shutdown_system(unsigned how)
 	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
 	stopping = true;
-	printf("\ninit: %s; unmounting file systems\n", how == RB_AUTOBOOT ? "restarting" :
+	syslog(LOG_NOTICE, "%s; unmounting file systems", how == RB_AUTOBOOT ? "restarting" :
 	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	while (vfs >= 0 && progress) {
 		progress = false;
@@ -584,18 +584,18 @@ long shutdown_system(unsigned how)
 	n = vfs >= 0 ? list_mounts(paths) : 0;
 	for (int i = 0; i < n; i++)
 		if (strcmp(paths[i], "/") != 0 && strcmp(paths[i], "/srv") != 0)
-			printf("init: %s is still mounted\n", paths[i]);
+			syslog(LOG_WARNING, "%s is still mounted", paths[i]);
 	return sys_reboot(how);
 }
 
 int main(int argc, char **argv)
 {
-	initrd_init();
 	openlog("init", 0, LOG_DAEMON);
+	initrd_init();
 
 	names = sys_endpoint_create();
 	if (names < 0) {
-		printf("init: cannot create the name service endpoint\n");
+		syslog(LOG_ERR, "cannot create the name service endpoint");
 		return 1;
 	}
 	/*
@@ -609,9 +609,9 @@ int main(int argc, char **argv)
 
 	if ((deaths = sys_endpoint_create()) < 0 ||
 	    thread_create(supervise, NULL, BOOT_STACK_SIZE) < 0)
-		printf("init: servers that die will not be started again\n");
+		syslog(LOG_ERR, "servers that die will not be started again");
 	if (thread_create(boot, NULL, BOOT_STACK_SIZE) < 0) {
-		printf("init: cannot create the boot thread\n");
+		syslog(LOG_ERR, "cannot create the boot thread");
 		return 1;
 	}
 	ns_serve();
