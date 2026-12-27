@@ -10,6 +10,17 @@ devfs at /dev, procfs at /proc,
 pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
 authd), runs /etc/rc as a shell script,
 and then keeps a login running on each of the console's terminals.
+
+A third thread watches the servers and drivers, and says on the
+console when one dies.  Those that programs find by name are started
+again and registered again: pipe, local, pty, switch, inet (also
+when the switch is started again: its interfaces were the switch's),
+authd and timed.  What the dead one held is lost: its pipes, sockets
+and terminals fail with EPIPE, and inet's settings are DHCP's again.
+Programs find the new one themselves, the next time they ask.  One
+that dies more than five times in a minute, or does not start, is
+left dead.  The others (the console, the seat, vfs, the file systems
+and the drivers) are not restarted.
 On shutdown it unmounts every file system and then restarts
 or stops the machine.
 .sh FILES

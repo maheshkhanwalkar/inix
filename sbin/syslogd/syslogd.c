@@ -206,6 +206,25 @@ static void say(int pri, const char *text)
 	log_message(msg, n);
 }
 
+/* Our socket, bound to path; -1 if it cannot be had. */
+static int open_log(const char *path)
+{
+	struct sockaddr_un sun = { .sun_family = AF_UNIX };
+	if (strlen(path) >= sizeof(sun.sun_path)) {
+		fprintf(stderr, "syslogd: %s: name too long\n", path);
+		return -1;
+	}
+	strcpy(sun.sun_path, path);
+	int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0 || bind(s, (struct sockaddr *)&sun, sizeof(sun)) < 0) {
+		fprintf(stderr, "syslogd: %s: %s\n", path, strerror(errno));
+		if (s >= 0)
+			close(s);
+		return -1;
+	}
+	return s;
+}
+
 static void on_signal(int sig)
 {
 	if (sig == SIGHUP)
@@ -234,17 +253,9 @@ int main(int argc, char **argv)
 		}
 	}
 
-	struct sockaddr_un sun = { .sun_family = AF_UNIX };
-	if (strlen(path) >= sizeof(sun.sun_path)) {
-		fprintf(stderr, "syslogd: %s: name too long\n", path);
+	int s = open_log(path);
+	if (s < 0)
 		return 1;
-	}
-	strcpy(sun.sun_path, path);
-	int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	if (s < 0 || bind(s, (struct sockaddr *)&sun, sizeof(sun)) < 0) {
-		fprintf(stderr, "syslogd: %s: %s\n", path, strerror(errno));
-		return 1;
-	}
 
 	/* No SA_RESTART: a signal ends the wait, and we see to it. */
 	struct sigaction sa = { .sa_handler = on_signal };
@@ -264,10 +275,17 @@ int main(int argc, char **argv)
 			say(LOG_INFO, "restart");
 		}
 		ssize_t n = recv(s, msg, sizeof(msg), 0);
-		if (n > 0)
+		if (n > 0) {
 			log_message(msg, n);
-		else if (n < 0 && errno != EINTR)
+		} else if (n < 0 && errno == EPIPE) {
+			/* The local server died, and init started it again. */
+			close(s);
+			if ((s = open_log(path)) < 0)
+				break;
+			say(LOG_NOTICE, "socket made again: the local server had died");
+		} else if (n < 0 && errno != EINTR) {
 			break;
+		}
 	}
 	say(LOG_INFO, "exiting");
 	return 0;

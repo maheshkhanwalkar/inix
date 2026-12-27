@@ -24,6 +24,7 @@
  */
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,6 +241,8 @@ int main(void)
 
 	if (ep < 0 || server_announce(ep) < 0)
 		return 1;
+	/* If inet dies under a query, the query fails; the next has the new one. */
+	signal(SIGPIPE, SIG_IGN);
 	if (thread_create(poller, NULL, 0) < 0)
 		fprintf(stderr, "timed: no thread to keep the clock by NTP\n");
 	server_run(ep, buf, TIME_SERVER_MAX, request);

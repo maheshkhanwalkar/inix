@@ -29,10 +29,12 @@
  *   timed     the time server: the one that may set the clock
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
  *
- * and then keeps login running on each of the console's terminals.  On
- * INIT_REBOOT (from shutdown, reboot or poweroff) it unmounts every file
- * system and then restarts or stops the machine.  Servers come from the
- * initrd directly, since there is no file system before vfs and tarfs.
+ * and then keeps login running on each of the console's terminals.  A
+ * third thread watches the servers and drivers, and starts some of them
+ * again when they die (see supervise()).  On INIT_REBOOT (from
+ * shutdown, reboot or poweroff) it unmounts every file system and then
+ * restarts or stops the machine.  Servers come from the initrd
+ * directly, since there is no file system before vfs and tarfs.
  * Everything starts as root.
  *
  * The kernel gives us every device resource (<sys/devres.h>); each
@@ -47,6 +49,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <sys/reboot.h>
+#include <sys/wait.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -59,11 +62,53 @@
 #define BOOT_STACK_SIZE (64 * 1024)
 #define MAX_MOUNTS      32
 #define MAX_TERMS       63      /* keep_logins' bits: one for each terminal */
+#define MAX_WATCHED     64      /* supervise()'s bits: one for each process */
+#define RESTART_MAX     5       /* restarts of one server ... */
+#define RESTART_WINDOW  60000000000ull  /* ... in this long (ns), at most */
 
 static int vfs = -1;                    /* the system's namespace */
 static int names;                       /* the name service's endpoint (ours) */
 static int seat = -1;                   /* the seat's service handle */
 static int logins = -1;                 /* keep_logins' endpoint */
+static int deaths = -1;                 /* supervise()'s endpoint */
+static volatile bool stopping;          /* shutting down: let them die */
+
+/*
+ * The servers started again when they die: those that clients find by
+ * name, and that need nothing but their name to be found again.  A
+ * client whose handle has gone dead (EPIPE) looks the name up again
+ * (ns_service_lost, <inix/server.h>).  What the dead server held is
+ * lost: its pipes, sockets and terminals fail with EPIPE, and inet's
+ * settings are DHCP's again.
+ */
+struct service {
+	const char *path;               /* in the initrd */
+	const char *name;               /* in /srv */
+	unsigned flags;                 /* SPAWN_* */
+	const char *client;             /* a service that uses it, to start again too */
+};
+
+static const struct service services[] = {
+	{ .path = "sbin/pipe", .name = "pipe" },
+	{ .path = "sbin/local", .name = "local" },
+	{ .path = "sbin/pty", .name = "pty" },
+	/* (inet's interfaces are the switch's ports, gone with it) */
+	{ .path = "sbin/switch", .name = "switch", .client = "inet" },
+	{ .path = "sbin/inet", .name = "inet" },
+	{ .path = "sbin/authd", .name = "auth" },
+	{ .path = "sbin/timed", .name = "time", .flags = SPAWN_CLOCK },
+};
+
+/* A server or driver we watch: bit i of 'deaths' is watched[i]'s. */
+static struct watched {
+	const char *name;               /* its program's */
+	const struct service *svc;      /* how to start it again (NULL: it is not) */
+	int proc;                       /* its process handle (-1: none) */
+	bool stopped;                   /* by us, to start again: not news */
+	uint64_t since;                 /* when its last restarts began */
+	int restarts;                   /* ... how many since */
+} watched[MAX_WATCHED];
+static int nwatched;
 
 /* Start a program from the initrd; returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
@@ -83,6 +128,42 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 }
 
 static const struct spawn_opts server = { .priority = SPAWN_PRIO_SERVER };
+
+/*
+ * Tell us when process proc (path's, from start()) dies, so supervise()
+ * can say so, and start it again with svc if that is not NULL.
+ */
+static void watch(const char *path, const struct service *svc, int proc)
+{
+	int i = nwatched;
+	if (proc < 0 || i == MAX_WATCHED || deaths < 0)
+		return;
+	watched[i] = (struct watched){ .name = strrchr(path, '/') + 1, .svc = svc, .proc = proc };
+	if (sys_proc_watch(proc, deaths, 1ull << i) == 0)
+		__atomic_store_n(&nwatched, i + 1, __ATOMIC_RELEASE);
+}
+
+/* Start service s, and register it; its process handle, or -errno. */
+static int start_service(const struct service *s)
+{
+	char *argv[] = { strrchr(s->path, '/') + 1, NULL };
+	struct spawn_opts o = { .priority = SPAWN_PRIO_SERVER, .flags = s->flags };
+	int ep, proc = start(s->path, argv, &o, &ep);
+	if (proc >= 0)
+		ns_add(s->name, strlen(s->name), ep);
+	return proc;
+}
+
+/* At boot: start the service called name, if it is in the initrd, and watch it. */
+static void serve(const char *name)
+{
+	size_t len;
+	for (size_t i = 0; i < nitems(services); i++) {
+		const struct service *s = &services[i];
+		if (strcmp(s->name, name) == 0 && initrd_find(s->path, &len))
+			watch(s->path, s, start_service(s));
+	}
+}
 
 /* A device resource for part of one of ours (or -errno). */
 static int devres(int root, uint64_t base, uint64_t size)
@@ -201,9 +282,10 @@ static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
  */
 static void start_input(int console)
 {
-	int r;
-	if (start("sbin/seat", (char *[]){ "seat", NULL }, &server, &seat) < 0)
+	int r, proc;
+	if ((proc = start("sbin/seat", (char *[]){ "seat", NULL }, &server, &seat)) < 0)
 		return;
+	watch("sbin/seat", NULL, proc);
 	ns_add("seat", 4, seat);
 	if (console >= 0) {
 		struct ipc_msg m = { .tag = CON_TERMS };
@@ -226,12 +308,12 @@ static void start_input(int console)
 		{ "data", devres(DEVRES_ROOT_PORT, 0x60, 1) },
 		{ "command", devres(DEVRES_ROOT_PORT, 0x64, 1) },
 	};
-	start_driver("sbin/i8042", 0, dev, nitems(dev), NULL);
+	watch("sbin/i8042", NULL, start_driver("sbin/i8042", 0, dev, nitems(dev), NULL));
 }
 
 static void boot(void *arg)
 {
-	int console = -1, root, disks;
+	int console = -1, root, disks, proc;
 
 	/* The console first, so everything after can be seen. */
 	struct sys_bootinfo bi = { 0 };
@@ -249,41 +331,42 @@ static void boot(void *arg)
 	if (bi.fb_phys)
 		con[ncon++] = (struct spawn_handle){ "framebuffer",
 			devres(DEVRES_ROOT_MEM, bi.fb_phys, bi.fb_size) };
-	if (start_driver("sbin/console", SPAWN_DRIVER, con, ncon, &console) >= 0) {
+	if ((proc = start_driver("sbin/console", SPAWN_DRIVER, con, ncon, &console)) >= 0) {
+		watch("sbin/console", NULL, proc);
 		ns_add("console", 7, console);
 		use_console(console);
 	}
 	start_input(console);
 
-	if (start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs) >= 0) {
+	if ((proc = start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs)) >= 0) {
+		watch("sbin/vfs", NULL, proc);
 		struct spawn_handle initrd = {
 			"initrd", devres(DEVRES_ROOT_MEM, bi.initrd_phys, bi.initrd_size)
 		};
-		if (start_driver("sbin/tarfs", 0, &initrd, 1, &root) >= 0)
+		if ((proc = start_driver("sbin/tarfs", 0, &initrd, 1, &root)) >= 0) {
+			watch("sbin/tarfs", NULL, proc);
 			mount_fs("/\0tarfs initrd", 15, root);
+		}
 		mount_fs("/srv\0init names", 15, sys_handle_dup(names, BADGE_MOUNT));
 		ns_add("init", 4, sys_handle_dup(names, BADGE_CONTROL));
 		/* Everything from now on is in the system's namespace, names too. */
 		ns_set(sys_handle_dup(vfs, 0));
-		int dev, proc;
-		if (start("sbin/devfs", (char *[]){ "devfs", NULL }, &server, &dev) >= 0)
+		int dev, procs;
+		if ((proc = start("sbin/devfs", (char *[]){ "devfs", NULL }, &server, &dev)) >= 0) {
+			watch("sbin/devfs", NULL, proc);
 			mount_fs("/dev\0devfs", 10, dev);
-		if (start("sbin/procfs", (char *[]){ "procfs", NULL }, &server, &proc) >= 0)
-			mount_fs("/proc\0procfs", 12, proc);
+		}
+		if ((proc = start("sbin/procfs", (char *[]){ "procfs", NULL }, &server,
+				  &procs)) >= 0) {
+			watch("sbin/procfs", NULL, proc);
+			mount_fs("/proc\0procfs", 12, procs);
+		}
 	}
 
 	size_t len;
-	int pipes;
-	if (start("sbin/pipe", (char *[]){ "pipe", NULL }, &server, &pipes) >= 0)
-		ns_add("pipe", 4, pipes);
-	int locals;
-	if (initrd_find("sbin/local", &len) &&
-	    start("sbin/local", (char *[]){ "local", NULL }, &server, &locals) >= 0)
-		ns_add("local", 5, locals);
-	int ptys;
-	if (initrd_find("sbin/pty", &len) &&
-	    start("sbin/pty", (char *[]){ "pty", NULL }, &server, &ptys) >= 0)
-		ns_add("pty", 3, ptys);
+	serve("pipe");
+	serve("local");
+	serve("pty");
 
 	/*
 	 * The pci server needs no device privileges, only its resources:
@@ -301,7 +384,7 @@ static void boot(void *arg)
 		{ "msi", devres(DEVRES_ROOT_IRQ, DEVRES_IRQ_MSI, 1) },
 		{ "devices", devres(DEVRES_ROOT_PCI, 0, 0x10000) },
 	};
-	start_driver("sbin/pci", 0, pci_res, nitems(pci_res), &pci);
+	watch("sbin/pci", NULL, start_driver("sbin/pci", 0, pci_res, nitems(pci_res), &pci));
 
 	/* Disk drivers register their disks; they announce once that is done. */
 	struct spawn_handle to_pci = { "pci", -1 };
@@ -310,45 +393,36 @@ static void boot(void *arg)
 		if (!initrd_find(disk_drivers[i], &len))
 			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
-		if (start_driver(disk_drivers[i], SPAWN_DRIVER, &to_pci, 1, &disks) >= 0)
+		if ((proc = start_driver(disk_drivers[i], SPAWN_DRIVER, &to_pci, 1, &disks)) >= 0) {
+			watch(disk_drivers[i], NULL, proc);
 			sys_handle_close(disks);
+		}
 	}
 	if (initrd_find("sbin/usb", &len)) {
 		struct spawn_handle usb[] = {
 			{ "pci", sys_handle_dup(pci, 0) },
 			{ "seat", seat >= 0 ? get_handle(seat, SEAT_DRIVER, 0, 0) : -EBADF },
 		};
-		if (start_driver("sbin/usb", SPAWN_DRIVER, usb, nitems(usb), &disks) >= 0)
+		if ((proc = start_driver("sbin/usb", SPAWN_DRIVER, usb, nitems(usb), &disks)) >= 0) {
+			watch("sbin/usb", NULL, proc);
 			sys_handle_close(disks);
+		}
 	}
 	int nics;
-	if (initrd_find("sbin/e1000", &len)) {
+	static const char *const nic_drivers[] = { "sbin/e1000", "sbin/iwm" };
+	for (size_t i = 0; i < nitems(nic_drivers); i++) {
+		if (!initrd_find(nic_drivers[i], &len))
+			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
-		if (start_driver("sbin/e1000", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
+		if ((proc = start_driver(nic_drivers[i], SPAWN_DRIVER, &to_pci, 1, &nics)) >= 0) {
+			watch(nic_drivers[i], NULL, proc);
 			sys_handle_close(nics);
+		}
 	}
-	if (initrd_find("sbin/iwm", &len)) {
-		to_pci.handle = sys_handle_dup(pci, 0);
-		if (start_driver("sbin/iwm", SPAWN_DRIVER, &to_pci, 1, &nics) >= 0)
-			sys_handle_close(nics);
-	}
-	int sw;
-	if (initrd_find("sbin/switch", &len) &&
-	    start("sbin/switch", (char *[]){ "switch", NULL }, &server, &sw) >= 0)
-		ns_add("switch", 6, sw);
-	int inet;
-	if (initrd_find("sbin/inet", &len) &&
-	    start("sbin/inet", (char *[]){ "inet", NULL }, &server, &inet) >= 0)
-		ns_add("inet", 4, inet);
-
-	int auth;
-	if (start("sbin/authd", (char *[]){ "authd", NULL }, &server, &auth) >= 0)
-		ns_add("auth", 4, auth);
-	int timed;
-	static const struct spawn_opts clock = { .priority = SPAWN_PRIO_SERVER,
-						 .flags = SPAWN_CLOCK };
-	if (start("sbin/timed", (char *[]){ "timed", NULL }, &clock, &timed) >= 0)
-		ns_add("time", 4, timed);
+	serve("switch");
+	serve("inet");
+	serve("auth");
+	serve("time");
 
 	logins = sys_endpoint_create();
 	if (initrd_find("etc/rc", &len)) {
@@ -358,6 +432,70 @@ static void boot(void *arg)
 	}
 
 	keep_logins(console);
+}
+
+/* Start w's service again, and its client, which used the dead one. */
+static void restart(struct watched *w)
+{
+	uint64_t now = sys_clock();
+	if (now - w->since > RESTART_WINDOW) {
+		w->since = now;
+		w->restarts = 0;
+	}
+	if (++w->restarts > RESTART_MAX) {
+		printf("init: %s died %d times within a minute: it is left dead\n", w->name,
+		       RESTART_MAX);
+		return;
+	}
+	int i = w - watched;
+	if ((w->proc = start_service(w->svc)) < 0 ||
+	    sys_proc_watch(w->proc, deaths, 1ull << i) < 0) {
+		printf("init: %s is left dead\n", w->name);
+		return;
+	}
+	int n = __atomic_load_n(&nwatched, __ATOMIC_ACQUIRE);
+	for (int c = 0; c < n && w->svc->client; c++) {
+		struct watched *cw = &watched[c];
+		if (cw->svc && strcmp(cw->svc->name, w->svc->client) == 0 && cw->proc >= 0) {
+			printf("init: starting %s again too, for the new %s\n", cw->name, w->name);
+			cw->stopped = true;
+			sys_proc_kill(cw->proc);
+		}
+	}
+}
+
+/*
+ * The third thread: told when a watched server or driver dies, say so,
+ * and start it again if it is one of services[].  The others are only
+ * reported: the VFS and file systems are mounted, not looked up, and the
+ * console, the seat and the drivers hold hardware, and handles other
+ * servers would need again.  A service that dies more than RESTART_MAX
+ * times in RESTART_WINDOW, or cannot be started, is left dead.
+ */
+static void supervise(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		struct ipc_msg m = { 0 };
+		if (ipc_recv(deaths, &m) < 0 || IPC_LABEL(m.tag) != IPC_LABEL_NOTIFY)
+			continue;
+		for (uint64_t b = m.w[0]; b; b &= b - 1) {
+			struct watched *w = &watched[__builtin_ctzll(b)];
+			int status = proc_wait(w->proc);
+			w->proc = -1;
+			if (stopping)
+				continue;
+			if (!w->stopped && WIFSIGNALED(status))
+				printf("init: %s was killed by signal %d", w->name, WTERMSIG(status));
+			else if (!w->stopped)
+				printf("init: %s exited with status %d", w->name, WEXITSTATUS(status));
+			if (!w->stopped)
+				printf(w->svc ? "; starting it again\n" : "; it is not restarted\n");
+			w->stopped = false;
+			if (w->svc)
+				restart(w);
+		}
+	}
 }
 
 /* The mount points, in mount table order, into paths; returns how many. */
@@ -396,6 +534,7 @@ long shutdown_system(unsigned how)
 
 	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
+	stopping = true;
 	printf("\ninit: %s; unmounting file systems\n", how == RB_AUTOBOOT ? "restarting" :
 	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	while (vfs >= 0 && progress) {
@@ -436,6 +575,9 @@ int main(int argc, char **argv)
 	setenv("PATH", "/bin:/sbin", 1);
 	setenv("HOME", "/", 1);
 
+	if ((deaths = sys_endpoint_create()) < 0 ||
+	    thread_create(supervise, NULL, BOOT_STACK_SIZE) < 0)
+		printf("init: servers that die will not be started again\n");
 	if (thread_create(boot, NULL, BOOT_STACK_SIZE) < 0) {
 		printf("init: cannot create the boot thread\n");
 		return 1;

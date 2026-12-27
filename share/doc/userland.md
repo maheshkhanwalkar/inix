@@ -14,17 +14,20 @@ After reading this chapter, you will know:
 - how the name service works, and why its names are files;
 - what a new process is given at start, and how;
 - how the pipe server, authd, timed, syslogd and cron work;
+- what happens when a server dies, and which are started again;
 - how the system shuts down.
 
 ## 13.2. init
 
 init (`sbin/init`) is the first process.  The kernel starts it from the
 initrd, with driver rights and device resources covering the whole
-machine.  It has two threads:
+machine.  It has three threads:
 
 - **the main thread** is the name service (`sbin/init/ns.c`,
   Section 13.3);
-- **the boot thread** (`sbin/init/init.c`) starts the system.
+- **the boot thread** (`sbin/init/init.c`) starts the system;
+- **the supervisor** watches the servers and drivers, and starts some
+  of them again when they die (Section 13.6).
 
 Servers come straight from the initrd (`sbin/init/initrd.c`), since
 nothing can read files until the VFS and tarfs are running.  Each is
@@ -78,6 +81,11 @@ clients should use, and a lookup gets a copy.
 - **A lookup may wait** for a name not registered yet
   (`ns_lookup(name, true)`).  This keeps the boot order simple: a
   client may start before the server it needs.
+- **A name whose server has died goes** when it is next looked up or
+  listed.  The name service asks with `ipc_notify(handle, 0)`, which
+  fails with `EPIPE` for a dead endpoint.  So a lookup never gets a
+  dead handle: it waits for, or fails without, the server started in
+  its place.
 
 **The names are files in `/srv`.**  init's name service is also a
 small read-only file system, mounted at `/srv`.  `blk/sd0p1` is
@@ -217,7 +225,50 @@ set-user-id program would elsewhere: `crontab` asks it, at `/srv/cron`
 own and the machine's root anyone's.  A job runs as its user, in the
 system's namespace, and its output goes to the log.
 
-## 13.6. Shutdown
+## 13.6. When a server dies
+
+A server's death costs its clients what it held: every call to it, and
+to the objects it served, fails with `EPIPE` (Chapter 12).  In a
+microkernel the rest of the system goes on, and the server can be
+started again.  init watches every server and driver it starts
+(`proc_watch`), says on the console when one dies, and starts again
+those that clients find by name:
+
+| Server | Registered as | Also |
+|---|---|---|
+| pipe, local, pty | `pipe`, `local`, `pty` | |
+| switch | `switch`, `net/...` | inet is started again after it: its interfaces were the old switch's ports |
+| inet | `inet` | its interfaces are configured by DHCP again |
+| authd, timed | `auth`, `time` | |
+
+The new server starts empty.  What the old one held is gone: open
+pipes, sockets and terminals fail with `EPIPE`, local socket names are
+unbound, and addresses set with `ifconfig` are lost.  Jails' networks
+are lost with the switch.
+
+**Clients find the new server themselves.**  The C library keeps a
+handle to each service it calls again and again (pipe, local, inet,
+pty, auth, time).  When a call fails with `EPIPE`, `ns_service_lost`
+(`<inix/server.h>`) forgets the handle, waits up to five seconds for
+the name to come back, and the call is made again, once, where that
+is safe: making a pipe, a socket or a pseudo-terminal, asking inet or
+timed, checking a password.  `sudo` is begun again only if the first of
+its requests failed: after that, the command may have run.  Programs
+that keep a server's object, not just its name, must make it again:
+syslogd makes its socket again if the local server dies, and timed
+ignores `SIGPIPE`, so that a query cut short by inet's death only
+fails.
+
+**A server that keeps dying is left dead:** one that dies more than
+five times in a minute, or cannot be started, is not started again.
+
+The others are only reported.  The VFS and the file systems are
+mounted, not looked up: every namespace would need the new server in
+place of the old.  The console, the seat and the drivers hold hardware
+and hand out handles that other servers keep.  These need more than a
+name to be found again.
+
+## 13.7. Shutdown
 
 `shutdown`, `reboot` and `poweroff` call reboot(2).  The C library
 looks up `/srv/init` and sends `INIT_REBOOT`, which needs the machine's

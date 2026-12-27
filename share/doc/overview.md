@@ -123,8 +123,9 @@ a descriptor and `close` go straight to the file's server.
    timers, starts the other CPUs, turns the IOMMUs on with every
    device's DMA blocked, and starts init from the initrd with device
    resources covering the whole machine.
-3. **init** (`sbin/init`) has two threads.  The main thread serves the
-   name service.  The boot thread starts the servers and drivers from
+3. **init** (`sbin/init`) has three threads.  The main thread serves
+   the name service; a third watches the servers, and starts some of
+   them again if they die.  The boot thread starts the servers and drivers from
    the initrd, each given exactly the handles it needs, waiting for
    each to announce itself before going on: the console, the seat and
    the PS/2 driver; the VFS and tarfs (the root); `/srv`, devfs and

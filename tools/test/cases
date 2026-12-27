@@ -904,3 +904,26 @@ $ tzset UTC
 $ exit
 $ cp /tmp/localtime /etc/localtime; rm /tmp/localtime /tmp/zone; date +%Z
 ^UTC$
+
+== servers that die are started again (init) (90 s)
+# Their clients look them up again once their handles have gone dead.
+# (Last: it leaves pty dead.)
+$ pkill -9 -x pipe; sleep 1; echo through a new pipe | cat
+^init: pipe was killed by signal 9; starting it again$
+^through a new pipe$
+$ pkill -9 -x authd; sleep 1; sudo -u user id
+^init: authd was killed by signal 9; starting it again$
+^uid=1000\(user\)
+# (syslogd makes its socket again)
+$ pkill -9 -x local; sleep 1; logger -t test after local; sleep 1; tail -n 1 /var/log/messages
+^init: local was killed by signal 9; starting it again$
+ test: after local$
+# (inet goes with the switch, and has its address from DHCP again)
+$ pkill -9 -x switch; for i in 1 2 3 4 5 6 7 8 9 10; do ping -c 1 10.0.2.2 > /dev/null 2>&1 && break; sleep 1; done; ping -c 1 10.0.2.2
+^init: switch was killed by signal 9; starting it again$
+^init: starting inet again too, for the new switch$
+bytes from 10.0.2.2
+# (one that keeps dying is left dead, and its name goes)
+$ for i in 1 2 3 4 5 6; do pkill -9 -x pty; sleep 1; done; ls /srv | grep -c '^pty$'
+^init: pty died 5 times within a minute: it is left dead$
+^0$
