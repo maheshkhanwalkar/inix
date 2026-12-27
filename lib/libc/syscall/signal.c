@@ -180,13 +180,17 @@ long lx_clock_getres(clockid_t clock, struct timespec *ts)
 static long time_call(struct ipc_msg *m)
 {
 	static int timed;
-	if (!timed) {
-		int h = ns_lookup("time", false);
+	struct ipc_msg req = *m;
+
+	for (bool again = false;; again = true) {
+		int h = ns_service(&timed, "time", false);
 		if (h < 0)
 			return h == -ENOENT ? -EPERM : h;
-		timed = h;
+		*m = req;
+		long r = ipc_rpc(h, m);
+		if (r != -EPIPE || again || !ns_service_lost(&timed, h, "time"))
+			return r;
 	}
-	return ipc_rpc(timed, m);
 }
 
 long lx_clock_settime(clockid_t clock, const struct timespec *ts)

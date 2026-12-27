@@ -19,6 +19,18 @@ int ns_register(const char *name, int handle);
 /* Copy the i-th registered name into buf; -ENOENT past the end. */
 int ns_list(int i, char *buf, size_t len);
 
+/*
+ * A service kept in *cache (0 at first), for libraries that call it
+ * again and again: ns_service looks the name up the first time (waiting
+ * for it if 'wait').  A call to it failing with EPIPE means its server
+ * died; init starts the system's servers again (init(8)).  Then
+ * ns_service_lost(cache, h, name) forgets h and waits, up to five
+ * seconds, for the name to come back: true if it did, and the call, if
+ * it is safe to make twice, may be made again.
+ */
+int ns_service(int *cache, const char *name, bool wait);
+bool ns_service_lost(int *cache, int h, const char *name);
+
 /* Make a descriptor for an open file handle (e.g. one from a server). */
 int handle_open(int handle, int flags);
 /* The handle a descriptor is (a served file's, a memfd's object), -EBADF if none. */

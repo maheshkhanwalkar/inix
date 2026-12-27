@@ -29,29 +29,8 @@
 #include "fd.h"
 #include "lx.h"
 
-/* A server found through the name service, once. */
-static int lookup(int *cache, const char *name, long missing)
-{
-	if (!*cache) {
-		int h = ns_lookup(name, false);
-		if (h < 0)
-			return missing;
-		*cache = h;
-	}
-	return *cache;
-}
-
-int inet_server(void)
-{
-	static int server;
-	return lookup(&server, "inet", -ENETDOWN);      /* no networking */
-}
-
-static int local_server(void)
-{
-	static int server;
-	return lookup(&server, "local", -EAFNOSUPPORT);
-}
+/* The servers that make sockets, found through the name service. */
+static int inet_server, local_server;
 
 /*
  * The family of socket fd (AF_INET, AF_INET6, AF_UNIX), or -ENOTSOCK if
@@ -239,27 +218,35 @@ static long install(int handle, int flags, int family)
 	return fd_install(of, 0, flags & SOCK_CLOEXEC);
 }
 
+/* A new socket's handle, from inet or local; made again if the server had died. */
 static long new_socket(int domain, int type, int protocol, int *handle)
 {
 	struct ipc_msg m = { .tag = INET_SOCKET, .w = { type, protocol, domain } };
-	int server;
+	const char *name = "inet";
+	int *server = &inet_server;
+	long missing = -ENETDOWN;               /* no networking */
 
 	if (domain == AF_UNIX) {
 		if (protocol != 0)
 			return -EPROTONOSUPPORT;
-		server = local_server();
+		name = "local";
+		server = &local_server;
+		missing = -EAFNOSUPPORT;
 		m = (struct ipc_msg){ .tag = LOCAL_SOCKET, .w = { type } };
-	} else if (domain == AF_INET || domain == AF_INET6) {
-		server = inet_server();
-	} else {
+	} else if (domain != AF_INET && domain != AF_INET6) {
 		return -EAFNOSUPPORT;
 	}
-	if (server < 0)
-		return server;
-	long r = ipc_rpc(server, &m);
-	if (r == 0)
-		*handle = m.w[3];
-	return r;
+	for (bool again = false;; again = true) {
+		int h = ns_service(server, name, false);
+		if (h < 0)
+			return missing;
+		struct ipc_msg req = m;
+		long r = ipc_rpc(h, &req);
+		if (r == 0)
+			*handle = req.w[3];
+		if (r != -EPIPE || again || !ns_service_lost(server, h, name))
+			return r;
+	}
 }
 
 long lx_socket(int domain, int type, int protocol)

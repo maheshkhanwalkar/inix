@@ -13,6 +13,8 @@
 #include "libc.h"
 
 #define SLOW_START      10      /* seconds before spawn_server says it waits */
+#define LOST_WAIT       100000000ull    /* ns_service_lost: each wait (ns) */
+#define LOST_TRIES      50              /* ... and how many */
 
 int ns_lookup(const char *name, bool wait)
 {
@@ -21,6 +23,43 @@ int ns_lookup(const char *name, bool wait)
 	struct ipc_msg m = { .tag = NS_LOOKUP, .w = { wait }, .sbuf = name, .slen = strlen(name) };
 	long r = ipc_rpc(__ns_handle, &m);
 	return r < 0 ? r : (int)m.w[3];
+}
+
+int ns_service(int *cache, const char *name, bool wait)
+{
+	int h = __atomic_load_n(cache, __ATOMIC_ACQUIRE);
+	if (h > 0)
+		return h;
+	if ((h = ns_lookup(name, wait)) < 0)
+		return h;
+	int none = 0;
+	if (!__atomic_compare_exchange_n(cache, &none, h, false, __ATOMIC_ACQ_REL,
+					 __ATOMIC_ACQUIRE)) {
+		sys_handle_close(h);    /* another thread was first */
+		return none;
+	}
+	return h;
+}
+
+/*
+ * The dead handle is not closed: another thread may be about to use it,
+ * and its number, given to something else, would take that thread's
+ * call there.  Kept, it fails with EPIPE.  (One handle for each server
+ * that died.)  The name service forgets a name whose server is gone, so
+ * the name is missing until the new server is registered.
+ */
+bool ns_service_lost(int *cache, int h, const char *name)
+{
+	__atomic_compare_exchange_n(cache, &h, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+	for (int i = 0; i < LOST_TRIES; i++) {
+		int r = ns_service(cache, name, false);
+		if (r >= 0)
+			return true;
+		if (r != -ENOENT)
+			return false;
+		sys_sleep(LOST_WAIT);
+	}
+	return false;
 }
 
 int ns_register(const char *name, int handle)

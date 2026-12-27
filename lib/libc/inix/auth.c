@@ -22,17 +22,21 @@
 
 #define SUDO_MAX (16 * 1024)    /* authd's buffer */
 
+static int auth_cache;                  /* (ns_service's) */
+
 /* The authentication server's handle, or -errno. */
 static int server(void)
 {
-	static int auth;
-	if (!auth) {
-		int h = ns_lookup("auth", false);
-		if (h < 0)
-			return h;
-		auth = h;
-	}
-	return auth;
+	return ns_service(&auth_cache, "auth", false);
+}
+
+/*
+ * A call to h failed with r: true if that was because authd had died,
+ * and it is back, so the call can be made again.
+ */
+static bool again(long r, int h)
+{
+	return r == -EPIPE && ns_service_lost(&auth_cache, h, "auth");
 }
 
 /*
@@ -44,10 +48,7 @@ static long call(uint32_t label, const char *a, const char *b, const char *c, in
 	char buf[3 * MAX_FIELD];
 	const char *fields[] = { a, b, c };
 	size_t len = 0;
-	int auth = server();
 
-	if (auth < 0)
-		return auth;
 	for (int i = 0; i < 3 && fields[i]; i++) {
 		size_t n = strlen(fields[i]);
 		if (n >= MAX_FIELD)
@@ -55,8 +56,18 @@ static long call(uint32_t label, const char *a, const char *b, const char *c, in
 		memcpy(buf + len, fields[i], n + 1);
 		len += n + 1;
 	}
-	struct ipc_msg m = { .tag = label, .sbuf = buf, .slen = len };
-	long r = ipc_rpc(auth, &m);
+	struct ipc_msg m;
+	long r;
+	for (int tries = 0; tries < 2; tries++) {
+		int h = server();
+		if (h < 0) {
+			r = h;
+			break;
+		}
+		m = (struct ipc_msg){ .tag = label, .sbuf = buf, .slen = len };
+		if (!again(r = ipc_rpc(h, &m), h))
+			break;
+	}
 	explicit_bzero(buf, sizeof(buf));
 	if (r >= 0 && (m.tag & IPC_TAG_HANDLE)) {
 		if (h)
@@ -235,7 +246,11 @@ static long sudo(const char *user, const char *password, const char *cwd,
 	if (!cwd && !(cwd = getcwd(here, sizeof(here))))
 		return -errno;
 
-	/* Our descriptors, for the command (see servers/authd/sudo.c). */
+	/*
+	 * Our descriptors, for the command (see servers/authd/sudo.c).  If
+	 * authd had died, the first fails, and all is begun again with the
+	 * new one; after that, a failure may mean the command was run.
+	 */
 	for (int fd = 0; fd < 3; fd++) {
 		struct spawn_fd sf;
 		if (spawn_fd(fd, &sf) < 0)
@@ -245,7 +260,10 @@ static long sudo(const char *user, const char *password, const char *cwd,
 			m.tag |= IPC_TAG_HANDLE;
 			m.w[3] = sf.handle;
 		}
-		if ((r = ipc_rpc(auth, &m)) < 0)
+		if ((r = ipc_rpc(auth, &m)) < 0 && !mask && again(r, auth) &&
+		    (auth = server()) >= 0)
+			r = ipc_rpc(auth, &m);
+		if (r < 0)
 			return r;
 		mask |= 1u << fd;
 	}
@@ -281,11 +299,16 @@ int auth_sudo(const char *user, const char *password, const char *cwd,
 
 ssize_t auth_sudo_list(char *buf, size_t len)
 {
-	int auth = server();
-	if (auth < 0)
-		return __seterr(auth);
-	struct ipc_msg m = { .tag = AUTH_SUDO_LIST };
-	long r = ipc_rpc_str(auth, &m, buf, len);
+	struct ipc_msg m;
+	long r;
+	for (int tries = 0; tries < 2; tries++) {
+		int h = server();
+		if (h < 0)
+			return __seterr(h);
+		m = (struct ipc_msg){ .tag = AUTH_SUDO_LIST };
+		if (!again(r = ipc_rpc_str(h, &m, buf, len), h))
+			break;
+	}
 	if (r < 0)
 		return __seterr(r);
 	return m.rlen;

@@ -644,14 +644,16 @@ long open_pair(int server, uint32_t create, uint32_t other, unsigned flags0, uns
 long lx_pipe2(int fds[2], int flags)
 {
 	static int server;
+	long r;
 
 	if (flags & ~(O_CLOEXEC | O_NONBLOCK))
 		return -EINVAL;
-	if (!server) {
-		int h = ns_lookup("pipe", true);
+	for (bool again = false;; again = true) {
+		int h = ns_service(&server, "pipe", true);
 		if (h < 0)
 			return h;
-		server = h;
+		r = open_pair(h, PIPE_CREATE, PIPE_WRITER, O_RDONLY, O_WRONLY, fds, flags);
+		if (r != -EPIPE || again || !ns_service_lost(&server, h, "pipe"))
+			return r;
 	}
-	return open_pair(server, PIPE_CREATE, PIPE_WRITER, O_RDONLY, O_WRONLY, fds, flags);
 }

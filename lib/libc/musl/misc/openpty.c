@@ -27,20 +27,23 @@ static void drop(int h)
 int openpty(int *pm, int *ps, char *name, const struct termios *tio, const struct winsize *ws)
 {
 	static int server;
-	struct ipc_msg m = { .tag = PTY_OPEN };
+	struct ipc_msg m;
 	long r;
 
-	if (!server) {
-		int h = ns_lookup("pty", false);
+	/* (Again if the server had died.) */
+	for (bool again = false;; again = true) {
+		int h = ns_service(&server, "pty", false);
 		if (h < 0) {
 			errno = -h;
 			return -1;
 		}
-		server = h;
-	}
-	if ((r = ipc_rpc(server, &m)) < 0) {
-		errno = -r;
-		return -1;
+		m = (struct ipc_msg){ .tag = PTY_OPEN };
+		if ((r = ipc_rpc(h, &m)) >= 0)
+			break;
+		if (r != -EPIPE || again || !ns_service_lost(&server, h, "pty")) {
+			errno = -r;
+			return -1;
+		}
 	}
 	int mh = m.w[3];
 	m = (struct ipc_msg){ .tag = PTY_SLAVE };

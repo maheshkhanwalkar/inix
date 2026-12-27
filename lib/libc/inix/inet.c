@@ -8,16 +8,21 @@
 #include <inix/server.h>
 #include "libc.h"
 
+/* Ask inet; again if it had died (each request may be made twice). */
 static long inet_call(struct ipc_msg *m)
 {
 	static int server;
-	if (!server) {
-		int h = ns_lookup("inet", false);
+	struct ipc_msg req = *m;
+
+	for (bool again = false;; again = true) {
+		int h = ns_service(&server, "inet", false);
 		if (h < 0)
 			return -ENETDOWN;       /* no networking */
-		server = h;
+		*m = req;
+		long r = ipc_rpc(h, m);
+		if (r != -EPIPE || again || !ns_service_lost(&server, h, "inet"))
+			return r;
 	}
-	return ipc_rpc(server, m);
 }
 
 int inet_iflist(int i, struct inet_if *ifp)
