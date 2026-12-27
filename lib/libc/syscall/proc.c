@@ -185,16 +185,14 @@ long lx_setpgid(int pid, int pgid)
 	return sys_setpgid(pid, pgid);
 }
 
-/* There is one session: a new one is a process group of our own. */
 long lx_setsid(void)
 {
-	return sys_setpgid(0, 0) < 0 ? -EPERM : sys_getpid();
+	return sys_setsid();
 }
 
-/* There is one session; its leader is the process's group's. */
 long lx_getsid(int pid)
 {
-	return sys_getpgid(pid);
+	return sys_getsid(pid);
 }
 
 /* musl ends a thread so, once its stack is not needed (see __unmapself.S). */

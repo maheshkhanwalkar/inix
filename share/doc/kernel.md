@@ -250,7 +250,13 @@ alarm, ignored and blocked signals stay.  A vfork child that execs
 lets go of its parent's space, and the parent goes on.
 
 `setpgid` moves the caller, or a child of its, to another process
-group, or a new one of its own.
+group of its session, or a new one of its own.  `setsid` makes a new
+session, led by the caller, in a new group of its own; not while
+another process is in a group numbered as the caller is, which would
+then span two sessions.  (POSIX refuses any group leader, but `spawn`
+makes leaders of processes that never shared a group.)  Sessions are
+for terminals: job control is among the groups of a terminal's session
+(Chapter 18).
 
 A futex word in anonymous memory is keyed by its address space and
 address, shared or not, so that a parent and child mapping the same
@@ -402,7 +408,7 @@ or a negative errno.
 
 | Group | Calls |
 |---|---|
-| processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid` |
+| processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid`, `getsid`, `setsid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `proc_setns`, `proc_ns` |
@@ -520,7 +526,7 @@ jail does:
 - **What it sees.**  A process sees the processes of its own domain
   and of those nested in it, and no others.  The others are not there:
   `proc_info` skips them (a parent outside shows as pid 0), and
-  `kill`, `tkill`, `getpgid` and a process group in `spawn` give
+  `kill`, `tkill`, `getpgid`, `getsid` and a process group in `spawn` give
   `ESRCH`.  A process's handles remain its own to use.
 - **Root.**  The domain's id is in the credentials (`cred.domain`),
   which only the kernel sets.  The *machine's root* is root in domain 0

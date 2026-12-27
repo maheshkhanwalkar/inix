@@ -106,6 +106,8 @@ long sys_klog_watch(struct trap_frame *f);
 long sys_klog_level(struct trap_frame *f);
 long sys_fork(struct trap_frame *f);
 long sys_setpgid(struct trap_frame *f);
+long sys_setsid(struct trap_frame *f);
+long sys_getsid(struct trap_frame *f);
 
 /* vm/vm_syscalls.c */
 long sys_vm_alloc(struct trap_frame *f);

@@ -90,6 +90,7 @@ static void start_init(void)
 	if (!p)
 		panic("cannot create init");
 	p->p_pgid = p->p_pid;           /* the first process group */
+	p->p_sid = p->p_pid;            /* ... and session */
 	devres_give_roots(p);           /* all of the devices, to hand out */
 	klog_give(p);                   /* ... and the right to log */
 	int err = exec_load(p->p_vmspace, NULL, (uintptr_t)image, size, &entry);

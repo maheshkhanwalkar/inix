@@ -246,6 +246,51 @@ static void groups(void)
 	waitpid(pid, &st, 0);
 }
 
+/* setsid: a session of the child's own, whose groups ours cannot join. */
+static void sessions(void)
+{
+	int p[2], st;
+	char c;
+	if (pipe(p) < 0)
+		return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		close(p[0]);
+		bool ok = setsid() == getpid() && getsid(0) == getpid() &&
+			  getpgid(0) == getpid();
+		/* (A session's leader stays in its group.) */
+		ok = ok && setpgid(0, getppid()) < 0 && errno == EPERM;
+		write(p[1], ok ? "y" : "n", 1);
+		pause();
+		_exit(0);
+	}
+	close(p[1]);
+	check("setsid in a child: its session and group, numbered as it is",
+	      read(p[0], &c, 1) == 1 && c == 'y');
+	close(p[0]);
+	check("getsid of it", getsid(pid) == pid && getsid(0) != pid);
+	check("its group is not ours to join", setpgid(0, pid) < 0 && errno == EPERM);
+	check("nor are we to move it", setpgid(pid, getpgid(0)) < 0 && errno == EPERM);
+	kill(pid, SIGKILL);
+	waitpid(pid, &st, 0);
+
+	/* Not while another is in a group numbered as we are. */
+	pid = fork();
+	if (pid == 0) {
+		setpgid(0, 0);
+		pid_t child = fork();
+		if (child == 0) {
+			pause();
+			_exit(0);
+		}
+		int r = setsid();
+		kill(child, SIGKILL);
+		_exit(r < 0 && errno == EPERM ? 0 : 1);
+	}
+	check("setsid refused while our group has another",
+	      waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 /* ------------------------------------------------- a real fork */
 
 static int counter = 1;
@@ -640,6 +685,7 @@ int main(int argc, char **argv)
 	parent_kept();
 	twice();
 	groups();
+	sessions();
 	own_memory();
 	beside();
 	shared();

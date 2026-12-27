@@ -107,6 +107,7 @@ struct proc *proc_create(const char *name, unsigned flags)
 	domain_count_proc(p->p_domain, 1);
 	p->p_vmspace->vs_domain = p->p_domain;
 	p->p_pgid = curproc->p_pgid;    /* (signal actions start as SIG_DFL) */
+	p->p_sid = curproc->p_sid;
 	LIST_INIT(&p->p_threads);
 	TAILQ_INIT(&p->p_waiters);
 	TAILQ_INIT(&p->p_childq);
@@ -390,23 +391,25 @@ long sys_ipc_watch(struct trap_frame *f)
 }
 
 /*
- * Is there a process in group pgid that we see (to join it)?  As in
- * POSIX, a group lasts until its last process is reaped: the first
- * command of a pipeline may be done before the last is started.
+ * Is there a process in group pgid, in our session, that we see (to join
+ * it)?  As in POSIX, a group lasts until its last process is reaped: the
+ * first command of a pipeline may be done before the last is started.
  */
 bool pgrp_exists(int pgid)
 {
 	struct proc *p;
 	LIST_FOREACH(p, &allproc, p_list)
-		if (p->p_pgid == pgid && p != &proc0 && domain_sees(curproc->p_domain, p->p_domain))
+		if (p->p_pgid == pgid && p->p_sid == curproc->p_sid && p != &proc0 &&
+		    domain_sees(curproc->p_domain, p->p_domain))
 			return true;
 	return false;
 }
 
 /*
  * setpgid(pid, pgid): put process pid (0: us), which is us or a child of
- * ours, in group pgid (0: its own, numbered as it is), a new one of its
- * own or one there is.  (There is one session, so any group will do.)
+ * ours in our session, in group pgid (0: its own, numbered as it is), a
+ * new one of its own or one there is in the session.  A session's leader
+ * stays in its group.
  */
 long sys_setpgid(struct trap_frame *f)
 {
@@ -419,6 +422,8 @@ long sys_setpgid(struct trap_frame *f)
 		return -ESRCH;
 	if (!pgid)
 		pgid = p->p_pid;
+	if (p->p_sid != curproc->p_sid || (p->p_sid == p->p_pid && pgid != p->p_pgid))
+		return -EPERM;
 	if (pgid != p->p_pid && !pgrp_exists(pgid))
 		return -EPERM;
 	p->p_pgid = pgid;
@@ -430,6 +435,33 @@ long sys_getpgid(struct trap_frame *f)
 	struct proc *p = frame_arg(f, 0) ? proc_find(frame_arg(f, 0)) : curproc;
 	return p && !(p->p_flags & P_ZOMBIE) && domain_sees(curproc->p_domain, p->p_domain)
 	       ? p->p_pgid : -ESRCH;
+}
+
+/*
+ * setsid(): a new session, led by us, in a new group of our own, both
+ * numbered as we are.  Sessions are for terminals: job control is among
+ * the groups of a terminal's session (lib/libtty).  Not if another
+ * process is in a group numbered as we are, which would then be in two
+ * sessions.  (POSIX refuses any group leader; but spawn makes leaders
+ * of processes that were never in another's group.)
+ */
+long sys_setsid(struct trap_frame *f)
+{
+	struct proc *self = curproc, *p;
+
+	(void)f;
+	LIST_FOREACH(p, &allproc, p_list)
+		if (p != self && p != &proc0 && p->p_pgid == self->p_pid)
+			return -EPERM;
+	self->p_sid = self->p_pgid = self->p_pid;
+	return self->p_pid;
+}
+
+long sys_getsid(struct trap_frame *f)
+{
+	struct proc *p = frame_arg(f, 0) ? proc_find(frame_arg(f, 0)) : curproc;
+	return p && !(p->p_flags & P_ZOMBIE) && domain_sees(curproc->p_domain, p->p_domain)
+	       ? p->p_sid : -ESRCH;
 }
 
 /*

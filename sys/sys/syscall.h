@@ -91,7 +91,9 @@
 #define SYS_klog_level      80   /* (level or -1) -> the consoles' level before [root] */
 #define SYS_fork            81   /* (flags, int *pid) -> child handle, or 0 in the child */
 #define SYS_setpgid         82   /* (pid, pgid): ours or a child's group */
-#define SYS_MAXSYSCALL      83
+#define SYS_setsid          83   /* () -> pid: a new session and group, ours */
+#define SYS_getsid          84   /* (pid, 0: us) -> its session */
+#define SYS_MAXSYSCALL      85
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

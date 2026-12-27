@@ -163,8 +163,7 @@ locks around the system call; Inix's copy of it
 - the parent keeps a handle to the child, as to those `posix_spawn`
   starts, until `waitpid` reports its exit; the child lets go of its
   parent's children;
-- `setpgid` and `setsid` work in the child (`setsid` gives it a group
-  of its own: there is one session).
+- `setpgid` and `setsid` work in the child.
 
 - the child's epoll sets and the forking thread's `poll` get endpoints
   of their own, since a process cannot receive on another's, and the

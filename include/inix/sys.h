@@ -102,6 +102,9 @@ static inline long sys_fork(unsigned flags, int *pid)
 /* Put process pid (0: us), us or a child of ours, in group pgid (0: its own). */
 static inline long sys_setpgid(int pid, int pgid)
 { return __inix_syscall2(SYS_setpgid, pid, pgid); }
+/* A new session, led by us, in a new group of our own: our pid. */
+static inline long sys_setsid(void)
+{ return __inix_syscall0(SYS_setsid); }
 
 /* The process's status once it exits (options: WNOHANG, WUNTRACED; <sys/wait.h>). */
 static inline long sys_wait(int proc, int options)
@@ -167,6 +170,9 @@ static inline long sys_sigaltstack(const void *ss, void *old)
 
 static inline long sys_getpgid(int pid)
 { return __inix_syscall1(SYS_getpgid, pid); }
+/* Process pid's (0: our) session: its leader's pid. */
+static inline long sys_getsid(int pid)
+{ return __inix_syscall1(SYS_getsid, pid); }
 
 static inline long sys_handle_close(int h)
 { return __inix_syscall1(SYS_handle_close, h); }

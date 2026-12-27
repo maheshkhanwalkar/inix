@@ -167,6 +167,7 @@ struct proc {
 	uint64_t p_klog_tat;            /* kernel log rate limit (subr_log.c) */
 	unsigned p_klog_dropped;        /* ... lines dropped since the last written */
 	int p_pgid;                     /* process group (for signals) */
+	int p_sid;                      /* session: its leader's pid (for terminals) */
 	int p_ns;                       /* the handle that is our namespace (0: none said) */
 	struct sigaction p_sigacts[NSIG];
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
