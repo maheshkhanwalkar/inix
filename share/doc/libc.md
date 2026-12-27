@@ -239,6 +239,12 @@ its files pollable with three calls (Chapter 12, Section 12.9.2).
 
 ## 19.8. Sockets, time and memory
 
+**Terminals.**  There is no controlling terminal in the kernel.
+`TIOCSCTTY` (`login_tty`, `forkpty`'s child) gives the process a
+namespace of its own, layered on its old one, with the terminal at
+`/dev/tty`, as login does for a session (Chapter 14): programs in a
+terminal multiplexer's pane find their own pane at `/dev/tty`.
+
 **Sockets** (`socket.c`) become `SOCK_*` requests to inet, or for
 `AF_UNIX` to local, each found once in `/srv` (Chapter 16).  The
 constants (`AF_*`, `SO_*`, `MSG_*`) are Linux's.
