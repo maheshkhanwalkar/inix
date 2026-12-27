@@ -771,7 +771,7 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 	struct stat st;
 	long r;
 
-	if (f->device && (r = ops->request(f->state, req, buf, reply)) != -ENOSYS)
+	if (f->device && (r = ops->request(f->state, req, buf, reply)) != FS_UNHANDLED)
 		return r;
 	if (req->tag & IPC_TAG_HANDLE)
 		return -EINVAL;                 /* (only a device takes handles) */

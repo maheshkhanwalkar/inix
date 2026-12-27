@@ -188,9 +188,11 @@ long drm_ioctl(struct ofile *of, unsigned long req, void *arg)
 	}
 	struct ipc_msg m = { .tag = FILE_IOCTL, .w = { (uint32_t)req, size ? 0 : (uintptr_t)arg },
 			     .sbuf = sbuf, .slen = slen, .rbuf = rbuf, .rmax = rmax };
+	/*
+	 * (ENOSYS is the driver's, as Linux's: no gamma ramp, say.  Files
+	 * that are not a graphics card's say ENOTTY for any ioctl.)
+	 */
 	r = ipc_rpc(of->handle, &m);
-	if (r == -ENOSYS)
-		r = -ENOTTY;            /* (not a graphics driver's file) */
 
 	/* The struct back, then the arrays given back, as many as there is room for. */
 	if (r >= 0 && rmax) {

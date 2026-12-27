@@ -830,6 +830,11 @@ static long no_cursor(struct ioc *io)
 	return -ENXIO;                  /* (programs draw one themselves) */
 }
 
+static long no_gamma(struct ioc *io)
+{
+	return -ENOSYS;                 /* (as Linux says it: no gamma ramp to set) */
+}
+
 typedef long ioctl_fn(struct ioc *io);
 
 static const struct {
@@ -868,6 +873,8 @@ static const struct {
 	{ DRM_IOCTL_MODE_PAGE_FLIP, page_flip, true },
 	{ DRM_IOCTL_MODE_CURSOR, no_cursor, true },
 	{ DRM_IOCTL_MODE_CURSOR2, no_cursor, true },
+	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, false },
+	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, true },
 };
 
 /*
@@ -1065,7 +1072,7 @@ static long d_request(void *state, struct ipc_msg *req, void *buf, struct ipc_ms
 	case FILE_POLL:
 		return server_poll(&f->watchers, req, f->nevents ? EPOLLIN | EPOLLOUT : EPOLLOUT);
 	default:
-		return -ENOSYS;
+		return FS_UNHANDLED;
 	}
 }
 

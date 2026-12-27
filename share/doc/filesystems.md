@@ -177,7 +177,7 @@ It then calls `fs_serve(&ops)`, and libfs does the rest:
   `write` operation).  Every request on the open file goes to
   `request` first, handle and all, which answers those it knows
   (`FILE_IOCTL`, `FILE_MAP`, `FILE_POLL`, its own `FILE_READ`, perhaps
-  later, with `SERVER_DEFER`) and returns `ENOSYS` for the rest, which
+  later, with `SERVER_DEFER`) and returns `FS_UNHANDLED` for the rest, which
   libfs answers as for any file.  `release` is called when the open
   file goes.
 

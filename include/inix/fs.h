@@ -34,13 +34,14 @@
  * its own, after libfs has checked the permissions; request is given
  * every request on the open file first (with a handle, if one came),
  * and answers those it knows: FILE_IOCTL, FILE_MAP, FILE_POLL, its own
- * FILE_READ; it returns -ENOSYS for the rest, which libfs answers as for
- * any file.  It may answer later (SERVER_DEFER, <inix/server.h>).
+ * FILE_READ; it returns FS_UNHANDLED for the rest, which libfs answers as
+ * for any file.  It may answer later (SERVER_DEFER, <inix/server.h>).
  * release is called when the last handle to the open file goes.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -119,6 +120,9 @@ struct fs_ops {
  * the asker, as /proc's on the process domain.  NULL at other times.
  */
 const struct cred *fs_caller(void);
+
+/* A device's request operation leaves the request to libfs (above). */
+#define FS_UNHANDLED (LONG_MIN + 1)
 
 #define COMMIT_SECONDS 5               /* the longest a change waits for its commit */
 
