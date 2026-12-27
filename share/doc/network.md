@@ -213,9 +213,10 @@ program does not read means the program is not reading.  A growing
 retransmission count with data in flight means our segments, or their
 acknowledgements, are being lost.
 
-> **Note:** inet's TCP has no window scaling, so a connection has at
-> most 64 KiB in flight.  Over a path with a long round trip this, not
-> the link, limits throughput: at 20 ms, about 3 MB/s.
+> **Note:** inet's TCP has no selective acknowledgements, so it
+> recovers from more than one loss in a window by timing out, which is
+> slow: on a lossy path (a weak Wi-Fi signal) expect much less than the
+> link's speed.
 
 ### 7.7.2. Testing in QEMU
 

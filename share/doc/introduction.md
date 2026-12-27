@@ -117,9 +117,8 @@ Inix is a hobby system, and has gaps.  The main ones:
   up and `exec` (or exit).  A program whose child runs on beside its
   parent must be changed to spawn it.  Programs are linked statically:
   there are no shared libraries and no `dlopen`.
-- **Networking.**  TCP has no window scaling, selective
-  acknowledgements or timestamps, so a connection has at most 64 KiB
-  in flight.  IP fragments are dropped.  IPv6 has no duplicate address
+- **Networking.**  TCP has no selective acknowledgements or
+  timestamps, so it recovers from losses slowly.  IP fragments are dropped.  IPv6 has no duplicate address
   detection, MLD, privacy addresses or DHCPv6.  Wi-Fi uses legacy
   rates only (54 Mb/s), without WPA3-only networks or roaming.
 - **Local sockets** have names that are not files, so directory

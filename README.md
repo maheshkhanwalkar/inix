@@ -86,8 +86,8 @@ This is a hobby system, and it has gaps:
 - **Processes:** no real `fork` (the C library emulates fork-then-exec),
   static programs only, and no set-user-id programs (servers do what
   they are mostly for).
-- **Networking:** no IP fragment reassembly, no TCP window scaling or
-  selective acknowledgements, and IPv6 without duplicate address
+- **Networking:** no IP fragment reassembly, no TCP selective
+  acknowledgements (losses are recovered slowly), and IPv6 without duplicate address
   detection, MLD, privacy addresses or DHCPv6.  Wi-Fi at legacy rates
   (54 Mb/s) and WPA2-PSK only.
 - **The console:** its font has only Latin-1, and the shell takes every

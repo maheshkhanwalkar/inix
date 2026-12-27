@@ -8,14 +8,27 @@
  *   - segments that arrive early are kept until the gap is filled;
  *   - zero windows are probed;
  *   - acknowledgements are delayed to the end of each batch of received
- *     frames, so one acknowledges everything that came in together.
+ *     frames, so one acknowledges everything that came in together;
+ *   - window scaling (RFC 7323), so that more than 64 KiB can be in
+ *     flight.
  *
- * Not done: window scaling, timestamps, selective acknowledgements,
- * urgent data, keepalives.  Without window scaling a connection keeps
- * at most 64 KiB in flight each way.
+ * Not done: timestamps, selective acknowledgements, urgent data,
+ * keepalives.
  *
  * A connection is a socket with a TCB.  Its buffers are rings: sent
- * data stays in the send ring until acknowledged.
+ * data stays in the send ring until acknowledged.  Both start at 64
+ * KiB, which is all most connections need, and grow, up to 1 MiB, for
+ * those that move a lot:
+ *
+ *   - the receive ring, when the peer has sent most of a ring's worth
+ *     in a round trip while our reader keeps up (the ring is less than
+ *     half full): the window, not the reader, is what holds the peer
+ *     back (as Linux's receive buffer tuning judges it);
+ *   - the send ring, when a writer would wait for room in it and the
+ *     peer's window and the congestion window would both take more
+ *     than it holds.
+ *
+ * The window scale we offer is the one the largest ring needs.
  */
 #include <errno.h>
 #include <sys/epoll.h>
@@ -24,8 +37,9 @@
 #include <inix/sys.h>
 #include "inet.h"
 
-#define SB_SIZE       65536             /* send ring */
-#define RB_SIZE       65535             /* receive ring: the largest window */
+#define RING_MIN      65536             /* the rings' size at first */
+#define RING_MAX      (1 << 20)         /* and at most */
+#define WSCALE        5                 /* our window scale: 65535 << 5 > RING_MAX */
 #define SB_LOWAT      16384             /* a blocked writer waits for this much room */
 #define MSS_DEFAULT   536               /* when the peer does not say */
 #define RTO_INIT      1000              /* ms */
@@ -35,7 +49,7 @@
 #define SYN_RETRIES   5
 #define TIME_WAIT_MS  15000             /* (2 MSL, shortened) */
 #define FIN_WAIT_2_MS 60000             /* for a closed socket whose peer stays silent */
-#define OOO_MAX       64                /* segments kept that came early */
+#define OOO_MAX       1024              /* segments kept that came early */
 
 #define SEQ_LT(a, b)  ((int32_t)((a) - (b)) < 0)
 #define SEQ_LEQ(a, b) ((int32_t)((a) - (b)) <= 0)
@@ -68,10 +82,11 @@ struct tcb {
 	uint32_t snd_wnd, snd_wl1, snd_wl2;
 	uint32_t sb_seq;                /* sequence number of the first byte in the ring */
 	uint8_t *sb;
-	size_t sb_head, sb_len;
+	size_t sb_size, sb_head, sb_len;
 	bool fin_queued, fin_acked;
 	bool probe;                     /* send one byte into a zero window */
 	uint32_t mss;
+	uint8_t snd_scale, rcv_scale;   /* window scales: the peer's, ours (0: none) */
 	uint32_t cwnd, ssthresh;
 	int dupacks;
 
@@ -80,10 +95,12 @@ struct tcb {
 	uint32_t rcv_nxt;
 	uint32_t rcv_adv;               /* right edge of the window we advertised */
 	uint8_t *rb;
-	size_t rb_head, rb_len;
+	size_t rb_size, rb_head, rb_len;
 	bool fin_rcvd;
 	struct ooo *ooo;
 	int nooo;
+	uint32_t rcv_mark;              /* rcv_nxt at rcv_mark_at, to see how much came in */
+	uint64_t rcv_mark_at;           /* a round trip (0: not yet) */
 
 	/* Timers (ms since boot, 0: off) and round trip estimates. */
 	uint64_t rexmt_at;
@@ -163,7 +180,7 @@ unsigned tcp_poll(const struct socket *so)
 	unsigned ev = tp->rb_len || tp->fin_rcvd ? EPOLLIN : 0;
 	bool sending = !tp->fin_queued && (tp->state == TCPS_ESTABLISHED ||
 					   tp->state == TCPS_CLOSE_WAIT);
-	if (!sending || SB_SIZE - tp->sb_len >= SB_LOWAT)
+	if (!sending || tp->sb_size - tp->sb_len >= SB_LOWAT)
 		ev |= EPOLLOUT;
 	if (tp->fin_rcvd && !sending)
 		ev |= EPOLLHUP;
@@ -182,8 +199,8 @@ static struct tcb *tcb_new(struct socket *so, int state)
 	if (!tp)
 		return NULL;
 	if (state != TCPS_LISTEN) {
-		tp->sb = malloc(SB_SIZE);
-		tp->rb = malloc(RB_SIZE);
+		tp->sb = malloc(tp->sb_size = RING_MIN);
+		tp->rb = malloc(tp->rb_size = RING_MIN);
 		if (!tp->sb || !tp->rb) {
 			free(tp->sb);
 			free(tp->rb);
@@ -198,7 +215,7 @@ static struct tcb *tcb_new(struct socket *so, int state)
 	tp->sb_seq = tp->iss + 1;           /* the SYN comes first */
 	tp->mss = MSS_DEFAULT;
 	tp->rto = RTO_INIT;
-	tp->ssthresh = 65535;
+	tp->ssthresh = 1u << 30;            /* (as large as can be: RFC 5681) */
 	so->tcb = tp;
 	return tp;
 }
@@ -223,6 +240,26 @@ void tcp_free(struct socket *so)
 	free(tp->rb);
 	free(tp);
 	so->tcb = NULL;
+}
+
+/*
+ * Make a ring of size bytes, holding len from head, twice as large (up
+ * to RING_MAX), the data moved to its start.  False if it cannot grow.
+ */
+static bool ring_grow(uint8_t **ring, size_t *size, size_t *head, size_t len)
+{
+	size_t n = *size * 2;
+	uint8_t *new;
+	if (n > RING_MAX || !(new = malloc(n)))
+		return false;
+	size_t first = umin(len, *size - *head);
+	memcpy(new, *ring + *head, first);
+	memcpy(new + first, *ring, len - first);
+	free(*ring);
+	*ring = new;
+	*size = n;
+	*head = 0;
+	return true;
 }
 
 /* Our MSS: what fits the interface towards the peer. */
@@ -258,7 +295,7 @@ void tcp_flush(void)
 
 static uint32_t rcv_window(struct tcb *tp)
 {
-	uint32_t win = RB_SIZE - tp->rb_len;
+	uint32_t win = tp->rb_size - tp->rb_len;
 	/* Never take back what we advertised. */
 	if (SEQ_LT(tp->rcv_nxt + win, tp->rcv_adv))
 		win = tp->rcv_adv - tp->rcv_nxt;
@@ -273,32 +310,50 @@ static void tcp_send(struct tcb *tp, uint32_t seq, uint8_t flags, size_t off, si
 	if (!p)
 		return;
 	if (len) {
-		size_t start = (tp->sb_head + off) % SB_SIZE;
-		size_t first = umin(len, SB_SIZE - start);
+		size_t start = (tp->sb_head + off) % tp->sb_size;
+		size_t first = umin(len, tp->sb_size - start);
 		uint8_t *d = pkt_push(p, len);
 		memcpy(d, tp->sb + start, first);
 		memcpy(d + first, tp->sb, len - first);
 	}
 	size_t optlen = 0;
 	if (flags & TH_SYN) {
+		/* Our window scale (if a SYN-ACK, only if the peer offered one). */
+		if (tp->state == TCPS_SYN_SENT || tp->rcv_scale) {
+			uint8_t *o = pkt_push(p, 4);
+			o[0] = 1;       /* (no-op, to align it) */
+			o[1] = 3;       /* window scale */
+			o[2] = 3;
+			o[3] = WSCALE;
+			optlen += 4;
+		}
 		uint32_t mss = our_mss(so);
 		uint8_t *o = pkt_push(p, 4);
 		o[0] = 2;               /* maximum segment size */
 		o[1] = 4;
 		o[2] = mss >> 8;
 		o[3] = mss;
-		optlen = 4;
+		optlen += 4;
 	}
+	/*
+	 * The window, scaled (never in a SYN), rounded down: unless that
+	 * would take back some of what we advertised before, when up.
+	 */
 	uint32_t win = rcv_window(tp);
+	uint8_t scale = flags & TH_SYN ? 0 : tp->rcv_scale;
+	uint32_t field = umin(win >> scale, 65535);
+	if (SEQ_LT(tp->rcv_nxt + (field << scale), tp->rcv_adv))
+		field = umin((tp->rcv_adv - tp->rcv_nxt + (1u << scale) - 1) >> scale, 65535);
 	struct tcp_hdr *th = pkt_push(p, sizeof(*th));
 	*th = (struct tcp_hdr){ .sport = htons(so->lport), .dport = htons(so->fport),
 				.seq = htonl(seq), .ack = htonl(flags & TH_ACK ? tp->rcv_nxt : 0),
 				.off = (sizeof(*th) + optlen) / 4 << 4, .flags = flags,
-				.win = htons(win) };
+				.win = htons(field) };
 	th->sum = cksum_fold(cksum_add(cksum_pseudo(&so->laddr, &so->faddr, IPPROTO_TCP, p->len),
 				       p->data, p->len));
 	if (flags & TH_ACK) {
-		tp->rcv_adv = tp->rcv_nxt + win;
+		if (SEQ_GT(tp->rcv_nxt + (field << scale), tp->rcv_adv))
+			tp->rcv_adv = tp->rcv_nxt + (field << scale);
 		tp->ack_due = false;
 	}
 	ip_output(p, &so->laddr, &so->faddr, IPPROTO_TCP, so_via(so));
@@ -522,20 +577,20 @@ long tcp_read(struct socket *so, uint8_t *buf, size_t len, bool peek, bool waita
 		so->error = 0;
 		return err;                     /* 0 at the end */
 	}
-	if (waitall && more && tp->rb_len < len && len <= RB_SIZE)
+	if (waitall && more && tp->rb_len < len && len <= tp->rb_size)
 		return -EAGAIN;
 	size_t n = umin(tp->rb_len, len);
 	if (buf) {
-		size_t first = umin(n, RB_SIZE - tp->rb_head);
+		size_t first = umin(n, tp->rb_size - tp->rb_head);
 		memcpy(buf, tp->rb + tp->rb_head, first);
 		memcpy(buf + first, tp->rb, n - first);
 	}
 	if (!peek) {
-		tp->rb_head = (tp->rb_head + n) % RB_SIZE;
+		tp->rb_head = (tp->rb_head + n) % tp->rb_size;
 		tp->rb_len -= n;
 		/* Tell the peer when the window has opened up by enough. */
-		uint32_t open = RB_SIZE - tp->rb_len, adv = tp->rcv_adv - tp->rcv_nxt;
-		if (tp->state <= TCPS_FIN_WAIT_2 && open >= adv + umin(2 * tp->mss, RB_SIZE / 2))
+		uint32_t open = tp->rb_size - tp->rb_len, adv = tp->rcv_adv - tp->rcv_nxt;
+		if (tp->state <= TCPS_FIN_WAIT_2 && open >= adv + umin(2 * tp->mss, tp->rb_size / 2))
 			ack_later(tp);
 	}
 	return n;
@@ -554,12 +609,16 @@ long tcp_write(struct socket *so, const uint8_t *data, size_t len, bool force)
 	if (tp->fin_queued || (tp->state != TCPS_SYN_SENT && tp->state != TCPS_SYN_RECEIVED &&
 			       tp->state != TCPS_ESTABLISHED && tp->state != TCPS_CLOSE_WAIT))
 		return -EPIPE;
-	size_t room = SB_SIZE - tp->sb_len;
+	size_t room = tp->sb_size - tp->sb_len;
+	/* The writer would wait for a ring the network could empty faster: grow it. */
+	if (room < umin(len, SB_LOWAT) && tp->snd_wnd >= tp->sb_size && tp->cwnd >= tp->sb_size &&
+	    ring_grow(&tp->sb, &tp->sb_size, &tp->sb_head, tp->sb_len))
+		room = tp->sb_size - tp->sb_len;
 	if (room == 0 || (room < umin(len, SB_LOWAT) && !force))
 		return -EAGAIN;
 	size_t n = umin(len, room);
-	size_t tail = (tp->sb_head + tp->sb_len) % SB_SIZE;
-	size_t first = umin(n, SB_SIZE - tail);
+	size_t tail = (tp->sb_head + tp->sb_len) % tp->sb_size;
+	size_t first = umin(n, tp->sb_size - tail);
 	memcpy(tp->sb + tail, data, first);
 	memcpy(tp->sb, data + first, n - first);
 	tp->sb_len += n;
@@ -571,6 +630,7 @@ long tcp_write(struct socket *so, const uint8_t *data, size_t len, bool force)
 
 static void rtt_sample(struct tcb *tp, uint32_t rtt)
 {
+	rtt = umax(rtt, 1);                     /* (0 would read as none yet) */
 	if (!tp->srtt8) {
 		tp->srtt8 = rtt * 8;
 		tp->rttvar4 = rtt * 2;
@@ -625,9 +685,11 @@ void tcp_tick(void)
 
 /* -------------------------------------------------------------- input */
 
-/* The MSS option of a SYN, or the default. */
-static uint32_t parse_mss(const uint8_t *opt, size_t len)
+/* The options of a SYN: its MSS (or the default), and its window scale (-1: none). */
+static uint32_t parse_syn(const uint8_t *opt, size_t len, int *scale)
 {
+	uint32_t mss = MSS_DEFAULT;
+	*scale = -1;
 	for (size_t i = 0; i < len;) {
 		if (opt[i] == 0)
 			break;
@@ -638,14 +700,25 @@ static uint32_t parse_mss(const uint8_t *opt, size_t len)
 		if (i + 1 >= len || opt[i + 1] < 2 || i + opt[i + 1] > len)
 			break;
 		if (opt[i] == 2 && opt[i + 1] == 4)
-			return opt[i + 2] << 8 | opt[i + 3];
+			mss = opt[i + 2] << 8 | opt[i + 3];
+		else if (opt[i] == 3 && opt[i + 1] == 3)
+			*scale = opt[i + 2] > 14 ? 14 : opt[i + 2];     /* (RFC 7323: at most 14) */
 		i += opt[i + 1];
 	}
-	return MSS_DEFAULT;
+	return mss;
 }
 
-static void set_mss(struct tcb *tp, uint32_t peer)
+/* The peer's SYN: its MSS, and window scaling if both of us offered it. */
+static void syn_options(struct tcb *tp, const uint8_t *opt, size_t optlen)
 {
+	int scale;
+	uint32_t peer = parse_syn(opt, optlen, &scale);
+	if (scale >= 0) {
+		tp->snd_scale = scale;
+		tp->rcv_scale = WSCALE;
+	} else {
+		tp->snd_scale = tp->rcv_scale = 0;
+	}
 	tp->mss = umax(64, umin(peer, our_mss(tp->so)));
 	tp->cwnd = umin(4 * tp->mss, umax(2 * tp->mss, 4380));     /* RFC 3390 */
 }
@@ -653,9 +726,9 @@ static void set_mss(struct tcb *tp, uint32_t peer)
 /* Data in order: into the ring.  Returns the bytes taken. */
 static size_t rb_append(struct tcb *tp, const uint8_t *data, size_t len)
 {
-	len = umin(len, RB_SIZE - tp->rb_len);
-	size_t tail = (tp->rb_head + tp->rb_len) % RB_SIZE;
-	size_t first = umin(len, RB_SIZE - tail);
+	len = umin(len, tp->rb_size - tp->rb_len);
+	size_t tail = (tp->rb_head + tp->rb_len) % tp->rb_size;
+	size_t first = umin(len, tp->rb_size - tail);
 	memcpy(tp->rb + tail, data, first);
 	memcpy(tp->rb, data + first, len - first);
 	tp->rb_len += len;
@@ -683,6 +756,28 @@ static void fin_received(struct tcb *tp)
 		tp->rexmt_at = 0;
 		tp->close_at = now_ms + TIME_WAIT_MS;
 	}
+}
+
+/*
+ * Each round trip, whether the peer sent most of a ring's worth in it
+ * while the reader kept up: if so, the window holds it back, and the
+ * ring grows (when we scale windows, and have a round trip to go by).
+ */
+static void rcv_tune(struct tcb *tp)
+{
+	if (!tp->rcv_scale || !tp->srtt8)
+		return;
+	if (!tp->rcv_mark_at) {
+		tp->rcv_mark = tp->rcv_nxt;
+		tp->rcv_mark_at = now_ms;
+		return;
+	}
+	if (now_ms - tp->rcv_mark_at < umax(tp->srtt8 / 8, 1))
+		return;
+	if (tp->rcv_nxt - tp->rcv_mark >= tp->rb_size / 4 * 3 && tp->rb_len < tp->rb_size / 2)
+		ring_grow(&tp->rb, &tp->rb_size, &tp->rb_head, tp->rb_len);
+	tp->rcv_mark = tp->rcv_nxt;
+	tp->rcv_mark_at = now_ms;
 }
 
 /* Keep a segment that came early, in sequence order. */
@@ -765,7 +860,7 @@ static void listen_input(struct socket *l, const struct ip_rcv *r, const struct 
 	tp->rcv_nxt = tp->irs + 1;
 	tp->rcv_adv = tp->rcv_nxt;              /* nothing advertised yet */
 	tp->snd_wnd = ntohs(th->win);
-	set_mss(tp, parse_mss(opt, optlen));
+	syn_options(tp, opt, optlen);
 	tcp_output(tp, false);                  /* SYN, ACK */
 }
 
@@ -792,7 +887,7 @@ static void syn_sent_input(struct tcb *tp, const struct tcp_hdr *th, const uint8
 	tp->snd_wnd = ntohs(th->win);
 	tp->snd_wl1 = seq;
 	tp->snd_wl2 = ack;
-	set_mss(tp, parse_mss(opt, optlen));
+	syn_options(tp, opt, optlen);
 	if (tp->retries == 0)
 		rtt_sample(tp, now_ms - (tp->rexmt_at - tp->rto));
 	tp->retries = 0;
@@ -855,7 +950,7 @@ static bool ack_input(struct tcb *tp, uint32_t seq, uint32_t ack, uint32_t win, 
 		size_t data = umin(acked, tp->sb_len);
 		if (SEQ_LT(tp->snd_una, tp->sb_seq))
 			data = umin(data, acked - (tp->sb_seq - tp->snd_una));
-		tp->sb_head = (tp->sb_head + data) % SB_SIZE;
+		tp->sb_head = (tp->sb_head + data) % tp->sb_size;
 		tp->sb_len -= data;
 		tp->sb_seq += data;
 		if (tp->fin_queued && SEQ_GT(ack, tp->sb_seq + tp->sb_len))
@@ -907,7 +1002,7 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 	size_t optlen = hl - sizeof(*th);
 	uint8_t *payload = data + hl;
 	size_t plen = len - hl;
-	uint32_t seq = ntohl(th->seq), ack = ntohl(th->ack), win = ntohs(th->win);
+	uint32_t seq = ntohl(th->seq), ack = ntohl(th->ack), win;
 	uint8_t flags = th->flags;
 
 	struct socket *so = lookup(ip, ntohs(th->sport), ntohs(th->dport));
@@ -917,6 +1012,7 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 	}
 	struct tcb *tp = so->tcb;
 	tp->heard_at = now_ms;
+	win = ntohs(th->win) << (flags & TH_SYN ? 0 : tp->snd_scale);
 	if (tp->state == TCPS_LISTEN) {
 		listen_input(so, ip, th, opt, optlen, plen);
 		return;
@@ -937,7 +1033,7 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 
 	/* Trim the segment to the window. */
 	bool fin = flags & TH_FIN;
-	uint32_t rwnd = RB_SIZE - tp->rb_len;
+	uint32_t rwnd = tp->rb_size - tp->rb_len;
 	int32_t dup = tp->rcv_nxt - seq;
 	if (flags & TH_SYN) {
 		ack_later(tp);                  /* a SYN now is old, or an attack */
@@ -989,6 +1085,8 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 		tp->snd_wnd = win;
 		tp->snd_wl1 = seq;
 		tp->snd_wl2 = ack;
+		if (tp->retries == 0 && tp->rexmt_at)
+			rtt_sample(tp, now_ms - (tp->rexmt_at - tp->rto));     /* (our SYN, ACK's) */
 		tp->retries = 0;
 		tp->rexmt_at = 0;
 		struct socket *l = so->listener;
@@ -1036,6 +1134,7 @@ void tcp_input(const struct ip_rcv *ip, uint8_t *data, size_t len)
 		if (seq == tp->rcv_nxt) {
 			rb_append(tp, payload, plen);
 			ooo_drain(tp);
+			rcv_tune(tp);
 			ack_later(tp);
 			readable = true;
 		} else {

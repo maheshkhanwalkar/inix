@@ -94,6 +94,7 @@ TCP (`tcp.c`, RFC 9293) implements:
 - retransmission timeouts from measured round trips, with exponential
   backoff (RFC 6298);
 - slow start, congestion avoidance and fast retransmit (RFC 5681);
+- window scaling (RFC 7323), so more than 64 KiB can be in flight;
 - Nagle's algorithm, off with `TCP_NODELAY`;
 - out-of-order segments, kept until the gap fills;
 - zero-window probes;
@@ -101,10 +102,23 @@ TCP (`tcp.c`, RFC 9293) implements:
 - acknowledgements delayed to the end of each batch of received
   frames, so a burst is acknowledged once.
 
-A connection's send and receive buffers are rings of 64 KiB.  Sent data
-stays in the send ring until acknowledged.  The window advertised is
-the free space in the receive ring, and never shrinks below what was
-last advertised.
+A connection's send and receive buffers are rings.  Sent data stays in
+the send ring until acknowledged.  The window advertised is the free
+space in the receive ring, and never shrinks below what was last
+advertised.
+
+The rings start at 64 KiB, which is all most connections need, and
+grow, doubling up to 1 MiB, for connections that move a lot.  The
+receive ring grows when, in one round trip, the peer has sent at least
+three quarters of the ring while the reader kept it less than half
+full: the window, not the reader, is then what holds the peer back.
+This is how Linux tunes its receive buffers; the round trip comes from
+the connection's own estimate, which the handshake starts.  The send
+ring grows when a writer would wait for room and both the peer's
+window and the congestion window would take more than it holds.  Our
+window scale is 5, the one a 1 MiB ring needs; a peer that does not
+offer scaling gets windows of at most 64 KiB, and the receive ring then
+stays as it is.
 
 `netstat -v` reports each connection's state from inside TCP
 (`tcp_info`): both windows, the data in flight against the congestion
@@ -126,12 +140,19 @@ one, and one that loses, reorders and duplicates frames:
     # jail -a 10.0.2.64/24 -L loss=5%,reorder=5%,dup=2%,seed=1 -n /tests /tests/tcptest -s 7800 -k 4 &
     # /tests/tcptest -n 4 -b 300000 10.0.2.64 7800
 
+`-m send` and `-m recv` move data one way only, the far end checking
+it, which is how to measure throughput:
+
+| One way, 8 MB, one connection | 64 KiB windows | Scaled windows |
+|---|---|---|
+| 20 ms round trip | 2.2 MB/s | 6.3 MB/s |
+| 50 ms round trip | 0.89 MB/s | 2.6 MB/s |
+| 1% loss, 20 ms round trip | 0.36 MB/s | 0.35 MB/s |
+
 ### 16.3.5. What is not done
 
 - IP fragments are dropped, and inet never sends any (it sets "don't
   fragment").
-- TCP window scaling, so at most 64 KiB is in flight each way per
-  connection; over a long path this, not the link, limits throughput.
 - TCP timestamps, selective acknowledgements, urgent data and
   keepalives.  Without SACK, losses are mostly recovered by timeout,
   which is slow.
