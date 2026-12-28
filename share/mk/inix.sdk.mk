@@ -6,9 +6,11 @@
 #
 # Inix's C library is musl, and its system interface is reached through
 # musl's Linux one, so to clang Inix is a Linux with musl: the target is
-# <arch>-inix-linux-musl, and programs are linked statically, by lld,
-# with compiler-rt's builtins and (C++) libc++, whose archive holds
-# libc++abi and libunwind as well.  The SDK is laid out as the tools are
+# <arch>-inix-linux-musl, and programs are position independent,
+# linked by lld against libc.so (which is the dynamic linker as well,
+# /lib/ld-musl-<arch>.so.1: share/doc/libc.md), or statically with
+# -static, with compiler-rt's builtins and (C++) libc++, whose archive
+# holds libc++abi and libunwind as well.  The SDK is laid out as the tools are
 # installed on Inix, in /local:
 #
 #   bin/<triple>.cfg            clang's options for the target (which a
@@ -19,8 +21,8 @@
 #                               lib/<triple>/libclang_rt.builtins.a
 #   sysroot/usr/include         musl's headers, <inix/...>, <inix/sys/...>
 #                               and <machine/...>
-#   sysroot/usr/lib             crt1.o (our crt0), libc.a, and musl's empty
-#                               libm.a, libpthread.a, ...
+#   sysroot/usr/lib             crt1.o and Scrt1.o (our crt0), libc.so,
+#                               libc.a, and musl's empty libm.a, ...
 #   include, lib, ...           the ports' (built with port.sh), libc++'s
 #                               among them
 #
@@ -46,7 +48,7 @@ SDK_TOOLS   := ar nm ranlib strip objcopy objdump readelf size strings
 # every compilation, as GCC has it on Linux; clang has it only for glibc.
 SDK_CFG_FLAGS := --target=$(SDK_TRIPLE) --sysroot=<CFGDIR>/../sysroot \
 	--gcc-toolchain=<CFGDIR>/../sysroot/usr -D__inix__ \
-	-include stdc-predef.h -static \
+	-include stdc-predef.h \
 	-fuse-ld=lld --rtlib=compiler-rt --unwindlib=none -stdlib=libc++ \
 	-stdlib++-isystem<CFGDIR>/../include/c++/v1 -idirafter<CFGDIR>/../include \
 	-L<CFGDIR>/../lib \
@@ -55,7 +57,7 @@ SDK_CFG_FLAGS := --target=$(SDK_TRIPLE) --sysroot=<CFGDIR>/../sysroot \
 $(SDK)/bin/$(SDK_TRIPLE).cfg: share/mk/inix.sdk.mk $(CONFIG)
 	@mkdir -p $(dir $@)
 	@echo "  GEN     $@"
-	$(Q){ echo "# Inix programs: musl's Linux, linked statically by lld, with LLVM's runtimes."; \
+	$(Q){ echo "# Inix programs: musl's Linux, linked by lld, with LLVM's runtimes."; \
 	      for f in $(foreach f,$(SDK_CFG_FLAGS),'$(f)'); do echo "$$f"; done; } > $@
 
 # On the host: clang, with the SDK's configuration and its runtime (and
@@ -97,22 +99,27 @@ $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 	$(Q)cp -R $(LIBRESSL)/include/openssl $(LIBRESSL)/include/tls.h $(dir $@)
 	$(Q)touch $@
 
-# Libraries: libc, our crt0 as crt1.o (with empty crti.o and crtn.o, as
-# the C library runs the constructors), musl's empty archives, so that
-# -lm, -lpthread, ... link, and the base system's LibreSSL (-ltls -lssl
-# -lcrypto).
+# Libraries: libc, shared and static, our crt0 as crt1.o and Scrt1.o
+# (position independent programs': it is both), with empty crti.o and
+# crtn.o, as the C library runs the constructors, musl's empty archives,
+# so that -lm, -lpthread, ... link, and the base system's LibreSSL
+# (-ltls -lssl -lcrypto; static, but position independent).
 SDK_EMPTY_LIBS := m pthread rt dl util xnet crypt resolv
 SDK_BASE_LIBS := crypto ssl tls
-SDK_LIBS := $(SDK_SYSROOT)/usr/lib/libc.a $(SDK_SYSROOT)/usr/lib/crt1.o \
+SDK_LIBS := $(SDK_SYSROOT)/usr/lib/libc.a $(SDK_SYSROOT)/usr/lib/libc.so \
+	$(SDK_SYSROOT)/usr/lib/crt1.o $(SDK_SYSROOT)/usr/lib/Scrt1.o \
 	$(SDK_SYSROOT)/usr/lib/crti.o $(SDK_SYSROOT)/usr/lib/crtn.o \
 	$(foreach l,$(SDK_EMPTY_LIBS) $(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a)
 $(SDK_SYSROOT)/usr/lib/libc.a: $(LIBC_A)
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
+$(SDK_SYSROOT)/usr/lib/libc.so: $(LIBC_SO)
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
 $(foreach l,$(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a): $(SDK_SYSROOT)/usr/lib/%.a: $(O)/lib/%.a
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
-$(SDK_SYSROOT)/usr/lib/crt1.o: $(CRT0)
+$(SDK_SYSROOT)/usr/lib/crt1.o $(SDK_SYSROOT)/usr/lib/Scrt1.o: $(CRT0)
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 $(SDK_SYSROOT)/usr/lib/crti.o $(SDK_SYSROOT)/usr/lib/crtn.o $(SDK_RT)/clang_rt.crtbegin.o \
@@ -124,14 +131,15 @@ $(SDK_SYSROOT)/usr/lib/lib%.a:
 	$(Q)rm -f $@ && $(SDK_AR) rcs $@
 
 # compiler-rt's builtins (contrib/compiler-rt), built by clang for the
-# target whatever compiler builds Inix.  For Linux, as clang sees the
+# target whatever compiler builds Inix; position independent, for
+# shared libraries as well as programs.  For Linux, as clang sees the
 # target, a few want the C library's headers (clear_cache.c's assert.h).
 SDK_CRT_OBJS := $(patsubst %,$(O)/sdk-crt/%.o,$(CRT_SRCS))
 $(O)/sdk-crt/%.c.o: %.c | $(SDK_SYSROOT)/usr/include/.stamp
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(SDK_CLANG) --target=$(SDK_TRIPLE) -std=c11 -O2 -ffreestanding -fno-builtin \
-		-fvisibility=hidden -fomit-frame-pointer -fno-pic \
+		-fvisibility=hidden -fomit-frame-pointer -fPIC \
 		$(if $(filter aarch64,$(MACHINE_ARCH)),-mno-outline-atomics) \
 		-nostdinc -isystem $(SDK_RESDIR)/include -isystem $(SDK_SYSROOT)/usr/include \
 		-I$(CRT_DIR) -w -c $< -o $@

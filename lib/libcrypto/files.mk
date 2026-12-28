@@ -10,7 +10,8 @@ LIBRESSL_ARCH := $(if $(filter x86_64,$(MACHINE_ARCH)),amd64,$(MACHINE_ARCH))
 #
 # LibreSSL is built as for Linux with musl, as the SDK builds programs
 # (-D__linux__ -D__inix__): clang, as Inix's compiler, says neither.
-LIBRESSL_CFLAGS := -w -D__linux__ -D__inix__ -DLIBRESSL_INTERNAL -DOPENSSL_NO_HW_PADLOCK \
+# Position independent, as the SDK's programs are, which link with it.
+LIBRESSL_CFLAGS := -fPIE -w -D__linux__ -D__inix__ -DLIBRESSL_INTERNAL -DOPENSSL_NO_HW_PADLOCK \
 	-D__BEGIN_HIDDEN_DECLS= -D__END_HIDDEN_DECLS= \
 	-D_DEFAULT_SOURCE -D_BSD_SOURCE -D_GNU_SOURCE -D_POSIX_SOURCE \
 	$(addprefix -DHAVE_,ARPA_NAMESER_H ASPRINTF CLOCK_GETTIME ENDIAN_H ERR_H EXPLICIT_BZERO \

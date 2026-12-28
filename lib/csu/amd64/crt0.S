@@ -16,7 +16,7 @@ _start:
 	testq	%rdi, %rdi
 	jz	1f
 	movq	main@GOTPCREL(%rip), %rdx
-	call	__libc_start            /* (block, length, main) */
+	call	__libc_start@PLT        /* (block, length, main) */
 	ud2                             /* __libc_start never returns */
 1:	movq	main@GOTPCREL(%rip), %rdi
 	movl	(%rsp), %esi            /* argc */
@@ -25,7 +25,7 @@ _start:
 	xorl	%ecx, %ecx
 	xorl	%r8d, %r8d
 	xorl	%r9d, %r9d
-	call	__libc_start_main       /* (main, argc, argv, 0, 0, 0) */
+	call	__libc_start_main@PLT   /* (main, argc, argv, 0, 0, 0) */
 	ud2
 
 	.section .note.GNU-stack, "", @progbits

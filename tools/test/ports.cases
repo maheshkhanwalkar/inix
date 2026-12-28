@@ -94,6 +94,12 @@ $ cc --version | head -n 2
 $ echo '#include <stdio.h>' > /tmp/hello.c; echo 'int main(void) { puts("hello, inix"); return 0; }' >> /tmp/hello.c
 $ cc -O2 -Wall -o /tmp/hello /tmp/hello.c && /tmp/hello
 ^hello, inix$
+# Linked against libc.so by default; statically with -static.
+$ readelf -l /tmp/hello | grep -o 'interpreter: [^]]*'
+^interpreter: /lib/ld-musl-(x86_64|aarch64)\.so\.1$
+$ cc -static -o /tmp/hello3 /tmp/hello.c && /tmp/hello3 && readelf -l /tmp/hello3 | grep -c INTERP
+^hello, inix$
+^0$
 $ cc -c -o /tmp/hello.o /tmp/hello.c && ld.lld --version && clang -o /tmp/hello2 /tmp/hello.o && /tmp/hello2
 ^LLD 22\.1\.8
 ^hello, inix$

@@ -231,9 +231,11 @@ as `/lib/ld-musl-<arch>.so.1`, a link to it (`x86_64`, `aarch64`).
   the server loop's held answer (`lib/libc/inix/server.c`), and whether
   a thread is inside a cancellation point (`dispatch.c`).  The build
   fails if libc.so has any.
-- **Building one** (`tools/test/files.mk`, for `/tests/dyntest`):
-  compile with `-fPIC`, and link with `crt0`, `-pie`,
-  `--dynamic-linker /lib/ld-musl-<arch>.so.1` and `-lc` against
+- **Building one.**  The SDK's clang (Chapter 9) links programs so by
+  default: the ports' are, and those built on Inix with its clang
+  (`-static` for a static one).  In this tree (`tools/test/files.mk`,
+  for `/tests/dyntest`): compile with `-fPIC`, and link with `crt0`,
+  `-pie`, `--dynamic-linker /lib/ld-musl-<arch>.so.1` and `-lc` against
   `$(O)/lib/libc.so`.
 
 Each process has its own copy of each library's pages, as each has of a

@@ -308,7 +308,8 @@ default_configure() {
 		cmake -S "$wrksrc" -B "$builddir" -G Ninja $tc -DCMAKE_BUILD_TYPE=Release \
 			-DCMAKE_INSTALL_PREFIX=$PREFIX $cmake_args ;;
 	meson)
-		# (Static libraries: there are no shared ones yet.)
+		# (Static libraries, as the ports' are: programs link
+		# libc.so alone.)
 		[ $MODE = cross ] || die "$origin: Meson ports are built with the SDK"
 		meson_cross
 		env CFLAGS="$CFLAGS" CXXFLAGS="$CXXFLAGS" meson setup "$builddir" "$wrksrc" \

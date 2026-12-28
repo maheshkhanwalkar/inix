@@ -16,7 +16,8 @@ run_depends="devel/libcxx devel/sysroot"
 # by the name it is run as (LLVM_TOOL_LLVM_DRIVER_BUILD), for Inix's
 # machine alone (patches/driver-cc.patch: cc, c++ and cpp too; and
 # with BINUTILS_SYMLINKS, ar, nm, strip, ...).  The driver tools Inix
-# has no use for are left out.
+# has no use for are left out.  Static (-static: the SDK's programs are
+# linked against libc.so otherwise), as it is not position independent.
 # Cross, the TableGens are built for the host first (the NATIVE build),
 # with the host's compiler.  Clang reads its options from
 # /local/etc/clang/<triple>.cfg: run through /bin (a union of
@@ -29,7 +30,7 @@ clangv=${version%%.*}
 cmake_args="-DLLVM_ENABLE_PROJECTS=clang;lld -DLLVM_TARGETS_TO_BUILD=$targets \
 	-DLLVM_HOST_TRIPLE=$TRIPLE -DLLVM_DEFAULT_TARGET_TRIPLE=$TRIPLE \
 	-DLLVM_TOOL_LLVM_DRIVER_BUILD=ON -DLLVM_INSTALL_BINUTILS_SYMLINKS=ON \
-	-DLLVM_ENABLE_PIC=OFF \
+	-DLLVM_ENABLE_PIC=OFF -DCMAKE_EXE_LINKER_FLAGS=-static \
 	-DLLVM_ENABLE_PLUGINS=OFF -DCLANG_PLUGIN_SUPPORT=OFF \
 	-DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
 	-DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF \

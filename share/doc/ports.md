@@ -169,9 +169,10 @@ scripts work with `--host`.  What to watch for:
 - **epoll sets after `fork`.**  `fork`, `vfork` and `exec` are as on
   Unix, but an epoll set is each process's own after a fork, rather
   than one instance shared (Chapter 19).
-- **Static linking only.**  There are no shared libraries and no
-  `dlopen`.  `devel/pkgconf`'s `pkg-config` gives static link flags by
-  default.
+- **Shared libc only.**  Programs are linked against libc.so, the
+  dynamic linker too (Section 19.5.3); the ports' own libraries are
+  static, and `devel/pkgconf`'s `pkg-config` gives static link flags by
+  default.  `-static` links a program statically, as `devel/llvm` is.
 - **Missing Linux interfaces.**  `eventfd`, `signalfd`, `timerfd` and
   `inotify` are absent; `epoll` works.  `ports/Mk/config.site` tells
   configure scripts so.

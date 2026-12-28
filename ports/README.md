@@ -23,8 +23,9 @@ in `/bin`.
 Ports are built on the host with the SDK, `make sdk`: clang and lld
 from the host, and Inix's headers, C library and compiler runtime.  The
 SDK's compiler is `$(O)/sdk/bin/<arch>-inix-linux-musl-clang`.  Clang
-sees Inix as Linux with musl: programs are static, and configure
-scripts work with `--host`.
+sees Inix as Linux with musl: programs are linked against libc.so (the
+ports' own libraries are static), and configure scripts work with
+`--host`.
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
     make host-tools             CMake, Meson and Ninja (for ports that use them;
@@ -145,9 +146,13 @@ package removes the one of its name installed before.
   its parent (a server's worker, privilege separation) must be changed
   to spawn it (`devel/bmake`'s `patches/spawn.patch`).  `exec` without
   `fork` runs the program as a new process and ends as it does.
-- Programs are static.  There are no shared libraries, so no `dlopen`.
-  `devel/pkgconf`'s `pkg-config` gives the flags for linking statically
-  (with a library's own libraries) without `--static`.
+- Programs are position independent and linked against libc.so, which
+  is the dynamic linker too (`/lib/ld-musl-<arch>.so.1`); `-static`
+  links one statically (`devel/llvm` is).  The ports' libraries are
+  static (`--disable-shared` and the like), so `devel/pkgconf`'s
+  `pkg-config` gives the flags for linking statically (with a library's
+  own libraries) without `--static`.  `dlopen` works, but no port has a
+  shared library to open yet.
 - musl has Linux's `eventfd`, `signalfd`, `timerfd` and `inotify`, which
   Inix has not (`Mk/config.site` says so to configure scripts); `epoll`
   works.
