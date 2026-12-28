@@ -101,7 +101,7 @@ static void start_init(void)
 	struct thread *td = thread_alloc(p, "init", PRIO_DRIVER);
 	if (!td)
 		panic("cannot create init's thread");
-	cpu_thread_set_user(td, entry, sp, 0, 0);
+	cpu_thread_set_user(td, entry, sp, sp, 0);    /* (an empty startup block: never NULL) */
 	sched_add(td);
 }
 

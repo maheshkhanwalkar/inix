@@ -1,10 +1,15 @@
 /*
  * Start-up: crt0's _start calls __libc_start with the startup block
- * (startup.h) its parent passed.  The arguments and environment become
- * what a Linux process finds on its stack, the auxiliary vector after
- * them, for musl's __libc_start_main; once musl is ready (TLS, stdio,
- * constructors), the descriptors and working directory are set and
- * main runs.
+ * (startup.h) its parent passed, and main.  The arguments and
+ * environment become what a Linux process finds on its stack, the
+ * auxiliary vector after them, for musl's __libc_start_main; once musl
+ * is ready (TLS, stdio, constructors), the descriptors and working
+ * directory are set and main runs.
+ *
+ * A program that names the dynamic linker (libc.so) is started by it
+ * instead (lib/libc/ldso): it takes the startup block the same way
+ * (__inix_dl_startup), before it opens the program and its libraries,
+ * and starts the program as Linux does.
  */
 #include <elf.h>
 #include <errno.h>
@@ -18,10 +23,10 @@
 #include "lx.h"
 #include "startup.h"
 
-int main(int argc, char **argv, char **envp);
+static int (*main_fn)(int, char **, char **);
 int __libc_start_main(int (*)(int, char **, char **), int, char **,
 		      void (*)(void), void (*)(void), void (*)(void));
-extern const Elf64_Ehdr __ehdr_start;   /* (the linker's: the headers are mapped) */
+extern const Elf64_Ehdr __ehdr_start __attribute__((visibility("hidden")));  /* (the linker's) */
 
 int __ns_handle, __boot_handle;
 int __log_handle;                       /* to write to the kernel's message buffer; 0: none */
@@ -37,8 +42,27 @@ int startup_handle(const char *name)
 	return -ENOENT;
 }
 
-/* With musl ready: the descriptors we were given, and where we are. */
-static int start_main(int argc, char **argv, char **envp)
+/* The startup block's handles: our namespace, the boot and log handles. */
+static void take_handles(const void *start, size_t len)
+{
+	const struct startup_hdr *h = start;
+	if (len < sizeof(*h) || h->magic != STARTUP_MAGIC) {
+		__log_handle = KLOG_HANDLE_INIT;        /* (the first process: the kernel's) */
+		return;
+	}
+	block = h;
+	named = (const void *)((const struct startup_fd *)(h + 1) + h->nfds);
+	int ns = startup_handle("ns"), boot = startup_handle("boot");
+	__ns_handle = ns > 0 ? ns : 0;          /* our namespace (path.c) */
+	if (ns > 0)
+		sys_proc_setns(ns);             /* (for /proc/N/ns) */
+	__boot_handle = boot > 0 ? boot : 0;
+	int log = startup_handle("log");
+	__log_handle = log > 0 ? log : 0;
+}
+
+/* With musl ready: the descriptors we were given, where we are, our signals. */
+static void take_rest(void)
 {
 	if (block) {
 		const struct startup_fd *fds = (const void *)(block + 1);
@@ -72,12 +96,26 @@ static int start_main(int argc, char **argv, char **envp)
 				fd_install_at(of_new_klog(log, fd), fd, false);
 		}
 	}
-	return main(argc, argv, envp);
 }
 
-_Noreturn void __libc_start(void *start, size_t len);
+static int start_main(int argc, char **argv, char **envp)
+{
+	take_rest();
+	return main_fn(argc, argv, envp);
+}
 
-void __libc_start(void *start, size_t len)
+/* The dynamic linker's (lib/libc/ldso): all of it at once, musl being ready enough. */
+__attribute__((visibility("hidden"))) void __inix_dl_startup(const void *start, size_t len);
+
+void __inix_dl_startup(const void *start, size_t len)
+{
+	take_handles(start, len);
+	take_rest();
+}
+
+_Noreturn void __libc_start(void *start, size_t len, int (*main)(int, char **, char **));
+
+void __libc_start(void *start, size_t len, int (*main)(int, char **, char **))
 {
 	const struct startup_hdr *h = start;
 	const uint32_t *offs = NULL;
@@ -86,21 +124,12 @@ void __libc_start(void *start, size_t len)
 	struct cred cr;
 	uint64_t random[2];
 
-	if (len >= sizeof(*h) && h->magic == STARTUP_MAGIC) {
-		block = h;
-		named = (const void *)((const struct startup_fd *)(h + 1) + h->nfds);
+	main_fn = main;
+	take_handles(start, len);
+	if (block) {
 		offs = (const void *)(named + h->nhandles);
 		argc = h->argc;
 		envc = h->envc;
-		int ns = startup_handle("ns"), boot = startup_handle("boot");
-		__ns_handle = ns > 0 ? ns : 0;          /* our namespace (path.c) */
-		if (ns > 0)
-			sys_proc_setns(ns);             /* (for /proc/N/ns) */
-		__boot_handle = boot > 0 ? boot : 0;
-		int log = startup_handle("log");
-		__log_handle = log > 0 ? log : 0;
-	} else {
-		__log_handle = KLOG_HANDLE_INIT;        /* (the first process: the kernel's) */
 	}
 	sys_getcred(&cr);
 	sys_getrandom(random, sizeof(random));

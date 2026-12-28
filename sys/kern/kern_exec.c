@@ -2,7 +2,11 @@
  * Loading ELF executables: into a new process (spawn), or into the
  * caller in place of what it runs (spawn with SPAWN_EXEC: exec).
  *
- * Images are static, non-PIE ELF64 executables.  Each PT_LOAD segment
+ * Images are ELF64 executables: static ones (ET_EXEC), at their own
+ * addresses below the mmap area, or position independent ones (ET_DYN)
+ * at its bottom.  The latter is for the dynamic linker, which libc runs
+ * for a program that names one, as it runs a script's interpreter, and
+ * which loads the program itself.  Each PT_LOAD segment
  * becomes an anonymous region whose file contents are copied straight
  * from the source address space (a parent process, or the initrd in
  * kernel memory for init).
@@ -47,13 +51,17 @@ int exec_load(struct vmspace *to, struct vmspace *src, uintptr_t image, size_t l
 	if ((err = read_src(src, image, len, 0, &eh, sizeof(eh))))
 		return err;
 	if (eh.e_magic != ELF_MAGIC || eh.e_class != ELFCLASS64 ||
-	    eh.e_data != ELFDATA2LSB || eh.e_type != ET_EXEC ||
+	    eh.e_data != ELFDATA2LSB || (eh.e_type != ET_EXEC && eh.e_type != ET_DYN) ||
 	    eh.e_machine != ELF_MACHINE_NATIVE || eh.e_phentsize != sizeof(Elf64_Phdr) ||
 	    eh.e_phnum > MAX_PHDRS)
 		return -ENOEXEC;
 	if ((err = read_src(src, image, len, eh.e_phoff, ph, eh.e_phnum * sizeof(ph[0]))))
 		return err;
 
+	/* Where the image's address 0 goes, and what it must stay below. */
+	vaddr_t base = eh.e_type == ET_DYN ? USER_MMAP_BASE : 0;
+	vaddr_t limit = eh.e_type == ET_DYN ? USER_STACK_TOP - STACK_MAX - SPAWN_MAX_STARTUP :
+					      USER_MMAP_BASE;
 	for (int i = 0; i < eh.e_phnum; i++) {
 		if (ph[i].p_type != PT_LOAD || ph[i].p_memsz == 0)
 			continue;
@@ -62,22 +70,24 @@ int exec_load(struct vmspace *to, struct vmspace *src, uintptr_t image, size_t l
 		int prot = (ph[i].p_flags & PF_R ? VM_PROT_READ : 0) |
 			   (ph[i].p_flags & PF_W ? VM_PROT_WRITE : 0) |
 			   (ph[i].p_flags & PF_X ? VM_PROT_EXECUTE : 0);
-		vaddr_t start = ALIGN_DOWN(ph[i].p_vaddr, PAGE_SIZE);
-		vaddr_t end = ALIGN_UP(ph[i].p_vaddr + ph[i].p_memsz, PAGE_SIZE);
-		if (end <= start || end > USER_MMAP_BASE)
+		if (ph[i].p_vaddr >= limit - base || ph[i].p_memsz > limit - base - ph[i].p_vaddr)
+			return -ENOEXEC;
+		vaddr_t start = ALIGN_DOWN(base + ph[i].p_vaddr, PAGE_SIZE);
+		vaddr_t end = ALIGN_UP(base + ph[i].p_vaddr + ph[i].p_memsz, PAGE_SIZE);
+		if (end <= start)
 			return -ENOEXEC;
 		if ((err = vm_map_anon(to, &start, end - start, prot)))
 			return err;
 		if (ph[i].p_offset > len || ph[i].p_filesz > len - ph[i].p_offset)
 			return -ENOEXEC;
 		/* Segments may be read-only; the kernel writes through the direct map. */
-		if ((err = vm_copy_init(to, ph[i].p_vaddr, src,
+		if ((err = vm_copy_init(to, base + ph[i].p_vaddr, src,
 				   image + ph[i].p_offset, ph[i].p_filesz)))
 			return err;
 	}
-	if (eh.e_entry >= USER_TOP)
+	if (eh.e_entry >= limit - base)
 		return -ENOEXEC;
-	*entry = eh.e_entry;
+	*entry = base + eh.e_entry;
 	return 0;
 }
 
