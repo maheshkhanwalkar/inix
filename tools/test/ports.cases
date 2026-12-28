@@ -122,6 +122,12 @@ $ echo '#include <iostream>' > /tmp/t.cc; echo '#include <stdexcept>' >> /tmp/t.
 $ echo 'int main() { try { throw std::runtime_error("thrown"); } catch (std::exception &e) { std::cout << "caught " << e.what() << std::endl; } }' >> /tmp/t.cc
 $ c++ -std=c++20 -O2 -o /tmp/t /tmp/t.cc && /tmp/t
 ^caught thrown$
+# libc++ shared (/local/lib/libc++.so.1), or static with -static.
+$ readelf -d /tmp/t | grep -o 'libc++\.so[.0-9]*'
+^libc\+\+\.so\.1$
+$ c++ -static -std=c++20 -o /tmp/ts /tmp/t.cc && /tmp/ts && readelf -d /tmp/ts | grep -c NEEDED
+^caught thrown$
+^0$
 
 == bzip2 and zstd (archivers/bzip2, archivers/zstd)
 $ seq 1 20000 > /tmp/n; bzip2 -k /tmp/n && bzip2 -t /tmp/n.bz2 && bzcat /tmp/n.bz2 | cmp - /tmp/n && echo bzip2 same

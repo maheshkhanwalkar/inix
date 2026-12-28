@@ -11,17 +11,22 @@ extract_only="$src/runtimes $src/cmake $src/libcxx $src/libcxxabi $src/libunwind
 wrksrc=$src/runtimes
 style=cmake
 
-# One static archive, libc++.a, holding libc++abi and libunwind too: all
-# that -stdlib=libc++ links.  (The SDK finds it in /local/include/c++/v1
-# and /local/lib.)  -nostdlib++, so that CMake's checks link C++ programs
-# before there is a libc++ (as the libraries themselves are linked).
+# libc++, holding libc++abi and libunwind too: all that -stdlib=libc++
+# links.  A shared library, libc++.so.1, which programs link by default,
+# and a static archive, libc++.a, for -static (devel/llvm); both position
+# independent.  (The SDK finds them in /local/include/c++/v1 and
+# /local/lib; programs find libc++.so.1 in /local/lib.)  -nostdlib++, so
+# that CMake's checks link C++ programs before there is a libc++ (as the
+# libraries themselves are linked).
 CXXFLAGS="$CXXFLAGS -nostdlib++"
 cmake_args="-DLLVM_ENABLE_RUNTIMES=libunwind;libcxxabi;libcxx \
 	-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF -DLLVM_INCLUDE_TESTS=OFF \
 	-DLIBCXX_INCLUDE_TESTS=OFF -DLIBCXX_INCLUDE_BENCHMARKS=OFF \
 	-DLIBCXXABI_INCLUDE_TESTS=OFF -DLIBUNWIND_INCLUDE_TESTS=OFF \
-	-DLIBCXX_ENABLE_SHARED=OFF -DLIBCXXABI_ENABLE_SHARED=OFF \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DLIBCXX_ENABLE_SHARED=ON -DLIBCXXABI_ENABLE_SHARED=OFF \
 	-DLIBUNWIND_ENABLE_SHARED=OFF \
+	-DLIBCXX_STATICALLY_LINK_ABI_IN_SHARED_LIBRARY=ON \
 	-DLIBCXX_HAS_MUSL_LIBC=ON -DLIBCXX_CXX_ABI=libcxxabi \
 	-DLIBCXX_USE_COMPILER_RT=ON -DLIBCXXABI_USE_COMPILER_RT=ON \
 	-DLIBUNWIND_USE_COMPILER_RT=ON \

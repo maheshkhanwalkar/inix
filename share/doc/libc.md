@@ -238,8 +238,10 @@ as `/lib/ld-musl-<arch>.so.1`, a link to it (`x86_64`, `aarch64`).
   `-pie`, `--dynamic-linker /lib/ld-musl-<arch>.so.1` and `-lc` against
   `$(O)/lib/libc.so`.
 
-Each process has its own copy of each library's pages, as each has of a
-static program's.
+The shared libraries are libc.so and the ports': libc++ (`devel/libcxx`,
+`/local/lib/libc++.so.1`), which C++ programs link.  Each process has
+its own copy of each library's pages, as each has of a static
+program's.
 
 ## 19.6. Threads
 

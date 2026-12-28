@@ -9,8 +9,9 @@
 # <arch>-inix-linux-musl, and programs are position independent,
 # linked by lld against libc.so (which is the dynamic linker as well,
 # /lib/ld-musl-<arch>.so.1: share/doc/libc.md), or statically with
-# -static, with compiler-rt's builtins and (C++) libc++, whose archive
-# holds libc++abi and libunwind as well.  The SDK is laid out as the tools are
+# -static, with compiler-rt's builtins and (C++) libc++, which holds
+# libc++abi and libunwind as well (libc++.so.1, or with -static
+# libc++.a).  The SDK is laid out as the tools are
 # installed on Inix, in /local:
 #
 #   bin/<triple>.cfg            clang's options for the target (which a
