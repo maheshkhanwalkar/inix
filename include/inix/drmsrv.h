@@ -11,8 +11,9 @@
  * device operations), each open of it a client with buffers of its own
  * (GEM handles), framebuffers, and the events it reads (page flips);
  * the master, the one client that may set modes (the first to open, or
- * SET_MASTER when there is none); the properties; and mmap of buffers
- * (FILE_MAP).  Requests are served one at a time.
+ * SET_MASTER when there is none), and the console's clients, which may
+ * while there is none (<inix/drm.h>); the properties; and mmap of
+ * buffers (FILE_MAP).  Requests are served one at a time.
  *
  * What is done: dumb buffers, framebuffers of one plane (XRGB8888 and
  * ARGB8888), legacy mode setting (SETCRTC, PAGE_FLIP, DIRTYFB),
@@ -119,6 +120,12 @@ struct drm_driver {
 	int (*page_flip)(struct drm_crtc *crtc, struct drm_fb *fb);
 	/* Optional: look at the connectors again (connected, modes). */
 	void (*detect)(void);
+	/*
+	 * Optional: drm_notify was called, by a thread of the driver's own
+	 * (which waits for the device's interrupts, say).  Called with the
+	 * requests, as one, so it may do what requests do.
+	 */
+	void (*notify)(void);
 };
 
 /*
@@ -139,6 +146,12 @@ void drm_connector_modes(struct drm_connector *c, uint32_t w, uint32_t h);
 
 /* A mode of w by h at refresh Hz, with the timings of VESA's CVT, reduced blanking. */
 void drm_mode_make(struct drm_mode_modeinfo *m, uint32_t w, uint32_t h, uint32_t refresh);
+
+/* The connectors changed (connected, modes): tell the console's clients. */
+void drm_hotplug(void);
+
+/* Have the driver's notify called (above): from any thread. */
+void drm_notify(void);
 
 /*
  * Serve /dev/dri, the directory with card0 in it, as a file system for

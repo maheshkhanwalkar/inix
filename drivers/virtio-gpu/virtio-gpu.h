@@ -13,6 +13,7 @@
 /* The device's configuration. */
 #define GPU_CONFIG_EVENTS_READ  0x00
 #define GPU_CONFIG_EVENTS_CLEAR 0x04
+#define  GPU_EVENT_DISPLAY      0x1     /* the host's displays changed */
 #define GPU_CONFIG_NUM_SCANOUTS 0x08
 
 enum {

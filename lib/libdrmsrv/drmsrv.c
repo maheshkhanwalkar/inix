@@ -8,6 +8,11 @@
  * the events it has to read, whether it asked for universal planes.
  * Framebuffers belong to the file that made them and go with it.
  *
+ * The master is the one client that may set modes, as on Linux; and
+ * the console's clients (<inix/drm.h>) may while there is none.  They
+ * are told when there comes to be a master, or none, and when the
+ * driver says the outputs changed (drm_hotplug).
+ *
  * A request (FILE_IOCTL) comes as the struct and the arrays the table
  * in the C library says (<inix/drm.h>); do_ioctl finds where each array
  * is, or where one going back is to be put, calls the request's
@@ -34,6 +39,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include <inix/sys/memobj.h>
+#include <inix/sys/ucred.h>
 
 #define MAX_OUTPUTS     4               /* CRTCs, encoders, connectors */
 #define EVENTS_MAX      4096            /* bytes of events a file keeps unread */
@@ -220,6 +226,9 @@ static unsigned obj_props(uint32_t type, void *p, uint32_t ids[4], uint64_t valu
 /* ------------------------------------------------------------- clients */
 
 struct drm_file {
+	struct drm_file *next;          /* (files: every open one) */
+	bool root;                      /* opened by root */
+	bool console;                   /* the console's (DRM_IOCTL_INIX_CONSOLE) */
 	struct drm_bo **bos;            /* by GEM handle - 1 */
 	uint32_t nbos;
 	bool universal_planes;
@@ -230,6 +239,7 @@ struct drm_file {
 	struct watchers watchers;
 };
 
+static struct drm_file *files;
 static struct drm_file *master;         /* the one that may set modes */
 static uint64_t next_offset = 1ull << 32;       /* a buffer's for mmap: one 4 GiB each */
 
@@ -289,6 +299,31 @@ static void event_add(struct drm_file *f, const void *ev, size_t len)
 		f->reader = 0;
 	}
 	server_wake(&f->watchers, f->nevents ? EPOLLIN | EPOLLOUT : EPOLLOUT);
+}
+
+/* An event for each of the console's clients. */
+static void console_event(const void *ev, size_t len)
+{
+	for (struct drm_file *f = files; f; f = f->next)
+		if (f->console)
+			event_add(f, ev, len);
+}
+
+/* The master is m now (NULL: none); the console's clients hear when that is new. */
+static void master_is(struct drm_file *m)
+{
+	bool was = master != NULL;
+	master = m;
+	if (was != (m != NULL)) {
+		struct drm_inix_event_master ev = { { DRM_INIX_EVENT_MASTER, sizeof(ev) }, m != NULL, 0 };
+		console_event(&ev, sizeof(ev));
+	}
+}
+
+void drm_hotplug(void)
+{
+	struct drm_event ev = { DRM_INIX_EVENT_HOTPLUG, sizeof(ev) };
+	console_event(&ev, sizeof(ev));
 }
 
 /* ------------------------------------------------------- framebuffers */
@@ -457,9 +492,11 @@ static long set_client_cap(struct ioc *io)
 
 static long set_master(struct ioc *io)
 {
+	if (io->f->console)
+		return -EINVAL;         /* (it never is: it draws when nobody is) */
 	if (master && master != io->f)
 		return -EBUSY;
-	master = io->f;
+	master_is(io->f);
 	return 0;
 }
 
@@ -467,7 +504,22 @@ static long drop_master(struct ioc *io)
 {
 	if (master != io->f)
 		return -EINVAL;
-	master = NULL;
+	master_is(NULL);
+	return 0;
+}
+
+/* The console's client, opened by root: never the master (<inix/drm.h>). */
+static long inix_console(struct ioc *io)
+{
+	if (!io->f->root)
+		return -EACCES;
+	if (master == io->f)
+		master_is(NULL);        /* (before it hears of masters) */
+	io->f->console = true;
+	if (master) {
+		struct drm_inix_event_master ev = { { DRM_INIX_EVENT_MASTER, sizeof(ev) }, 1, 0 };
+		event_add(io->f, &ev, sizeof(ev));      /* (one came first) */
+	}
 	return 0;
 }
 
@@ -875,6 +927,7 @@ static const struct {
 	{ DRM_IOCTL_MODE_CURSOR2, no_cursor, true },
 	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, false },
 	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, true },
+	{ DRM_IOCTL_INIX_CONSOLE, inix_console, false },
 };
 
 /*
@@ -897,7 +950,7 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 		;
 	if (i == sizeof(ioctls) / sizeof(ioctls[0]) || size > sizeof(arg))
 		return -EINVAL;
-	if (ioctls[i].master && f != master)
+	if (ioctls[i].master && f != master && !(f->console && !master))
 		return -EACCES;
 
 	struct ioc io = { .f = f, .arg = arg, .d = drm_ipc_find(request) };
@@ -1051,8 +1104,11 @@ static int d_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 	struct drm_file *f = calloc(1, sizeof(*f));
 	if (!f)
 		return -ENOMEM;
+	f->root = cred_is_root(cr);
+	f->next = files;
+	files = f;
 	if (!master)
-		master = f;             /* (the first to open, as on Linux) */
+		master_is(f);           /* (the first to open, as on Linux) */
 	*state = f;
 	return 0;
 }
@@ -1087,11 +1143,27 @@ static void d_release(void *state)
 	for (uint32_t i = 0; i < f->nbos; i++)
 		if (f->bos[i])
 			bo_put(f->bos[i]);
+	for (struct drm_file **p = &files; *p; p = &(*p)->next)
+		if (*p == f) {
+			*p = f->next;
+			break;
+		}
 	if (master == f)
-		master = NULL;
+		master_is(NULL);        /* (after its framebuffers went: the console draws again) */
 	server_unwatch(&f->watchers);
 	free(f->bos);
 	free(f);
+}
+
+static void d_notify(void)
+{
+	if (drv->notify)
+		drv->notify();
+}
+
+void drm_notify(void)
+{
+	fs_notify();
 }
 
 static const struct fs_ops ops = {
@@ -1102,6 +1174,7 @@ static const struct fs_ops ops = {
 	.open = d_open,
 	.request = d_request,
 	.release = d_release,
+	.notify = d_notify,
 };
 
 void drm_serve(const struct drm_driver *d)

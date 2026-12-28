@@ -14,7 +14,11 @@
  * drawing alone shows nothing.
  *
  * Commands go on the control queue one at a time, each waited for:
- * requests are served one at a time anyway (libdrmsrv).
+ * requests are served one at a time anyway (libdrmsrv).  A thread takes
+ * the device's interrupt (one for everything): it wakes the command
+ * waiting, and when the host's displays changed (its window was
+ * resized, say), has notify look at them again, with the requests, and
+ * tell the console (drm_hotplug).
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -22,7 +26,9 @@
 #include <syslog.h>
 #include <drm/drm_fourcc.h>
 #include <inix/drmsrv.h>
+#include <inix/ipc.h>
 #include <inix/sys.h>
+#include <inix/thread.h>
 #include <inix/virtio.h>
 #include "virtio-gpu.h"
 
@@ -38,6 +44,7 @@ static uint8_t *cmd_buf, *resp_buf;     /* DMA memory, for commands and response
 static uint64_t cmd_pa, resp_pa;
 static int dma_res;                     /* our PCI function's device resource */
 static uint32_t next_resource = 1;
+static int done = -1;                   /* the interrupt thread says on it: a command may be */
 
 static unsigned nscanouts;
 static struct drm_crtc *crtcs[GPU_MAX_SCANOUTS];
@@ -63,7 +70,9 @@ static int command(size_t len, size_t resp_len)
 		return -EIO;
 	virtq_kick(&ctrlq);
 	while (!virtq_used(&ctrlq, NULL)) {
-		if (virtio_wait(&dev, deadline) == -ETIMEDOUT) {
+		struct ipc_msg m = { 0 };
+		long r = done >= 0 ? ipc_recv_until(done, deadline, &m) : virtio_wait(&dev, deadline);
+		if (r == -ETIMEDOUT) {
 			syslog(LOG_ERR, "card0: the device does not answer");
 			return -ETIMEDOUT;
 		}
@@ -115,6 +124,31 @@ static void detect(void)
 		uint32_t w = d->r.width ? d->r.width : 1024, h = d->r.height ? d->r.height : 768;
 		conns[i]->connected = d->enabled;
 		drm_connector_modes(conns[i], w, h);
+	}
+}
+
+/* The host's displays changed: look again, and say so. */
+static void notify(void)
+{
+	uint32_t events = virtio_config32(&dev, GPU_CONFIG_EVENTS_READ);
+	if (!(events & GPU_EVENT_DISPLAY))
+		return;
+	virtio_set_config32(&dev, GPU_CONFIG_EVENTS_CLEAR, events);
+	detect();
+	drm_hotplug();
+}
+
+/* The device's interrupts: for the command waiting, and display changes. */
+static void interrupts(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		struct ipc_msg m = { 0 };
+		if (ipc_recv(dev.irq, &m) < 0)
+			continue;
+		ipc_notify(done, 1);
+		if (virtio_config32(&dev, GPU_CONFIG_EVENTS_READ) & GPU_EVENT_DISPLAY)
+			drm_notify();   /* (until notify clears it: more are harmless) */
 	}
 }
 
@@ -264,6 +298,7 @@ static const struct drm_driver driver = {
 	.dirty = dirty,
 	.page_flip = page_flip,
 	.detect = detect,
+	.notify = notify,
 };
 
 int main(void)
@@ -300,7 +335,16 @@ int main(void)
 		crtcs[i] = c;
 		conns[i] = conn;
 	}
+	virtio_set_config32(&dev, GPU_CONFIG_EVENTS_CLEAR,
+			    virtio_config32(&dev, GPU_CONFIG_EVENTS_READ));
 	detect();
+	/* (Polling, the host's display changes are seen when a program asks.) */
+	if (dev.irq >= 0 && ((done = sys_endpoint_create()) < 0 ||
+			     thread_create(interrupts, NULL, 16384) < 0)) {
+		if (done >= 0)
+			sys_handle_close(done);
+		done = -1;
+	}
 	syslog(LOG_INFO, "card0: virtio GPU, %u scanout%s%s", nscanouts, nscanouts == 1 ? "" : "s",
 	       dev.irq < 0 ? ", polling" : "");
 	drm_serve(&driver);

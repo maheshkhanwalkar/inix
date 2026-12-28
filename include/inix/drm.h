@@ -28,12 +28,33 @@
  *
  * mmap of a buffer (DRM_IOCTL_MODE_MAP_DUMB's offset) is FILE_MAP: the
  * driver gives the buffer's memory object.
+ *
+ * Inix's own, at the top of the requests Linux leaves to drivers: the
+ * console's client.  The console (servers/console) draws its terminals
+ * on the card while no program is the master, as Linux's fbcon does.
+ * It opens card0 as root and says so (DRM_IOCTL_INIX_CONSOLE); its file
+ * is then never the master, but may set modes whenever there is none.
+ * It reads two events of its own, of types in the range Linux leaves
+ * to drivers (which libdrm's drmHandleEvent passes over): when a master
+ * comes or goes, and when the outputs change (connected, their modes).
  */
 #ifndef _INIX_DRM_H_
 #define _INIX_DRM_H_
 
 #include <stddef.h>
 #include <stdint.h>
+#include <drm/drm.h>
+
+#define DRM_IOCTL_INIX_CONSOLE  DRM_IO(DRM_COMMAND_END - 1)
+
+#define DRM_INIX_EVENT_MASTER   0x80000001      /* struct drm_inix_event_master */
+#define DRM_INIX_EVENT_HOTPLUG  0x80000002      /* struct drm_event alone */
+
+struct drm_inix_event_master {
+	struct drm_event base;
+	__u32 master;           /* 1: a program is the master now, 0: none is */
+	__u32 pad;
+};
 
 #define DRM_IPC_IN      0x01    /* to the driver */
 #define DRM_IPC_OUT     0x02    /* back from it */
