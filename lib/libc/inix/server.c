@@ -1,5 +1,8 @@
 /* Writing servers: the server loop and start-up (see <inix/server.h>). */
 #include <errno.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -39,16 +42,29 @@ static long reply_recv(uint64_t token, int ep, struct ipc_msg *m, void *buf, siz
  * the next receive (ipc_reply_recv), which switches straight to the
  * caller, as for an answer fn returns.  Only small answers are held: the
  * copy of a large one would cost more than it saves.
+ *
+ * Each thread that serves has its own, found as thread-specific data:
+ * not as thread-local (__thread), which libc may not have (libc.so,
+ * the dynamic linker as well, gives itself none).
  */
 #define HELD_MAX 4096
 
-static __thread struct {
+struct held {
 	uint64_t token;                 /* the request fn is handling (0: none) */
 	bool full;                      /* its answer is here */
 	long result;
 	size_t len;
 	char data[HELD_MAX];
-} held;
+};
+
+static pthread_key_t held_key;
+static pthread_once_t held_once = PTHREAD_ONCE_INIT;
+static bool held_ready;
+
+static void held_init(void)
+{
+	held_ready = pthread_key_create(&held_key, NULL) == 0;
+}
 
 /*
  * The caller of the request being handled is waiting for certain (the
@@ -58,12 +74,14 @@ static __thread struct {
  */
 long server_reply(uint64_t token, long result, const void *data, size_t len)
 {
-	if (token && token == held.token && !held.full && len <= HELD_MAX) {
-		held.full = true;
-		held.result = result;
-		held.len = len;
+	pthread_once(&held_once, held_init);
+	struct held *held = held_ready ? pthread_getspecific(held_key) : NULL;
+	if (token && held && token == held->token && !held->full && len <= HELD_MAX) {
+		held->full = true;
+		held->result = result;
+		held->len = len;
 		if (len)
-			memcpy(held.data, data, len);
+			memcpy(held->data, data, len);
 		return 0;
 	}
 	struct ipc_msg m = { .w = { result }, .sbuf = data, .slen = len };
@@ -87,7 +105,15 @@ void server_run_timer(int ep, void *buf, size_t max, server_fn *fn, server_tick_
 {
 	struct ipc_msg m = { 0 };
 	uint64_t token = 0;
+	struct held *held = malloc(sizeof(*held));      /* (for good: we never return) */
 
+	pthread_once(&held_once, held_init);
+	if (held && (!held_ready || pthread_setspecific(held_key, held) != 0)) {
+		free(held);
+		held = NULL;            /* (answers go as they come) */
+	}
+	if (held)
+		held->token = 0;
 	for (;;) {
 		uint64_t deadline = tick ? tick(sys_clock()) : 0;
 		if (reply_recv(token, ep, &m, buf, max, deadline) < 0) {
@@ -97,16 +123,19 @@ void server_run_timer(int ep, void *buf, size_t max, server_fn *fn, server_tick_
 		}
 		struct ipc_msg req = m;
 		m = (struct ipc_msg){ 0 };
-		held.token = req.token;
-		held.full = false;
+		if (held) {
+			held->token = req.token;
+			held->full = false;
+		}
 		long r = fn(&req, buf, &m);
-		held.token = 0;
+		if (held)
+			held->token = 0;
 		if (req.tag & IPC_TAG_HANDLE)
 			sys_handle_close(req.w[3]);     /* sent, and not taken */
 		token = req.token;
-		if (r == SERVER_DEFER && held.full) {
-			m = (struct ipc_msg){ .w = { held.result }, .sbuf = held.data,
-					      .slen = held.len };
+		if (r == SERVER_DEFER && held && held->full) {
+			m = (struct ipc_msg){ .w = { held->result }, .sbuf = held->data,
+					      .slen = held->len };
 		} else if (r == SERVER_DEFER || !token) {
 			token = 0;      /* answered later, or a notification */
 			m = (struct ipc_msg){ 0 };

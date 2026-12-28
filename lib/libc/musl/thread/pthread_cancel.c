@@ -4,7 +4,7 @@
  * syscall instruction between __cp_begin and __cp_end, so when the
  * cancellation signal interrupts it the handler cannot move it to
  * __cp_cancel as it does on Linux.  Instead, inside a cancellation point
- * (__inix_in_cp, see lib/libc/syscall/dispatch.c), a thread stopped at a
+ * (__inix_in_cp(), see lib/libc/syscall/dispatch.c), a thread stopped at a
  * syscall instruction -- the kernel has put it back there to make the
  * interrupted call again (SA_RESTART) -- is moved past it with EINTR as
  * the call's result, and __syscall_cp_c cancels the thread on seeing it.
@@ -59,7 +59,7 @@ static void _sigaddset(sigset_t *set, int sig)
 }
 
 extern hidden const char __cp_begin[1], __cp_end[1], __cp_cancel[1];
-extern hidden _Thread_local int __inix_in_cp;
+hidden int __inix_in_cp(void);
 
 /* The system call instruction at pc, its length, and the result register. */
 #if defined(__x86_64__)
@@ -96,7 +96,7 @@ static void cancel_handler(int sig, siginfo_t *si, void *ctx)
 		return;
 	}
 
-	if (__inix_in_cp && AT_SYSCALL(pc)) {
+	if (__inix_in_cp() && AT_SYSCALL(pc)) {
 		uc->uc_mcontext.MC_PC = pc + SYSCALL_LEN;
 		SYSCALL_RESULT(uc) = -EINTR;
 		return;

@@ -17,6 +17,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -119,14 +120,36 @@ long lx_epipe(void)
 	return -EPIPE;
 }
 
-/* Inside a system call that is a cancellation point (see musl/thread/pthread_cancel.c). */
-hidden _Thread_local int __inix_in_cp;
+/*
+ * Inside a system call that is a cancellation point (see
+ * musl/thread/pthread_cancel.c): this thread's cp_key, as
+ * thread-specific data, not thread-local (__thread), which libc may
+ * not have: libc.so, the dynamic linker as well, gives itself none.
+ * (Without a key, which only a program that has used them all is
+ * without, a blocked call is not cancelled until it returns.)
+ */
+static pthread_key_t cp_key;
+static pthread_once_t cp_once = PTHREAD_ONCE_INIT;
+static volatile int cp_ready;
+
+static void cp_init(void)
+{
+	cp_ready = pthread_key_create(&cp_key, NULL) == 0;
+}
+
+hidden int __inix_in_cp(void)
+{
+	return cp_ready && pthread_getspecific(cp_key);
+}
 
 hidden long __syscall_dispatch_cp(long n, long a, long b, long c, long d, long e, long f)
 {
-	__inix_in_cp = 1;
+	pthread_once(&cp_once, cp_init);
+	if (cp_ready)
+		pthread_setspecific(cp_key, (void *)1);
 	long r = __syscall_dispatch(n, a, b, c, d, e, f);
-	__inix_in_cp = 0;
+	if (cp_ready)
+		pthread_setspecific(cp_key, NULL);
 	return r;
 }
 
