@@ -1,0 +1,13 @@
+# Expat: a stream-oriented XML parser library (libexpat), which Mesa
+# reads its drivers' configuration (drirc) with.
+name=expat
+version=2.11.0
+comment="Expat: a stream-oriented XML parser library"
+license=MIT
+www=https://libexpat.github.io/
+distfiles="https://github.com/libexpat/libexpat/releases/download/R_$(echo $version | tr . _)/expat-$version.tar.xz"
+
+# The library alone, static but position independent: Mesa's shared
+# libraries link it in.
+configure_args="--disable-shared --with-pic --without-docbook --without-xmlwf \
+	--without-examples --without-tests"
