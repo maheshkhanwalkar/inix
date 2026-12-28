@@ -13,6 +13,16 @@
  * programs say what they changed (DIRTYFB), or flip to another buffer;
  * drawing alone shows nothing.
  *
+ * With the host's 3D (virgl, VIRTIO_GPU_F_VIRGL), it serves Linux's
+ * virtio-gpu requests too (<drm/virtgpu_drm.h>), Mesa's virgl driver's:
+ * each client a context of its own on the host (made when it first
+ * needs one), buffers that are the host's 3D resources (with our memory
+ * as their backing, which they are copied to and from: transfers), and
+ * the contexts' command streams, which the host runs.  Nothing is in
+ * the guest's hands but the copies: a command's response comes when
+ * the host has done it, transfers included, so that waiting for a
+ * buffer (VIRTGPU_WAIT) is done by then, and no fences are needed.
+ *
  * Commands go on the control queue one at a time, each waited for:
  * requests are served one at a time anyway (libdrmsrv).  A thread takes
  * the device's interrupt (one for everything): it wakes the command
@@ -21,10 +31,12 @@
  * tell the console (drm_hotplug).
  */
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
 #include <drm/drm_fourcc.h>
+#include <drm/virtgpu_drm.h>
 #include <inix/drmsrv.h>
 #include <inix/ipc.h>
 #include <inix/sys.h>
@@ -36,7 +48,8 @@
 #define MAX_ENTRIES     16384           /* backing pages of a buffer (64 MiB, scattered) */
 #define CMD_SIZE        (sizeof(struct gpu_attach_backing) + MAX_ENTRIES * \
 			 sizeof(struct gpu_mem_entry))
-#define RESP_SIZE       4096
+#define RESP_SIZE       16384           /* (a capset, the largest) */
+#define MAX_CAPSETS     8
 
 static struct virtio_dev dev;
 static struct virtq ctrlq;
@@ -46,6 +59,17 @@ static int dma_res;                     /* our PCI function's device resource */
 static uint32_t next_resource = 1;
 static int done = -1;                   /* the interrupt thread says on it: a command may be */
 
+static bool virgl;                      /* the host does 3D */
+static uint32_t next_ctx = 1;
+
+/* The host's capability sets (what its 3D does), and the last of each asked for. */
+static struct capset {
+	uint32_t id, max_version, max_size;
+	uint32_t version;               /* of data */
+	void *data;
+} capsets[MAX_CAPSETS];
+static unsigned ncapsets;
+
 static unsigned nscanouts;
 static struct drm_crtc *crtcs[GPU_MAX_SCANOUTS];
 static struct drm_connector *conns[GPU_MAX_SCANOUTS];
@@ -53,6 +77,13 @@ static struct drm_connector *conns[GPU_MAX_SCANOUTS];
 /* A buffer's host resource. */
 struct resource {
 	uint32_t id;
+	bool is3d;              /* a 3D one: its contents are the host's (no 2D transfers) */
+	uint32_t ctx;           /* the context it is attached to (0: none) */
+};
+
+/* A client's: its host context (0: none yet). */
+struct client {
+	uint32_t ctx;
 };
 
 /*
@@ -154,62 +185,71 @@ static void interrupts(void *arg)
 
 /* ------------------------------------------------------------ buffers */
 
+/*
+ * Memory for bo, bo->size bytes, as res's backing (its resource made):
+ * a DMA memory object, whose pages the host is given, as runs of
+ * contiguous ones.  On failure the resource is unreferenced.
+ */
+static int attach_backing(struct drm_bo *bo, struct resource *res)
+{
+	size_t npages = bo->size / 4096;
+	uint64_t *pages = npages <= MAX_ENTRIES ? malloc(npages * sizeof(*pages)) : NULL;
+	long h = pages ? sys_memobj_create_dma(bo->size, dma_res) : -ENOMEM;
+	int err = -ENOMEM;
+	if (h >= 0 && sys_memobj_pages(h, 0, pages, npages, dma_res) == (long)npages) {
+		struct gpu_attach_backing *a = (void *)cmd_buf;
+		struct gpu_mem_entry *e = (void *)(a + 1);
+		uint32_t n = 0;
+		for (size_t i = 0; i < npages; i++) {
+			if (n > 0 && e[n - 1].addr + e[n - 1].length == pages[i])
+				e[n - 1].length += 4096;
+			else
+				e[n++] = (struct gpu_mem_entry){ .addr = pages[i], .length = 4096 };
+		}
+		*a = (struct gpu_attach_backing){ .hdr.type = GPU_CMD_RESOURCE_ATTACH_BACKING,
+						  .resource_id = res->id, .nr_entries = n };
+		err = command(sizeof(*a) + n * sizeof(*e), sizeof(struct gpu_hdr));
+	}
+	free(pages);
+	if (err) {
+		if (h >= 0)
+			sys_handle_close(h);
+		SIMPLE(struct gpu_resource_unref, .hdr.type = GPU_CMD_RESOURCE_UNREF,
+		       .resource_id = res->id);
+		return err;
+	}
+	bo->memobj = h;
+	bo->priv = res;
+	return 0;
+}
+
 /* The host's format for a buffer of ours (XRGB8888, little endian: B, G, R, X). */
 static int dumb_create(struct drm_bo *bo)
 {
 	bo->pitch = bo->width * 4;      /* (the host takes rows as long as the resource is wide) */
 	bo->size = ((uint64_t)bo->pitch * bo->height + 4095) & ~4095ull;
-	size_t npages = bo->size / 4096;
-	if (npages > MAX_ENTRIES)
+	if (bo->size / 4096 > MAX_ENTRIES)
 		return -ENOMEM;
-	struct resource *res = malloc(sizeof(*res));
-	uint64_t *pages = malloc(npages * sizeof(*pages));
-	long h = sys_memobj_create_dma(bo->size, dma_res);
-	int err = -ENOMEM;
-	if (!res || !pages || h < 0)
-		goto fail;
-	if (sys_memobj_pages(h, 0, pages, npages, dma_res) != (long)npages)
-		goto fail;
-
+	struct resource *res = calloc(1, sizeof(*res));
+	if (!res)
+		return -ENOMEM;
 	res->id = next_resource++;
-	err = SIMPLE(struct gpu_resource_create_2d, .hdr.type = GPU_CMD_RESOURCE_CREATE_2D,
-		     .resource_id = res->id, .format = GPU_FORMAT_B8G8R8X8_UNORM,
-		     .width = bo->width, .height = bo->height);
+	int err = SIMPLE(struct gpu_resource_create_2d, .hdr.type = GPU_CMD_RESOURCE_CREATE_2D,
+			 .resource_id = res->id, .format = GPU_FORMAT_B8G8R8X8_UNORM,
+			 .width = bo->width, .height = bo->height);
+	if (!err)
+		err = attach_backing(bo, res);
 	if (err)
-		goto fail;
-
-	/* Its pages, as runs of contiguous ones. */
-	struct gpu_attach_backing *a = (void *)cmd_buf;
-	struct gpu_mem_entry *e = (void *)(a + 1);
-	uint32_t n = 0;
-	for (size_t i = 0; i < npages; i++) {
-		if (n > 0 && e[n - 1].addr + e[n - 1].length == pages[i])
-			e[n - 1].length += 4096;
-		else
-			e[n++] = (struct gpu_mem_entry){ .addr = pages[i], .length = 4096 };
-	}
-	*a = (struct gpu_attach_backing){ .hdr.type = GPU_CMD_RESOURCE_ATTACH_BACKING,
-					  .resource_id = res->id, .nr_entries = n };
-	if ((err = command(sizeof(*a) + n * sizeof(*e), sizeof(struct gpu_hdr)))) {
-		SIMPLE(struct gpu_resource_unref, .hdr.type = GPU_CMD_RESOURCE_UNREF,
-		       .resource_id = res->id);
-		goto fail;
-	}
-	free(pages);
-	bo->memobj = h;
-	bo->priv = res;
-	return 0;
-fail:
-	if (h >= 0)
-		sys_handle_close(h);
-	free(pages);
-	free(res);
+		free(res);
 	return err;
 }
 
 static void bo_free(struct drm_bo *bo)
 {
 	struct resource *res = bo->priv;
+	if (res->ctx)
+		SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_DETACH_RESOURCE,
+		       .hdr.ctx_id = res->ctx, .resource_id = res->id);
 	/* (Unreferencing it takes its backing away too.) */
 	SIMPLE(struct gpu_resource_unref, .hdr.type = GPU_CMD_RESOURCE_UNREF,
 	       .resource_id = res->id);
@@ -231,13 +271,21 @@ static uint32_t res_of(const struct drm_fb *fb)
 	return ((struct resource *)fb->bo->priv)->id;
 }
 
+/* A 3D resource is drawn by the host: nothing of ours to copy. */
+static int transfer_fb(const struct drm_fb *fb, struct gpu_rect r)
+{
+	if (((struct resource *)fb->bo->priv)->is3d)
+		return 0;
+	return transfer(res_of(fb), r, fb->pitch);
+}
+
 /* --------------------------------------------------------- scanouts */
 
 static int show(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t y, uint32_t w,
 		uint32_t h)
 {
 	struct gpu_rect r = { x, y, w, h };
-	int err = transfer(res_of(fb), r, fb->pitch);
+	int err = transfer_fb(fb, r);
 	if (!err)
 		err = set_scanout(c->index, res_of(fb), r);
 	if (!err)
@@ -278,7 +326,7 @@ static int dirty(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned 
 		if (x1 >= x2 || y1 >= y2)
 			continue;
 		struct gpu_rect r = { x1, y1, x2 - x1, y2 - y1 };
-		int err = transfer(res_of(fb), r, fb->pitch);
+		int err = transfer_fb(fb, r);
 		if (!err)
 			err = flush(res_of(fb), r);
 		if (err)
@@ -287,9 +335,283 @@ static int dirty(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned 
 	return 0;
 }
 
+/* ---------------------------------------------------------------- 3D */
+
+/* What the host's 3D does: its capability sets' ids and sizes. */
+static void capsets_init(void)
+{
+	unsigned n = virtio_config32(&dev, GPU_CONFIG_NUM_CAPSETS);
+	for (unsigned i = 0; i < n && ncapsets < MAX_CAPSETS; i++) {
+		*(struct gpu_get_capset_info *)cmd_buf = (struct gpu_get_capset_info){
+			.hdr.type = GPU_CMD_GET_CAPSET_INFO, .capset_index = i };
+		if (command(sizeof(struct gpu_get_capset_info),
+			    sizeof(struct gpu_resp_capset_info)) < 0)
+			continue;
+		const struct gpu_resp_capset_info *info = (const void *)resp_buf;
+		if (info->capset_max_size > RESP_SIZE - sizeof(struct gpu_hdr))
+			continue;
+		capsets[ncapsets++] = (struct capset){ .id = info->capset_id,
+						       .max_version = info->capset_max_version,
+						       .max_size = info->capset_max_size };
+	}
+}
+
+static int client_open(struct drm_file *f)
+{
+	struct client *c = calloc(1, sizeof(*c));
+	if (!c)
+		return -ENOMEM;
+	drm_file_set_priv(f, c);
+	return 0;
+}
+
+/* (Its buffers are gone, detached from its context.) */
+static void client_close(struct drm_file *f)
+{
+	struct client *c = drm_file_priv(f);
+	if (c->ctx)
+		SIMPLE(struct gpu_hdr, .type = GPU_CMD_CTX_DESTROY, .ctx_id = c->ctx);
+	free(c);
+}
+
+/* f's host context, made the first time it needs one. */
+static int ctx_of(struct drm_file *f, uint32_t *ctx)
+{
+	struct client *c = drm_file_priv(f);
+	if (!virgl)
+		return -ENODEV;
+	if (!c->ctx) {
+		struct gpu_ctx_create *cc = (void *)cmd_buf;
+		*cc = (struct gpu_ctx_create){ .hdr.type = GPU_CMD_CTX_CREATE,
+					       .hdr.ctx_id = next_ctx };
+		cc->nlen = snprintf(cc->debug_name, sizeof(cc->debug_name), "inix-%u", next_ctx);
+		int err = command(sizeof(*cc), sizeof(struct gpu_hdr));
+		if (err)
+			return err;
+		c->ctx = next_ctx++;
+	}
+	*ctx = c->ctx;
+	return 0;
+}
+
+/* f's buffer of handle, a 3D one. */
+static struct resource *res_3d(struct drm_file *f, uint32_t handle)
+{
+	struct drm_bo *bo = drm_bo_lookup(f, handle);
+	struct resource *res = bo ? bo->priv : NULL;
+	return res && res->is3d ? res : NULL;
+}
+
+static long getparam(struct drm_req *r)
+{
+	struct drm_virtgpu_getparam *p = r->arg;
+	int value = 0;
+	switch (p->param) {
+	case VIRTGPU_PARAM_3D_FEATURES:
+		value = virgl;
+		break;
+	case VIRTGPU_PARAM_CAPSET_QUERY_FIX:
+		value = 1;
+		break;
+	case VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs:
+		for (unsigned i = 0; i < ncapsets; i++)
+			if (capsets[i].id < 32)
+				value |= 1 << capsets[i].id;
+		break;
+	case VIRTGPU_PARAM_RESOURCE_BLOB:       /* (none of these yet) */
+	case VIRTGPU_PARAM_HOST_VISIBLE:
+	case VIRTGPU_PARAM_CROSS_DEVICE:
+	case VIRTGPU_PARAM_CONTEXT_INIT:
+	case VIRTGPU_PARAM_EXPLICIT_DEBUG_NAME:
+		break;
+	default:
+		return -EINVAL;
+	}
+	drm_req_put(r, 0, &value, 1);
+	return 0;
+}
+
+/* A capability set, as the host has it in that version (kept: asked for again and again). */
+static long get_caps(struct drm_req *r)
+{
+	struct drm_virtgpu_get_caps *g = r->arg;
+	struct capset *c = NULL;
+	for (unsigned i = 0; i < ncapsets && !c; i++)
+		if (capsets[i].id == g->cap_set_id)
+			c = &capsets[i];
+	if (!c || g->cap_set_ver > c->max_version)
+		return -EINVAL;
+	if (!c->data || c->version != g->cap_set_ver) {
+		void *data = malloc(c->max_size);
+		if (!data)
+			return -ENOMEM;
+		*(struct gpu_get_capset *)cmd_buf = (struct gpu_get_capset){
+			.hdr.type = GPU_CMD_GET_CAPSET, .capset_id = c->id,
+			.capset_version = g->cap_set_ver };
+		int err = command(sizeof(struct gpu_get_capset),
+				  sizeof(struct gpu_hdr) + c->max_size);
+		if (err) {
+			free(data);
+			return err;
+		}
+		memcpy(data, resp_buf + sizeof(struct gpu_hdr), c->max_size);
+		free(c->data);
+		c->data = data;
+		c->version = g->cap_set_ver;
+	}
+	drm_req_put(r, 0, c->data, g->size < c->max_size ? g->size : c->max_size);
+	return 0;
+}
+
+/* A 3D resource, with size bytes of our memory as its backing, attached to f's context. */
+static long resource_create(struct drm_req *r)
+{
+	struct drm_virtgpu_resource_create *rc = r->arg;
+	uint32_t ctx;
+	int err = ctx_of(r->file, &ctx);
+	if (err)
+		return err;
+	uint64_t size = ((uint64_t)(rc->size ? rc->size : 1) + 4095) & ~4095ull;
+	if (size / 4096 > MAX_ENTRIES)
+		return -ENOMEM;
+	struct drm_bo *bo = drm_bo_new();
+	struct resource *res = calloc(1, sizeof(*res));
+	if (!bo || !res) {
+		free(bo);
+		free(res);
+		return -ENOMEM;
+	}
+	res->id = next_resource++;
+	res->is3d = true;
+	bo->size = size;
+	bo->width = rc->width;
+	bo->height = rc->height;
+	bo->pitch = rc->stride;
+	bo->bpp = 32;
+	err = SIMPLE(struct gpu_resource_create_3d, .hdr.type = GPU_CMD_RESOURCE_CREATE_3D,
+		     .resource_id = res->id, .target = rc->target, .format = rc->format,
+		     .bind = rc->bind, .width = rc->width, .height = rc->height,
+		     .depth = rc->depth, .array_size = rc->array_size,
+		     .last_level = rc->last_level, .nr_samples = rc->nr_samples,
+		     .flags = rc->flags);
+	if (!err)
+		err = attach_backing(bo, res);  /* (unreferencing the resource if not) */
+	if (err) {
+		free(res);
+		free(bo);
+		return err;
+	}
+	/* bo is whole now: drm_bo_put frees all of it. */
+	err = SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_ATTACH_RESOURCE,
+		     .hdr.ctx_id = ctx, .resource_id = res->id);
+	if (!err) {
+		res->ctx = ctx;
+		if (!(rc->bo_handle = drm_bo_handle(r->file, bo)))
+			err = -ENOMEM;
+	}
+	if (err) {
+		drm_bo_put(bo);
+		return err;
+	}
+	rc->res_handle = res->id;
+	return 0;
+}
+
+static long resource_info(struct drm_req *r)
+{
+	struct drm_virtgpu_resource_info *ri = r->arg;
+	struct drm_bo *bo = drm_bo_lookup(r->file, ri->bo_handle);
+	if (!bo)
+		return -ENOENT;
+	ri->res_handle = ((struct resource *)bo->priv)->id;
+	ri->size = bo->size;
+	ri->blob_mem = 0;
+	return 0;
+}
+
+static long map(struct drm_req *r)
+{
+	struct drm_virtgpu_map *m = r->arg;
+	struct drm_bo *bo = drm_bo_lookup(r->file, m->handle);
+	if (!bo)
+		return -ENOENT;
+	m->offset = bo->offset;
+	return 0;
+}
+
+/* The context's commands, for the host to run (fences and syncobjs: not yet). */
+static long execbuffer(struct drm_req *r)
+{
+	struct drm_virtgpu_execbuffer *e = r->arg;
+	uint32_t ctx;
+	if (e->flags || e->num_in_syncobjs || e->num_out_syncobjs)
+		return -EINVAL;
+	const uint32_t *handles = r->in[1];
+	for (uint32_t i = 0; i < e->num_bo_handles; i++)
+		if (!drm_bo_lookup(r->file, handles[i]))
+			return -ENOENT;
+	if (sizeof(struct gpu_cmd_submit) + e->size > CMD_SIZE)
+		return -E2BIG;
+	int err = ctx_of(r->file, &ctx);
+	if (err)
+		return err;
+	struct gpu_cmd_submit *c = (void *)cmd_buf;
+	*c = (struct gpu_cmd_submit){ .hdr.type = GPU_CMD_SUBMIT_3D, .hdr.ctx_id = ctx,
+				      .size = e->size };
+	memcpy(c + 1, r->in[0], e->size);
+	return command(sizeof(*c) + e->size, sizeof(struct gpu_hdr));
+}
+
+/* A copy between a buffer's memory and the host's resource (the two have one layout). */
+static long transfer_3d(struct drm_req *r, uint32_t type)
+{
+	const struct drm_virtgpu_3d_transfer_to_host *t = r->arg;
+	struct resource *res = res_3d(r->file, t->bo_handle);
+	uint32_t ctx;
+	if (!res)
+		return -ENOENT;
+	int err = ctx_of(r->file, &ctx);
+	if (err)
+		return err;
+	return SIMPLE(struct gpu_transfer_host_3d, .hdr.type = type, .hdr.ctx_id = ctx,
+		      .box = { t->box.x, t->box.y, t->box.z, t->box.w, t->box.h, t->box.d },
+		      .offset = t->offset, .resource_id = res->id, .level = t->level,
+		      .stride = t->stride, .layer_stride = t->layer_stride);
+}
+
+static long transfer_to_host(struct drm_req *r)
+{
+	return transfer_3d(r, GPU_CMD_TRANSFER_TO_HOST_3D);
+}
+
+static long transfer_from_host(struct drm_req *r)
+{
+	return transfer_3d(r, GPU_CMD_TRANSFER_FROM_HOST_3D);
+}
+
+/* Done with already: every command was waited for. */
+static long wait_bo(struct drm_req *r)
+{
+	const struct drm_virtgpu_3d_wait *w = r->arg;
+	return drm_bo_lookup(r->file, w->handle) ? 0 : -ENOENT;
+}
+
+static const struct drm_driver_ioctl ioctls[] = {
+	{ DRM_IOCTL_VIRTGPU_GETPARAM, getparam, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_GET_CAPS, get_caps, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_RESOURCE_CREATE, resource_create, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_RESOURCE_INFO, resource_info, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_MAP, map, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_EXECBUFFER, execbuffer, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST, transfer_to_host, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, transfer_from_host, DRM_REQ_RENDER },
+	{ DRM_IOCTL_VIRTGPU_WAIT, wait_bo, DRM_REQ_RENDER },
+};
+
 static const struct drm_driver driver = {
 	.name = "virtio_gpu", .desc = "virtio GPU", .date = "0",
-	.major = 0, .minor = 1, .patchlevel = 0,
+	/* (0.0: no fences, which Mesa's virgl driver asks for from 0.1) */
+	.major = 0, .minor = 0, .patchlevel = 0,
 	.max_width = 8192, .max_height = 8192,
 	.dumb_create = dumb_create,
 	.bo_free = bo_free,
@@ -299,6 +621,10 @@ static const struct drm_driver driver = {
 	.page_flip = page_flip,
 	.detect = detect,
 	.notify = notify,
+	.ioctls = ioctls,
+	.nioctls = sizeof(ioctls) / sizeof(ioctls[0]),
+	.open = client_open,
+	.close = client_close,
 };
 
 int main(void)
@@ -306,7 +632,7 @@ int main(void)
 	openlog(NULL, 0, LOG_KERN);
 	if (!virtio_find(VIRTIO_ID_GPU, &dev))
 		return 0;               /* (nothing to drive) */
-	int err = virtio_init(&dev, 0);
+	int err = virtio_init(&dev, GPU_F_VIRGL);
 	if (err == 0)
 		err = virtio_queue(&dev, GPU_CONTROLQ, 64, &ctrlq);
 	dma_res = pci_dma_resource(&dev.pci);
@@ -319,6 +645,8 @@ int main(void)
 		return 1;
 	}
 	virtio_ready(&dev);
+	if ((virgl = dev.features & GPU_F_VIRGL))
+		capsets_init();
 
 	nscanouts = virtio_config32(&dev, GPU_CONFIG_NUM_SCANOUTS);
 	if (nscanouts > GPU_MAX_SCANOUTS)
@@ -345,7 +673,7 @@ int main(void)
 			sys_handle_close(done);
 		done = -1;
 	}
-	syslog(LOG_INFO, "card0: virtio GPU, %u scanout%s%s", nscanouts, nscanouts == 1 ? "" : "s",
-	       dev.irq < 0 ? ", polling" : "");
+	syslog(LOG_INFO, "card0: virtio GPU, %u scanout%s%s%s", nscanouts, nscanouts == 1 ? "" : "s",
+	       virgl ? ", 3D (virgl)" : "", dev.irq < 0 ? ", polling" : "");
 	drm_serve(&driver);
 }

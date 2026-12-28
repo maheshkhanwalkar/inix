@@ -293,8 +293,13 @@ system of its own, a directory with `card0` in it, which init mounts at
 libfs's device operations (Chapter 15): each `open` of `card0` gets
 state of its own, as each open of a DRM device on Linux is a client
 with its own buffers, and every request on the open file comes to the
-driver first.  The file is mode 0666, as nothing yet keeps one user's
-programs from another's screen.
+driver first.  Beside it is `renderD128`, the render node, as on Linux:
+its clients make buffers and use the driver's own requests (3D), but do
+not set modes and are never the master, so any program may render while
+another has the screen.  The two are devices 226:0 and 226:128 (`stat`'s
+`st_rdev`), Linux's numbers, which libdrm and Mesa look for.  The files
+are mode 0666, as nothing yet keeps one user's programs from another's
+screen.
 
 **Requests.**  An ioctl whose type is DRM's (`'d'`) is a `FILE_IOCTL`
 with the request number in `w0` and the argument, a struct, as bulk
@@ -314,7 +319,10 @@ request (`lib/libc/syscall/drm.c`, `<inix/drm.h>`):
 
 The driver uses the same table, from the C library it is linked with,
 to find the arrays and to pack its reply.  A request and its reply
-each fit in `IPC_MAX_BULK` (64 KiB), else `E2BIG`.
+each fit in `IPC_MAX_BULK` (64 KiB), else `E2BIG`.  The table also has
+the requests of the drivers' own (from `DRM_COMMAND_BASE`, virtio-gpu's
+`virtgpu_drm.h`), which libdrmsrv hands the driver (its `ioctls`, as
+`struct drm_req`: the struct and its arrays).
 
 **Buffers.**  A buffer (a GEM object, on Linux) is a DMA memory object
 (Section 11.10): the device reaches its pages, and programs map it.
@@ -359,6 +367,7 @@ requests (`drm_notify`, libfs's `fs_notify`).
 | legacy mode setting: `SETCRTC`, `PAGE_FLIP`, `DIRTYFB` | atomic mode setting |
 | universal planes (a primary for each CRTC), DPMS | overlay and cursor planes, gamma |
 | a page flip's event, when the flip is done | events paced to the display's refresh |
+| the render node; the driver's own requests | render nodes of more than one card |
 
 **virtio-gpu** (`drivers/virtio-gpu`) drives the virtio GPU of virtual
 machines (QEMU's `virtio-gpu-pci` and `virtio-vga`), its 2D part,
@@ -377,14 +386,36 @@ it wakes the command waiting, and when the host's displays change (its
 window resized) has the driver look at them again, and tell the
 console.
 
+Its 3D part is virgl: when the host offers it (QEMU's
+`virtio-gpu-gl-pci`, drawing with the host's GPU through virglrenderer),
+the driver serves Linux's virtio-gpu requests (`virtgpu_drm.h`), which
+Mesa's virgl driver makes.  Each client gets a context on the host the
+first time it needs one, and gives it Gallium's commands, encoded by
+Mesa, to run (`EXECBUFFER`, `SUBMIT_3D`); its 3D resources (textures,
+buffers) are made on the host (`RESOURCE_CREATE_3D`) with a buffer's
+object as their backing, which `TRANSFER_TO_HOST` and `_FROM_HOST` copy
+to and from.  The host's capability sets (`GET_CAPS`: what its GPU can
+do) are read once.  The commands are not fenced: QEMU runs each before
+answering it, and the driver waits for every answer, so a buffer is
+always done with (`WAIT` returns at once).  A 3D resource may be shown
+too, as a framebuffer, with nothing to copy.  A client's commands come
+in its request, so they fit in 64 KiB.
+
 The tests run QEMU with a virtio GPU beside the firmware's display
 (`make test`'s `QEMU_GPU_TEST_DEVICES`), and a VNC server showing it.
+When the host has a render node (`QEMU_GL_RENDERNODE`, by default
+`/dev/dri/renderD128` if there is one; empty for none), it is
+`virtio-gpu-gl-pci`, drawn with the host's GPU (`-display
+egl-headless`), and the cases needing it (tagged `gl`) run.
 The console moves to it.  `drmtest` draws, sets a mode, flips and says
 what changed, then leaves its picture up, and the test case checks
-pixels of a screendump of it (`@ gpu x,y=rrggbb` in a cases file:
-Chapter 21); then that the console's screen is back when it has gone,
-and that the console follows the display's size when the VNC client
-asks for another (`~ 800x600`).  The boot loader takes the firmware's
+pixels of it (`@ gpu x,y=rrggbb` in a cases file: Chapter 21); then
+that the console's screen is back when it has gone, and that the
+console follows the display's size when the VNC client asks for
+another (`~ 800x600`).  `drmtest virgl` uses the host's 3D without
+Mesa: it asks the render node what the host can do, copies a buffer to
+the host and back, and has the host clear a texture to magenta (virgl's
+`CLEAR`, encoded by hand), which it shows.  The boot loader takes the firmware's
 graphics output with a framebuffer, not the virtio GPU's (whose
 firmware driver draws only through its calls); with the virtio GPU
 alone there is none, and the console is the serial line's alone until
