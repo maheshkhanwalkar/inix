@@ -184,12 +184,12 @@ ROOT_DIRS := boot dev home local mnt proc root srv tmp var
 # boot disk (sbin/init's boot()), and a few tools for a shell if it
 # cannot: the console and the keyboard, the VFS, the initrd's own file
 # system, /dev, the PCI server, the disk drivers and ext2fs; fsck.ext2
-# (init checks the root), mount, sh, ls and cat.  Everything else init
-# starts from the root.  (Drivers the configuration leaves out are not
-# there to put in.)
+# (init checks the root), mount, sh, ls and cat, and the accounts (for
+# the shell's prompt).  Everything else init starts from the root.
+# (Drivers the configuration leaves out are not there to put in.)
 INITRD_PROGS := sbin/init sbin/console sbin/seat sbin/i8042 sbin/vfs sbin/tarfs sbin/devfs \
 	sbin/pci sbin/ahci sbin/nvme sbin/usb sbin/ext2fs sbin/fsck.ext2 sbin/mount \
-	bin/sh bin/ls bin/cat
+	bin/sh bin/ls bin/cat etc/passwd etc/group
 INITRD_DIRS := dev mnt proc srv tmp
 INITRD_FILES := $(filter $(addprefix $(DESTDIR)/,$(INITRD_PROGS)),$(INSTALLED))
 

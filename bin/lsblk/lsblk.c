@@ -2,6 +2,7 @@
  * lsblk: list the block devices (blk/... in the name service); with -f,
  * the file systems on them instead.
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,13 +33,31 @@ int main(int argc, char **argv)
 	qsort(names, n, sizeof(names[0]), cmp);
 
 	if (files) {
+		/*
+		 * The boot disk's names (boot, bootp1, ...) are another name
+		 * for a disk listed too: said so, by the file system's id.
+		 */
+		static struct blk_fs fs[256];
+		bool found[256];
+		for (int i = 0; i < n; i++)
+			found[i] = blk_probe(names[i], &fs[i]) == 0;
 		printf("%-10s %-8s %-16s %s\n", "NAME", "TYPE", "LABEL", "UUID");
 		for (int i = 0; i < n; i++) {
-			struct blk_fs fs;
-			if (blk_probe(names[i], &fs) == 0)
-				printf("%-10s %-8s %-16s %s%s\n", names[i] + 4, fs.type,
-				       fs.label[0] ? fs.label : "-", fs.uuid[0] ? fs.uuid : "-",
-				       fs.errors ? "  (errors noted)" : "");
+			if (!found[i])
+				continue;
+			const char *same = NULL;
+			for (int j = 0; j < n && !same && strncmp(names[i], "blk/boot", 8) == 0; j++)
+				if (found[j] && j != i && strncmp(names[j], "blk/boot", 8) != 0 &&
+				    fs[j].uuid[0] && strcmp(fs[j].uuid, fs[i].uuid) == 0 &&
+				    strcmp(fs[j].type, fs[i].type) == 0)
+					same = names[j] + 4;
+			printf("%-10s %-8s %-16s %s", names[i] + 4, fs[i].type,
+			       fs[i].label[0] ? fs[i].label : "-", fs[i].uuid[0] ? fs[i].uuid : "-");
+			if (fs[i].errors)
+				printf("  (errors noted)");
+			if (same)
+				printf("  (%s)", same);
+			printf("\n");
 		}
 		return 0;
 	}

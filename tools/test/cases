@@ -180,8 +180,8 @@ $ lsblk
 
 == /etc/fstab: mount -a, mount by it, fsck, lsblk -f
 $ lsblk -f
-^bootp1 +msdosfs +INIX-ESP +[0-9A-F]{4}-[0-9A-F]{4}$
-^bootp2 +ext2fs +inix-root +[0-9a-f-]{36}$
+^bootp1 +msdosfs +INIX-ESP +[0-9A-F]{4}-[0-9A-F]{4}  \((sd0|nvme0n1)p1\)$
+^bootp2 +ext2fs +inix-root +[0-9a-f-]{36}  \((sd0|nvme0n1)p2\)$
 $ mount blk/usb0p1 /mnt && cat /mnt/hello.txt && umount /mnt
 ^the USB disk$
 $ lsblk -f | grep usb0p1 | while read n t l u; do mount -r UUID=$u /mnt; done; mount | grep /mnt; umount /mnt

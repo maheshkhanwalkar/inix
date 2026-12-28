@@ -130,8 +130,10 @@ be named as the name service has it (`blk/sd1p2`), by its path
 
     $ lsblk -f
     NAME       TYPE     LABEL            UUID
-    bootp1     msdosfs  INIX-ESP         7B6E-CD02
-    bootp2     ext2fs   inix-root        8cc835ad-2222-4c48-a1cb-58b1f14251e3
+    bootp1     msdosfs  INIX-ESP         7B6E-CD02  (sd0p1)
+    bootp2     ext2fs   inix-root        8cc835ad-2222-4c48-a1cb-58b1f14251e3  (sd0p2)
+    sd0p1      msdosfs  INIX-ESP         7B6E-CD02
+    sd0p2      ext2fs   inix-root        8cc835ad-2222-4c48-a1cb-58b1f14251e3
 
 A file system with errors noted on it (a check left some, or its
 server found damage) is mounted read-only, and `mount` says how to
