@@ -1,0 +1,26 @@
+# Mesa: OpenGL ES and EGL, with GBM (buffers for the screen), drawn by
+# the host's GPU through the virtio GPU's 3D (virgl: the driver's
+# requests, share/doc/drivers.md, Section 17.9).
+name=mesa
+version=26.3.3
+comment="Mesa: OpenGL ES 2 and 3, EGL and GBM, with the virgl driver"
+license=MIT
+www=https://mesa3d.org/
+distfiles="https://archive.mesa3d.org/mesa-$version.tar.xz"
+style=meson
+depends="graphics/libdrm textproc/expat"
+run_depends="devel/libcxx"
+
+# virgl alone (the host compiles the shaders: no LLVM), for EGL on GBM
+# (no window systems, no GLX), OpenGL ES 2 and 3 with desktop OpenGL's
+# state tracker beneath.  Its libraries are shared, as a driver is
+# opened (dlopen) by EGL and GBM; libdrm and expat are linked in.  No
+# shader cache (it wants zlib or zstd, and the host has one), no udev.
+meson_args="-Dplatforms= -Dgallium-drivers=virgl -Dvulkan-drivers= \
+	-Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
+	-Dglx=disabled -Dglvnd=disabled -Dllvm=disabled -Dshader-cache=disabled \
+	-Dzlib=disabled -Dzstd=disabled -Dexpat=enabled -Dxmlconfig=enabled \
+	-Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
+	-Dbuild-tests=false -Dgallium-va=disabled -Dvideo-codecs= -Dteflon=false \
+	-Dgallium-rusticl=false -Dmicrosoft-clc=disabled -Dhtml-docs=disabled \
+	-Dselinux=false"
