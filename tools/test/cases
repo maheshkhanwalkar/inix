@@ -496,6 +496,17 @@ $ /tests/musltest
 $ /tests/forktest
 ^forktest: 0 failed$
 
+== dynamic linking: libc.so runs a program, its libraries and dlopen (dyntest)
+$ cd /tmp && /tests/dyntest; cd /
+^dyntest: argv0=/tests/dyntest cwd=/tmp$
+^dyntest child: argv0=/tests/dyntest arg=exec'd env=passed$
+^dyntest: ok$
+$ for l in /lib/ld-musl-x86_64.so.1 /lib/ld-musl-aarch64.so.1; do [ -e $l ] && $l; done 2>&1 | head -n 1
+^musl libc
+$ mkdir -p /tmp/dyn && cp /tests/dyntest /tmp/dyn/ && /tmp/dyn/dyntest child x; echo $?
+^dyntest child: argv0=/tmp/dyn/dyntest arg=x
+^0$
+
 == what a user must not do (sectest)
 $ sudo -u user /tests/sectest
 ^sectest: 0 failed$

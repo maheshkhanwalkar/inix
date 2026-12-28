@@ -19,3 +19,30 @@ TEST_DATA := journal.img.gz
 $(DESTDIR)/tests/journal.img.gz: tools/test/journal/mkjournal.sh
 	@mkdir -p $(dir $@)
 	$(Q)tools/test/journal/mkjournal.sh $@
+
+# Dynamic linking (dyntest): a position independent program, run by the
+# dynamic linker (libc.so), with a library it needs and one it opens,
+# all in /tests.  (Built here, not as the base system's programs are,
+# which are static.)
+DYN_CFLAGS := $(filter-out -fno-pic -fno-pie,$(USER_CFLAGS)) -fPIC
+DYN_LDFLAGS := -nostdlib -z noexecstack -z max-page-size=4096 --hash-style=both
+DYN_O := $(O)/user/tools/test/dyntest
+TEST_DYN := dyntest libdyntest.so libdynplug.so
+$(DYN_O)/%.pic.o: tools/test/dyntest/%.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys
+	@mkdir -p $(dir $@)
+	@echo "  CC      $< (PIC)"
+	$(Q)$(CC) $(DYN_CFLAGS) -c $< -o $@
+$(DYN_O)/lib%.so: $(DYN_O)/lib%.pic.o $(LIBC_SO) $(USER_LIBGCC)
+	@echo "  LD      $@"
+	$(Q)$(LD) -shared $(DYN_LDFLAGS) -soname $(notdir $@) -o $@ $< \
+		-L$(O)/lib -lc $(USER_LIBGCC)
+$(DYN_O)/dyntest: $(DYN_O)/dyntest.pic.o $(CRT0) $(DYN_O)/libdyntest.so $(LIBC_SO) $(USER_LIBGCC)
+	@echo "  LD      $@"
+	$(Q)$(LD) -pie $(DYN_LDFLAGS) --dynamic-linker /lib/$(LDSO_NAME) -rpath /tests -o $@ \
+		$(CRT0) $< -L$(DYN_O) -ldyntest -L$(O)/lib -lc $(USER_LIBGCC)
+$(DESTDIR)/tests/%: $(DYN_O)/%
+	@mkdir -p $(dir $@)
+	@echo "  INSTALL tests/$*"
+	$(Q)$(OBJCOPY) --strip-debug $< $@
+.SECONDARY: $(addprefix $(DYN_O)/,$(TEST_DYN) dyntest.pic.o libdyntest.pic.o libdynplug.pic.o)
+-include $(DYN_O)/*.d
