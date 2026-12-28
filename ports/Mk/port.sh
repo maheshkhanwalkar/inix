@@ -440,8 +440,9 @@ phase_package() {
 }
 
 phase_installed() {
-	[ -f "$DESTBASE/var/db/pkg/$name/+MANIFEST" ] &&
-		grep -q "^version $version\$" "$DESTBASE/var/db/pkg/$name/+MANIFEST"
+	m=$DESTBASE/var/db/pkg/$name/+MANIFEST
+	[ -f "$m" ] && grep -q "^version $version\$" "$m" &&
+		[ -z "$(find "$pkgfile" -newer "$m" 2>/dev/null)" ]
 }
 
 # Run a command where it may write $DESTBASE: as ourselves if we may (as
@@ -487,6 +488,7 @@ pkg_add() {
 	mkdir -p "$DESTBASE" "$db"
 	gzip -dc "$1" | (cd "$DESTBASE" && tar xf -)
 	mv "$DESTBASE/+MANIFEST" "$DESTBASE/+CONTENTS" "$db/"
+	touch "$db/+MANIFEST"           # (when: a package made again since is not installed)
 }
 
 phase_deinstall() {
