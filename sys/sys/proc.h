@@ -73,6 +73,7 @@ struct thread {
 	size_t td_altstack_size;
 	uintptr_t td_futex;             /* the futex we sleep on (kern_futex.c), or 0, */
 	const void *td_futex_space;     /* ... in this address space (NULL: physical) */
+	uint32_t td_futex_bits;         /* ... for wakes with these bits (FUTEX_WAKE_BITSET) */
 	uintptr_t td_cleartid;          /* zeroed, and woken as a futex, when we exit */
 
 	uint64_t td_ipc_badge;          /* IPC: badge of the handle we are sending through */

@@ -80,27 +80,42 @@ static bool waits_on(const struct thread *td, const struct futex_key *k)
 	return td->td_futex == k->addr && td->td_futex_space == k->space;
 }
 
-/* A relative timeout as a deadline; false if it is not a valid one. */
-static bool deadline_of(uintptr_t utimeout, uint64_t *deadline)
+/*
+ * A timeout as a deadline (the uptime's): relative, or (abs) a time,
+ * CLOCK_MONOTONIC's (which is the uptime) or (realtime) the time of
+ * day's.  False if it is not a valid one.
+ */
+static bool deadline_of(uintptr_t utimeout, bool abs, bool realtime_clock, uint64_t *deadline)
 {
 	struct timespec ts;
 	if (copyin((void *)utimeout, &ts, sizeof(ts)) || ts.tv_sec < 0 ||
 	    ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000)
 		return false;
 	uint64_t now = nanouptime(), limit = (UINT64_MAX - now) / 1000000000 - 1;
-	*deadline = (uint64_t)ts.tv_sec > limit ? UINT64_MAX
-						: now + ts.tv_sec * 1000000000ull + ts.tv_nsec;
+	if ((uint64_t)ts.tv_sec > limit) {
+		*deadline = UINT64_MAX;
+		return true;
+	}
+	uint64_t t = ts.tv_sec * 1000000000ull + ts.tv_nsec;
+	if (!abs) {
+		*deadline = now + t;
+	} else if (realtime_clock) {
+		int64_t left = (int64_t)(t - (uint64_t)realtime());
+		*deadline = left > 0 ? now + left : now;
+	} else {
+		*deadline = t;          /* (passed already: the time is up at once) */
+	}
 	return true;
 }
 
 static long futex_wait(uintptr_t addr, const struct futex_key *k, uint32_t val,
-		       uintptr_t utimeout)
+		       uintptr_t utimeout, bool abs, bool realtime_clock, uint32_t bits)
 {
 	struct thread *td = curthread;
 	uint64_t deadline = 0;
 	uint32_t cur;
 
-	if (utimeout && !deadline_of(utimeout, &deadline))
+	if (utimeout && !deadline_of(utimeout, abs, realtime_clock, &deadline))
 		return -EINVAL;
 	if (copyin((void *)addr, &cur, sizeof(cur)))
 		return -EFAULT;
@@ -110,6 +125,7 @@ static long futex_wait(uintptr_t addr, const struct futex_key *k, uint32_t val,
 		return -EINTR;
 	td->td_futex = k->addr;
 	td->td_futex_space = k->space;
+	td->td_futex_bits = bits;
 	sched_enqueue(queue_of(k), td);
 	if (utimeout)
 		sched_timeout(td, deadline);
@@ -122,18 +138,19 @@ static long futex_wait(uintptr_t addr, const struct futex_key *k, uint32_t val,
 }
 
 /*
- * Wake up to n of k's sleepers, and move up to m more to wait on k2
- * instead.  Returns the number woken (and moved, as Linux does, for a
- * requeue).
+ * Wake up to n of k's sleepers (those waiting for one of bits), and
+ * move up to m more to wait on k2 instead.  Returns the number woken
+ * (and moved, as Linux does, for a requeue).
  */
-static long wake(const struct futex_key *k, long n, long m, const struct futex_key *k2)
+static long wake(const struct futex_key *k, long n, long m, const struct futex_key *k2,
+		 uint32_t bits)
 {
 	struct threadq *q = queue_of(k), *q2 = m ? queue_of(k2) : NULL;
 	struct thread *td, *next;
 	long woken = 0, moved = 0;
 
 	TAILQ_FOREACH_SAFE(td, q, td_runq, next) {
-		if (!waits_on(td, k))
+		if (!waits_on(td, k) || !(td->td_futex_bits & bits))
 			continue;
 		if (woken < n) {
 			td->td_wait_result = WOKEN;
@@ -157,16 +174,17 @@ void futex_wake_exit(struct vmspace *vs, uintptr_t addr)
 {
 	struct futex_key k;
 	key_of(vs, addr, false, &k);
-	if (wake(&k, 1, 0, NULL) == 0 && key_of(vs, addr, true, &k))
-		wake(&k, 1, 0, NULL);
+	if (wake(&k, 1, 0, NULL, FUTEX_BITSET_MATCH_ANY) == 0 && key_of(vs, addr, true, &k))
+		wake(&k, 1, 0, NULL, FUTEX_BITSET_MATCH_ANY);
 }
 
 /* futex(addr, op, val, timeout or count, addr2, val3) */
 long sys_futex(struct trap_frame *f)
 {
 	uintptr_t addr = frame_arg(f, 0), addr2 = frame_arg(f, 4);
-	int op = frame_arg(f, 1) & ~FUTEX_PRIVATE_FLAG;
+	int op = frame_arg(f, 1) & ~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME);
 	bool shared = !(frame_arg(f, 1) & FUTEX_PRIVATE_FLAG);
+	bool realtime_clock = frame_arg(f, 1) & FUTEX_CLOCK_REALTIME;
 	uint32_t val = frame_arg(f, 2), val3 = frame_arg(f, 5);
 	long count = (long)frame_arg(f, 3);      /* or a timeout */
 	struct vmspace *vs = curproc->p_vmspace;
@@ -176,13 +194,22 @@ long sys_futex(struct trap_frame *f)
 
 	if (addr % sizeof(uint32_t) || (requeue && (addr2 % sizeof(uint32_t) || count < 0)))
 		return -EINVAL;
+	if ((op == FUTEX_WAIT_BITSET || op == FUTEX_WAKE_BITSET) && !val3)
+		return -EINVAL;
+	if (realtime_clock && op != FUTEX_WAIT_BITSET)
+		return -ENOSYS;         /* (as Linux) */
 	if (!key_of(vs, addr, shared, &k) || (requeue && !key_of(vs, addr2, shared, &k2)))
 		return -EFAULT;
 	switch (op) {
 	case FUTEX_WAIT:
-		return futex_wait(addr, &k, val, frame_arg(f, 3));
+		return futex_wait(addr, &k, val, frame_arg(f, 3), false, false,
+				  FUTEX_BITSET_MATCH_ANY);
+	case FUTEX_WAIT_BITSET:
+		return futex_wait(addr, &k, val, frame_arg(f, 3), true, realtime_clock, val3);
 	case FUTEX_WAKE:
-		return wake(&k, (int)val, 0, NULL);
+		return wake(&k, (int)val, 0, NULL, FUTEX_BITSET_MATCH_ANY);
+	case FUTEX_WAKE_BITSET:
+		return wake(&k, (int)val, 0, NULL, val3);
 	case FUTEX_CMP_REQUEUE:
 		if (copyin((void *)addr, &cur, sizeof(cur)))
 			return -EFAULT;
@@ -190,7 +217,7 @@ long sys_futex(struct trap_frame *f)
 			return -EAGAIN;
 		/* FALLTHROUGH */
 	case FUTEX_REQUEUE:
-		return wake(&k, (int)val, count, &k2);
+		return wake(&k, (int)val, count, &k2, FUTEX_BITSET_MATCH_ANY);
 	default:
 		return -ENOSYS;
 	}

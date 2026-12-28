@@ -613,7 +613,11 @@ fits unchanged (`sys/sys/signal.h`, `sys/kern/kern_sig.c`).
 ## 11.15. Futexes
 
 `futex` (`sys/kern/kern_futex.c`) is Linux's `FUTEX_WAIT` and
-`FUTEX_WAKE`, with bitsets.  A sleeper waits on a hashed queue keyed by
+`FUTEX_WAKE`, `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE`, and the bitset
+forms (`FUTEX_WAIT_BITSET`, whose timeout is a time of
+`CLOCK_MONOTONIC`, or with `FUTEX_CLOCK_REALTIME` of the day, and
+`FUTEX_WAKE_BITSET`, which wakes only sleepers with a bit in common:
+Mesa's locks use them).  A sleeper waits on a hashed queue keyed by
 the word's address: for a private futex, the virtual address; for a
 shared one, the physical address, the same in every process that maps
 the word.  The check of the word and the queueing are done under the

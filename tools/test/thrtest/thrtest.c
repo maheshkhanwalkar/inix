@@ -1,6 +1,7 @@
 /*
  * thrtest: what threads are made and synchronize with, for make test:
- * clone, futexes, and the word a thread clears when it exits.  One line per check, "ok" or
+ * clone, futexes (their bitsets too), and the word a thread clears when it exits.  One
+ * line per check, "ok" or
  * "FAIL", then "thrtest: N failed".
  */
 #include <errno.h>
@@ -125,6 +126,60 @@ static void wakes(void)
 	check("requeue: the two moved are woken on the second", futex_wake(&b, INT_MAX) == 2);
 	while (sleeping)
 		sys_yield();
+}
+
+/* A timespec of a clock's time ns from now. */
+static struct timespec at(bool realtime, uint64_t ns)
+{
+	uint64_t t = (realtime ? (uint64_t)sys_realtime() : sys_clock()) + ns;
+	return (struct timespec){ t / 1000000000, t % 1000000000 };
+}
+
+/* A sleeper for wakes with bit 1 only (FUTEX_WAIT_BITSET). */
+static void bit_sleeper(void *arg)
+{
+	volatile uint32_t *word = arg;
+	__atomic_add_fetch(&sleeping, 1, __ATOMIC_SEQ_CST);
+	long r = sys_futex(word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, 0, NULL, 1);
+	__atomic_add_fetch(&results, r == 0, __ATOMIC_SEQ_CST);
+	__atomic_sub_fetch(&sleeping, 1, __ATOMIC_SEQ_CST);
+}
+
+/* FUTEX_WAIT_BITSET (timeouts that are times) and FUTEX_WAKE_BITSET, as Mesa's locks use. */
+static void bitsets(void)
+{
+	static volatile uint32_t word = 1, a;
+	const int op = FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG;
+
+	struct timespec ts = at(false, 50 * 1000000);
+	uint64_t start = sys_clock();
+	long r = sys_futex(&word, op, 1, (long)&ts, NULL, FUTEX_BITSET_MATCH_ANY);
+	check("wait_bitset: until a time (ETIMEDOUT), not before it",
+	      r == -ETIMEDOUT && ms_since(start) >= 50);
+	ts = at(true, 30 * 1000000);
+	start = sys_clock();
+	r = sys_futex(&word, op | FUTEX_CLOCK_REALTIME, 1, (long)&ts, NULL, FUTEX_BITSET_MATCH_ANY);
+	check("wait_bitset: until a time of day (FUTEX_CLOCK_REALTIME)",
+	      r == -ETIMEDOUT && ms_since(start) >= 30);
+	ts = (struct timespec){ 0, 1 };
+	start = sys_clock();
+	check("wait_bitset: a time gone by, at once",
+	      sys_futex(&word, op, 1, (long)&ts, NULL, FUTEX_BITSET_MATCH_ANY) == -ETIMEDOUT &&
+	      ms_since(start) < 20);
+	check("wait_bitset: no bits (EINVAL)", sys_futex(&word, op, 1, 0, NULL, 0) == -EINVAL);
+
+	results = 0;
+	thread_create(bit_sleeper, (void *)&a, 0);
+	while (sleeping < 1)
+		sys_yield();
+	ms_sleep(20);
+	check("wake_bitset: not with other bits",
+	      sys_futex(&a, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, 0, NULL, 2) == 0);
+	check("wake_bitset: with its bit",
+	      sys_futex(&a, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, 0, NULL, 3) == 1);
+	while (sleeping)
+		sys_yield();
+	check("wait_bitset: woken, it returns 0", results == 1);
 }
 
 /* A mutex on a futex (Drepper's: 0 free, 1 locked, 2 locked, contended). */
@@ -401,6 +456,7 @@ int main(int argc, char **argv)
 	clones();
 	waits();
 	wakes();
+	bitsets();
 	mutex();
 	clear_tid();
 	interrupted();
