@@ -147,6 +147,13 @@ void *fs_device_state(int h);
 /* Have notify called (above), from any thread; before fs_serve has started, nothing. */
 void fs_notify(void);
 
+/*
+ * Something changed outside a request that changes things (a reader
+ * found damage, say, and noted it): have it committed (ops->sync) as
+ * after one.  From any thread.
+ */
+void fs_changed(void);
+
 /* Announce ourselves to our parent and serve forever. */
 void fs_serve(const struct fs_ops *ops) __attribute__((noreturn));
 

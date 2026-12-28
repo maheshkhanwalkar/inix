@@ -124,7 +124,7 @@ static struct buf *read_node(struct fs_node *n, uint64_t blk, int depth, int *er
 	if (!header_ok(b->data, depth, block_max()) ||
 	    (!bchecked(b) && !extent_block_csum_ok(n, b->data))) {
 		brelse(b);
-		*err = -EIO;
+		*err = damaged("inode %u: a bad extent block %llu", n->ino, (unsigned long long)blk);
 		return NULL;
 	}
 	/*
@@ -143,7 +143,7 @@ static int find_path(struct fs_node *n, uint64_t lblk, struct xnode *path, int *
 	int r, d = h->depth;
 
 	if (d > MAX_DEPTH || !header_ok(h, d, 4))
-		return -EIO;
+		return damaged("inode %u: a bad extent tree", n->ino);
 	path[0] = (struct xnode){ h, NULL, -1 };
 	for (int l = 0;; l++) {
 		h = path[l].h;
@@ -158,7 +158,7 @@ static int find_path(struct fs_node *n, uint64_t lblk, struct xnode *path, int *
 		}
 		if (h->entries == 0) {
 			path_release(path, l);
-			return -EIO;
+			return damaged("inode %u: an empty extent index", n->ino);
 		}
 		struct ext4_extent_idx *ix = idx_ents(h);
 		int k = 0;
@@ -488,7 +488,7 @@ int extent_truncate(struct fs_node *n, uint64_t keep)
 	bool empty;
 
 	if (rt->depth > MAX_DEPTH || !header_ok(rt, rt->depth, 4))
-		return -EIO;
+		return damaged("inode %u: a bad extent tree", n->ino);
 	int r = truncate_node(n, &x, keep, &empty);
 	if (r == 0 && empty)
 		rt->depth = 0;          /* an empty tree is an empty leaf */

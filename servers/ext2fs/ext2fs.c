@@ -2,6 +2,7 @@
  * ext2fs: the second, third and fourth extended file systems.
  *
  *   ext2fs [-r] blk/sd0p2
+ *   ext2fs -R blk/sd0p2         recover (below) and exit: fsck.ext2 -p's
  *
  * Layout: the disk is divided into block groups, each with a block
  * bitmap, an inode bitmap and a slice of the inode table; the superblock
@@ -24,9 +25,12 @@
  *   refused     features it cannot read (inline data, encryption,
  *               meta_bg, ...)
  * A journal that needs recovery is replayed at mount: onto the disk, or
- * mounting read-only, in memory, the disk left alone.  With a journal,
- * each commit (libfs makes them every few seconds, and on fsync and
- * sync) is one transaction (journal.c).
+ * mounting read-only, in memory, the disk left alone.  So are orphans
+ * (inodes being truncated, or unlinked while open) finished, mounting
+ * writable.  With a journal, each commit (libfs makes them every few
+ * seconds, and on fsync and sync) is one transaction (journal.c).
+ * Damage found while serving is logged and noted in the superblock
+ * (damaged), for fsck.ext2 -p to check at the next boot.
  *
  * Metadata (bitmaps, inodes, directories, map blocks) goes through the
  * block cache in file system blocks; file data goes by bdirect_io, in
@@ -38,9 +42,11 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <time.h>
 #include <inix/fs.h>
 #include "ext2fs.h"
@@ -66,6 +72,36 @@ uint32_t csum_seed;
 uint32_t now(void)
 {
 	return time(NULL);
+}
+
+static const char *device;
+
+/*
+ * Damage found (a bad checksum, an entry or block number that cannot
+ * be): logged, the first few times, and noted in the superblock
+ * (STATE_ERROR) at the next commit, so that fsck.ext2 -p checks the
+ * file system at the next boot.  The request fails (-EIO, returned);
+ * the rest of the file system is served on.  From any thread.
+ */
+int damaged(const char *fmt, ...)
+{
+	static unsigned logged;
+	char what[160];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(what, sizeof(what), fmt, ap);
+	va_end(ap);
+	unsigned n = __atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED);
+	if (n < 10)
+		syslog(LOG_ERR, "%s: %s%s", device, what,
+		       n == 9 ? " (no more damage logged)" : "");
+	if (!readonly && !(__atomic_fetch_or(&sb.state, STATE_ERROR, __ATOMIC_RELAXED) &
+			   STATE_ERROR)) {
+		__atomic_store_n(&sb_dirty, true, __ATOMIC_RELAXED);
+		fs_changed();
+	}
+	return -EIO;
 }
 
 static int e_sync(void);
@@ -791,6 +827,8 @@ static int mount_fs(bool *ro)
 			fprintf(stderr, "ext2fs: %s: read-only\n", why);
 		*ro = true;
 	}
+	if (sb.state & STATE_ERROR)
+		fprintf(stderr, "ext2fs: damage was found on it: check it (fsck.ext2)\n");
 
 	if (!*ro) {
 		/*
@@ -801,7 +839,7 @@ static int mount_fs(bool *ro)
 			sb.feature_incompat |= INCOMPAT_RECOVER;
 		} else {
 			if (!(sb.state & STATE_VALID))
-				fprintf(stderr, "ext2fs: not cleanly unmounted; run fsck some time\n");
+				fprintf(stderr, "ext2fs: not cleanly unmounted: check it (fsck.ext2)\n");
 			sb.state &= ~STATE_VALID;
 		}
 		sb.mtime = now();
@@ -826,14 +864,16 @@ static struct fs_ops ext2fs_ops = {
 
 int main(int argc, char **argv)
 {
+	bool recover = argc > 2 && strcmp(argv[1], "-R") == 0;
 	readonly = argc > 2 && strcmp(argv[1], "-r") == 0;
-	const char *device = argc > 1 ? argv[readonly ? 2 : 1] : NULL;
+	device = argc > 1 ? argv[readonly || recover ? 2 : 1] : NULL;
 	int r;
 
 	if (!device) {
-		fprintf(stderr, "usage: ext2fs [-r] device\n");
+		fprintf(stderr, "usage: ext2fs [-r | -R] device\n");
 		return 2;
 	}
+	openlog("ext2fs", 0, LOG_DAEMON);
 	csum_init();
 	if ((r = bdev_open(&dev, device, readonly)) < 0) {
 		fprintf(stderr, "ext2fs: %s: %s\n", device,
@@ -844,6 +884,18 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ext2fs: %s: %s\n", device,
 			r == -EINVAL ? "not an ext2, ext3 or ext4 file system" : strerror(-r));
 		return 1;
+	}
+	if (recover) {
+		/* Mounted (journal replayed, orphans finished): unmount it at once. */
+		if (readonly) {
+			fprintf(stderr, "ext2fs: %s: cannot be written\n", device);
+			return 1;
+		}
+		if ((r = e_unmount()) < 0 || (r = e_sync()) < 0 || (r = bsync()) < 0) {
+			fprintf(stderr, "ext2fs: %s: %s\n", device, strerror(-r));
+			return 1;
+		}
+		return 0;
 	}
 	if (readonly) {
 		dev.readonly = true;

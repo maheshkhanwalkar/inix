@@ -49,6 +49,7 @@
 #define RO_COMPAT_ORPHAN_PRESENT 0x10000
 
 #define STATE_VALID      0x0001         /* cleanly unmounted */
+#define STATE_ERROR      0x0002         /* damage found: check it (fsck.ext2) */
 
 /* Group descriptor flags (with group checksums). */
 #define BG_INODE_UNINIT  0x0001         /* inode bitmap not initialized */
@@ -193,6 +194,7 @@ static inline bool has_incompat(uint32_t f) { return sb.feature_incompat & f; }
 static inline bool has_ro_compat(uint32_t f) { return sb.feature_ro_compat & f; }
 static inline bool has_compat(uint32_t f) { return sb.feature_compat & f; }
 uint32_t now(void);
+int damaged(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* csum.c */
 void csum_init(void);                   /* (before any other thread runs) */

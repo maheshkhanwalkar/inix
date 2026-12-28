@@ -222,7 +222,8 @@ int block_alloc(uint64_t goal, uint64_t *out)
 int block_free(uint64_t blk)
 {
 	if (blk < sb.first_data_block || blk >= nblocks)
-		return -EIO;
+		return damaged("freeing block %llu, outside the file system",
+			       (unsigned long long)blk);
 	struct run *last = nfreed ? &freed[nfreed - 1] : NULL;
 	if (last && blk == last->start + last->count) {
 		last->count++;
@@ -269,6 +270,9 @@ static int block_release(uint64_t blk)
 		free_blocks_add(1);
 		bbm_dirty[g] = true;
 		group_changed(g);
+	} else {
+		/* (Noted; the commit goes on.) */
+		damaged("block %llu freed, but it was free", (unsigned long long)blk);
 	}
 	brelse(b);
 	return 0;
@@ -339,6 +343,8 @@ int inode_free(uint32_t ino, bool is_dir)
 		sb.free_inodes++;
 		ibm_dirty[g] = true;
 		group_changed(g);
+	} else {
+		damaged("inode %u freed, but it was free", ino);
 	}
 	brelse(b);
 	return 0;

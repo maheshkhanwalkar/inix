@@ -43,7 +43,7 @@ uint64_t inode_off(uint32_t ino)
 int inode_read(uint32_t ino, struct ext2_inode *in)
 {
 	if (ino == 0 || ino > sb.inodes_count)
-		return -EIO;
+		return damaged("an entry names inode %u, past the last", ino);
 	return bcache_io(inode_off(ino), in, sizeof(*in), false);
 }
 
@@ -133,7 +133,7 @@ struct fs_node *node_get(uint32_t ino, int *err)
 	if (n)
 		return n;
 	if (ino == 0 || ino > sb.inodes_count) {
-		*err = -EIO;
+		*err = damaged("an entry names inode %u, past the last", ino);
 		return NULL;
 	}
 	if (!(n = node_alloc(ino))) {
@@ -146,7 +146,7 @@ struct fs_node *node_get(uint32_t ino, int *err)
 	}
 	if (!inode_csum_ok(ino, &n->in)) {
 		free(n);
-		*err = -EIO;
+		*err = damaged("inode %u: a bad checksum", ino);
 		return NULL;
 	}
 	pthread_mutex_lock(&nodes_lock);
@@ -364,15 +364,19 @@ static int ind_truncate(struct fs_node *n, uint64_t keep)
 /*
  * The physical block of logical block 'lblk' (0: a hole).  With 'alloc'
  * missing blocks, and whatever maps them, are allocated; *fresh then
- * says whether the data block is new (and so holds garbage).
+ * says whether the data block is new (and so holds garbage).  A block
+ * outside the file system is damage, never read or written.
  */
 int bmap(struct fs_node *n, uint64_t lblk, bool alloc, uint64_t *pblk, bool *fresh)
 {
 	if (fresh)
 		*fresh = false;
-	if (n->in.flags & EXTENTS_FL)
-		return extent_bmap(n, lblk, alloc, pblk, fresh);
-	return ind_bmap(n, lblk, alloc, pblk, fresh);
+	int r = n->in.flags & EXTENTS_FL ? extent_bmap(n, lblk, alloc, pblk, fresh)
+					 : ind_bmap(n, lblk, alloc, pblk, fresh);
+	if (r == 0 && *pblk && (*pblk < sb.first_data_block || *pblk >= nblocks))
+		return damaged("inode %u: block %llu maps to %llu, outside the file system",
+			       n->ino, (unsigned long long)lblk, (unsigned long long)*pblk);
+	return r;
 }
 
 /* Free the file's blocks from logical block 'keep' on. */

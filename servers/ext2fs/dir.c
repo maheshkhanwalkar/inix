@@ -75,7 +75,8 @@ static int dir_block(struct fs_node *dir, uint64_t pos, struct buf **b)
 	if (!bchecked(*b) && !dir_block_csum_ok(dir, (*b)->data)) {
 		brelse(*b);
 		*b = NULL;
-		return -EIO;
+		return damaged("directory %u, block %llu: a bad checksum", dir->ino,
+			       (unsigned long long)pblk);
 	}
 	bset_checked(*b);               /* (our own changes keep the checksum right) */
 	return 0;
@@ -112,7 +113,9 @@ int dir_next(struct fs_node *dir, uint64_t *pos, struct entry *e)
 		const struct ext2_dirent *d = (const void *)((char *)b->data + off);
 		if (!dirent_ok(d, off)) {
 			brelse(b);
-			return -EIO;
+			/* (Mid-block, the position may be a bad one a reader gave.) */
+			return off ? -EIO : damaged("directory %u: a bad entry at %llu",
+						    dir->ino, (unsigned long long)*pos);
 		}
 		*pos += d->rec_len;
 		if (d->inode) {
@@ -144,7 +147,8 @@ int dir_find(struct fs_node *dir, const char *name, size_t len, struct entry *e)
 			const struct ext2_dirent *d = (const void *)((char *)b->data + off);
 			if (!dirent_ok(d, off)) {
 				brelse(b);
-				return -EIO;
+				return damaged("directory %u: a bad entry at %llu", dir->ino,
+					       (unsigned long long)pos + off);
 			}
 			if (d->inode && d->name_len == len && memcmp(d->name, name, len) == 0) {
 				e->ino = d->inode;
@@ -188,8 +192,12 @@ static int unindex_node(struct fs_node *dir, uint32_t lblk, int below)
 	struct buf *b;
 	unsigned count = 0;
 	int r = bmap(dir, lblk, false, &pblk, NULL);
-	if (r < 0 || !pblk || !(b = bread(pblk, &r)))
-		return r < 0 ? r : -EIO;
+	if (r < 0)
+		return r;
+	if (!pblk)
+		return damaged("directory %u: a hole in its index", dir->ino);
+	if (!(b = bread(pblk, &r)))
+		return r;
 	uint32_t *kids = below > 0 ? index_children(b->data, 8, &count) : NULL;
 	memset(b->data, 0, bs);
 	*(struct ext2_dirent *)b->data = (struct ext2_dirent){ 0, entries_end(), 0, 0 };
@@ -215,8 +223,10 @@ static int unindex(struct fs_node *dir)
 	struct buf *b;
 	unsigned count = 0;
 	int r = dir_block(dir, 0, &b);
-	if (r < 0 || !b)
-		return r < 0 ? r : -EIO;
+	if (r < 0)
+		return r;
+	if (!b)
+		return damaged("directory %u: no first block", dir->ino);
 	uint8_t *p = b->data;
 	int levels = p[30];
 	uint32_t *kids = levels > 0 ? index_children(p, 24 + p[29], &count) : NULL;
@@ -258,7 +268,8 @@ int dir_add(struct fs_node *dir, const char *name, size_t len, uint32_t ino, uin
 			struct ext2_dirent *d = (void *)((char *)b->data + off);
 			if (!dirent_ok(d, off)) {
 				brelse(b);
-				return -EIO;
+				return damaged("directory %u: a bad entry at %llu", dir->ino,
+					       (unsigned long long)pos + off);
 			}
 			if (is_tail(d, off))
 				break;
@@ -307,8 +318,10 @@ int dir_remove(struct fs_node *dir, uint64_t pos)
 {
 	struct buf *b;
 	int r = unindex(dir);
-	if (r < 0 || (r = dir_block(dir, pos, &b)) < 0 || !b)
-		return r < 0 ? r : -EIO;
+	if (r < 0 || (r = dir_block(dir, pos, &b)) < 0)
+		return r;
+	if (!b)
+		return damaged("directory %u: a hole where an entry was", dir->ino);
 	unsigned target = pos % bs, off = 0, prev = 0;
 	bool has_prev = false;
 	while (off < target) {
@@ -321,7 +334,8 @@ int dir_remove(struct fs_node *dir, uint64_t pos)
 	}
 	if (off != target) {
 		brelse(b);
-		return -EIO;
+		return damaged("directory %u: a bad entry before %llu", dir->ino,
+			       (unsigned long long)pos);
 	}
 	struct ext2_dirent *d = (void *)((char *)b->data + target);
 	if (has_prev)
@@ -345,15 +359,17 @@ int dir_set_parent(struct fs_node *dir, uint32_t parent)
 	while ((r = dir_next(dir, &pos, &e)) > 0) {
 		if (strcmp(e.name, "..") == 0) {
 			struct buf *b;
-			if ((r = dir_block(dir, e.pos, &b)) < 0 || !b)
-				return r < 0 ? r : -EIO;
+			if ((r = dir_block(dir, e.pos, &b)) < 0)
+				return r;
+			if (!b)
+				return damaged("directory %u: a hole where .. was", dir->ino);
 			((struct ext2_dirent *)((char *)b->data + e.pos % bs))->inode = parent;
 			dir_dirty(dir, b);
 			brelse(b);
 			return 0;
 		}
 	}
-	return r < 0 ? r : -EIO;
+	return r < 0 ? r : damaged("directory %u: no ..", dir->ino);
 }
 
 int dir_empty(struct fs_node *dir)

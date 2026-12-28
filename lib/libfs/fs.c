@@ -1085,6 +1085,12 @@ static void worker(void *arg)
 	server_run(endpoint, buf, IPC_MAX_BULK, request);
 }
 
+void fs_changed(void)
+{
+	if (ops && ops->sync)
+		set_dirty(true);
+}
+
 void fs_notify(void)
 {
 	if (__atomic_load_n(&serving, __ATOMIC_ACQUIRE))
