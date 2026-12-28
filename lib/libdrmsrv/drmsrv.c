@@ -33,6 +33,7 @@
 #include <sys/sysmacros.h>
 #include <syslog.h>
 #include <drm/drm_fourcc.h>
+#include <linux/dma-buf.h>
 #include <inix/drm.h>
 #include <inix/drmsrv.h>
 #include <inix/fs.h>
@@ -227,7 +228,11 @@ static unsigned obj_props(uint32_t type, void *p, uint32_t ids[4], uint64_t valu
 
 /* ------------------------------------------------------------- clients */
 
+/* What an open file of ours is (the first member of each kind). */
+enum file_kind { FILE_CARD = 1, FILE_DMABUF };
+
 struct drm_file {
+	enum file_kind kind;            /* FILE_CARD (card0 or the render node) */
 	struct drm_file *next;          /* (files: every open one) */
 	bool root;                      /* opened by root */
 	bool console;                   /* the console's (DRM_IOCTL_INIX_CONSOLE) */
@@ -296,8 +301,20 @@ uint32_t drm_bo_handle(struct drm_file *f, struct drm_bo *bo)
 		f->bos = b;
 		f->nbos = n;
 	}
+	if (drv->bo_open && drv->bo_open(f, bo) < 0)
+		return 0;
 	f->bos[i] = bo;
 	return i + 1;
+}
+
+/* f's handle goes (its reference too). */
+static void handle_drop(struct drm_file *f, uint32_t handle)
+{
+	struct drm_bo *bo = f->bos[handle - 1];
+	f->bos[handle - 1] = NULL;
+	if (drv->bo_close)
+		drv->bo_close(f, bo);
+	drm_bo_put(bo);
 }
 
 /* Queue an event for f to read, and wake whoever waits for one. */
@@ -471,9 +488,11 @@ static long get_cap(struct drm_req *io)
 	case DRM_CAP_DUMB_PREFERRED_DEPTH:
 		c->value = 24;
 		return 0;
+	case DRM_CAP_PRIME:
+		c->value = DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT;
+		return 0;
 	case DRM_CAP_VBLANK_HIGH_CRTC:
 	case DRM_CAP_DUMB_PREFER_SHADOW:
-	case DRM_CAP_PRIME:
 	case DRM_CAP_ASYNC_PAGE_FLIP:
 	case DRM_CAP_ADDFB2_MODIFIERS:
 	case DRM_CAP_PAGE_FLIP_TARGET:
@@ -544,8 +563,7 @@ static long gem_close(struct drm_req *io)
 	struct drm_bo *bo = drm_bo_lookup(io->file, handle);
 	if (!bo)
 		return -EINVAL;
-	io->file->bos[handle - 1] = NULL;
-	drm_bo_put(bo);
+	handle_drop(io->file, handle);
 	return 0;
 }
 
@@ -796,6 +814,112 @@ static long map_dumb(struct drm_req *io)
 	return 0;
 }
 
+/* The directory, card0 and the render node, with Linux's device numbers (major 226). */
+struct fs_node {
+	const char *name;
+	uint32_t ino, minor;
+	bool dir, render;
+};
+
+static struct fs_node root = { "", 1, 0, true, false }, card = { "card0", 2, 0, false, false },
+		      render = { "renderD128", 3, 128, false, true },
+		      dmabuf_node = { "", 4, 0, false, false };      /* (a dma-buf's: at no path) */
+
+/* ------------------------------------------------------------- PRIME */
+
+/*
+ * A buffer as a file, a dma-buf (Linux's): an open file of ours, whose
+ * holder may map the buffer, or give the file to another client, which
+ * takes a handle of the buffer with it (FD_TO_HANDLE): the file, a
+ * handle to us, comes back with the request, and its badge says which
+ * it is (fs_device_state).  It holds a reference to the buffer.
+ */
+struct dmabuf {
+	enum file_kind kind;            /* FILE_DMABUF */
+	struct drm_bo *bo;
+	off_t pos;                      /* (lseek: its size is found with SEEK_END) */
+};
+
+
+static long prime_handle_to_fd(struct drm_req *io)
+{
+	struct drm_prime_handle *p = io->arg;
+	struct drm_bo *bo = drm_bo_lookup(io->file, p->handle);
+	if (!bo)
+		return -ENOENT;
+	if (p->flags & ~(DRM_CLOEXEC | DRM_RDWR))
+		return -EINVAL;
+	struct dmabuf *d = calloc(1, sizeof(*d));
+	if (!d)
+		return -ENOMEM;
+	*d = (struct dmabuf){ FILE_DMABUF, bo, 0 };
+	int h = fs_device_file(&dmabuf_node, p->flags & DRM_RDWR ? O_RDWR : O_RDONLY, d);
+	if (h < 0) {
+		free(d);
+		return h;
+	}
+	bo->refs++;
+	io->reply_handle = h;           /* (the C library makes it p->fd) */
+	return 0;
+}
+
+static long prime_fd_to_handle(struct drm_req *io)
+{
+	struct drm_prime_handle *p = io->arg;
+	struct dmabuf *d = io->handle >= 0 ? fs_device_state(io->handle) : NULL;
+	if (!d || d->kind != FILE_DMABUF)
+		return -EBADF;
+	/* One handle a buffer, in each client, as on Linux (so it is freed once). */
+	for (uint32_t i = 0; i < io->file->nbos; i++)
+		if (io->file->bos[i] == d->bo) {
+			p->handle = i + 1;
+			return 0;
+		}
+	d->bo->refs++;
+	if (!(p->handle = drm_bo_handle(io->file, d->bo))) {
+		drm_bo_put(d->bo);
+		return -ENOMEM;
+	}
+	return 0;
+}
+
+static long dmabuf_request(struct dmabuf *d, struct ipc_msg *req, struct ipc_msg *reply)
+{
+	struct drm_bo *bo = d->bo;
+	switch (IPC_LABEL(req->tag)) {
+	case FILE_MAP: {
+		uint64_t off = req->w[0], len = req->w[1];
+		if (off >= bo->size || len > bo->size - off)
+			return -EINVAL;
+		int h = sys_handle_dup(bo->memobj, req->w[2] & PROT_WRITE ? 0 : MEMOBJ_RDONLY);
+		if (h < 0)
+			return h;
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[1] = off;
+		reply->w[3] = h;
+		return 0;
+	}
+	case FILE_SEEK: {
+		off_t base = req->w[1] == SEEK_SET ? 0 : req->w[1] == SEEK_CUR ? d->pos :
+			     req->w[1] == SEEK_END ? (off_t)bo->size : -1;
+		off_t to = base + (off_t)req->w[0];
+		if (base < 0 || to < 0)
+			return -EINVAL;
+		return d->pos = to;
+	}
+	case FILE_IOCTL:
+		/* The CPU's access begins or ends: nothing to do, the memory is coherent. */
+		return req->w[0] == DMA_BUF_IOCTL_SYNC ? 0 : -ENOTTY;
+	case FILE_POLL:
+		return req->w[0] & (EPOLLIN | EPOLLOUT);       /* (never busy: no fences) */
+	case FILE_READ:
+	case FILE_WRITE:
+		return -EINVAL;
+	default:
+		return FS_UNHANDLED;
+	}
+}
+
 static long destroy_dumb(struct drm_req *io)
 {
 	struct drm_gem_close c = { .handle = ((struct drm_mode_destroy_dumb *)io->arg)->handle };
@@ -917,6 +1041,8 @@ static const struct {
 	{ DRM_IOCTL_SET_MASTER, set_master, 0 },
 	{ DRM_IOCTL_DROP_MASTER, drop_master, 0 },
 	{ DRM_IOCTL_GEM_CLOSE, gem_close, DRM_REQ_RENDER },
+	{ DRM_IOCTL_PRIME_HANDLE_TO_FD, prime_handle_to_fd, DRM_REQ_RENDER },
+	{ DRM_IOCTL_PRIME_FD_TO_HANDLE, prime_fd_to_handle, DRM_REQ_RENDER },
 	{ DRM_IOCTL_MODE_GETRESOURCES, get_resources, 0 },
 	{ DRM_IOCTL_MODE_GETCRTC, get_crtc, 0 },
 	{ DRM_IOCTL_MODE_SETCRTC, set_crtc, DRM_REQ_MASTER },
@@ -979,7 +1105,9 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 	if (f->render && !(flags & DRM_REQ_RENDER))
 		return -EACCES;
 
-	struct drm_req io = { .file = f, .arg = arg, .d = drm_ipc_find(request) };
+	struct drm_req io = { .file = f, .arg = arg, .d = drm_ipc_find(request),
+			      .handle = req->tag & IPC_TAG_HANDLE ? (int)req->w[3] : -1,
+			      .reply_handle = -1 };
 	size_t head = io.d ? DRM_IPC_ALIGN(size) : size, at = head, out_at = head;
 	memset(arg, 0, sizeof(arg));
 	if (_IOC_DIR(request) & _IOC_WRITE) {
@@ -1006,6 +1134,10 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 		}
 	}
 	long r = fn(&io);
+	if (r >= 0 && io.reply_handle >= 0) {
+		reply->tag = IPC_TAG_HANDLE;
+		reply->w[3] = io.reply_handle;
+	}
 	if (r < 0 || !(_IOC_DIR(request) & _IOC_READ))
 		return r;
 
@@ -1082,16 +1214,6 @@ static long do_map(struct drm_file *f, struct ipc_msg *req, struct ipc_msg *repl
 
 /* ------------------------------------------------------- the files */
 
-/* The directory, card0 and the render node, with Linux's device numbers (major 226). */
-struct fs_node {
-	const char *name;
-	uint32_t ino, minor;
-	bool dir, render;
-};
-
-static struct fs_node root = { "", 1, 0, true, false }, card = { "card0", 2, 0, false, false },
-		      render = { "renderD128", 3, 128, false, true };
-
 
 
 static int d_lookup(const char *path, struct fs_node **node)
@@ -1141,6 +1263,7 @@ static int d_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 	struct drm_file *f = calloc(1, sizeof(*f));
 	if (!f)
 		return -ENOMEM;
+	f->kind = FILE_CARD;
 	f->root = cred_is_root(cr);
 	f->render = n->render;
 	int err = drv->open ? drv->open(f) : 0;
@@ -1159,6 +1282,8 @@ static int d_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 static long d_request(void *state, struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	struct drm_file *f = state;
+	if (f->kind == FILE_DMABUF)
+		return dmabuf_request(state, req, reply);
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_IOCTL:
 		return do_ioctl(f, req, buf, reply);
@@ -1178,6 +1303,11 @@ static long d_request(void *state, struct ipc_msg *req, void *buf, struct ipc_ms
 static void d_release(void *state)
 {
 	struct drm_file *f = state;
+	if (f->kind == FILE_DMABUF) {
+		drm_bo_put(((struct dmabuf *)state)->bo);
+		free(state);
+		return;
+	}
 	for (uint32_t i = 0; i < nobjs; i++) {
 		struct drm_fb *fb = objs[i].p;
 		if (objs[i].type == DRM_MODE_OBJECT_FB && fb->owner == f)
@@ -1185,7 +1315,7 @@ static void d_release(void *state)
 	}
 	for (uint32_t i = 0; i < f->nbos; i++)
 		if (f->bos[i])
-			drm_bo_put(f->bos[i]);
+			handle_drop(f, i + 1);
 	if (drv->close)
 		drv->close(f);
 	for (struct drm_file **p = &files; *p; p = &(*p)->next)

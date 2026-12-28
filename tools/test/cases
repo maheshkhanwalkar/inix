@@ -549,6 +549,9 @@ $ sleep 1; /tests/drmtest size
 $ sleep 1; /tests/drmtest size
 ^drmtest: 128 columns, 48 rows$
 @ gpu 4,4=aaaaaa 1000,700=000000
+# A buffer shared as a file (PRIME's dma-buf), with another client and process.
+$ /tests/drmtest prime
+^drmtest: 0 failed$
 
 == graphics: the host's 3D, virgl (drmtest virgl; a screendump of what the host drew) [gl]
 $ ls -1 /dev/dri

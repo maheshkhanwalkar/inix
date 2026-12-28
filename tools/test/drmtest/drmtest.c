@@ -19,10 +19,13 @@
  *   drmtest stop       take it away
  *   drmtest size       the size of the terminal it runs on (the
  *                      console's, which follows the display's)
+ *   drmtest prime      a buffer shared as a file (a dma-buf): mapped,
+ *                      taken by another client, in another process
  *   drmtest virgl      the host's 3D (virtio-gpu-gl), without Mesa: the
  *                      render node, a capability set, a buffer copied to
  *                      the host and back; then the host clears a texture
- *                      to magenta, which is shown; the picture stays
+ *                      to magenta, which the card takes (PRIME) and
+ *                      shows; the picture stays
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -36,7 +39,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#include <linux/dma-buf.h>
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
@@ -121,6 +126,103 @@ static int stop(void)
 		usleep(50000);
 	check("and goes", pid > 0 && kill(pid, 0) < 0);
 	unlink(PIDFILE);
+	return done();
+}
+
+/* A buffer of the card's, as a dma-buf (HANDLE_TO_FD): its descriptor, or -1. */
+static int export(int fd, uint32_t handle, uint32_t flags)
+{
+	struct drm_prime_handle p = { .handle = handle, .flags = flags, .fd = -1 };
+	return ioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &p) == 0 ? p.fd : -1;
+}
+
+/* A dma-buf's buffer, as a handle of fd's client (FD_TO_HANDLE): 0 if not. */
+static uint32_t import(int fd, int buf)
+{
+	struct drm_prime_handle p = { .fd = buf };
+	return ioctl(fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &p) == 0 ? p.handle : 0;
+}
+
+/* A dumb buffer's memory, through fd's handle for it (MAP_DUMB). */
+static uint32_t *map_dumb(int fd, uint32_t handle, size_t size)
+{
+	struct drm_mode_map_dumb m = { .handle = handle };
+	if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &m) < 0)
+		return NULL;
+	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, m.offset);
+	return p == MAP_FAILED ? NULL : p;
+}
+
+static int prime(void)
+{
+	int fd = open(CARD, O_RDWR | O_CLOEXEC);
+	struct drm_get_cap cap = { .capability = DRM_CAP_PRIME };
+	check("the card shares buffers (PRIME), both ways", fd >= 0 &&
+	      ioctl(fd, DRM_IOCTL_GET_CAP, &cap) == 0 &&
+	      cap.value == (DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT));
+	struct drm_mode_create_dumb c = { .width = 256, .height = 256, .bpp = 32 };
+	uint32_t *a = NULL;
+	if (fd >= 0 && ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &c) == 0)
+		a = map_dumb(fd, c.handle, c.size);
+	check("a buffer, mapped", a != NULL);
+	if (!a)
+		return done();
+	for (uint32_t i = 0; i < c.size / 4; i++)
+		a[i] = i * 2654435761u;
+
+	/* The buffer as a file. */
+	int buf = export(fd, c.handle, DRM_CLOEXEC | DRM_RDWR);
+	check("it as a dma-buf, close-on-exec", buf >= 0 && (fcntl(buf, F_GETFD) & FD_CLOEXEC));
+	check("whose size lseek finds", lseek(buf, 0, SEEK_END) == (off_t)c.size &&
+	      lseek(buf, 0, SEEK_SET) == 0);
+	uint32_t *b = mmap(NULL, c.size, PROT_READ | PROT_WRITE, MAP_SHARED, buf, 0);
+	struct dma_buf_sync sync = { DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW };
+	bool ok = b != MAP_FAILED && ioctl(buf, DMA_BUF_IOCTL_SYNC, &sync) == 0;
+	for (uint32_t i = 0; ok && i < c.size / 4; i++)
+		ok = b[i] == i * 2654435761u;
+	if (ok)
+		b[7] = 0x12345678;
+	sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW;
+	check("mapped, the same memory", ok && a[7] == 0x12345678 &&
+	      ioctl(buf, DMA_BUF_IOCTL_SYNC, &sync) == 0);
+
+	/* Another client takes it: one handle for it, however often. */
+	int other = open(CARD, O_RDWR | O_CLOEXEC);
+	uint32_t h = import(other, buf);
+	uint32_t *o = h ? map_dumb(other, h, c.size) : NULL;
+	check("another client takes it", o && o[7] == 0x12345678 && o[8] == a[8]);
+	check("with one handle, however often", h && import(other, buf) == h);
+	check("and not a file that is no buffer's", !import(other, fd) && errno == EBADF &&
+	      !import(other, 0) && errno == EBADF);
+	check("nor a handle of none", export(fd, 9999, 0) < 0 && errno == ENOENT);
+
+	/* So does one in another process, given the file. */
+	pid_t pid = fork();
+	if (pid == 0) {
+		int mine = open(CARD, O_RDWR | O_CLOEXEC);
+		uint32_t hc = import(mine, buf);
+		uint32_t *m = hc ? map_dumb(mine, hc, c.size) : NULL;
+		if (m)
+			m[9] = 0xcafe;
+		_exit(m && m[7] == 0x12345678 ? 0 : 1);
+	}
+	int status;
+	check("so does another process, given the file", pid > 0 &&
+	      waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	      WEXITSTATUS(status) == 0 && a[9] == 0xcafe);
+
+	/* It lasts while anyone has it. */
+	struct drm_gem_close gc = { .handle = c.handle };
+	munmap(a, c.size);
+	munmap(b, c.size);
+	close(buf);
+	check("it lasts while a client has it", ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc) == 0 &&
+	      o[7] == 0x12345678 && o[9] == 0xcafe);
+	gc.handle = h;
+	check("until the last lets go", ioctl(other, DRM_IOCTL_GEM_CLOSE, &gc) == 0 &&
+	      ioctl(other, DRM_IOCTL_GEM_CLOSE, &gc) < 0);
+	close(other);
+	close(fd);
 	return done();
 }
 
@@ -214,9 +316,7 @@ static int virgl(void)
 	struct drm_gem_close gcl = { .handle = rb.bo_handle };
 	check("and goes", ioctl(rfd, DRM_IOCTL_GEM_CLOSE, &gcl) == 0);
 
-	close(rfd);
-
-	/* On the card: a texture the host clears to magenta, shown. */
+	/* A texture the host clears to magenta, which the card takes (PRIME) and shows. */
 	int fd = open(CARD, O_RDWR | O_CLOEXEC);
 	uint32_t crtc = 0, conn = 0;
 	res = (struct drm_mode_card_res){ .crtc_id_ptr = (uintptr_t)&crtc, .count_crtcs = 1,
@@ -236,7 +336,7 @@ static int virgl(void)
 		.height = height, .depth = 1, .array_size = 1, .size = pitch * height,
 		.stride = pitch };
 	uint32_t *pixels;
-	ok = make_resource(fd, &rt, (void **)&pixels);
+	ok = make_resource(rfd, &rt, (void **)&pixels);
 	check("a texture, mapped", ok);
 	if (!ok)
 		return done();
@@ -250,17 +350,21 @@ static int virgl(void)
 	struct drm_virtgpu_execbuffer eb = { .size = sizeof(cmds), .command = (uintptr_t)cmds,
 					     .bo_handles = (uintptr_t)&rt.bo_handle,
 					     .num_bo_handles = 1 };
-	check("the host clears it", ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &eb) == 0);
+	check("the host clears it", ioctl(rfd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &eb) == 0);
 	struct drm_virtgpu_3d_transfer_from_host tf = { .bo_handle = rt.bo_handle,
 							.box = { 0, 0, 0, width, height, 1 },
 							.stride = pitch };
 	check("to magenta, which we read back",
-	      ioctl(fd, DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &tf) == 0 &&
+	      ioctl(rfd, DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &tf) == 0 &&
 	      (pixels[0] & 0xffffff) == 0xff00ff &&
 	      (pixels[(height - 1) * width + width - 1] & 0xffffff) == 0xff00ff);
+	int dmabuf = export(rfd, rt.bo_handle, DRM_CLOEXEC);
+	uint32_t shown = dmabuf >= 0 ? import(fd, dmabuf) : 0;
+	check("the card takes it", shown != 0);
+	close(dmabuf);
 	struct drm_mode_fb_cmd2 f = { .width = width, .height = height,
 				      .pixel_format = DRM_FORMAT_XRGB8888,
-				      .handles = { rt.bo_handle }, .pitches = { pitch } };
+				      .handles = { shown }, .pitches = { pitch } };
 	struct drm_mode_crtc sc = { .crtc_id = crtc, .mode_valid = 1, .mode = mode,
 				    .set_connectors_ptr = (uintptr_t)&conn, .count_connectors = 1 };
 	check("shown", ioctl(fd, DRM_IOCTL_MODE_ADDFB2, &f) == 0 && (sc.fb_id = f.fb_id) &&
@@ -282,6 +386,8 @@ int main(int argc, char **argv)
 		return stop();
 	if (argc > 1 && strcmp(argv[1], "virgl") == 0)
 		return virgl();
+	if (argc > 1 && strcmp(argv[1], "prime") == 0)
+		return prime();
 	if (argc > 1 && strcmp(argv[1], "size") == 0) {
 		struct winsize ws;
 		if (ioctl(0, TIOCGWINSZ, &ws) < 0)

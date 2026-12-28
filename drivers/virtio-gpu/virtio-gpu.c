@@ -78,7 +78,6 @@ static struct drm_connector *conns[GPU_MAX_SCANOUTS];
 struct resource {
 	uint32_t id;
 	bool is3d;              /* a 3D one: its contents are the host's (no 2D transfers) */
-	uint32_t ctx;           /* the context it is attached to (0: none) */
 };
 
 /* A client's: its host context (0: none yet). */
@@ -247,9 +246,6 @@ static int dumb_create(struct drm_bo *bo)
 static void bo_free(struct drm_bo *bo)
 {
 	struct resource *res = bo->priv;
-	if (res->ctx)
-		SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_DETACH_RESOURCE,
-		       .hdr.ctx_id = res->ctx, .resource_id = res->id);
 	/* (Unreferencing it takes its backing away too.) */
 	SIMPLE(struct gpu_resource_unref, .hdr.type = GPU_CMD_RESOURCE_UNREF,
 	       .resource_id = res->id);
@@ -501,20 +497,40 @@ static long resource_create(struct drm_req *r)
 		free(bo);
 		return err;
 	}
-	/* bo is whole now: drm_bo_put frees all of it. */
-	err = SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_ATTACH_RESOURCE,
-		     .hdr.ctx_id = ctx, .resource_id = res->id);
-	if (!err) {
-		res->ctx = ctx;
-		if (!(rc->bo_handle = drm_bo_handle(r->file, bo)))
-			err = -ENOMEM;
-	}
-	if (err) {
+	/* bo is whole now: drm_bo_put frees all of it.  (Attached to the context: bo_open.) */
+	if (!(rc->bo_handle = drm_bo_handle(r->file, bo))) {
 		drm_bo_put(bo);
-		return err;
+		return -ENOMEM;
 	}
 	rc->res_handle = res->id;
 	return 0;
+}
+
+/*
+ * A client has a handle for a buffer: a 3D one is attached to its
+ * context (made now if need be), so its commands may use it, whoever
+ * made it (PRIME); and detached when the handle goes.
+ */
+static int bo_open(struct drm_file *f, struct drm_bo *bo)
+{
+	struct resource *res = bo->priv;
+	uint32_t ctx;
+	if (!res->is3d)
+		return 0;
+	int err = ctx_of(f, &ctx);
+	if (!err)
+		err = SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_ATTACH_RESOURCE,
+			     .hdr.ctx_id = ctx, .resource_id = res->id);
+	return err;
+}
+
+static void bo_close(struct drm_file *f, struct drm_bo *bo)
+{
+	struct resource *res = bo->priv;
+	struct client *c = drm_file_priv(f);
+	if (res->is3d && c->ctx)
+		SIMPLE(struct gpu_ctx_resource, .hdr.type = GPU_CMD_CTX_DETACH_RESOURCE,
+		       .hdr.ctx_id = c->ctx, .resource_id = res->id);
 }
 
 static long resource_info(struct drm_req *r)
@@ -625,6 +641,8 @@ static const struct drm_driver driver = {
 	.nioctls = sizeof(ioctls) / sizeof(ioctls[0]),
 	.open = client_open,
 	.close = client_close,
+	.bo_open = bo_open,
+	.bo_close = bo_close,
 };
 
 int main(void)

@@ -319,7 +319,8 @@ request (`lib/libc/syscall/drm.c`, `<inix/drm.h>`):
 
 The driver uses the same table, from the C library it is linked with,
 to find the arrays and to pack its reply.  A request and its reply
-each fit in `IPC_MAX_BULK` (64 KiB), else `E2BIG`.  The table also has
+each fit in `IPC_MAX_BULK` (64 KiB), else `E2BIG`.  PRIME's requests
+carry a file (below).  The table also has
 the requests of the drivers' own (from `DRM_COMMAND_BASE`, virtio-gpu's
 `virtgpu_drm.h`), which libdrmsrv hands the driver (its `ioctls`, as
 `struct drm_req`: the struct and its arrays).
@@ -331,6 +332,22 @@ the requests of the drivers' own (from `DRM_COMMAND_BASE`, virtio-gpu's
 buffer's object, read-only unless the mapping writes; the C library
 maps it (Chapter 19).  The driver tells the device the object's pages
 with `memobj_pages`.
+
+**PRIME** shares a buffer as a file, a dma-buf, as on Linux: the
+render node's client that drew in it gives it to the card's, which
+shows it, or a client gives it to another process (over a local
+socket, say), which takes a handle of it.  A dma-buf is an open file of
+the driver's, which libfs makes within the request (`fs_device_file`)
+and the reply moves to the client (`PRIME_HANDLE_TO_FD`): its holder may
+map the buffer (`mmap`, at offset 0), learn its size (`lseek` to the
+end), and pass it on.  Given back (`PRIME_FD_TO_HANDLE`), its handle
+goes with the request, and the driver asks the kernel which of its
+badges it carries (`handle_badge`, Section 12.6.1, by way of libfs's
+`fs_device_state`): so it knows the buffer, and a client cannot pass
+off a file that is not one of its dma-bufs.  A client gets one handle
+for a buffer however often it takes it, as on Linux.  The file keeps
+the buffer, as handles and framebuffers do.  `DMA_BUF_IOCTL_SYNC` does
+nothing: the memory is coherent.
 
 **libdrmsrv** (`lib/libdrmsrv`, `<inix/drmsrv.h>`) is what Linux's DRM
 core is to its drivers.  A driver describes its hardware as DRM's mode
@@ -362,7 +379,7 @@ requests (`drm_notify`, libfs's `fs_notify`).
 
 | Done | Not yet |
 |---|---|
-| dumb buffers, mapped | PRIME: buffers shared between devices and processes |
+| dumb buffers, mapped; PRIME, between clients and processes | buffers shared between devices; fences (sync_file) |
 | framebuffers of one plane, XRGB8888 and ARGB8888 | other formats, modifiers |
 | legacy mode setting: `SETCRTC`, `PAGE_FLIP`, `DIRTYFB` | atomic mode setting |
 | universal planes (a primary for each CRTC), DPMS | overlay and cursor planes, gamma |
@@ -394,7 +411,9 @@ first time it needs one, and gives it Gallium's commands, encoded by
 Mesa, to run (`EXECBUFFER`, `SUBMIT_3D`); its 3D resources (textures,
 buffers) are made on the host (`RESOURCE_CREATE_3D`) with a buffer's
 object as their backing, which `TRANSFER_TO_HOST` and `_FROM_HOST` copy
-to and from.  The host's capability sets (`GET_CAPS`: what its GPU can
+to and from.  A 3D resource is attached to the context of each client
+with a handle for it (libdrmsrv's `bo_open` and `bo_close`), so one
+taken with PRIME may be drawn in too.  The host's capability sets (`GET_CAPS`: what its GPU can
 do) are read once.  The commands are not fenced: QEMU runs each before
 answering it, and the driver waits for every answer, so a buffer is
 always done with (`WAIT` returns at once).  A 3D resource may be shown
@@ -412,10 +431,12 @@ what changed, then leaves its picture up, and the test case checks
 pixels of it (`@ gpu x,y=rrggbb` in a cases file: Chapter 21); then
 that the console's screen is back when it has gone, and that the
 console follows the display's size when the VNC client asks for
-another (`~ 800x600`).  `drmtest virgl` uses the host's 3D without
-Mesa: it asks the render node what the host can do, copies a buffer to
-the host and back, and has the host clear a texture to magenta (virgl's
-`CLEAR`, encoded by hand), which it shows.  The boot loader takes the firmware's
+another (`~ 800x600`).  `drmtest prime` shares a buffer as a dma-buf
+with another client and another process.  `drmtest virgl` uses the
+host's 3D without Mesa: it asks the render node what the host can do,
+copies a buffer to the host and back, and has the host clear a texture
+to magenta (virgl's `CLEAR`, encoded by hand), which the card takes
+(PRIME) and shows.  The boot loader takes the firmware's
 graphics output with a framebuffer, not the virtio GPU's (whose
 firmware driver draws only through its calls); with the virtio GPU
 alone there is none, and the console is the serial line's alone until

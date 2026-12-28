@@ -18,6 +18,7 @@
 #include <sys/uio.h>
 #include <asm/ioctl.h>
 #include <drm/drm.h>
+#include <linux/dma-buf.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -687,7 +688,8 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		r = 0;
 		break;
 	default:
-		r = _IOC_TYPE(req) == DRM_IOCTL_BASE ? drm_ioctl(of, req, (void *)arg) : -ENOTTY;
+		r = _IOC_TYPE(req) == DRM_IOCTL_BASE || _IOC_TYPE(req) == DMA_BUF_BASE ?
+		    drm_ioctl(of, req, (void *)arg) : -ENOTTY;
 	}
 	of_put(of);
 	return r;

@@ -7,6 +7,7 @@
  */
 #include <asm/ioctl.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <drm/drm.h>
@@ -14,6 +15,7 @@
 #include <inix/drm.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
+#include <inix/sys.h>
 #include "fd.h"
 #include "lx.h"
 
@@ -149,7 +151,11 @@ static void *pointer(const struct drm_ipc_ioctl *d, unsigned i, const void *arg)
 /*
  * A request to a graphics driver: the struct at arg, and its arrays as
  * the table says, there and back.  Requests without an argument (_IO)
- * send arg itself, in w1.
+ * send arg itself, in w1.  PRIME's carry a file: a buffer's dma-buf, a
+ * file of the driver's, made (HANDLE_TO_FD: a new descriptor of the
+ * handle the reply moves) or given back (FD_TO_HANDLE: its handle goes
+ * with the request).  A dma-buf's own requests (DMA_BUF_IOCTL_SYNC) go
+ * the same way.
  */
 long drm_ioctl(struct ofile *of, unsigned long req, void *arg)
 {
@@ -203,11 +209,34 @@ long drm_ioctl(struct ofile *of, unsigned long req, void *arg)
 	}
 	struct ipc_msg m = { .tag = FILE_IOCTL, .w = { (uint32_t)req, size ? 0 : (uintptr_t)arg },
 			     .sbuf = sbuf, .slen = slen, .rbuf = rbuf, .rmax = rmax };
+	struct ofile *given = NULL;
+	if (req == DRM_IOCTL_PRIME_FD_TO_HANDLE) {
+		given = fd_get(((struct drm_prime_handle *)arg)->fd);
+		if (!given || given->type != OF_FILE) {
+			r = -EBADF;
+			goto out;
+		}
+		m.tag |= IPC_TAG_HANDLE;        /* (a copy goes) */
+		m.w[3] = given->handle;
+	}
 	/*
 	 * (ENOSYS is the driver's, as Linux's: no gamma ramp, say.  Files
 	 * that are not a graphics card's say ENOTTY for any ioctl.)
 	 */
 	r = ipc_rpc(of->handle, &m);
+	if (r >= 0 && (m.tag & IPC_TAG_HANDLE)) {
+		int h = m.w[3];
+		struct drm_prime_handle *p = (void *)rbuf;
+		struct ofile *made = req == DRM_IOCTL_PRIME_HANDLE_TO_FD && m.rlen >= size ?
+			of_new(OF_FILE, h, p->flags & DRM_RDWR ? O_RDWR : O_RDONLY) : NULL;
+		if (!made) {
+			sys_handle_close(h);
+			r = -ENOMEM;
+		} else if ((p->fd = fd_install(made, 0, p->flags & DRM_CLOEXEC)) < 0) {
+			r = p->fd;
+		}
+	}
+
 	/* The struct back, then the arrays given back, as many as there is room for. */
 	if (r >= 0 && rmax) {
 		if (m.rlen < size) {
@@ -232,6 +261,7 @@ long drm_ioctl(struct ofile *of, unsigned long req, void *arg)
 		}
 	}
 out:
+	of_put(given);
 	free(sbuf);
 	free(rbuf);
 	return r;

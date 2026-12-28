@@ -20,11 +20,12 @@
  * What is done: dumb buffers, framebuffers of one plane (XRGB8888 and
  * ARGB8888), legacy mode setting (SETCRTC, PAGE_FLIP, DIRTYFB),
  * universal planes (a primary plane for each CRTC, and its "type"), and
- * DPMS; and the driver's own requests (Linux's, for its driver), which
- * the driver serves with the helpers below.  Not yet: atomic mode
- * setting, cursors, gamma, overlay planes, PRIME (buffers shared between
- * devices and processes), vblank events paced to the display (a flip's
- * event comes when the flip is done).
+ * DPMS; PRIME (a buffer as a file, a dma-buf, which other clients, of
+ * this process or another, take a handle of); and the driver's own
+ * requests (Linux's, for its driver), which the driver serves with the
+ * helpers below.  Not yet: atomic mode setting, cursors, gamma, overlay
+ * planes, vblank events paced to the display (a flip's event comes when
+ * the flip is done), buffers shared between devices.
  */
 #ifndef _INIX_DRMSRV_H_
 #define _INIX_DRMSRV_H_
@@ -105,6 +106,8 @@ struct drm_connector {
 struct drm_req {
 	struct drm_file *file;
 	void *arg;
+	int handle;                     /* the handle the request carried (-1: none) */
+	int reply_handle;               /* one for the reply to move to the client (-1) */
 	const struct drm_ipc_ioctl *d;
 	const void *in[DRM_IPC_MAX_ARRAYS];
 	void *out[DRM_IPC_MAX_ARRAYS];
@@ -169,6 +172,12 @@ struct drm_driver {
 	 */
 	int (*open)(struct drm_file *f);
 	void (*close)(struct drm_file *f);
+	/*
+	 * Optional: f has a handle for bo now (made, or a dma-buf's taken:
+	 * 0 or -errno), or no longer.
+	 */
+	int (*bo_open)(struct drm_file *f, struct drm_bo *bo);
+	void (*bo_close)(struct drm_file *f, struct drm_bo *bo);
 };
 
 /* The driver's own, for each client. */
@@ -179,8 +188,8 @@ void drm_file_set_priv(struct drm_file *f, void *priv);
  * Buffers of the driver's making (its own requests'): a new one (one
  * reference, its mmap offset set, no memory yet: memobj -1), freed with
  * bo_free when the last reference goes; a handle for it in f's table,
- * taking the reference given (0 if out of memory); the buffer of f's
- * handle (NULL if none).
+ * taking the reference given (0 if out of memory, or bo_open failed);
+ * the buffer of f's handle (NULL if none).
  */
 struct drm_bo *drm_bo_new(void);
 uint32_t drm_bo_handle(struct drm_file *f, struct drm_bo *bo);
