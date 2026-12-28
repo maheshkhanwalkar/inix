@@ -21,8 +21,9 @@ INITRD  := $(O)/initrd.tar
 # The C library: musl, over Inix's system interface (lib/libc/musl.mk).
 # Programs see Inix's own headers for <inix/...> and the kernel's
 # interface as <inix/sys/...> (not as system headers, so that -MMD makes
-# programs depend on them), musl's, lib/libc/include's (Linux's few
-# that programs and Linux's interface headers look for), DRM's
+# programs depend on them), musl's, lib/libc/include's (those musl has
+# not: BSD's <fstab.h>, and Linux's few that programs and Linux's
+# interface headers look for), DRM's
 # (contrib/drm: <drm/drm.h>, ...), then the compiler's (stddef.h...).
 include lib/libc/musl.mk
 

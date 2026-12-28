@@ -84,12 +84,13 @@ $(SDK)/bin/$(SDK_TRIPLE)-%:
 	$(Q)ln -sf $$(command -v llvm-$*) $@
 
 # Headers: musl's (with <inix/sys/...>, the kernel's), Inix's own, the
-# machine's, which the kernel's include, lib/libc/include's: Linux's
-# that programs from there look for (<linux/futex.h>), DRM's
-# (<drm/drm.h>, ...), and LibreSSL's (<openssl/...>, <tls.h>).
+# machine's, which the kernel's include, lib/libc/include's: those musl
+# has not (BSD's <fstab.h>, and Linux's that programs from there look
+# for: <linux/futex.h>), DRM's (<drm/drm.h>, ...), and LibreSSL's
+# (<openssl/...>, <tls.h>).
 $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 		$(wildcard include/inix/*.h sys/sys/*.h sys/arch/$(MACHINE)/include/*.h \
-		lib/libc/include/*/*.h contrib/drm/drm/*.h $(LIBRESSL)/include/openssl/*.h \
+		lib/libc/include/*.h lib/libc/include/*/*.h contrib/drm/drm/*.h $(LIBRESSL)/include/openssl/*.h \
 		$(LIBRESSL)/include/tls.h)
 	@echo "  INSTALL $(SDK_SYSROOT)/usr/include"
 	$(Q)rm -rf $(dir $@) && mkdir -p $(dir $@)machine

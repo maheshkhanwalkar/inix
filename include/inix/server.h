@@ -47,6 +47,31 @@ int blk_claim(int handle);
 int blk_claim_fd(int fd);
 
 /*
+ * The file system on a block device ("blk/sd0p1", or "/srv/blk/sd0p1"),
+ * from its superblock: its type, as mount and fsck name it (ext2fs,
+ * msdosfs), its label and its id (UUID: ext2's 8-4-4-4-12, FAT's
+ * XXXX-XXXX), and whether errors are noted on it (left by a check, or
+ * found by its server: it is to be mounted read-only until checked).
+ * 0, -ENOENT if the device is not there, or -EINVAL if no file system
+ * is recognised on it.
+ */
+struct blk_fs {
+	char type[16];
+	char label[64];
+	char uuid[40];
+	bool errors;
+};
+int blk_probe(const char *dev, struct blk_fs *fs);
+
+/*
+ * The block device ("blk/...") a name for one gives: "blk/sd0p1" or
+ * "/srv/blk/sd0p1" itself, LABEL=label or UUID=id (any case), by
+ * probing each device.  0, or -ENOENT.  (A disk's names, blk/boot and
+ * blk/sd0 say, are the same device: the first that matches does.)
+ */
+int blk_find(const char *spec, char *dev, size_t len);
+
+/*
  * Start a server: spawn it and wait until it announces its endpoint
  * with server_announce().  Returns the process handle and stores a
  * handle to the server's endpoint in *ep; fails with -ECHILD if the

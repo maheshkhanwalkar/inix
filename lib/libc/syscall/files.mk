@@ -17,6 +17,7 @@ libc-syscall-y := \
 	lib/libc/syscall/vfork.c \
 	lib/libc/inix/auth.c \
 	lib/libc/inix/blk.c \
+	lib/libc/inix/fstab.c \
 	lib/libc/inix/inet.c \
 	lib/libc/inix/ns.c \
 	lib/libc/inix/objs.c \
