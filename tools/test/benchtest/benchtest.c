@@ -184,6 +184,15 @@ int main(int argc, char **argv)
 	TIME("spawn + wait /bin/true", 200,
 	     pid_t pid; posix_spawn(&pid, "/bin/true", NULL, NULL, (char *[]){ "true", NULL }, environ);
 	     waitpid(pid, NULL, 0));
+	/* (A dynamically linked one: libc.so, then the program and its library.) */
+	posix_spawn_file_actions_t quiet;
+	posix_spawn_file_actions_init(&quiet);
+	posix_spawn_file_actions_addopen(&quiet, 1, "/dev/null", O_WRONLY, 0);
+	TIME("spawn + wait /tests/dyntest (dynamic)", 200,
+	     pid_t pid; posix_spawn(&pid, "/tests/dyntest", &quiet, NULL,
+				    (char *[]){ "dyntest", "child", NULL }, environ);
+	     waitpid(pid, NULL, 0));
+	posix_spawn_file_actions_destroy(&quiet);
 	TIME("fork + _exit + wait", 200,
 	     pid_t pid = fork(); if (pid == 0) _exit(0); waitpid(pid, NULL, 0));
 	static volatile char page[4096];

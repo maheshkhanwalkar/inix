@@ -13,9 +13,9 @@
  *   with ours.  The files it opens are in its handle table, not ours:
  *   when it is done, they are forgotten here (fd_vfork_done);
  * - its directory and umask: ours are put back when it is done;
- * - the memory its exec reads the program into: the exec does not
- *   return to free it, so the child holds it (vfork_hold), and we free
- *   it when it is done.
+ * - the memory its exec reads or maps the program into: the exec does
+ *   not return to free it, so the child holds it (vfork_hold,
+ *   vfork_hold_map), and we free or unmap it when it is done.
  *
  * Anything else it changes stays changed (its environment, say): that is
  * vfork's rule, as anywhere.  exit in a child is _exit (exit.c): our
@@ -45,7 +45,10 @@ struct vfork_ctx {
 	struct fd_vfork *fds;           /* the child's descriptors */
 	char cwd[PATH_MAX];             /* the parent's directory and umask */
 	mode_t umask;
-	void *held[NHELD];              /* what the child's exec leaves to free */
+	struct {
+		void *p;
+		size_t maplen;          /* mapped (0: malloc'ed) */
+	} held[NHELD];                  /* what the child's exec leaves to free */
 };
 
 static struct vfork_ctx *current;       /* the innermost child's, while it runs */
@@ -101,8 +104,12 @@ long vfork_leave(long r, struct vfork_ctx *c)
 	fd_vfork_done(c->fds);
 	strcpy(__cwd, c->cwd);
 	lx_umask(c->umask);
-	for (int i = 0; i < NHELD; i++)
-		free(c->held[i]);
+	for (int i = 0; i < NHELD; i++) {
+		if (c->held[i].maplen)
+			lx_munmap(c->held[i].p, c->held[i].maplen);
+		else
+			free(c->held[i].p);
+	}
 	if (!current) {
 		__atomic_store_n(&owner, 0, __ATOMIC_RELAXED);
 		UNLOCK(lock);
@@ -119,20 +126,32 @@ long vfork_leave(long r, struct vfork_ctx *c)
 
 /*
  * A child's exec holds malloc'ed memory p (the program read in, its
- * arguments) while the kernel reads it: if the exec works, the parent
- * frees it; if not, vfork_unhold, and the child frees it itself.
- * Outside a child, these do nothing.
+ * arguments), or a mapping of maplen bytes (the program mapped), while
+ * the kernel reads it: if the exec works, the parent frees or unmaps
+ * it; if not, vfork_unhold, and the child does itself.  Outside a
+ * child, these do nothing.
  */
-void vfork_hold(void *p)
+static void hold(void *p, size_t maplen)
 {
 	if (!vfork_child() || !p)
 		return;
 	for (int i = 0; i < NHELD; i++) {
-		if (!current->held[i]) {
-			current->held[i] = p;
+		if (!current->held[i].p) {
+			current->held[i].p = p;
+			current->held[i].maplen = maplen;
 			return;
 		}
 	}
+}
+
+void vfork_hold_map(void *p, size_t maplen)
+{
+	hold(p, maplen);
+}
+
+void vfork_hold(void *p)
+{
+	hold(p, 0);
 }
 
 void vfork_unhold(void *p)
@@ -140,6 +159,6 @@ void vfork_unhold(void *p)
 	if (!vfork_child() || !p)
 		return;
 	for (int i = 0; i < NHELD; i++)
-		if (current->held[i] == p)
-			current->held[i] = NULL;
+		if (current->held[i].p == p)
+			current->held[i].p = NULL;
 }

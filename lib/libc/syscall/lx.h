@@ -204,6 +204,7 @@ long lx_execve(const char *path, char *const argv[], char *const envp[]);
 /* vfork.c: a vfork child, which runs on its parent's memory until it execs or exits */
 bool vfork_child(void);
 void vfork_hold(void *p);
+void vfork_hold_map(void *p, size_t maplen);
 void vfork_unhold(void *p);
 
 #endif

@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -231,6 +232,54 @@ int __read_file(const char *path, void **data, size_t *len)
 	return r;
 }
 
+/*
+ * A program to spawn, mapped: a private, read-only mapping of the file,
+ * which for a disk file is a copy of its memory object, so the kernel
+ * maps the program's segments as copies of the same object, sharing
+ * their pages with every process running it (kern_exec.c).  Read in if
+ * it cannot be mapped (maplen 0).
+ */
+struct image {
+	void *p;
+	size_t len;
+	size_t maplen;                  /* mapped (0: malloc'ed) */
+};
+
+static int image_load(const char *path, struct image *im)
+{
+	struct stat st;
+	long fd = lx_open(path, O_RDONLY | O_CLOEXEC, 0);
+	if (fd < 0)
+		return fd;
+	long p = lx_fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0
+		 ? lx_mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : -1;
+	lx_close(fd);
+	if (p >= 0) {
+		*im = (struct image){ (void *)p, st.st_size, st.st_size };
+		return 0;
+	}
+	im->maplen = 0;
+	return __read_file(path, &im->p, &im->len);
+}
+
+/* While a vfork child spawns it (vfork_hold), and after. */
+static void image_hold(struct image *im)
+{
+	if (im->maplen)
+		vfork_hold_map(im->p, im->maplen);
+	else
+		vfork_hold(im->p);
+}
+
+static void image_free(struct image *im)
+{
+	vfork_unhold(im->p);
+	if (im->maplen)
+		lx_munmap(im->p, im->maplen);
+	else
+		free(im->p);
+}
+
 static int spawn_loaded(const char *path, const void *image, size_t len, char *const argv[],
 			char *const envp[], const struct spawn_opts *opts, bool script);
 
@@ -277,16 +326,14 @@ static int spawn_script(const char *path, const char *image, size_t len, char *c
 		nargv[k++] = argv[i];
 	nargv[k] = NULL;
 
-	void *iimage;
-	size_t ilen;
-	long r = __read_file(interp, &iimage, &ilen);
+	struct image im;
+	long r = image_load(interp, &im);
 	if (r == 0) {
 		vfork_hold(nargv);
-		vfork_hold(iimage);
-		r = spawn_loaded(interp, iimage, ilen, nargv, envp, opts, false);
-		vfork_unhold(iimage);
+		image_hold(&im);
+		r = spawn_loaded(interp, im.p, im.len, nargv, envp, opts, false);
+		image_free(&im);
 		vfork_unhold(nargv);
-		free(iimage);
 	}
 	free(nargv);
 	return r;
@@ -346,19 +393,17 @@ static int spawn_dynamic(const char *interp, const char *path, char *const argv[
 		nargv[k++] = argv[i];
 	nargv[k] = NULL;
 
-	void *iimage;
-	size_t ilen;
-	long r = __read_file(interp, &iimage, &ilen);
+	struct image im;
+	long r = image_load(interp, &im);
 	if (r == 0) {
 		vfork_hold(nargv);
-		vfork_hold(iimage);
+		image_hold(&im);
 		/* (No room for its name: elf_interp says it has one all the same.) */
-		r = elf_interp(iimage, ilen, NULL, 0) ? -ELIBBAD
-			: spawn_named(proc_name(argc ? argv[0] : path, argv), iimage, ilen,
+		r = elf_interp(im.p, im.len, NULL, 0) ? -ELIBBAD
+			: spawn_named(proc_name(argc ? argv[0] : path, argv), im.p, im.len,
 				      nargv, envp, opts);
-		vfork_unhold(iimage);
+		image_free(&im);
 		vfork_unhold(nargv);
-		free(iimage);
 	} else if (r == -ENOENT) {
 		r = -ELIBACC;           /* (the program is there; its linker is not) */
 	}
@@ -383,17 +428,15 @@ static int spawn_loaded(const char *path, const void *image, size_t len, char *c
 int spawnve(const char *path, char *const argv[], char *const envp[],
 	    const struct spawn_opts *opts)
 {
-	void *image;
-	size_t len;
+	struct image im;
 	long r = lx_faccessat(AT_FDCWD, path, X_OK, 0);
 	if (r == 0)
-		r = __read_file(path, &image, &len);
+		r = image_load(path, &im);
 	if (r < 0)
 		return r;
-	vfork_hold(image);
-	r = spawn_loaded(path, image, len, argv, envp, opts, true);
-	vfork_unhold(image);
-	free(image);
+	image_hold(&im);
+	r = spawn_loaded(path, im.p, im.len, argv, envp, opts, true);
+	image_free(&im);
 	return r;
 }
 

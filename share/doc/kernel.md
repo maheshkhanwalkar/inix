@@ -226,13 +226,23 @@ The kernel (`sys/kern/kern_exec.c`) makes an address space, gives each
 `PT_LOAD` segment an anonymous region and copies the file's contents
 into it from the parent, sets up the stack with a *startup block* the
 parent built (arguments, environment, descriptors; Chapter 13), and
-starts the main thread.  Images are static, non-PIE ELF64 executables.
+starts the main thread.  Images are static ELF64 executables, or
+position independent ones (the dynamic linker, Section 19.5.3), loaded
+at the bottom of the mmap area.
 
-Since the image is copied into anonymous memory at each spawn, the
-cost of starting a program grows with its size: tens of milliseconds
-for the 100 MB clang under KVM, even with the file in the file
-system's cache.  No pages are shared between processes running
-the same program.
+The C library maps the program file to spawn it, a read-only private
+mapping: for a disk file, a copy of the file's memory object (Section
+11.4.4, Section 15.5.3).  When the image is such a copy, nothing is
+copied: each segment whose file offset and address agree within a page
+becomes a copy of the same object (`vm_copy_source`, `vm_map_copy`),
+its pages the object's until the process writes them, shared by every
+process running the program.  Only the page where the segment's file
+data ends is copied, to have zeroes past it, and the rest of the
+segment (its bss) is anonymous memory.  So starting a program costs
+the same whatever its size, and a hundred shells have one copy of the
+shell's text.  An image the parent read in (a server with no object
+to give, or init's, from the initrd in kernel memory) is copied as
+before.
 
 ### 11.5.2. fork, vfork and exec
 

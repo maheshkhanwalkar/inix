@@ -174,6 +174,14 @@ locks around the system call; Inix's copy of it
 `mmap` of shared anonymous memory makes a memory object, so that it
 stays shared with the children forked.
 
+`spawn` maps the program it starts (privately, read-only), rather than
+reading it in: for a disk file that is a copy of the file's memory
+object, and the kernel, finding so, maps the program's segments as
+copies of the same object (Section 11.5.1), sharing their pages with
+every process running the program.  It is the same for a script's
+interpreter, and the dynamic linker, libc.so, which the linker then
+follows for the program and its libraries (`mmap`, below).
+
 `execve` is the kernel's exec (`spawn` with `SPAWN_EXEC`, Section
 11.5.2), given the startup block a spawned program would get: the
 descriptors not marked close-on-exec, the directory, the signals
@@ -190,8 +198,8 @@ changes as it sets itself up is kept apart (`lib/libc/syscall/vfork.c`):
   on with theirs.  The files it opens are the child's (their handles
   are in its handle table); when it is done, the parent forgets them;
 - the parent's directory and umask are put back when the child is done;
-- what the child's exec reads the program into is freed by the parent
-  afterwards, as the exec does not return.
+- what the child's exec maps or reads the program into is unmapped or
+  freed by the parent afterwards, as the exec does not return.
 
 What else the child changes in memory stays changed, as vfork's rule
 has it.  `exit` in a vfork child is `_exit`.  Only one thread of a
@@ -333,8 +341,6 @@ is no frequency to discipline.
 
 ## 19.9. What is missing
 
-- shared text: each process copies the libraries it maps, as it copies
-  a static program;
 - set-user-id programs: authd and cron do what they are for;
 - passing credentials over local sockets (`SCM_CREDENTIALS`;
   `SO_PEERCRED` gives them);

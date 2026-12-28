@@ -9,7 +9,13 @@
  * which loads the program itself.  Each PT_LOAD segment
  * becomes an anonymous region whose file contents are copied straight
  * from the source address space (a parent process, or the initrd in
- * kernel memory for init).
+ * kernel memory for init).  Unless the source is a read-only copy of a
+ * memory object (vm_map_copy: libc maps the program file so, given its
+ * contents as an object by a disk file's server): then the segment is a
+ * copy of the object too, its pages the object's until written, shared
+ * by every process running the program.  Its last page of file data is
+ * copied to have zeroes past the data, and the rest of the segment
+ * (bss) is anonymous.
  */
 #include <sys/errno.h>
 #include <sys/exec_elf.h>
@@ -32,6 +38,33 @@
 #define STACK_MIN       (16 * 1024ul)
 #define STACK_MAX       (256 * 1024 * 1024ul)
 #define MAX_PHDRS 16
+
+/*
+ * [start, end) in 'to', as a copy of the object, data copied from the
+ * source, which holds a read-only copy of it at image: 0 if so, 1 if
+ * the source is no such copy (the caller copies), or -errno.  'data' is
+ * where the segment's file data is (at image + off), and dlen how much.
+ */
+static int map_segment(struct vmspace *to, vaddr_t start, vaddr_t end, vaddr_t data,
+		       size_t dlen, struct vmspace *src, uintptr_t image, size_t off, int prot)
+{
+	static const char zeroes[256];
+	struct memobj *m;
+	size_t page;
+	vaddr_t src_start = image + off - (data - start);
+	vaddr_t dend = data + dlen, fend = ALIGN_UP(dend, PAGE_SIZE);
+	int err;
+
+	if (!src || !dlen || (image + off) % PAGE_SIZE != data % PAGE_SIZE ||
+	    !vm_copy_source(src, src_start, dend - start, &m, &page))
+		return 1;
+	if ((err = vm_map_copy(to, &start, m, page, fend - start, prot)))
+		return err;
+	for (vaddr_t va = dend; va < fend; va += MIN(fend - va, sizeof(zeroes)))
+		if ((err = vm_copy_init(to, va, NULL, (vaddr_t)zeroes, MIN(fend - va, sizeof(zeroes)))))
+			return err;
+	return fend < end ? vm_map_anon(to, &fend, end - fend, prot) : 0;
+}
 
 static int read_src(struct vmspace *src, uintptr_t image, size_t len,
 		    size_t off, void *buf, size_t n)
@@ -76,10 +109,17 @@ int exec_load(struct vmspace *to, struct vmspace *src, uintptr_t image, size_t l
 		vaddr_t end = ALIGN_UP(base + ph[i].p_vaddr + ph[i].p_memsz, PAGE_SIZE);
 		if (end <= start)
 			return -ENOEXEC;
-		if ((err = vm_map_anon(to, &start, end - start, prot)))
-			return err;
 		if (ph[i].p_offset > len || ph[i].p_filesz > len - ph[i].p_offset)
 			return -ENOEXEC;
+		err = map_segment(to, start, end, base + ph[i].p_vaddr, ph[i].p_filesz, src, image,
+				  ph[i].p_offset, prot);
+		if (err <= 0) {
+			if (err)
+				return err;
+			continue;
+		}
+		if ((err = vm_map_anon(to, &start, end - start, prot)))
+			return err;
 		/* Segments may be read-only; the kernel writes through the direct map. */
 		if ((err = vm_copy_init(to, base + ph[i].p_vaddr, src,
 				   image + ph[i].p_offset, ph[i].p_filesz)))

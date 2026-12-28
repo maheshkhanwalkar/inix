@@ -489,6 +489,18 @@ int vmspace_fork(struct vmspace *child, struct vmspace *parent)
 	return err;
 }
 
+bool vm_copy_source(struct vmspace *vs, vaddr_t va, size_t len, struct memobj **m,
+		    size_t *page)
+{
+	struct vm_region *r = region_find(vs, va);
+	if (!r || r->r_type != VMR_ANON || !r->r_obj || r->r_charged || !len ||
+	    len > r->r_end - va)
+		return false;
+	*m = r->r_obj;
+	*page = r->r_objpage + (va - r->r_start) / PAGE_SIZE;
+	return true;
+}
+
 /* Is va in anonymous memory, its space's own (not a memory object's)? */
 bool vm_is_anon(struct vmspace *vs, vaddr_t va)
 {

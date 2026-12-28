@@ -113,6 +113,13 @@ int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first
  */
 int vm_map_copy(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
 		size_t size, int prot);
+/*
+ * Is [va, va + len) of vs all in one read-only copy never made writable
+ * (so all of it is the object's: a program the caller mapped to spawn)?
+ * Then the object and its page at va's: true.  (No reference is taken.)
+ */
+bool vm_copy_source(struct vmspace *vs, vaddr_t va, size_t len, struct memobj **m,
+		    size_t *page);
 
 /*
  * Unmap whatever is mapped in [addr, addr + size) (nothing is fine).  DMA
