@@ -71,9 +71,11 @@ QEMU_USB_TEST_DEVICES := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,po
 	-drive file=$(USB_TEST_DISK),format=raw,if=none,id=usbdisk \
 	-device usb-storage,bus=xhci.0,port=1.1,drive=usbdisk
 
-# A virtio GPU, beside the display the console has (the firmware's), for
-# drmtest: its window the size the test expects.
-QEMU_GPU_TEST_DEVICES := -device virtio-gpu-pci,id=gpu,xres=1024,yres=768
+# A virtio GPU, beside the firmware's display, for drmtest and the
+# console: its window the size the test expects, and a VNC server
+# showing it, whose client resizes it.
+QEMU_GPU_TEST_DEVICES = -device virtio-gpu-pci,id=gpu,xres=1024,yres=768 \
+	-vnc unix:$(O)/test.vnc,display=gpu
 
 .PHONY: image run test
 image: $(IMAGE)
@@ -96,7 +98,8 @@ $(TEST_TLS)/server.pem: tools/test/mkcerts.sh
 
 CASES ?= tools/test/cases
 test: $(IMAGE) $(TEST_DISK) $(USB_TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
-	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor --machine $(MACHINE) \
+	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
+		--vnc $(O)/test.vnc --machine $(MACHINE) \
 		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB_TEST_DEVICES) \
 		$(QEMU_GPU_TEST_DEVICES) -display none \

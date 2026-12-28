@@ -512,6 +512,10 @@ $ sudo -u user /tests/iommutest user; echo $?
 == graphics: the virtio GPU through DRM (drmtest; a screendump of what it shows)
 $ ls /dev/dri
 ^card0$
+# The console draws on it: a grey block at the top left of a cleared terminal.
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+# A program is the master: the screen is its.
 $ /tests/drmtest
 ^drmtest: 1024x768, \d+ modes$
 ^drmtest: 0 failed$
@@ -519,6 +523,20 @@ $ /tests/drmtest
 @ gpu 10,10=ff0000 1000,10=00ff00 10,700=0000ff 1000,700=ffffff 110,110=ff00ff 310,110=ff0000
 $ /tests/drmtest stop
 ^drmtest: 0 failed$
+# It has gone: the console draws it all again.
+@ gpu 4,4=aaaaaa 1000,700=000000
+# The window is made smaller, and bigger again: the console takes the
+# size, and so do its terminals (8 by 16 pixel characters), soon after.
+$ /tests/drmtest size
+^drmtest: 128 columns, 48 rows$
+~ 800x600
+$ sleep 1; /tests/drmtest size
+^drmtest: 100 columns, 37 rows$
+@ gpu 4,4=aaaaaa 799,599=000000
+~ 1024x768
+$ sleep 1; /tests/drmtest size
+^drmtest: 128 columns, 48 rows$
+@ gpu 4,4=aaaaaa 1000,700=000000
 
 == manual pages (man)
 $ man true

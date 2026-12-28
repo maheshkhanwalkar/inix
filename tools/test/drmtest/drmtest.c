@@ -17,6 +17,8 @@
  *
  *   drmtest            the checks; the picture stays
  *   drmtest stop       take it away
+ *   drmtest size       the size of the terminal it runs on (the
+ *                      console's, which follows the display's)
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -118,6 +120,13 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "stop") == 0)
 		return stop();
+	if (argc > 1 && strcmp(argv[1], "size") == 0) {
+		struct winsize ws;
+		if (ioctl(0, TIOCGWINSZ, &ws) < 0)
+			return 1;
+		printf("drmtest: %d columns, %d rows\n", ws.ws_col, ws.ws_row);
+		return 0;
+	}
 
 	int fd = open(CARD, O_RDWR | O_CLOEXEC);
 	check("open " CARD, fd >= 0);

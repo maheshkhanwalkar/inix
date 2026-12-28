@@ -294,8 +294,7 @@ libfs's device operations (Chapter 15): each `open` of `card0` gets
 state of its own, as each open of a DRM device on Linux is a client
 with its own buffers, and every request on the open file comes to the
 driver first.  The file is mode 0666, as nothing yet keeps one user's
-programs from another's screen; Chapter 18's seat will hand the screen
-between sessions.
+programs from another's screen.
 
 **Requests.**  An ioctl whose type is DRM's (`'d'`) is a `FILE_IOCTL`
 with the request number in `w0` and the argument, a struct, as bulk
@@ -338,6 +337,21 @@ page flip's), and the master, the one client that may set modes.  The
 first to open the card is the master, as on Linux, until it closes it
 or drops it; another may take it then (`SET_MASTER`).
 
+**The console** draws its terminals on the card, as Linux's does
+(fbcon), when init gives it an open `card0` (`CON_DISPLAY`).  Its file
+is the card's console client (`DRM_IOCTL_INIX_CONSOLE`, Inix's own:
+root's alone): never the master, but it may set modes while there is
+none.  So a program that opens the card is the master and has the
+screen (modetest, run from a terminal, say), and when it goes the
+console draws everything again.  The console reads two events of its
+own (`<inix/drm.h>`): a master came or went, and the outputs changed,
+which the driver says with `drm_hotplug`.  On that it takes the size
+the display now likes, in a new buffer, and its terminals take the new
+size too, telling their programs (`SIGWINCH`).  A driver learns of such
+changes on a thread of its own (the one taking the device's
+interrupts), which has libdrmsrv call the driver's `notify` with the
+requests (`drm_notify`, libfs's `fs_notify`).
+
 | Done | Not yet |
 |---|---|
 | dumb buffers, mapped | PRIME: buffers shared between devices and processes |
@@ -358,15 +372,23 @@ it is told: showing a framebuffer is a copy of what changed into the
 host's resource (`TRANSFER_TO_HOST_2D`), then `SET_SCANOUT` and
 `RESOURCE_FLUSH`.  So a program must say what it drew (`DIRTYFB`) or
 flip to the buffer it drew in.  Commands go one at a time on the
-control queue, each waited for.
+control queue, each waited for.  A thread takes the device's interrupt:
+it wakes the command waiting, and when the host's displays change (its
+window resized) has the driver look at them again, and tell the
+console.
 
-The tests run QEMU with a virtio GPU beside the display the console
-uses (`make test`'s `QEMU_GPU_TEST_DEVICES`).  `drmtest` draws, sets a
-mode, flips and says what changed, then leaves its picture up, and the
-test case checks pixels of a screendump of it (`@ gpu x,y=rrggbb` in a
-cases file: Chapter 21).  The boot loader takes the firmware's graphics
-output with a framebuffer, not the virtio GPU's (whose firmware driver
-draws only through its calls), for the console.
+The tests run QEMU with a virtio GPU beside the firmware's display
+(`make test`'s `QEMU_GPU_TEST_DEVICES`), and a VNC server showing it.
+The console moves to it.  `drmtest` draws, sets a mode, flips and says
+what changed, then leaves its picture up, and the test case checks
+pixels of a screendump of it (`@ gpu x,y=rrggbb` in a cases file:
+Chapter 21); then that the console's screen is back when it has gone,
+and that the console follows the display's size when the VNC client
+asks for another (`~ 800x600`).  The boot loader takes the firmware's
+graphics output with a framebuffer, not the virtio GPU's (whose
+firmware driver draws only through its calls); with the virtio GPU
+alone there is none, and the console is the serial line's alone until
+the driver is up.
 
 ## 17.10. Writing a driver
 

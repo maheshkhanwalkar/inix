@@ -220,7 +220,7 @@ Permission denied
 == libdrm (graphics/libdrm): modetest lists the virtio GPU and sets a mode (60 s)
 $ modetest -M virtio_gpu -c
 ^opened device `virtio GPU` on driver `virtio_gpu`
-^\d+\s+0\s+connected\s+Virtual-1
+^\d+\s+\d+\s+connected\s+Virtual-1
 #0 1024x768 .* type: preferred, driver
 # (Its SMPTE bars, while it waits for a key: grey, then blue at the right.)
 $ (sleep 8 | modetest -M virtio_gpu -s 4@1:1024x768 > /tmp/modetest.log 2>&1 &); sleep 3

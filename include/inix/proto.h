@@ -480,6 +480,8 @@ struct io_dirent {
 #define CON_OPEN        0x0502  /* w0: terminal -> w3: a handle to it (an open file) */
 #define CON_TERMS       0x0503  /* -> w0: how many terminals there are */
 #define CON_SEAT        0x0505  /* w3: a session of the seat: take keyboard input from it */
+#define CON_DISPLAY     0x0506  /* w3: a graphics card (an open /dev/dri/card0): draw the
+				   terminals on it (servers/console) */
 
 /*
  * The seat (servers/seat): the input devices, and which session has

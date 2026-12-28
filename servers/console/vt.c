@@ -7,12 +7,18 @@
  * Framebuffer memory is mapped write-combining, which makes writes fast
  * and reads very slow, so the screen is never read back: scrolling
  * moves cells and redraws rows.  Rows are rendered into a RAM buffer
- * and copied out in one sequential burst.
+ * and copied out in one sequential burst.  What was drawn is kept as a
+ * band of pixel rows (vt_damage), for a screen that is shown only when
+ * told what changed (a graphics card's buffer).
+ *
+ * The screen may change (vt_init again): the terminals keep what fits
+ * of each row, and the rows down to the cursor's, as many as fit.
  *
  * Supported: printable characters, \r \n \b \t, ESC[ n A/B/C/D (cursor
  * moves), H/f (position), J (erase display), K (erase line), m (SGR:
  * 0, 1, 7, 22, 27, 30-37, 39, 40-47, 49, 90-97, 100-107).
  */
+#include <limits.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +33,7 @@ struct cell {
 #define ATTR(fg, bg) ((uint8_t)((fg) | (bg) << 4))
 #define DEFAULT_ATTR ATTR(7, 0)
 #define MAX_PARAMS 8
+#define MAX_VTS    8
 
 /* VGA palette. */
 static const uint8_t palette[16][3] = {
@@ -59,15 +66,60 @@ struct vt {
 };
 
 static struct vt *shown;            /* the one on the screen */
+static struct vt *vts[MAX_VTS];     /* all of them */
+static int nvts;
+static int damage_top = INT_MAX, damage_bottom;   /* pixel rows drawn: [top, bottom) */
+
+/* v's cells, as they are to be ncols by nrows (above). */
+static void move_cells(const struct vt *v, struct cell *to, int ncols, int nrows)
+{
+	int skip = v->cy >= nrows ? v->cy - nrows + 1 : 0;
+	int n = cols < ncols ? cols : ncols;
+	for (int i = 0; i < ncols * nrows; i++)
+		to[i] = (struct cell){ ' ', DEFAULT_ATTR };
+	for (int y = skip; y < rows && y - skip < nrows; y++)
+		memcpy(&to[(y - skip) * ncols], &v->cells[y * cols], n * sizeof(*to));
+}
 
 int vt_init(const struct fb *f)
 {
-	fb = *f;
-	cols = fb.width / FONT_WIDTH;
-	rows = fb.height / FONT_HEIGHT;
-	rowbuf = malloc(fb.width * FONT_HEIGHT * sizeof(uint32_t));
-	if (!rowbuf)
+	int ncols = f->width / FONT_WIDTH, nrows = f->height / FONT_HEIGHT;
+	uint32_t *nrowbuf = malloc(f->width * FONT_HEIGHT * sizeof(uint32_t));
+	struct cell *cells[MAX_VTS] = { 0 };
+	uint8_t *dirty[MAX_VTS] = { 0 };
+	bool ok = nrowbuf && ncols > 0 && nrows > 0;
+
+	/* All the memory first: the terminals change together, or not at all. */
+	for (int i = 0; i < nvts && ok; i++)
+		ok = (cells[i] = malloc(ncols * nrows * sizeof(struct cell))) &&
+		     (dirty[i] = malloc(nrows));
+	if (!ok) {
+		for (int i = 0; i < nvts; i++)
+			free(cells[i]), free(dirty[i]);
+		free(nrowbuf);
 		return -1;
+	}
+	for (int i = 0; i < nvts; i++) {
+		struct vt *v = vts[i];
+		move_cells(v, cells[i], ncols, nrows);
+		if (v->cy >= nrows)
+			v->cy = nrows - 1;
+		if (v->cx >= ncols)
+			v->cx = ncols - 1;
+		free(v->cells);
+		free(v->dirty);
+		v->cells = cells[i];
+		v->dirty = dirty[i];
+		memset(v->dirty, 1, nrows);
+		v->drawn_cy = -1;
+	}
+	free(rowbuf);
+	rowbuf = nrowbuf;
+	damage_top = INT_MAX;           /* (the old screen's) */
+	damage_bottom = 0;
+	fb = *f;
+	cols = ncols;
+	rows = nrows;
 	for (int i = 0; i < 16; i++)
 		colors[i] = (uint32_t)palette[i][0] << fb.red_shift |
 			    (uint32_t)palette[i][1] << fb.green_shift |
@@ -77,6 +129,8 @@ int vt_init(const struct fb *f)
 
 struct vt *vt_new(void)
 {
+	if (nvts == MAX_VTS)
+		return NULL;
 	struct vt *v = calloc(1, sizeof(*v));
 	if (!v || !(v->cells = calloc(cols * rows, sizeof(*v->cells))) ||
 	    !(v->dirty = calloc(rows, 1))) {
@@ -93,7 +147,7 @@ struct vt *vt_new(void)
 	memset(v->dirty, 1, rows);
 	if (!shown)
 		shown = v;
-	return v;
+	return vts[nvts++] = v;
 }
 
 void vt_show(struct vt *v)
@@ -109,6 +163,17 @@ void vt_size(int *c, int *r)
 {
 	*c = cols;
 	*r = rows;
+}
+
+bool vt_damage(int *top, int *bottom)
+{
+	if (damage_top >= damage_bottom)
+		return false;
+	*top = damage_top;
+	*bottom = damage_bottom;
+	damage_top = INT_MAX;
+	damage_bottom = 0;
+	return true;
 }
 
 /* ------------------------------------------------------------- rendering */
@@ -133,6 +198,10 @@ static void render_row(struct vt *v, int y)
 	uint8_t *dst = fb.base + (size_t)y * FONT_HEIGHT * fb.pitch;
 	for (int gy = 0; gy < FONT_HEIGHT; gy++)
 		memcpy(dst + gy * fb.pitch, rowbuf + gy * fb.width, cols * FONT_WIDTH * 4);
+	if (y * FONT_HEIGHT < damage_top)
+		damage_top = y * FONT_HEIGHT;
+	if ((y + 1) * FONT_HEIGHT > damage_bottom)
+		damage_bottom = (y + 1) * FONT_HEIGHT;
 }
 
 void vt_flush(struct vt *v)

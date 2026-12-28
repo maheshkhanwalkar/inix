@@ -3,12 +3,14 @@
 Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
-    run.py [--log FILE] [--monitor SOCK] [--machine NAME] [--distfiles DIR] [--tls DIR]
-           CASES -- QEMU ARGS...
+    run.py [--log FILE] [--monitor SOCK] [--vnc SOCK] [--machine NAME] [--distfiles DIR]
+           [--tls DIR] CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
 reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
 on that socket so a case can also type on the PS/2 keyboard (sendkey).
+With --vnc, QEMU's VNC server is on that socket (-vnc unix:SOCK, in the
+QEMU arguments, display= the device), and a case can resize the display.
 
 A cases file is a list of cases:
 
@@ -22,6 +24,8 @@ A cases file is a list of cases:
     ! command               a QEMU monitor command (mouse_move 10 5, ...)
     @ device x,y=rrggbb ... what QEMU's display device (its id) shows:
                             those pixels of a screendump of it
+    ~ WxH                   the size a VNC client asks the display --vnc
+                            shows to be (as a window resized)
 
 The expected lines of a command must each match (re.search) a line of
 what it printed, in order.  <Tab> in a command types a Tab, for the
@@ -49,6 +53,7 @@ import os
 import re
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -174,12 +179,13 @@ def web_server(port, tls, tls_dir):
 class Console:
     """The system's serial console, and optionally its keyboard."""
 
-    def __init__(self, argv, log, monitor):
+    def __init__(self, argv, log, monitor, vnc=None):
         self.text = ''
         self.partial = ''       # an escape sequence cut short by a read
         self.lock = threading.Condition()
         self.log = open(log, 'w') if log else None
         self.monitor = monitor
+        self.vnc = vnc
         self.qemu = subprocess.Popen(argv, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._read, daemon=True).start()
@@ -241,6 +247,44 @@ class Console:
             sock.connect(self.monitor)
             sock.sendall((command + '\n').encode())
             time.sleep(0.2)
+
+    def resize(self, spec):
+        """Ask for the VNC display to be WxH (RFB's SetDesktopSize): None, or what is wrong."""
+        w, h = map(int, spec.split('x'))
+        if not self.vnc:
+            return 'no VNC server (--vnc)'
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(TIMEOUT)
+            sock.connect(self.vnc)
+
+            def recv(n):
+                data = b''
+                while len(data) < n:
+                    more = sock.recv(n - len(data))
+                    if not more:
+                        raise OSError('the VNC server hung up')
+                    data += more
+                return data
+            try:
+                recv(12)                            # "RFB 003.008"
+                sock.sendall(b'RFB 003.008\n')
+                types = recv(recv(1)[0])
+                if 1 not in types:
+                    return 'the VNC server wants a password'
+                sock.sendall(b'\x01')               # no security
+                if struct.unpack('>I', recv(4))[0] != 0:
+                    return 'the VNC server refused us'
+                sock.sendall(b'\x01')               # shared
+                recv(20)                            # its size and pixel format
+                recv(struct.unpack('>I', recv(4))[0])           # its name
+                # Encodings: raw, and ExtendedDesktopSize, which resizing is.
+                sock.sendall(struct.pack('>BxHii', 2, 2, 0, -308))
+                sock.sendall(struct.pack('>BxHHBx', 251, w, h, 1) +
+                             struct.pack('>IHHHHI', 0, 0, 0, w, h, 0))
+                time.sleep(0.5)
+            except OSError as e:
+                return 'VNC: %s' % e
+        return None
 
     def screen(self, spec):
         """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong."""
@@ -358,7 +402,7 @@ def parse(path):
             cases.append((m.group(1), machines, timeout, []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
-        elif line[:2] in ('$ ', '% ', '! ', '@ '):
+        elif line[:2] in ('$ ', '% ', '! ', '@ ', '~ '):
             command = line[2:].replace('<Tab>', '\t').replace('<Esc>', '\x1b')
             cases[-1][3].append((command.replace('<Enter>', '\r'), line[0], []))
         elif not cases[-1][3]:
@@ -382,13 +426,15 @@ def check(out, expected):
 
 def main():
     args = sys.argv[1:]
-    log = monitor = machine = distfiles = tls_dir = None
+    log = monitor = vnc = machine = distfiles = tls_dir = None
     while args and args[0].startswith('--'):
         opt = args.pop(0)
         if opt == '--log':
             log = args.pop(0)
         elif opt == '--monitor':
             monitor = args.pop(0)
+        elif opt == '--vnc':
+            vnc = args.pop(0)
         elif opt == '--machine':
             machine = args.pop(0)
         elif opt == '--distfiles':
@@ -412,7 +458,7 @@ def main():
             threading.Thread(target=web_server, args=(port, tls, tls_dir), daemon=True).start()
     if distfiles:
         threading.Thread(target=http_server, args=(DISTFILES_PORT, distfiles), daemon=True).start()
-    con = Console(qemu, log, monitor)
+    con = Console(qemu, log, monitor, vnc)
     failed = skipped = 0
     try:
         if not con.wait(r'login: ', timeout=BOOT_TIMEOUT):
@@ -442,8 +488,8 @@ def main():
                 if how == '!':
                     con.monitor_command(command)
                     continue
-                if how == '@':
-                    why = con.screen(command)
+                if how in '@~':
+                    why = con.screen(command) if how == '@' else con.resize(command)
                     if why:
                         break
                     continue

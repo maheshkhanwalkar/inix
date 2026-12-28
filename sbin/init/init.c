@@ -18,10 +18,14 @@
  *   local     local sockets (AF_UNIX)
  *   pty       pseudo-terminals
  *   pci       the PCI configuration space, for the drivers below
+ *             (and then the console's session of the seat, once it
+ *             knows how many terminals it has)
  *   ahci      SATA disks, registered in the name service as blk/...
  *   nvme      NVMe disks, likewise
  *   usb       USB: disks, likewise, and keyboards and mice, for the seat
  *   e1000     Ethernet controllers, registered as nic/...
+ *   virtio-gpu  the virtual machine's graphics card, mounted at /dev/dri:
+ *             the console draws its terminals on it
  *   switch    a virtual switch on each, its port for us registered as
  *             net/... (others are jails', jail(8))
  *   inet      the Internet server (TCP/IP over those), registered as inet
@@ -45,7 +49,6 @@
  * and login have the console's first terminal instead.
  */
 #include <errno.h>
-#include <fcntl.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -300,27 +303,49 @@ static int get_handle(int ep, uint64_t label, uint64_t w0, uint64_t w1)
 }
 
 /*
- * The seat, the console's session of it (its terminals 1 to n), and the
- * keyboard and mouse driver.
+ * The console's session of the seat: its terminals 1 to n.  (After the
+ * graphics card: with a screen of the card's, it has more of them.)
  */
-static void start_input(int console)
+static void console_session(int console)
 {
-	int r, proc;
+	int r;
+	if (console < 0 || seat < 0)
+		return;
+	struct ipc_msg m = { .tag = CON_TERMS };
+	long n = ipc_rpc(console, &m);
+	int session = n > 0 ? get_handle(seat, SEAT_SESSION, 1, n) : (int)n;
+	m = (struct ipc_msg){ .tag = CON_SEAT | IPC_TAG_HANDLE, .w = { 0, 0, 0, session } };
+	if (session < 0 || (r = ipc_rpc(console, &m)) < 0)
+		syslog(LOG_WARNING, "the console has no keyboard: %s",
+		       strerror(session < 0 ? -session : -r));
+	if (session >= 0)
+		sys_handle_close(session);
+}
+
+/* Give the console the graphics card (an open card0), to draw its terminals on. */
+static void console_display(int console)
+{
+	int fd = console >= 0 ? open("/dev/dri/card0", O_RDWR | O_CLOEXEC) : -1;
+	int h = fd >= 0 ? sys_handle_dup(fd_handle(fd), 0) : -1;
+	if (h >= 0) {
+		struct ipc_msg m = { .tag = CON_DISPLAY | IPC_TAG_HANDLE, .w = { 0, 0, 0, h } };
+		long r = ipc_rpc(console, &m);
+		if (r < 0)
+			syslog(LOG_WARNING, "the console cannot use the graphics card: %s",
+			       strerror(-r));
+	}
+	if (fd >= 0)
+		close(fd);
+}
+
+/* The seat and the keyboard and mouse driver. */
+static void start_input(void)
+{
+	int proc;
 	if ((proc = start("sbin/seat", (char *[]){ "seat", NULL }, &server, &seat)) < 0)
 		return;
 	watch("sbin/seat", NULL, proc);
 	ns_add("seat", 4, seat);
-	if (console >= 0) {
-		struct ipc_msg m = { .tag = CON_TERMS };
-		long n = ipc_rpc(console, &m);
-		int session = n > 0 ? get_handle(seat, SEAT_SESSION, 1, n) : (int)n;
-		m = (struct ipc_msg){ .tag = CON_SEAT | IPC_TAG_HANDLE, .w = { 0, 0, 0, session } };
-		if (session < 0 || (r = ipc_rpc(console, &m)) < 0)
-			syslog(LOG_WARNING, "the console has no keyboard: %s",
-			       strerror(session < 0 ? -session : -r));
-		if (session >= 0)
-			sys_handle_close(session);
-	}
 	size_t len;
 	if (!initrd_find("sbin/i8042", &len))
 		return;
@@ -359,7 +384,7 @@ static void boot(void *arg)
 		ns_add("console", 7, console);
 		open_console(console);
 	}
-	start_input(console);
+	start_input();
 
 	if ((proc = start("sbin/vfs", (char *[]){ "vfs", NULL }, &server, &vfs)) >= 0) {
 		watch("sbin/vfs", NULL, proc);
@@ -449,8 +474,10 @@ static void boot(void *arg)
 		if ((proc = start_driver("sbin/virtio-gpu", SPAWN_DRIVER, &to_pci, 1, &gpu)) >= 0) {
 			watch("sbin/virtio-gpu", NULL, proc);
 			mount_fs("/dev/dri\0virtio-gpu", 19, gpu);
+			console_display(console);
 		}
 	}
+	console_session(console);
 	serve("switch");
 	serve("inet");
 	serve("auth");

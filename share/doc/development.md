@@ -161,6 +161,7 @@ $ sleep 1; cat /tmp/input
 | `% command` | typed on the PS/2 keyboard, through QEMU's monitor |
 | `! command` | a QEMU monitor command (`mouse_move 10 5`) |
 | `@ device x,y=rrggbb ...` | what a QEMU display device (its `id`) shows: those pixels, of a screendump of it |
+| `~ WxH` | the size a VNC client asks the virtio GPU's display to be (a window resized) |
 | anything else | a regular expression, which must match a line of the command's output |
 | `# ...` | a comment |
 

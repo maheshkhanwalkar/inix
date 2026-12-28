@@ -1,7 +1,7 @@
 /*
  * console: the system console's terminals.
  *
- * With a framebuffer there are NTERMS terminals, each a screen of its
+ * With a screen there are NTERMS terminals, each a screen of its
  * own (vt.c), one shown at a time.  They are the seat's virtual
  * terminals 1 to NTERMS (servers/seat): the seat says which is shown,
  * and sends the keyboard's events while one is, which a keymap
@@ -28,10 +28,30 @@
  *
  * Each terminal has the line discipline (libtty, <inix/ldisc.h>): cooked
  * and raw modes, ^C and the foreground process group, waiting readers.
+ *
+ * The screen is the firmware's framebuffer, from boot, until init gives
+ * us a graphics card (CON_DISPLAY: an open card0, <inix/drm.h>).  Then
+ * the terminals move to a buffer of the card's, as big as the display
+ * says it likes, and keep what fits; what we draw is shown when we say
+ * where (DIRTYFB).  We are the card's console client: we draw while no
+ * program is the master, and leave the screen to one that is (a
+ * graphics program run from a terminal), drawing it all again when it
+ * goes, as Linux's console does.  When the display changes size (the
+ * host's window, for a virtual machine's) we take the new size, and the
+ * terminals' programs are told (SIGWINCH).
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <syslog.h>
+#include <unistd.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+#include <inix/drm.h>
 #include <inix/input.h>
 #include <inix/ipc.h>
 #include <inix/kbd.h>
@@ -68,15 +88,18 @@
 #define NOTIFY_SERIAL 0x1
 #define NOTIFY_SEAT   0x2
 #define NOTIFY_KLOG   0x4           /* time to look for new kernel messages */
+#define NOTIFY_CARD   0x8           /* the graphics card has events for us */
 #define KLOG_POLL     100000000ull  /* (every 100 ms) */
 
 static uint64_t klog_seq;           /* the next kernel log record for terminal 0 */
 static uint64_t serial_seq = UINT64_MAX;    /* the first that is ours on the serial port */
+static void klog_records(uint64_t *seq, uint64_t until, bool serial);
 static void klog_show(void);
 
 #define NTERMS      4
 #define BADGE_SEAT  2       /* the seat's, to notify us */
 #define BADGE_TERM  3       /* + terminal number */
+#define BADGE_CARD  (BADGE_TERM + NTERMS)       /* the card's, to notify us */
 
 struct term {
 	struct vt *vt;                  /* its screen; NULL: none (serial only) */
@@ -90,6 +113,7 @@ static int endpoint;
 static int seat = -1;                   /* our session of the seat */
 static struct kbd kbd;                  /* the keyboard */
 static struct kbd_map keymap;           /* the seat's (SEAT_GET_KEYMAP) */
+static void screen_flush(void);
 
 /* ---------------------------------------------------------- serial port */
 
@@ -189,8 +213,10 @@ static void output(struct term *t, const char *buf, size_t len)
 
 static void flush(struct term *t)
 {
-	if (t->vt)
+	if (t->vt) {
 		vt_flush(t->vt);
+		screen_flush();
+	}
 }
 
 /* The line discipline's echo. */
@@ -209,6 +235,231 @@ static void serial_input(void)
 		char ch = c;
 		ldisc_input(&terms[0].ld, &ch, 1);
 	}
+}
+
+/* -------------------------------------------------------------- display */
+
+/* The graphics card, when init has given us one, and our buffer on it. */
+static struct {
+	int fd;                         /* card0, -1: none (the firmware's framebuffer) */
+	bool paused;                    /* a program is the master: the screen is its */
+	uint32_t crtc, connector;       /* where we show it */
+	struct drm_mode_modeinfo mode;  /* (hdisplay by vdisplay: as big as the buffer) */
+	uint32_t fb, handle;            /* our framebuffer, and its buffer */
+	void *base;                     /* mapped */
+	size_t size;
+} card = { .fd = -1 };
+
+static void card_ioctl_failed(const char *what)
+{
+	syslog(LOG_WARNING, "console: the graphics card: %s: %s", what, strerror(errno));
+}
+
+/* Tell the card what was drawn, unless the screen is a program's now. */
+static void screen_flush(void)
+{
+	int top, bottom;
+	if (!vt_damage(&top, &bottom) || card.fd < 0 || card.paused)
+		return;
+	struct drm_clip_rect clip = { 0, top, card.mode.hdisplay, bottom };
+	struct drm_mode_fb_dirty_cmd d = { .fb_id = card.fb, .num_clips = 1,
+					   .clips_ptr = (uintptr_t)&clip };
+	ioctl(card.fd, DRM_IOCTL_MODE_DIRTYFB, &d);
+}
+
+/* Put our buffer on the display (all of it is copied there), as the terminal shown has it. */
+static void screen_restore(void)
+{
+	vt_show(shown >= 0 ? terms[shown].vt : NULL);
+	vt_damage(&(int){ 0 }, &(int){ 0 });            /* (all shown below) */
+	struct drm_mode_crtc c = { .set_connectors_ptr = (uintptr_t)&card.connector,
+				   .count_connectors = 1, .crtc_id = card.crtc, .fb_id = card.fb,
+				   .mode_valid = 1, .mode = card.mode };
+	if (ioctl(card.fd, DRM_IOCTL_MODE_SETCRTC, &c) < 0 && errno != EACCES)
+		card_ioctl_failed("setting the mode");  /* (EACCES: a master came first) */
+}
+
+/* The first connected display, its CRTC, and the mode it likes: false if none is. */
+static bool pick_display(uint32_t *crtc, uint32_t *connector, struct drm_mode_modeinfo *mode)
+{
+	uint32_t crtcs[8], conns[8], encoder;
+	struct drm_mode_modeinfo modes[32];
+	struct drm_mode_card_res res = { .crtc_id_ptr = (uintptr_t)crtcs, .count_crtcs = 8,
+					 .connector_id_ptr = (uintptr_t)conns, .count_connectors = 8 };
+	if (ioctl(card.fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0)
+		return false;
+	for (uint32_t i = 0; i < res.count_connectors && i < 8; i++) {
+		struct drm_mode_get_connector c = {
+			.connector_id = conns[i],
+			.modes_ptr = (uintptr_t)modes, .count_modes = 32,
+			.encoders_ptr = (uintptr_t)&encoder, .count_encoders = 1,
+		};
+		if (ioctl(card.fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) < 0 ||
+		    c.connection != 1 || c.count_modes == 0 || c.count_encoders == 0)
+			continue;
+		struct drm_mode_get_encoder e = { .encoder_id = encoder };
+		if (ioctl(card.fd, DRM_IOCTL_MODE_GETENCODER, &e) < 0)
+			continue;
+		for (uint32_t j = 0; j < res.count_crtcs && j < 8; j++) {
+			if (!(e.possible_crtcs & (1u << j)))
+				continue;
+			uint32_t m = 0;
+			for (uint32_t k = 0; k < c.count_modes && k < 32; k++)
+				if (modes[k].type & DRM_MODE_TYPE_PREFERRED) {
+					m = k;
+					break;
+				}
+			*crtc = crtcs[j];
+			*connector = conns[i];
+			*mode = modes[m];
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Let a buffer of ours go: its mapping, framebuffer and buffer (those it has). */
+static void buffer_free(uint32_t fb, uint32_t handle, void *base, size_t size)
+{
+	if (base)
+		munmap(base, size);
+	if (fb)
+		ioctl(card.fd, DRM_IOCTL_MODE_RMFB, &fb);
+	if (handle)
+		ioctl(card.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &(struct drm_mode_destroy_dumb){ handle });
+}
+
+/*
+ * Show the terminals on the card's display, in the mode it likes: a new
+ * buffer if the size is new, then the terminals on it, and the mode set.
+ */
+static void display_setup(void)
+{
+	uint32_t crtc, connector;
+	struct drm_mode_modeinfo mode;
+	if (!pick_display(&crtc, &connector, &mode))
+		return;                 /* (none connected: the screen stays as it is) */
+	if (card.fb && mode.hdisplay == card.mode.hdisplay && mode.vdisplay == card.mode.vdisplay) {
+		card.crtc = crtc, card.connector = connector, card.mode = mode;
+		if (!card.paused)
+			screen_restore();
+		return;
+	}
+
+	struct drm_mode_create_dumb d = { .width = mode.hdisplay, .height = mode.vdisplay, .bpp = 32 };
+	struct drm_mode_fb_cmd f = { .width = d.width, .height = d.height, .bpp = 32, .depth = 24 };
+	struct drm_mode_map_dumb m = { 0 };
+	void *base = NULL;
+	if (ioctl(card.fd, DRM_IOCTL_MODE_CREATE_DUMB, &d) < 0) {
+		card_ioctl_failed("a buffer");
+		return;
+	}
+	f.pitch = d.pitch;
+	f.handle = m.handle = d.handle;
+	if (ioctl(card.fd, DRM_IOCTL_MODE_ADDFB, &f) < 0 ||
+	    ioctl(card.fd, DRM_IOCTL_MODE_MAP_DUMB, &m) < 0 ||
+	    (base = mmap(NULL, d.size, PROT_READ | PROT_WRITE, MAP_SHARED, card.fd,
+			 m.offset)) == MAP_FAILED) {
+		card_ioctl_failed("a framebuffer");
+		buffer_free(f.fb_id, d.handle, NULL, 0);
+		return;
+	}
+	struct fb fb = { .base = base, .width = d.width, .height = d.height, .pitch = d.pitch,
+			 .red_shift = 16, .green_shift = 8, .blue_shift = 0 };      /* (XRGB8888) */
+	if (vt_init(&fb) < 0) {
+		buffer_free(f.fb_id, d.handle, base, d.size);
+		return;
+	}
+	uint32_t old_fb = card.fb, old_handle = card.handle;
+	void *old_base = card.base;
+	size_t old_size = card.size;
+	card.crtc = crtc, card.connector = connector, card.mode = mode;
+	card.fb = f.fb_id, card.handle = d.handle, card.base = base, card.size = d.size;
+
+	/* (Serial only until now: the terminals are made now.) */
+	if (!terms[0].vt) {
+		for (int i = 0; i < NTERMS; i++)
+			if (!(terms[i].vt = vt_new()))
+				break;
+		nterms = terms[NTERMS - 1].vt ? NTERMS : 1;
+		uint64_t seq = 0;
+		klog_records(&seq, klog_seq, false);    /* (what the kernel said, from boot) */
+	}
+	int cols, rows;
+	vt_size(&cols, &rows);
+	for (int i = 0; i < NTERMS; i++)
+		ldisc_resize(&terms[i].ld, cols, rows);
+	if (!card.paused)
+		screen_restore();
+	buffer_free(old_fb, old_handle, old_base, old_size);    /* (not shown now) */
+}
+
+/*
+ * Watch the card for events (FILE_POLL, with a handle to us to notify):
+ * false if there are some already, and so no watch.
+ */
+static bool card_watch(void)
+{
+	int notify = sys_handle_dup(endpoint, BADGE_CARD);
+	if (notify < 0)
+		return true;
+	struct ipc_msg m = { .tag = FILE_POLL | IPC_TAG_HANDLE,
+			     .w = { EPOLLIN, NOTIFY_CARD, 1, notify } };
+	long r = ipc_rpc(fd_handle(card.fd), &m);
+	return r < 0 || !(r & EPOLLIN);
+}
+
+/* The card's events for us: a master came or went, the displays changed. */
+static void card_events(void)
+{
+	static char buf[1024];
+	do {
+		ssize_t n;
+		bool hotplug = false;
+		while ((n = read(card.fd, buf, sizeof(buf))) > 0) {
+			for (ssize_t at = 0; at + (ssize_t)sizeof(struct drm_event) <= n; ) {
+				const struct drm_event *e = (const void *)(buf + at);
+				if (e->length < sizeof(*e))
+					break;
+				if (e->type == DRM_INIX_EVENT_MASTER) {
+					card.paused = ((const struct drm_inix_event_master *)e)->master;
+					if (!card.paused && card.fb)
+						screen_restore();
+				} else if (e->type == DRM_INIX_EVENT_HOTPLUG) {
+					hotplug = true;
+				}
+				at += e->length;
+			}
+		}
+		if (hotplug)
+			display_setup();
+	} while (!card_watch());
+}
+
+/* A graphics card from init (an open card0): the terminals go to it. */
+static int attach_card(struct ipc_msg *req)
+{
+	int h = server_take_handle(req);
+	if (h < 0)
+		return h;
+	if (card.fd >= 0) {
+		sys_handle_close(h);
+		return -EBUSY;
+	}
+	int fd = handle_open(h, O_RDWR | O_NONBLOCK);
+	if (fd < 0) {
+		sys_handle_close(h);
+		return fd;
+	}
+	if (ioctl(fd, DRM_IOCTL_INIX_CONSOLE) < 0) {
+		int err = -errno;
+		close(fd);
+		return err;
+	}
+	card.fd = fd;
+	display_setup();
+	card_events();                  /* (and the watch for them) */
+	return 0;
 }
 
 /* ------------------------------------------------------------- requests */
@@ -242,6 +493,7 @@ static void show(int n)
 {
 	shown = n;
 	vt_show(n >= 0 ? terms[n].vt : NULL);
+	screen_flush();
 }
 
 /* A key from the seat: Alt-Fn switches, the others type on the terminal shown. */
@@ -340,6 +592,8 @@ static long service_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 		break;
 	case CON_SEAT:
 		return attach_seat(req);
+	case CON_DISPLAY:
+		return attach_card(req);
 	default:
 		return term_request(&terms[0], req, buf, reply);
 	}
@@ -359,9 +613,11 @@ static long console_request(struct ipc_msg *req, const char *buf, struct ipc_msg
 			seat_input();
 		if (req->w[0] & NOTIFY_KLOG)
 			klog_show();
+		if ((req->w[0] & NOTIFY_CARD) && card.fd >= 0)
+			card_events();
 		return 0;
 	}
-	if (req->badge == BADGE_SEAT)
+	if (req->badge == BADGE_SEAT || req->badge == BADGE_CARD)
 		return -EPERM;          /* (for notifications only) */
 	if (req->badge == BADGE_SERVICE)
 		return from_root(req) ? service_request(req, buf, reply) : -EPERM;
@@ -412,23 +668,23 @@ static void init_framebuffer(const struct sys_bootinfo *bi)
 }
 
 /*
- * The kernel's message buffer's records, new since we last looked, those
- * as urgent as the kernel's consoles show: on terminal 0's screen (all
- * of them, from boot), and on the serial port those since we took it
- * (the kernel wrote the ones before).
+ * The kernel's message buffer's records from *seq on, before 'until',
+ * those as urgent as the kernel's consoles show: on terminal 0's screen,
+ * and (if serial) on the serial port those since we took it (the
+ * kernel wrote the ones before).
  */
-static void klog_show(void)
+static void klog_records(uint64_t *seq, uint64_t until, bool serial)
 {
 	static char klog[32768] __attribute__((aligned(KLOG_ALIGN)));
 	bool any = false;
 	long n;
 	long level = sys_klog_level(-1);
-	while ((n = sys_klog_read(klog, sizeof(klog), &klog_seq)) > 0) {
+	while ((n = sys_klog_read(klog, sizeof(klog), seq)) > 0) {
 		const struct klog_rec *r = (const void *)klog, *end = (const void *)(klog + n);
-		for (; r < end; r = KLOG_NEXT(r)) {
+		for (; r < end && r->seq < until; r = KLOG_NEXT(r)) {
 			if (KLOG_LEVEL(r->pri) > level)
 				continue;
-			if (r->seq >= serial_seq) {
+			if (serial && r->seq >= serial_seq) {
 				for (unsigned i = 0; i < r->len; i++)
 					serial_putc(r->text[i]);
 				serial_putc('\r');
@@ -441,8 +697,16 @@ static void klog_show(void)
 			}
 		}
 	}
-	if (any)
+	if (any) {
 		vt_flush(terms[0].vt);
+		screen_flush();
+	}
+}
+
+/* Those new since we last looked: all of them on the screen (from boot). */
+static void klog_show(void)
+{
+	klog_records(&klog_seq, UINT64_MAX, true);
 }
 
 /* (If the kernel cannot tell us of new records.) */

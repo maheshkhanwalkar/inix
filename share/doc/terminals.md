@@ -91,11 +91,24 @@ at boot (Chapter 5).
 
 ## 18.5. The console
 
-The console (`servers/console`) has four terminals on the framebuffer,
-each a screen of its own, one shown at a time.  Terminal 1 is also
-copied to the serial port (a 16550 on a PC, a PL011 on arm64), and
-takes its input.  Without a framebuffer, the serial line is the only
-terminal.
+The console (`servers/console`) has four terminals on the screen, each
+a screen of its own, one shown at a time.  Terminal 1 is also copied to
+the serial port (a 16550 on a PC, a PL011 on arm64), and takes its
+input.  Without a screen, the serial line is the only terminal.
+
+The screen is the firmware's framebuffer from boot, until there is a
+graphics card: init gives the console an open `/dev/dri/card0`
+(`CON_DISPLAY`) once its driver is up, and the terminals move to a
+buffer of the card's, keeping what fits of them (Section 17.9).  The
+console is then the card's console client, as Linux's is: it draws
+while no program is the card's master, and leaves the screen to one
+that is, drawing everything again when it goes.  When the display
+changes size (a virtual machine's window, resized) the console takes
+the new size, and the terminals' programs are told (`SIGWINCH`).  On a
+machine whose only display is the card (QEMU with `-vga none` and a
+virtio GPU), the console has the serial line alone until the driver is
+up, and its four terminals then; so init makes its session of the seat
+after the drivers.
 
 ### 18.5.1. The terminal emulator
 
@@ -114,7 +127,8 @@ so full-screen programs redraw more than they would on an xterm.
 It redraws only the rows that changed.  Framebuffer memory is mapped
 write-combining, which is fast to write and very slow to read, so it is
 never read back: rows are rendered into RAM and copied out in one
-burst.  The font is Spleen 8x16, Latin-1 only, shared with the kernel's
+burst.  On a card's buffer, the console then says which rows it drew
+(`DIRTYFB`): the host shows only what it is told of.  The font is Spleen 8x16, Latin-1 only, shared with the kernel's
 boot console (`sys/dev/wsfont`, made from BDF by `tools/bdf2c.py`).
 
 ### 18.5.2. Who may do what
