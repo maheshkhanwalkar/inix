@@ -624,10 +624,13 @@ static const struct drm_driver_ioctl ioctls[] = {
 	{ DRM_IOCTL_VIRTGPU_WAIT, wait_bo, DRM_REQ_RENDER },
 };
 
+static struct drm_inix_pciinfo pciinfo;     /* (main) */
+
 static const struct drm_driver driver = {
 	.name = "virtio_gpu", .desc = "virtio GPU", .date = "0",
 	/* (0.0: no fences, which Mesa's virgl driver asks for from 0.1) */
 	.major = 0, .minor = 0, .patchlevel = 0,
+	.pci = &pciinfo,
 	.max_width = 8192, .max_height = 8192,
 	.dumb_create = dumb_create,
 	.bo_free = bo_free,
@@ -665,6 +668,13 @@ int main(void)
 	virtio_ready(&dev);
 	if ((virgl = dev.features & GPU_F_VIRGL))
 		capsets_init();
+	pciinfo = (struct drm_inix_pciinfo){
+		.bus = dev.pci.bus, .dev = dev.pci.dev, .func = dev.pci.fn,
+		.revision_id = pci_read8(&dev.pci, 0x08),
+		.vendor_id = dev.pci.vendor, .device_id = dev.pci.device,
+		.subvendor_id = pci_read16(&dev.pci, 0x2c),
+		.subdevice_id = pci_read16(&dev.pci, 0x2e),
+	};
 
 	nscanouts = virtio_config32(&dev, GPU_CONFIG_NUM_SCANOUTS);
 	if (nscanouts > GPU_MAX_SCANOUTS)

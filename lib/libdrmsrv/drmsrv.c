@@ -557,6 +557,14 @@ static long inix_console(struct drm_req *io)
 	return 0;
 }
 
+static long inix_pciinfo(struct drm_req *io)
+{
+	if (!drv->pci)
+		return -ENODEV;
+	*(struct drm_inix_pciinfo *)io->arg = *drv->pci;
+	return 0;
+}
+
 static long gem_close(struct drm_req *io)
 {
 	uint32_t handle = ((struct drm_gem_close *)io->arg)->handle;
@@ -1068,6 +1076,7 @@ static const struct {
 	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, 0 },
 	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, DRM_REQ_MASTER },
 	{ DRM_IOCTL_INIX_CONSOLE, inix_console, 0 },
+	{ DRM_IOCTL_INIX_PCIINFO, inix_pciinfo, DRM_REQ_RENDER },
 };
 
 /*

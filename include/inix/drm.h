@@ -40,6 +40,9 @@
  * It reads two events of its own, of types in the range Linux leaves
  * to drivers (which libdrm's drmHandleEvent passes over): when a master
  * comes or goes, and when the outputs change (connected, their modes).
+ * And the card's PCI function (DRM_IOCTL_INIX_PCIINFO, as OpenBSD's
+ * DRM_IOCTL_GET_PCIINFO), which libdrm's drmGetDevice2 asks for where
+ * Linux's reads /sys: on the render node too.
  */
 #ifndef _INIX_DRM_H_
 #define _INIX_DRM_H_
@@ -49,6 +52,15 @@
 #include <drm/drm.h>
 
 #define DRM_IOCTL_INIX_CONSOLE  DRM_IO(DRM_COMMAND_END - 1)
+#define DRM_IOCTL_INIX_PCIINFO  DRM_IOR(DRM_COMMAND_END - 2, struct drm_inix_pciinfo)
+
+struct drm_inix_pciinfo {
+	__u16 domain;
+	__u8 bus, dev, func;
+	__u8 revision_id;
+	__u16 vendor_id, device_id;
+	__u16 subvendor_id, subdevice_id;
+};
 
 #define DRM_INIX_EVENT_MASTER   0x80000001      /* struct drm_inix_event_master */
 #define DRM_INIX_EVENT_HOTPLUG  0x80000002      /* struct drm_event alone */

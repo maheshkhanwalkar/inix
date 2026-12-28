@@ -130,6 +130,7 @@ struct drm_driver_ioctl {
 struct drm_driver {
 	const char *name, *desc, *date;         /* DRM_IOCTL_VERSION's */
 	int major, minor, patchlevel;
+	const struct drm_inix_pciinfo *pci;     /* the card's PCI function (NULL: not PCI) */
 	uint32_t max_width, max_height;         /* of a framebuffer */
 
 	/*

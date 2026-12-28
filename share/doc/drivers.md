@@ -377,6 +377,13 @@ changes on a thread of its own (the one taking the device's
 interrupts), which has libdrmsrv call the driver's `notify` with the
 requests (`drm_notify`, libfs's `fs_notify`).
 
+**Where the card is**: Linux's libdrm reads a card's bus and IDs from
+`/sys`, which Inix has not, so it asks the card itself
+(`DRM_IOCTL_INIX_PCIINFO`, Inix's own: the PCI function's address,
+vendor, device and revision, which a driver gives libdrmsrv as
+`drm_driver`'s `pci`).  `graphics/libdrm`'s patch does that, and Mesa
+finds the render node of the card it is given by it.
+
 | Done | Not yet |
 |---|---|
 | dumb buffers, mapped; PRIME, between clients and processes | buffers shared between devices; fences (sync_file) |
@@ -436,7 +443,8 @@ with another client and another process.  `drmtest virgl` uses the
 host's 3D without Mesa: it asks the render node what the host can do,
 copies a buffer to the host and back, and has the host clear a texture
 to magenta (virgl's `CLEAR`, encoded by hand), which the card takes
-(PRIME) and shows.  The boot loader takes the firmware's
+(PRIME) and shows.  With Mesa, `graphics/kmscube` (the ports' tests)
+spins a cube with OpenGL ES on EGL and GBM, drawn by the host.  The boot loader takes the firmware's
 graphics output with a framebuffer, not the virtio GPU's (whose
 firmware driver draws only through its calls); with the virtio GPU
 alone there is none, and the console is the serial line's alone until
