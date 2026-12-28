@@ -1,7 +1,7 @@
 /*
  * fsck.fat: check (and with -y repair) a FAT file system.
  *
- *   fsck.fat [-n | -y] [-v] device
+ *   fsck.fat [-n | -p | -y] [-fv] device
  *
  * It walks the directory tree from the root, following each file's and
  * directory's cluster chain: a chain must stay within the volume, not
@@ -12,7 +12,13 @@
  * Repairs: a chain is cut where it goes wrong (and a file's size made to
  * fit its chain, or its chain to fit its size), lost clusters are freed,
  * the first FAT is copied to the others, and the counts are set.  Long
- * names are not checked.
+ * names are not checked.  The dirty flag is set again (cleanly
+ * unmounted) once no errors are left.
+ *
+ * -p (preen, at boot) repairs as -y does, but checks only a file system
+ * whose dirty flag says it was not cleanly unmounted (msdosfs clears it
+ * while mounted writable), or FAT12, which has none.  -f checks all the
+ * same.
  *
  * Exits 0 if the file system is clean, 1 if it was repaired, 4 if
  * errors are left (as with -n), 8 if it could not be checked.
@@ -36,7 +42,7 @@
 
 static int fd;
 static const char *device;
-static bool repair, verbose;
+static bool repair, preen, verbose;
 static int errors, fixed;
 
 /* The volume. */
@@ -67,6 +73,8 @@ static bool problem(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
+	if (preen)
+		printf("%s: ", device);
 	vprintf(fmt, ap);
 	va_end(ap);
 	printf(repair ? " (fixed)\n" : "\n");
@@ -77,18 +85,27 @@ static bool problem(const char *fmt, ...)
 	return repair;
 }
 
+/* (A disk may give or take a large transfer in parts.) */
 static void read_at(uint64_t off, void *buf, size_t n)
 {
-	if (pread(fd, buf, n, off) != (ssize_t)n)
-		fail("%s: reading at %llu: %s", device, (unsigned long long)off,
-		     errno ? strerror(errno) : "short read");
+	for (size_t done = 0; done < n;) {
+		ssize_t r = pread(fd, (char *)buf + done, n - done, off + done);
+		if (r <= 0)
+			fail("%s: reading at %llu: %s", device, (unsigned long long)(off + done),
+			     r < 0 ? strerror(errno) : "past the end");
+		done += r;
+	}
 }
 
 static void write_at(uint64_t off, const void *buf, size_t n)
 {
-	if (pwrite(fd, buf, n, off) != (ssize_t)n)
-		fail("%s: writing at %llu: %s", device, (unsigned long long)off,
-		     errno ? strerror(errno) : "short write");
+	for (size_t done = 0; done < n;) {
+		ssize_t r = pwrite(fd, (const char *)buf + done, n - done, off + done);
+		if (r <= 0)
+			fail("%s: writing at %llu: %s", device, (unsigned long long)(off + done),
+			     r < 0 ? strerror(errno) : "past the end");
+		done += r;
+	}
 }
 
 static uint16_t get16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -377,19 +394,22 @@ static void check_dir(uint32_t cluster, uint32_t parent, const char *path, int d
 
 int main(int argc, char **argv)
 {
+	bool force = false;
 	int c;
-	while ((c = getopt(argc, argv, "nyvp")) != -1) {
+	while ((c = getopt(argc, argv, "nyfvp")) != -1) {
 		switch (c) {
-		case 'n': repair = false; break;
-		case 'y': case 'p': repair = true; break;
+		case 'n': repair = preen = false; break;
+		case 'y': repair = true; preen = false; break;
+		case 'p': repair = preen = true; break;
+		case 'f': force = true; break;
 		case 'v': verbose = true; break;
 		default:
-			fprintf(stderr, "usage: fsck.fat [-n | -y] [-v] device\n");
+			fprintf(stderr, "usage: fsck.fat [-n | -p | -y] [-fv] device\n");
 			return 8;
 		}
 	}
 	if (optind != argc - 1) {
-		fprintf(stderr, "usage: fsck.fat [-n | -y] [-v] device\n");
+		fprintf(stderr, "usage: fsck.fat [-n | -p | -y] [-fv] device\n");
 		return 8;
 	}
 	device = argv[optind];
@@ -435,6 +455,16 @@ int main(int argc, char **argv)
 		fail("out of memory");
 	read_at((uint64_t)reserved * bps, raw, fat_bytes);
 	decode_fat(raw, fat);
+
+	/* The dirty flag: FAT[1]'s "cleanly unmounted" bit (FAT16 and FAT32). */
+	uint32_t clean_bit = type == 16 ? 0x8000 : type == 32 ? 0x08000000 : 0;
+	bool clean = clean_bit && (fat[1] & clean_bit);
+	if (preen && clean && !force) {
+		printf("%s: clean\n", device);
+		return 0;
+	}
+	if (clean_bit && !clean)
+		printf("%s: not unmounted cleanly\n", device);
 	bool fats_differ = false;
 	for (uint32_t i = 1; i < nfats; i++) {
 		read_at(((uint64_t)reserved + (uint64_t)i * fat_sectors) * bps, other, fat_bytes);
@@ -446,12 +476,6 @@ int main(int argc, char **argv)
 	}
 	if (fats_differ && problem("the FATs differ: the first is used"))
 		fat_dirty = true;
-
-	/* The dirty flag: FAT[1]'s "cleanly unmounted" bit. */
-	uint32_t clean_bit = type == 16 ? 0x8000 : type == 32 ? 0x08000000 : 0;
-	if (clean_bit && !(fat[1] & clean_bit) &&
-	    problem("it was not unmounted cleanly"))
-		set_fat(1, fat[1] | clean_bit);
 
 	/* The tree. */
 	if (type == 32) {
@@ -497,12 +521,14 @@ int main(int argc, char **argv)
 		free(info);
 	}
 
+	if (repair && !errors && clean_bit && !clean)
+		set_fat(1, fat[1] | clean_bit);
 	if (fat_dirty && repair) {
 		encode_fat(raw);
 		for (uint32_t i = 0; i < nfats; i++)
 			write_at(((uint64_t)reserved + (uint64_t)i * fat_sectors) * bps, raw, fat_bytes);
 	}
-	if (repair && fixed)
+	if (repair && (fixed || fat_dirty))
 		fsync(fd);
 	printf("%s: FAT%d, %ld files, %ld directories, %u/%u clusters used%s\n", device, type,
 	       nfiles, ndirs, in_use, nclusters,

@@ -1,5 +1,5 @@
 .brief check and repair an ext2, ext3 or ext4 file system
-.usage fsck.ext2 [-n | -y] [-fv] device
+.usage fsck.ext2 [-n | -p | -y] [-fv] device
 .args file
 fsck.ext2 checks a file system that is not mounted: every inode's
 blocks (block maps or extents), every directory's entries, that each
@@ -8,15 +8,21 @@ free counts, and checksums where the file system has them.  It reports
 what is wrong and, with -y, repairs bitmaps, counts, link counts,
 i_blocks, file types, entries naming free inodes, .. and checksums.
 A block outside the file system or claimed twice, or an inode no
-directory names, is reported but not repaired.  A journal that needs
-recovery is replayed by mounting the file system: mount it and unmount
-it first.
+directory names, is reported but not repaired.  The orphan list (inodes
+a crash left half removed) is dropped, and what they held freed.  A
+journal that needs recovery is replayed by mounting the file system:
+mount it and unmount it first, or use -p.
 It exits 0 if the file system is clean, 1 if it was repaired, 4 if
 errors are left and 8 if it could not check it.
 .opt -n
 Only report (the default).
+.opt -p
+Preen, as at boot (/etc/rc): replay the journal (ext2fs -R), then check
+and repair, as -y does, only if the file system needs it: if ext2fs
+found damage on it, or without a journal, if it was not cleanly
+unmounted.  Otherwise it says the file system is clean.
 .opt -y
 Repair.
 .opt -f
-Accepted: it always checks.
+With -p, check all the same.
 .see mkfs.ext2(8) fsck.fat(8)

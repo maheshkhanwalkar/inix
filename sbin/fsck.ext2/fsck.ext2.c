@@ -16,20 +16,29 @@
  * Repairs (-y): bitmaps, free counts, link counts, i_blocks, file types,
  * entries naming free inodes (removed), .., and checksums.  Damage it
  * cannot undo safely (a block pointer outside the file system, a block
- * claimed twice, an inode nothing names) is reported and left.  A
- * journal that needs recovery is the kernel's to replay: mount and
- * unmount the file system first.
+ * claimed twice, an inode nothing names) is reported and left.  So is
+ * the orphan list (inodes a crash left half removed) dropped: pass 5
+ * frees what they held.  A journal that needs recovery is the server's
+ * to replay (ext2fs -R): -p has it do so; otherwise mount and unmount
+ * the file system first.
+ *
+ * -p (preen, at boot) repairs as -y does, but checks only a file system
+ * that says it needs it: one where ext2fs found damage (STATE_ERROR), or
+ * with no journal, one not cleanly unmounted.  A journal replayed is
+ * enough after a crash otherwise.  -f checks all the same.
  *
  * Exits 0 if the file system is clean, 1 if it was repaired, 4 if
  * errors are left, 8 if it could not be checked.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <inix/server.h>
 #include "../../servers/ext2fs/ext2fs.h"
@@ -54,7 +63,7 @@ struct dir {
 
 static int fd;
 static const char *device;
-static bool repair, verbose;
+static bool repair, preen, verbose;
 static int errors, fixed;
 
 static uint64_t nblocks_;
@@ -87,6 +96,8 @@ static bool problem(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
+	if (preen)
+		printf("%s: ", device);
 	vprintf(fmt, ap);
 	va_end(ap);
 	printf(repair ? " (fixed)\n" : "\n");
@@ -103,24 +114,35 @@ static void damage(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
+	if (preen)
+		printf("%s: ", device);
 	vprintf(fmt, ap);
 	va_end(ap);
 	printf(" (not repaired)\n");
 	errors++;
 }
 
+/* (A disk may give or take a large transfer in parts.) */
 static void read_at(uint64_t off, void *buf, size_t n)
 {
-	if (pread(fd, buf, n, off) != (ssize_t)n)
-		fail("%s: reading at %llu: %s", device, (unsigned long long)off,
-		     errno ? strerror(errno) : "short read");
+	for (size_t done = 0; done < n;) {
+		ssize_t r = pread(fd, (char *)buf + done, n - done, off + done);
+		if (r <= 0)
+			fail("%s: reading at %llu: %s", device, (unsigned long long)(off + done),
+			     r < 0 ? strerror(errno) : "past the end");
+		done += r;
+	}
 }
 
 static void write_at(uint64_t off, const void *buf, size_t n)
 {
-	if (pwrite(fd, buf, n, off) != (ssize_t)n)
-		fail("%s: writing at %llu: %s", device, (unsigned long long)off,
-		     errno ? strerror(errno) : "short write");
+	for (size_t done = 0; done < n;) {
+		ssize_t r = pwrite(fd, (const char *)buf + done, n - done, off + done);
+		if (r <= 0)
+			fail("%s: writing at %llu: %s", device, (unsigned long long)(off + done),
+			     r < 0 ? strerror(errno) : "past the end");
+		done += r;
+	}
 }
 
 static void read_block(uint64_t b, void *buf) { read_at(b * bs, buf, bs); }
@@ -880,27 +902,46 @@ static void pass5(void)
 	free(want_i);
 }
 
+/* ------------------------------------------------------------ orphans */
+
+/*
+ * The orphan list (chained through i_dtime): inodes unlinked while open
+ * or being truncated when the system stopped, which mounting would
+ * finish.  Checking, the unlinked ones are free (pass 1 passes over an
+ * inode with no links; pass 5 frees its blocks), and a truncation is
+ * left undone (the blocks past the end stay the file's): so the list
+ * is dropped, lest a mount free them again.
+ */
+static void drop_orphans(void)
+{
+	uint8_t *raw = malloc(inode_size);
+	uint32_t ino = sb.last_orphan;
+
+	if (!raw)
+		fail("out of memory");
+	for (uint32_t k = 0; ino >= first_ino && ino <= sb.inodes_count && k < sb.inodes_count;
+	     k++) {
+		read_inode(ino, raw);
+		struct ext2_inode *in = (void *)raw;
+		uint32_t next = in->dtime;
+		if (problem("inode %u: an orphan, left %s", ino,
+			    in->links_count ? "being truncated" : "unlinked")) {
+			in->dtime = in->links_count ? 0 : sb.wtime;
+			write_inode(ino, raw);
+		}
+		ino = next;
+	}
+	if (repair) {
+		sb.last_orphan = 0;
+		sb_changed = true;
+	}
+	free(raw);
+}
+
 /* ------------------------------------------------------------ main */
 
-int main(int argc, char **argv)
+static void open_device(void)
 {
-	int c;
-	while ((c = getopt(argc, argv, "nyfvp")) != -1) {
-		switch (c) {
-		case 'n': repair = false; break;
-		case 'y': case 'p': repair = true; break;
-		case 'f': break;                /* (it always checks) */
-		case 'v': verbose = true; break;
-		default:
-			fprintf(stderr, "usage: fsck.ext2 [-n | -y] [-fv] device\n");
-			return 8;
-		}
-	}
-	if (optind != argc - 1) {
-		fprintf(stderr, "usage: fsck.ext2 [-n | -y] [-fv] device\n");
-		return 8;
-	}
-	device = argv[optind];
 	fd = open(device, repair ? O_RDWR : O_RDONLY);
 	if (fd < 0)
 		fail("%s: %s", device, strerror(errno));
@@ -909,8 +950,10 @@ int main(int argc, char **argv)
 	if (repair && fstat(fd, &st) == 0 && S_ISBLK(st.st_mode) &&
 	    (errno = -blk_claim_fd(fd)) != 0)
 		fail("%s: %s", device, errno == EBUSY ? "in use (mounted?)" : strerror(errno));
-	csum_init();
+}
 
+static void read_super(void)
+{
 	read_at(1024, &sb, sizeof(sb));
 	if (sb.magic != EXT2_MAGIC || sb.log_block_size > 6 || !sb.blocks_per_group ||
 	    !sb.inodes_per_group)
@@ -928,10 +971,61 @@ int main(int argc, char **argv)
 	csum_seed = has_incompat(INCOMPAT_CSUM_SEED) ? sb.checksum_seed : crc32c(~0u, sb.uuid, 16);
 	if (metadata_csum && super_csum(&sb) != sb.checksum)
 		fail("%s: the superblock has a bad checksum", device);
-	if (has_incompat(INCOMPAT_RECOVER)) {
+}
+
+/*
+ * -p: have the server replay the journal (ext2fs -R, which finishes the
+ * orphans too), the disk ours again after.  Whether it did.
+ */
+static bool recover(void)
+{
+	char *args[] = { "ext2fs", "-R", (char *)device, NULL };
+	extern char **environ;
+	pid_t pid;
+	int status;
+
+	close(fd);
+	if (posix_spawn(&pid, "/sbin/ext2fs", NULL, NULL, args, environ) != 0 ||
+	    waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return false;
+	open_device();
+	read_super();
+	return !has_incompat(INCOMPAT_RECOVER);
+}
+
+int main(int argc, char **argv)
+{
+	bool force = false;
+	int c;
+	while ((c = getopt(argc, argv, "nyfvp")) != -1) {
+		switch (c) {
+		case 'n': repair = preen = false; break;
+		case 'y': repair = true; preen = false; break;
+		case 'p': repair = preen = true; break;
+		case 'f': force = true; break;
+		case 'v': verbose = true; break;
+		default:
+			fprintf(stderr, "usage: fsck.ext2 [-n | -p | -y] [-fv] device\n");
+			return 8;
+		}
+	}
+	if (optind != argc - 1) {
+		fprintf(stderr, "usage: fsck.ext2 [-n | -p | -y] [-fv] device\n");
+		return 8;
+	}
+	device = argv[optind];
+	open_device();
+	csum_init();
+	read_super();
+	if (has_incompat(INCOMPAT_RECOVER) && !(preen && recover())) {
 		printf("%s: the journal holds transactions: mount it (and unmount) to replay them\n",
 		       device);
 		return 4;
+	}
+	if (preen && !force && !(sb.state & STATE_ERROR) &&
+	    (has_compat(COMPAT_HAS_JOURNAL) || (sb.state & STATE_VALID))) {
+		printf("%s: clean\n", device);
+		return 0;
 	}
 	nblocks_ = sb.blocks_count_lo | (has_incompat(INCOMPAT_64BIT) ?
 					 (uint64_t)sb.blocks_count_hi << 32 : 0);
@@ -962,6 +1056,8 @@ int main(int argc, char **argv)
 			gdt_changed = true;
 	}
 
+	if (sb.last_orphan)
+		drop_orphans();
 	claim_metadata();
 	pass1();
 	pass2();
@@ -974,9 +1070,14 @@ int main(int argc, char **argv)
 			gd(g)->checksum = groups_csummed() ? gd_csum(g, gd(g)) : 0;
 		write_at((uint64_t)(sb.first_data_block + 1) * bs, gdt, gdt_bytes);
 	}
+	if (repair) {
+		/* Clean, or to be checked again (-p) at the next boot. */
+		uint16_t state = errors ? sb.state | STATE_ERROR
+					: (sb.state | STATE_VALID) & ~STATE_ERROR;
+		sb_changed |= state != sb.state;
+		sb.state = state;
+	}
 	if (repair && (sb_changed || fixed)) {
-		if (!errors)
-			sb.state |= STATE_VALID;
 		if (metadata_csum)
 			sb.checksum = super_csum(&sb);
 		write_at(1024, &sb, sizeof(sb));
