@@ -367,20 +367,39 @@ static int spawn_external(struct strv *argv, struct strv *assigns, int *pgid, in
 }
 
 /*
- * exec: with a command, run it and leave with its status (there is no
- * replacing ourselves); without, the redirections stay (run_simple).
+ * exec: with a command, the command replaces us (keeping our process,
+ * descriptors and ignored signals); if it cannot, we leave, as POSIX
+ * has a non-interactive shell do.  Without, the redirections stay
+ * (run_simple).
  */
 static int exec_command(int argc, char **argv)
 {
-	struct strv args = { 0 }, none = { 0 };
-	int status;
-	for (int i = 1; i < argc; i++)
-		strv_add(&args, strdup(argv[i]));
-	int proc = spawn_external(&args, &none, NULL, &status);
-	strv_free(&args);
-	if (proc >= 0)
-		status = job_status(proc_wait(proc));
-	sh_exit(status);
+	char buf[1024];
+	const char *path = find_command(argv[1], buf, sizeof(buf));
+	if (!path) {
+		fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+		sh_exit(127);
+	}
+	char **env = var_env(NULL, 0);
+	fflush(stdout);
+	fflush(stderr);
+	/* What an interactive shell ignores for itself is not the command's. */
+	static const int own[] = { SIGQUIT, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU };
+	for (size_t i = 0; interactive && i < sizeof(own) / sizeof(own[0]); i++)
+		if (!(ignored_signals() & 1ull << (own[i] - 1)))
+			signal(own[i], SIG_DFL);
+	execve(path, argv + 1, env);
+	if (errno == ENOEXEC) {
+		/* Not a program, nor a #! script: a script for us, as POSIX has it. */
+		char **sargv = malloc((argc + 1) * sizeof(char *));
+		sargv[0] = "sh";
+		sargv[1] = (char *)path;
+		for (int i = 2; i <= argc; i++)
+			sargv[i] = argv[i];
+		execve(SH_PATH, sargv, env);
+	}
+	fprintf(stderr, "sh: exec: %s: %s\n", argv[1], strerror(errno));
+	sh_exit(errno == ENOENT ? 127 : 126);
 }
 
 /*

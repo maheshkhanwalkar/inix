@@ -78,8 +78,8 @@ as a word of its own.
 	shift [n]               drop $1 (n parameters)
 	. file, source file     run a file's commands in this shell
 	eval word...            run the words as a command
-	exec [cmd]              run cmd and exit with its status; alone,
-	                        its redirections stay for the shell
+	exec [cmd]              replace the shell with cmd; alone, its
+	                        redirections stay for the shell
 	exit [n], return [n]    leave the shell, a function
 	break [n], continue [n] leave a loop, or start its next round
 	trap [action signal...] run action on a signal or at EXIT ("": ignore
