@@ -37,7 +37,8 @@ $ keymap nonesuch
 No such file
 
 == the mouse (i8042), seen by a monitor of the seat [amd64]
-$ /tests/inputtest > /tmp/input &
+# (Moved once it is watching: before, nobody would see it.)
+$ /tests/inputtest > /tmp/input & until grep -q watching /tmp/input; do sleep 0.1; done
 ! mouse_move 30 20
 ! mouse_move 10 5
 ! mouse_move 0 0 -1
@@ -231,7 +232,7 @@ $ sleep 2
 ^typed on the USB keyboard$
 ! device_del usbkbd
 ! device_add usb-mouse,bus=xhci.0,port=1.2,id=usbmouse
-$ sleep 2; /tests/inputtest > /tmp/input &
+$ sleep 2; /tests/inputtest > /tmp/input & until grep -q watching /tmp/input; do sleep 0.1; done
 ! mouse_move 30 20
 ! mouse_move 10 5
 ! mouse_button 1
@@ -521,7 +522,7 @@ $ sudo -u user /tests/iommutest user; echo $?
 ^0$
 
 == graphics: the virtio GPU through DRM (drmtest; a screendump of what it shows)
-$ ls /dev/dri
+$ ls -1 /dev/dri
 ^card0$
 # The console draws on it: a grey block at the top left of a cleared terminal.
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
@@ -547,6 +548,19 @@ $ sleep 1; /tests/drmtest size
 ~ 1024x768
 $ sleep 1; /tests/drmtest size
 ^drmtest: 128 columns, 48 rows$
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== graphics: the host's 3D, virgl (drmtest virgl; a screendump of what the host drew) [gl]
+$ ls -1 /dev/dri
+^card0$
+^renderD128$
+$ /tests/drmtest virgl
+^drmtest: 0 failed$
+@ gpu 10,10=ff00ff 1000,700=ff00ff
+$ /tests/drmtest stop
+^drmtest: 0 failed$
+# The console's again.
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
 == manual pages (man)

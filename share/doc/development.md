@@ -156,11 +156,11 @@ $ sleep 1; cat /tmp/input
 
 | Line | Meaning |
 |---|---|
-| `== name [machine ...] (N s)` | a case; optionally only for some machines (`amd64`, `arm64`), and with a longer timeout than 30 s |
+| `== name [tag ...] (N s)` | a case; optionally only for some machines (`amd64`, `arm64`) or needing a feature of the host's (`gl`: its 3D, Section 17.9), and with a longer timeout than 30 s |
 | `$ command` | typed on the serial line |
 | `% command` | typed on the PS/2 keyboard, through QEMU's monitor |
 | `! command` | a QEMU monitor command (`mouse_move 10 5`) |
-| `@ device x,y=rrggbb ...` | what a QEMU display device (its `id`) shows: those pixels, of a screendump of it |
+| `@ device x,y=rrggbb ...` | what a QEMU display device (its `id`) shows: those pixels, of a screendump of it (or, drawn with GL, which QEMU cannot dump, of what its VNC server shows) |
 | `~ WxH` | the size a VNC client asks the virtio GPU's display to be (a window resized) |
 | anything else | a regular expression, which must match a line of the command's output |
 | `# ...` | a comment |

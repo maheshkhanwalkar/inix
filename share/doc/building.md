@@ -245,7 +245,10 @@ It takes about ten minutes, and the console's output goes to
 small disk on the other kind of controller (NVMe on amd64, AHCI on
 arm64), a USB disk behind a hub, and on amd64 QEMU's `edu` device, so
 that the IOMMU test has DMA to confine.  Each IOMMU is worth a run:
-`make test IOMMU=intel`, `make test IOMMU=none`.
+`make test IOMMU=intel`, `make test IOMMU=none`.  The virtio GPU is
+drawn with the host's GPU, and the 3D cases run, when the host has a
+render node (`/dev/dri/renderD128`, or `QEMU_GL_RENDERNODE=...`: on a
+machine with two GPUs, say which; `QEMU_GL_RENDERNODE=` for none).
 
 For a configuration with ports in its image, `tools/test/ports.cases`
 tests them, including building ports on Inix:

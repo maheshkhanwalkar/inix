@@ -4,7 +4,7 @@ Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
     run.py [--log FILE] [--monitor SOCK] [--vnc SOCK] [--machine NAME] [--distfiles DIR]
-           [--tls DIR] CASES -- QEMU ARGS...
+           [--tls DIR] [--feature NAME ...] CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
 reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
@@ -14,9 +14,10 @@ QEMU arguments, display= the device), and a case can resize the display.
 
 A cases file is a list of cases:
 
-    == name [machine ...] (N s)     the machines it is for, if not
-                            every one; N: seconds a command may take, if
-                            not TIMEOUT (both optional)
+    == name [tag ...] (N s)  the machines it is for, if not every
+                            one, and the features it needs (--feature:
+                            gl, the host's 3D); N: seconds a command may
+                            take, if not TIMEOUT (all optional)
     $ command               typed on the serial line
     % command               typed on the keyboard
     expected                a regular expression
@@ -34,7 +35,8 @@ listed, if anything.  <Esc> types an Escape, and <Enter> ends the line
 there: what follows is typed at once, for the program the line starts
 (vi file<Enter>ihello<Esc>:wq).  Lines starting with # are comments.  After
 the last case the system is powered off, which must go cleanly.  A
-case for other machines than --machine's (amd64, arm64) is skipped.
+case for other machines than --machine's (amd64, arm64), or that needs
+a feature not given, is skipped.
 
 The cases have NTP servers on the host, which QEMU's user network shows
 the machine at 10.0.2.2: on port 12300 with our time, and on the ports
@@ -243,14 +245,33 @@ class Console:
             time.sleep(0.2)
 
     def monitor_command(self, command):
+        """Run a monitor command, until its prompt comes back (a screendump of a
+        GL display is finished later, and not if the monitor has gone): what
+        it said."""
         with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(TIMEOUT)
             sock.connect(self.monitor)
-            sock.sendall((command + '\n').encode())
-            time.sleep(0.2)
+            data = b''
+            try:
+                while b'(qemu)' not in data:            # (its banner's)
+                    data += sock.recv(4096)
+                sock.sendall((command + '\n').encode())
+                data = b''
+                while b'(qemu)' not in data:
+                    more = sock.recv(4096)
+                    if not more:
+                        break
+                    data += more
+            except OSError:
+                pass
+            time.sleep(0.2)     # (what it did may take the guest a moment: the cases' pace)
+            text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', data.decode(errors='replace'))
+            return text.replace('\r', '').split('\n', 1)[-1].replace('(qemu)', '').strip()
 
-    def resize(self, spec):
-        """Ask for the VNC display to be WxH (RFB's SetDesktopSize): None, or what is wrong."""
-        w, h = map(int, spec.split('x'))
+    def vnc_session(self, session):
+        """Talk RFB to the VNC server: session(sock, recv, width, height) once
+        it is set up, with raw pixels (32 bits, 0x00rrggbb) asked for; its
+        result, or what is wrong."""
         if not self.vnc:
             return 'no VNC server (--vnc)'
         with socket.socket(socket.AF_UNIX) as sock:
@@ -275,32 +296,83 @@ class Console:
                 if struct.unpack('>I', recv(4))[0] != 0:
                     return 'the VNC server refused us'
                 sock.sendall(b'\x01')               # shared
-                recv(20)                            # its size and pixel format
+                w, h = struct.unpack('>HH', recv(20)[:4])       # its size, pixel format
                 recv(struct.unpack('>I', recv(4))[0])           # its name
-                # Encodings: raw, and ExtendedDesktopSize, which resizing is.
-                sock.sendall(struct.pack('>BxHii', 2, 2, 0, -308))
-                sock.sendall(struct.pack('>BxHHBx', 251, w, h, 1) +
-                             struct.pack('>IHHHHI', 0, 0, 0, w, h, 0))
-                time.sleep(0.5)
+                sock.sendall(struct.pack('>Bxxx BBBB HHH BBB xxx', 0, 32, 24, 0, 1,
+                                         255, 255, 255, 16, 8, 0))
+                return session(sock, recv, w, h)
             except OSError as e:
                 return 'VNC: %s' % e
-        return None
 
-    def screen(self, spec):
-        """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong."""
-        device, *pixels = spec.split()
+    def resize(self, spec):
+        """Ask for the VNC display to be WxH (RFB's SetDesktopSize): None, or what is wrong."""
+        w, h = map(int, spec.split('x'))
+
+        def session(sock, recv, *_):
+            # Encodings: raw, and ExtendedDesktopSize, which resizing is.
+            sock.sendall(struct.pack('>BxHii', 2, 2, 0, -308))
+            sock.sendall(struct.pack('>BxHHBx', 251, w, h, 1) +
+                         struct.pack('>IHHHHI', 0, 0, 0, w, h, 0))
+            time.sleep(0.5)
+        return self.vnc_session(session)
+
+    def vnc_frame(self):
+        """What the VNC server shows: (width, height, RGB bytes), or what is wrong."""
+        def session(sock, recv, w, h):
+            sock.sendall(struct.pack('>BxHi', 2, 1, 0))             # raw only
+            sock.sendall(struct.pack('>BBHHHH', 3, 0, 0, 0, w, h))  # all of it
+            rgb = bytearray(3 * w * h)
+            while recv(1)[0] != 0:                  # (not a FramebufferUpdate)
+                pass
+            for _ in range(struct.unpack('>xH', recv(3))[0]):
+                x, y, rw, rh, enc = struct.unpack('>HHHHi', recv(12))
+                if enc != 0:
+                    return 'VNC: encoding %d, not raw' % enc
+                data = recv(4 * rw * rh)
+                for row in range(rh):
+                    if y + row >= h:
+                        break
+                    line = data[4 * rw * row:4 * rw * (row + 1)]
+                    n = min(rw, w - x)
+                    dst = 3 * ((y + row) * w + x)
+                    rgb[dst:dst + 3 * n:3] = line[2:4 * n:4]
+                    rgb[dst + 1:dst + 3 * n:3] = line[1:4 * n:4]
+                    rgb[dst + 2:dst + 3 * n:3] = line[0:4 * n:4]
+            return (w, h, bytes(rgb))
+        return self.vnc_session(session)
+
+    def image(self, device):
+        """A picture of a display: (width, height, RGB bytes), or what is wrong.
+        A screendump; or, of a display QEMU draws with GL (virtio-gpu-gl),
+        which it cannot dump, the VNC server's picture, read back from GL."""
         path = '%s.%s.ppm' % (self.monitor, device)
         if os.path.exists(path):
             os.unlink(path)
-        self.monitor_command('screendump %s %s' % (path, device))
-        image = None
+        said = self.monitor_command('screendump %s %s' % (path, device))
+        if 'no surface' in said and self.vnc:
+            return self.vnc_frame()
         for _ in range(50):     # (QEMU writes it after answering)
             image = read_ppm(path)
             if image:
-                break
+                return image
             time.sleep(0.2)
-        if not image:
-            return 'no screendump of %s' % device
+        return 'no screendump of %s%s' % (device, ': ' + said if said else '')
+
+    def screen(self, spec):
+        """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong.
+        (Tried for a while: a picture read back from GL comes a little later.)"""
+        device, *pixels = spec.split()
+        for _ in range(10):
+            wrong = self.screen_once(device, pixels)
+            if not wrong:
+                return None
+            time.sleep(0.3)
+        return wrong
+
+    def screen_once(self, device, pixels):
+        image = self.image(device)
+        if isinstance(image, str):
+            return image
         w, h, data = image
         for p in pixels:
             xy, want = p.split('=')
@@ -388,8 +460,11 @@ def read_ppm(path):
     return (w, h, pixels) if len(pixels) >= 3 * w * h else None
 
 
+MACHINES = ('amd64', 'arm64')
+
+
 def parse(path):
-    """The cases: [(name, machines, timeout, [(command, how, [expected])])]."""
+    """The cases: [(name, tags, timeout, [(command, how, [expected])])]."""
     cases = []
     for n, line in enumerate(open(path), 1):
         line = line.rstrip('\n')
@@ -397,9 +472,9 @@ def parse(path):
             continue
         if line.startswith('== '):
             m = re.match(r'(.*?)\s*(?:\[([\w ]+)\])?\s*(?:\((\d+) s\))?$', line[3:].strip())
-            machines = m.group(2).split() if m.group(2) else None
+            tags = m.group(2).split() if m.group(2) else None
             timeout = int(m.group(3)) if m.group(3) else TIMEOUT
-            cases.append((m.group(1), machines, timeout, []))
+            cases.append((m.group(1), tags, timeout, []))
         elif not cases:
             sys.exit('%s:%d: expected "== name"' % (path, n))
         elif line[:2] in ('$ ', '% ', '! ', '@ ', '~ '):
@@ -427,6 +502,7 @@ def check(out, expected):
 def main():
     args = sys.argv[1:]
     log = monitor = vnc = machine = distfiles = tls_dir = None
+    features = set()
     while args and args[0].startswith('--'):
         opt = args.pop(0)
         if opt == '--log':
@@ -441,6 +517,8 @@ def main():
             distfiles = args.pop(0)
         elif opt == '--tls':
             tls_dir = args.pop(0)
+        elif opt == '--feature':
+            features.add(args.pop(0))
         else:
             break
     if len(args) < 3 or args[1] != '--':
@@ -475,9 +553,15 @@ def main():
         # line, and the prompt the shell draws again below it.
         con.wait(r'from DHCP[^\n]*\n[^\n]*@inix:[^\n]*[#$] ', timeout=20)
 
-        for name, machines, timeout, commands in cases:
+        for name, tags, timeout, commands in cases:
+            machines = [t for t in tags or [] if t in MACHINES]
+            needs = [t for t in tags or [] if t not in MACHINES]
             if machines and machine and machine not in machines:
                 print('skip %s (on %s only)' % (name, ', '.join(machines)))
+                skipped += 1
+                continue
+            if any(t not in features for t in needs):
+                print('skip %s (needs %s)' % (name, ', '.join(needs)))
                 skipped += 1
                 continue
             why = None

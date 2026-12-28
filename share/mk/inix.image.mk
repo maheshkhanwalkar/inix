@@ -73,9 +73,16 @@ QEMU_USB_TEST_DEVICES := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,po
 
 # A virtio GPU, beside the firmware's display, for drmtest and the
 # console: its window the size the test expects, and a VNC server
-# showing it, whose client resizes it.
-QEMU_GPU_TEST_DEVICES = -device virtio-gpu-pci,id=gpu,xres=1024,yres=768 \
+# showing it, whose client resizes it.  With the host's 3D (a render
+# node, QEMU_GL_RENDERNODE; empty: none), it is virtio-gpu-gl, its 3D
+# drawn by the host's GPU (egl-headless), and the cases that need it
+# (tagged gl) run.
+QEMU_GL_RENDERNODE ?= $(firstword $(wildcard /dev/dri/renderD128))
+QEMU_GPU_TEST_DEVICES = -device virtio-gpu$(if $(QEMU_GL_RENDERNODE),-gl)-pci,id=gpu,xres=1024,yres=768 \
 	-vnc unix:$(O)/test.vnc,display=gpu
+comma := ,
+QEMU_TEST_DISPLAY = $(if $(QEMU_GL_RENDERNODE),-display egl-headless$(comma)rendernode=$(QEMU_GL_RENDERNODE),-display none)
+TEST_FEATURES = $(if $(QEMU_GL_RENDERNODE),gl)
 
 .PHONY: image run test
 image: $(IMAGE)
@@ -101,6 +108,7 @@ test: $(IMAGE) $(TEST_DISK) $(USB_TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
 		--vnc $(O)/test.vnc --machine $(MACHINE) \
 		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
+		$(foreach f,$(TEST_FEATURES),--feature $(f)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB_TEST_DEVICES) \
-		$(QEMU_GPU_TEST_DEVICES) -display none \
+		$(QEMU_GPU_TEST_DEVICES) $(QEMU_TEST_DISPLAY) \
 		-snapshot -no-reboot

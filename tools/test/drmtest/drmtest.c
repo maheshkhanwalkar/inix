@@ -19,6 +19,10 @@
  *   drmtest stop       take it away
  *   drmtest size       the size of the terminal it runs on (the
  *                      console's, which follows the display's)
+ *   drmtest virgl      the host's 3D (virtio-gpu-gl), without Mesa: the
+ *                      render node, a capability set, a buffer copied to
+ *                      the host and back; then the host clears a texture
+ *                      to magenta, which is shown; the picture stays
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -30,12 +34,16 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
+#include <drm/virtgpu_drm.h>
 
 #define CARD    "/dev/dri/card0"
+#define RENDER  "/dev/dri/renderD128"
 #define PIDFILE "/tmp/drmtest.pid"
 
 static int failures;
@@ -116,10 +124,164 @@ static int stop(void)
 	return done();
 }
 
+/* virgl's commands, as Mesa's virgl driver encodes them (virglrenderer's virgl_protocol.h). */
+#define VIRGL_CMD(op, obj, len)         ((op) | (obj) << 8 | (len) << 16)
+#define VIRGL_CCMD_CREATE_OBJECT        1
+#define VIRGL_CCMD_SET_FRAMEBUFFER_STATE 5
+#define VIRGL_CCMD_CLEAR                7
+#define VIRGL_OBJECT_SURFACE            8
+#define VIRGL_FORMAT_B8G8R8X8_UNORM     2
+#define VIRGL_FORMAT_R8_UNORM           64
+#define VIRGL_BIND_RENDER_TARGET        (1 << 1)
+#define VIRGL_BIND_SAMPLER_VIEW         (1 << 3)
+#define VIRGL_BIND_VERTEX_BUFFER        (1 << 4)
+#define PIPE_BUFFER                     0
+#define PIPE_TEXTURE_2D                 2
+#define PIPE_CLEAR_COLOR0               (1 << 2)
+
+static uint32_t float_bits(float f)
+{
+	uint32_t u;
+	memcpy(&u, &f, sizeof(u));
+	return u;
+}
+
+/* A 3D resource of the host's (and a buffer of ours, its backing), mapped. */
+static bool make_resource(int fd, struct drm_virtgpu_resource_create *rc, void **p)
+{
+	if (ioctl(fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE, rc) < 0 || !rc->bo_handle)
+		return false;
+	struct drm_virtgpu_map m = { .handle = rc->bo_handle };
+	if (ioctl(fd, DRM_IOCTL_VIRTGPU_MAP, &m) < 0)
+		return false;
+	*p = mmap(NULL, rc->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, m.offset);
+	return *p != MAP_FAILED;
+}
+
+static int virgl(void)
+{
+	/* The render node: buffers and 3D, not modes. */
+	struct stat st;
+	int rfd = open(RENDER, O_RDWR | O_CLOEXEC);
+	check("open " RENDER, rfd >= 0 && fstat(rfd, &st) == 0 &&
+	      major(st.st_rdev) == 226 && minor(st.st_rdev) == 128);
+	if (rfd < 0)
+		return done();
+	struct drm_mode_card_res res = { 0 };
+	check("it may not ask for modes", ioctl(rfd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 &&
+	      errno == EACCES);
+
+	int has3d = 0, capsets = 0;
+	struct drm_virtgpu_getparam gp = { VIRTGPU_PARAM_3D_FEATURES, (uintptr_t)&has3d };
+	struct drm_virtgpu_getparam gc = { VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs,
+					   (uintptr_t)&capsets };
+	check("the host does 3D, with virgl's capability sets",
+	      ioctl(rfd, DRM_IOCTL_VIRTGPU_GETPARAM, &gp) == 0 && has3d == 1 &&
+	      ioctl(rfd, DRM_IOCTL_VIRTGPU_GETPARAM, &gc) == 0 &&
+	      (capsets & (1 << VIRTGPU_DRM_CAPSET_VIRGL)));
+	if (has3d != 1)
+		return done();
+	uint32_t caps[64] = { 0 };
+	struct drm_virtgpu_get_caps g = { .cap_set_id = VIRTGPU_DRM_CAPSET_VIRGL,
+					  .addr = (uintptr_t)caps, .size = sizeof(caps) };
+	check("virgl's capability set (its version first)",
+	      ioctl(rfd, DRM_IOCTL_VIRTGPU_GET_CAPS, &g) == 0 && caps[0] >= 1);
+
+	/* A buffer, to the host and back. */
+	struct drm_virtgpu_resource_create rb = {
+		.target = PIPE_BUFFER, .format = VIRGL_FORMAT_R8_UNORM,
+		.bind = VIRGL_BIND_VERTEX_BUFFER, .width = 4096, .height = 1, .depth = 1,
+		.array_size = 1, .size = 4096 };
+	uint8_t *buf;
+	bool ok = make_resource(rfd, &rb, (void **)&buf);
+	check("a buffer, mapped", ok);
+	if (!ok)
+		return done();
+	for (int i = 0; i < 4096; i++)
+		buf[i] = i * 7;
+	struct drm_virtgpu_3d_transfer_to_host to = { .bo_handle = rb.bo_handle,
+						      .box = { 0, 0, 0, 4096, 1, 1 } };
+	struct drm_virtgpu_3d_transfer_from_host from = { .bo_handle = rb.bo_handle,
+							  .box = { 0, 0, 0, 4096, 1, 1 } };
+	struct drm_virtgpu_3d_wait w = { .handle = rb.bo_handle };
+	ok = ioctl(rfd, DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST, &to) == 0;
+	memset(buf, 0, 4096);
+	ok = ok && ioctl(rfd, DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &from) == 0 &&
+	     ioctl(rfd, DRM_IOCTL_VIRTGPU_WAIT, &w) == 0;
+	for (int i = 0; ok && i < 4096; i++)
+		ok = buf[i] == (uint8_t)(i * 7);
+	check("it goes to the host and comes back", ok);
+	struct drm_gem_close gcl = { .handle = rb.bo_handle };
+	check("and goes", ioctl(rfd, DRM_IOCTL_GEM_CLOSE, &gcl) == 0);
+
+	close(rfd);
+
+	/* On the card: a texture the host clears to magenta, shown. */
+	int fd = open(CARD, O_RDWR | O_CLOEXEC);
+	uint32_t crtc = 0, conn = 0;
+	res = (struct drm_mode_card_res){ .crtc_id_ptr = (uintptr_t)&crtc, .count_crtcs = 1,
+					  .connector_id_ptr = (uintptr_t)&conn,
+					  .count_connectors = 1 };
+	struct drm_mode_modeinfo mode;
+	struct drm_mode_get_connector gco = { .modes_ptr = (uintptr_t)&mode, .count_modes = 1 };
+	ok = fd >= 0 && ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) == 0 &&
+	     (gco.connector_id = conn) && ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &gco) == 0;
+	check("the card, its CRTC and mode", ok);
+	if (!ok)
+		return done();
+	uint32_t width = mode.hdisplay, height = mode.vdisplay, pitch = width * 4;
+	struct drm_virtgpu_resource_create rt = {
+		.target = PIPE_TEXTURE_2D, .format = VIRGL_FORMAT_B8G8R8X8_UNORM,
+		.bind = VIRGL_BIND_RENDER_TARGET | VIRGL_BIND_SAMPLER_VIEW, .width = width,
+		.height = height, .depth = 1, .array_size = 1, .size = pitch * height,
+		.stride = pitch };
+	uint32_t *pixels;
+	ok = make_resource(fd, &rt, (void **)&pixels);
+	check("a texture, mapped", ok);
+	if (!ok)
+		return done();
+	uint32_t cmds[] = {
+		VIRGL_CMD(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5),
+		1, rt.res_handle, VIRGL_FORMAT_B8G8R8X8_UNORM, 0, 0,
+		VIRGL_CMD(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 3), 1, 0, 1,
+		VIRGL_CMD(VIRGL_CCMD_CLEAR, 0, 8), PIPE_CLEAR_COLOR0,
+		float_bits(1), float_bits(0), float_bits(1), float_bits(1), 0, 0, 0,
+	};
+	struct drm_virtgpu_execbuffer eb = { .size = sizeof(cmds), .command = (uintptr_t)cmds,
+					     .bo_handles = (uintptr_t)&rt.bo_handle,
+					     .num_bo_handles = 1 };
+	check("the host clears it", ioctl(fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &eb) == 0);
+	struct drm_virtgpu_3d_transfer_from_host tf = { .bo_handle = rt.bo_handle,
+							.box = { 0, 0, 0, width, height, 1 },
+							.stride = pitch };
+	check("to magenta, which we read back",
+	      ioctl(fd, DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &tf) == 0 &&
+	      (pixels[0] & 0xffffff) == 0xff00ff &&
+	      (pixels[(height - 1) * width + width - 1] & 0xffffff) == 0xff00ff);
+	struct drm_mode_fb_cmd2 f = { .width = width, .height = height,
+				      .pixel_format = DRM_FORMAT_XRGB8888,
+				      .handles = { rt.bo_handle }, .pitches = { pitch } };
+	struct drm_mode_crtc sc = { .crtc_id = crtc, .mode_valid = 1, .mode = mode,
+				    .set_connectors_ptr = (uintptr_t)&conn, .count_connectors = 1 };
+	check("shown", ioctl(fd, DRM_IOCTL_MODE_ADDFB2, &f) == 0 && (sc.fb_id = f.fb_id) &&
+	      ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc) == 0);
+
+	unlink(PIDFILE);
+	pid_t pid = fork();
+	if (pid == 0)
+		hold();
+	for (int i = 0; i < 100 && access(PIDFILE, F_OK) < 0; i++)
+		usleep(20000);
+	check("a child keeps the picture", pid > 0 && access(PIDFILE, F_OK) == 0);
+	return done();
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "stop") == 0)
 		return stop();
+	if (argc > 1 && strcmp(argv[1], "virgl") == 0)
+		return virgl();
 	if (argc > 1 && strcmp(argv[1], "size") == 0) {
 		struct winsize ws;
 		if (ioctl(0, TIOCGWINSZ, &ws) < 0)
