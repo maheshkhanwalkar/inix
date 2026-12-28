@@ -140,11 +140,12 @@ environment, descriptors 0 to 2, named handles and working directory.
   less `POSIX_SPAWN_SETSIGDEF`'s, and our mask or
   `POSIX_SPAWN_SETSIGMASK`'s.  The shell passes those `trap ''`
   ignores, and `nohup` `SIGHUP`.
-- **Start-up.**  `lib/csu/<arch>/crt0.S` passes the startup block to
-  `__libc_start` (`start.c`).  This lays out what a Linux process finds
-  on its stack (argv, envp, the auxiliary vector) for musl's
-  `__libc_start_main`, then sets up the descriptors and working
-  directory once musl is ready.
+- **Start-up.**  `lib/csu/<arch>/crt0.S` passes the startup block and
+  `main` to `__libc_start` (`start.c`).  This lays out what a Linux
+  process finds on its stack (argv, envp, the auxiliary vector) for
+  musl's `__libc_start_main`, then sets up the descriptors and working
+  directory once musl is ready.  (A dynamically linked program is
+  started by the dynamic linker instead: Section 19.5.3.)
 - **Waiting** goes through a handle to the child.  Children are kept
   with their handles until `waitpid` reports them (`proc.c`).
 
@@ -195,6 +196,48 @@ changes as it sets itself up is kept apart (`lib/libc/syscall/vfork.c`):
 What else the child changes in memory stays changed, as vfork's rule
 has it.  `exit` in a vfork child is `_exit`.  Only one thread of a
 process vforks at a time.
+
+### 19.5.3. Dynamic linking
+
+The base system's programs are static.  A program may be dynamically
+linked instead: position independent, naming the dynamic linker
+(`PT_INTERP`) and the libraries it needs.  As in musl, the shared C
+library is the dynamic linker too: `/lib/libc.so`, which programs name
+as `/lib/ld-musl-<arch>.so.1`, a link to it (`x86_64`, `aarch64`).
+
+- **Running one.**  The kernel loads static programs alone.  So `spawn`
+  and `exec` treat a program that names a dynamic linker as they treat
+  a script: they run the linker with `--argv0 argv0 path args...`
+  (musl's way of running it as a command), which the kernel loads like
+  any position independent program, at the bottom of the mmap area.
+  It maps the program and its libraries, and starts the program with
+  its argv as it was.  A script's interpreter may be dynamically
+  linked; a dynamic linker may not.
+- **The startup block.**  The linker's entry (`lib/libc/ldso/<arch>/start.S`
+  and `dlstart.c`) lays out the Linux stack musl's own entry wants, with
+  the startup block in the auxiliary vector (`AT_INIX_STARTUP`).
+  `__dls3`, in Inix's copy of musl's `dynlink.c`, takes it
+  (`__inix_dl_startup`: namespace, descriptors, directory, signals)
+  before it opens anything.  The program's `crt0` tells this start
+  from the kernel's: the kernel's startup block is never NULL, where
+  the linker passes 0.
+- **Libraries** are found by their `DT_RUNPATH`, `LD_LIBRARY_PATH`, then
+  the directories `/etc/ld-musl-<arch>.path` lists: `/lib` and
+  `/local/lib`.  `dlopen`, `dlsym` and thread-local data in libraries
+  work as on Linux.
+- **libc has no thread-local data** (`__thread`): musl's dynamic linker
+  gives itself none.  What libc keeps per thread is musl's, in its
+  thread structure, or thread-specific data (`pthread_key_create`):
+  the server loop's held answer (`lib/libc/inix/server.c`), and whether
+  a thread is inside a cancellation point (`dispatch.c`).  The build
+  fails if libc.so has any.
+- **Building one** (`tools/test/files.mk`, for `/tests/dyntest`):
+  compile with `-fPIC`, and link with `crt0`, `-pie`,
+  `--dynamic-linker /lib/ld-musl-<arch>.so.1` and `-lc` against
+  `$(O)/lib/libc.so`.
+
+Each process has its own copy of each library's pages, as each has of a
+static program's.
 
 ## 19.6. Threads
 
@@ -280,7 +323,8 @@ is no frequency to discipline.
 
 ## 19.9. What is missing
 
-- shared libraries and `dlopen`: programs are static;
+- shared text: each process copies the libraries it maps, as it copies
+  a static program;
 - set-user-id programs: authd and cron do what they are for;
 - passing credentials over local sockets (`SCM_CREDENTIALS`;
   `SO_PEERCRED` gives them);

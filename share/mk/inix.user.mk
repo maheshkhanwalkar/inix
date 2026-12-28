@@ -58,6 +58,7 @@ else
 USER_LIBGCC := $(if $(CONFIG_TOOLCHAIN_GCC),$(shell $(CC) -print-libgcc-file-name))
 endif
 USER_HDRS   := $(CONFIG_H) $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS))
+$(LIBC_SO): $(USER_LIBGCC)
 
 $(O)/user/%.c.o: %.c $(USER_HDRS) | $(MACHINE_LINK) $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys
 	@mkdir -p $(dir $@)
@@ -111,9 +112,24 @@ $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 	$(Q)$(OBJCOPY) --strip-debug $$< $$@
 INSTALLED += $(DESTDIR)/$$($(1)_DEST)
 endef
-INSTALLED := $(addprefix $(DESTDIR)/tests/,$(TEST_SCRIPTS) $(TEST_DATA)) \
+INSTALLED := $(addprefix $(DESTDIR)/tests/,$(TEST_SCRIPTS) $(TEST_DATA) $(TEST_DYN)) \
 	     $(addprefix $(DESTDIR)/bin/,$(BIN_SCRIPTS))
 $(foreach p,$(PROGS),$(eval $(call user-prog,$(p))))
+
+# The shared C library, which is the dynamic linker as well: programs
+# name it as /lib/ld-musl-<arch>.so.1 (PT_INTERP), a link to it.  It
+# finds their libraries in the directories its .path file lists.
+$(DESTDIR)/lib/libc.so: $(LIBC_SO)
+	@mkdir -p $(dir $@)
+	@echo "  INSTALL lib/libc.so"
+	$(Q)$(OBJCOPY) --strip-debug $< $@
+$(DESTDIR)/lib/$(LDSO_NAME): | $(DESTDIR)/lib/libc.so
+	$(Q)ln -sfn libc.so $@
+$(DESTDIR)/etc/ld-musl-$(MACHINE_ARCH).path: share/mk/inix.user.mk
+	@mkdir -p $(dir $@)
+	$(Q)printf '%s\n' $(LDSO_PATH) > $@
+INSTALLED += $(DESTDIR)/lib/libc.so $(DESTDIR)/lib/$(LDSO_NAME) \
+	     $(DESTDIR)/etc/ld-musl-$(MACHINE_ARCH).path
 
 # Configuration files and directories of the root file system.
 ETC_FILES := $(shell find etc -type f 2>/dev/null)

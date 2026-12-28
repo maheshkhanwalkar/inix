@@ -10,6 +10,7 @@
  * long as the child has it; a memfd's memory object is shared (once it
  * has one: after ftruncate).
  */
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -212,10 +213,14 @@ int __read_file(const char *path, void **data, size_t *len)
 	return r;
 }
 
+static int spawn_loaded(const char *path, const void *image, size_t len, char *const argv[],
+			char *const envp[], const struct spawn_opts *opts, bool script);
+
 /*
  * A script: "#!interpreter [argument]" on its first line.  The
  * interpreter runs with the argument (if any), the script's path, and
- * the arguments after argv[0].  (An interpreter may not be a script.)
+ * the arguments after argv[0].  (An interpreter may not be a script; it
+ * may be dynamically linked.)
  */
 static int spawn_script(const char *path, const char *image, size_t len, char *const argv[],
 			char *const envp[], const struct spawn_opts *opts)
@@ -260,14 +265,99 @@ static int spawn_script(const char *path, const char *image, size_t len, char *c
 	if (r == 0) {
 		vfork_hold(nargv);
 		vfork_hold(iimage);
-		r = ilen >= 2 && memcmp(iimage, "#!", 2) == 0 ? -ENOEXEC
-			: spawn_image(iimage, ilen, nargv, envp, opts);
+		r = spawn_loaded(interp, iimage, ilen, nargv, envp, opts, false);
 		vfork_unhold(iimage);
 		vfork_unhold(nargv);
 		free(iimage);
 	}
 	free(nargv);
 	return r;
+}
+
+/*
+ * The dynamic linker a program names (PT_INTERP), into buf; 0 if none
+ * (a static program, which the kernel loads itself).
+ */
+static int elf_interp(const void *image, size_t len, char *buf, size_t size)
+{
+	Elf64_Ehdr eh;
+	if (len < sizeof(eh) || memcmp(image, ELFMAG, SELFMAG) != 0)
+		return 0;
+	memcpy(&eh, image, sizeof(eh));
+	if (eh.e_phentsize != sizeof(Elf64_Phdr) || eh.e_phoff > len ||
+	    eh.e_phnum > (len - eh.e_phoff) / sizeof(Elf64_Phdr))
+		return 0;
+	for (int i = 0; i < eh.e_phnum; i++) {
+		Elf64_Phdr ph;
+		memcpy(&ph, (const char *)image + eh.e_phoff + i * sizeof(ph), sizeof(ph));
+		if (ph.p_type != PT_INTERP)
+			continue;
+		if (ph.p_offset > len || ph.p_filesz > len - ph.p_offset ||
+		    ph.p_filesz < 2 || ph.p_filesz > size)
+			return -ENOEXEC;
+		memcpy(buf, (const char *)image + ph.p_offset, ph.p_filesz);
+		if (buf[ph.p_filesz - 1] != '\0')
+			return -ENOEXEC;
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * A dynamically linked program: its dynamic linker (libc.so) runs as a
+ * command, "interp --argv0 argv0 path args...", which opens the program
+ * at path and starts it with argv as it was (lib/libc/ldso/dlstart.c).
+ * The dynamic linker may name none itself.
+ */
+static int spawn_dynamic(const char *interp, const char *path, char *const argv[],
+			 char *const envp[], const struct spawn_opts *opts)
+{
+	int argc = 0;
+	while (argv[argc])
+		argc++;
+	char **nargv = malloc((argc + 5) * sizeof(char *));
+	if (!nargv)
+		return -ENOMEM;
+	int k = 0;
+	nargv[k++] = (char *)interp;
+	nargv[k++] = "--argv0";
+	nargv[k++] = argc ? argv[0] : (char *)path;
+	nargv[k++] = (char *)path;
+	for (int i = 1; i < argc; i++)
+		nargv[k++] = argv[i];
+	nargv[k] = NULL;
+
+	void *iimage;
+	size_t ilen;
+	long r = __read_file(interp, &iimage, &ilen);
+	if (r == 0) {
+		vfork_hold(nargv);
+		vfork_hold(iimage);
+		/* (No room for its name: elf_interp says it has one all the same.) */
+		r = elf_interp(iimage, ilen, NULL, 0) ? -ELIBBAD
+			: spawn_image(iimage, ilen, nargv, envp, opts);
+		vfork_unhold(iimage);
+		vfork_unhold(nargv);
+		free(iimage);
+	} else if (r == -ENOENT) {
+		r = -ELIBACC;           /* (the program is there; its linker is not) */
+	}
+	free(nargv);
+	return r;
+}
+
+/* A program read from path: a script, a dynamically linked program, or a static one. */
+static int spawn_loaded(const char *path, const void *image, size_t len, char *const argv[],
+			char *const envp[], const struct spawn_opts *opts, bool script)
+{
+	char interp[PATH_MAX];
+	int r;
+
+	if (len >= 2 && memcmp(image, "#!", 2) == 0)
+		return script ? spawn_script(path, image, len, argv, envp, opts) : -ENOEXEC;
+	if ((r = elf_interp(image, len, interp, sizeof(interp))) > 0)
+		return spawn_dynamic(interp, path, argv, envp, opts);
+	return r ? r : spawn_image(image, len, argv, envp, opts);
 }
 
 int spawnve(const char *path, char *const argv[], char *const envp[],
@@ -281,10 +371,7 @@ int spawnve(const char *path, char *const argv[], char *const envp[],
 	if (r < 0)
 		return r;
 	vfork_hold(image);
-	if (len >= 2 && memcmp(image, "#!", 2) == 0)
-		r = spawn_script(path, image, len, argv, envp, opts);
-	else
-		r = spawn_image(image, len, argv, envp, opts);
+	r = spawn_loaded(path, image, len, argv, envp, opts, true);
 	vfork_unhold(image);
 	free(image);
 	return r;

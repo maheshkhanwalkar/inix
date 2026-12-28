@@ -20,6 +20,13 @@
 
 #define STARTUP_MAGIC 0x34505453u   /* "STP4" */
 
+/*
+ * Where the dynamic linker finds it (lib/libc/ldso): in its auxiliary
+ * vector, with its length, as numbers Linux does not use.
+ */
+#define AT_INIX_STARTUP     0x1000
+#define AT_INIX_STARTUP_LEN 0x1001
+
 struct startup_hdr {
 	uint32_t magic;
 	uint32_t argc;

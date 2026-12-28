@@ -13,6 +13,11 @@
 # Its headers, the generated ones included, are installed in
 # $(LIBC_INC) for the programs built with it.
 #
+# The same sources, position independent, and musl's dynamic linker
+# (lib/libc/ldso), make $(O)/lib/libc.so, which is the dynamic linker
+# too: for the programs that are dynamically linked (the base system's
+# are not).
+#
 MUSL     := contrib/musl
 MUSL_O   := $(O)/musl
 LIBC_INC := $(MUSL_O)/include
@@ -117,12 +122,12 @@ MUSL_COPIES := lib/libc/musl/network/resolvconf.c lib/libc/musl/thread/pthread_c
 
 $(MUSL_O)/obj/%.o: CFLAGS_LIBC = $(MUSL_CFLAGS)
 $(MUSL_O)/obj/lib/libc/%.o: CFLAGS_LIBC = $(LIBC_INIX_CFLAGS)
-$(foreach f,$(MUSL_COPIES),$(eval $(MUSL_O)/obj/$(f).o: CFLAGS_LIBC = $(MUSL_CFLAGS) \
-	-I$(MUSL)/src/$(patsubst lib/libc/musl/%/,%,$(dir $(f)))))
-$(filter %/memcpy.c.o %/memmove.c.o %/memcmp.c.o %/memset.c.o,$(LIBC_OBJS)): \
+$(foreach f,$(MUSL_COPIES),$(eval $(MUSL_O)/obj/$(f).o $(MUSL_O)/pic/$(f).o: \
+	CFLAGS_LIBC = $(MUSL_CFLAGS) -I$(MUSL)/src/$(patsubst lib/libc/musl/%/,%,$(dir $(f)))))
+$(filter %/memcpy.c.o %/memmove.c.o %/memcmp.c.o %/memset.c.o,$(LIBC_OBJS) $(LIBC_PIC_OBJS)): \
 	CFLAGS_LIBC += $(MUSL_MEMOPS)
 $(filter %/__libc_start_main.c.o %/__init_tls.c.o %/__stack_chk_fail.c.o \
-	 %/__set_thread_area.c.o %/memset.c.o %/memcpy.c.o,$(LIBC_OBJS)): \
+	 %/__set_thread_area.c.o %/memset.c.o %/memcpy.c.o,$(LIBC_OBJS) $(LIBC_PIC_OBJS)): \
 	CFLAGS_LIBC += $(MUSL_NOSSP)
 
 $(MUSL_O)/obj/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
@@ -142,3 +147,48 @@ $(LIBC_A): $(LIBC_OBJS)
 	$(Q)rm -f $@.new && $(AR) rcs $@.new @$(MUSL_O)/libc.objs && mv $@.new $@
 
 -include $(LIBC_OBJS:.o=.d)
+
+# ------------------------------------------------------------- libc.so
+
+# The dynamic linker: musl's (a copy of dynlink.c, with the startup
+# block taken), its entry for Inix (_dlstart_inix), and musl's own
+# entry, whose C part that calls (its _dlstart, for Linux, is unused).
+# Before it has relocated itself it calls nothing but its own: no stack
+# protector.  (The program's libraries are found as
+# /etc/ld-musl-<arch>.path says: LDSO_PATH.)
+LIBC_SO    := $(O)/lib/libc.so
+LDSO_NAME  := ld-musl-$(MACHINE_ARCH).so.1
+LDSO_PATH  := /lib /local/lib
+LDSO_SRCS  := $(MUSL)/ldso/dlstart.c lib/libc/ldso/dynlink.c lib/libc/ldso/dlstart.c \
+	      lib/libc/ldso/$(MACHINE)/start.S
+LDSO_OBJS  := $(patsubst %,$(MUSL_O)/pic/%.o,$(LDSO_SRCS))
+LIBC_PIC_OBJS := $(patsubst %,$(MUSL_O)/pic/%.o,$(LIBC_SRCS)) $(LDSO_OBJS)
+
+$(MUSL_O)/pic/%.o: CFLAGS_LIBC = $(MUSL_CFLAGS)
+$(MUSL_O)/pic/lib/libc/%.o: CFLAGS_LIBC = $(LIBC_INIX_CFLAGS)
+$(MUSL_O)/pic/lib/libc/ldso/dynlink.c.o: CFLAGS_LIBC = $(MUSL_CFLAGS)
+$(LDSO_OBJS): CFLAGS_LIBC += $(MUSL_NOSSP)
+
+$(MUSL_O)/pic/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
+		   $(MUSL_O)/internal/version.h | $(LIBC_INC)/inix/sys $(ABI_INC)/inix/sys \
+		   $(MACHINE_LINK)
+	@mkdir -p $(dir $@)
+	@echo "  CC      $< (PIC)"
+	$(Q)$(CC) $(CFLAGS_LIBC) -fPIC -c $< -o $@
+
+# Linked as musl links it: its entry the dynamic linker's, and the
+# compiler's routines it uses kept its own (USER_LIBGCC, added by
+# inix.user.mk).  It may have no thread-local data, which the dynamic
+# linker cannot give itself (share/doc/libc.md).
+$(LIBC_SO): $(LIBC_PIC_OBJS)
+	@mkdir -p $(dir $@)
+	@echo "  LD      $@"
+	$(file >$(MUSL_O)/libc.so.objs,$(LIBC_PIC_OBJS))
+	$(Q)$(LD) -shared -nostdlib -e _dlstart_inix -z noexecstack -z max-page-size=4096 \
+		--gc-sections --hash-style=both --no-undefined --exclude-libs=ALL \
+		--dynamic-list=$(MUSL)/dynamic.list -o $@.new @$(MUSL_O)/libc.so.objs $(USER_LIBGCC)
+	$(Q)if $(READELF) -lW $@.new | grep -q '^ *TLS '; then \
+		echo "$@: has thread-local data (__thread)" >&2; exit 1; fi
+	$(Q)mv $@.new $@
+
+-include $(LIBC_PIC_OBJS:.o=.d)

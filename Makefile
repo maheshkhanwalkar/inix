@@ -78,6 +78,7 @@ CC      := clang --target=$(MACHINE_ARCH)-unknown-elf
 LD      := ld.lld
 AR      := llvm-ar
 OBJCOPY := llvm-objcopy
+READELF := llvm-readelf
 else
 ifeq ($(CONFIG_TOOLCHAIN_CLANG),y)
 CC      := clang --target=$(MACHINE_ARCH)-unknown-elf
@@ -87,6 +88,7 @@ endif
 LD      := $(CROSS)ld
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
+READELF := $(CROSS)readelf
 endif
 
 CC_IS_CLANG := $(if $(findstring clang,$(CC)),y)
