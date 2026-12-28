@@ -32,6 +32,8 @@
  *   authd     checks passwords (for login, su and passwd)
  *   timed     the time server: the one that may set the clock
  *   /etc/rc   a shell script for the rest (mounting disks, ...)
+ *   svcd      the daemons /etc/svc.conf lists (syslogd, cron, ...),
+ *             which it keeps running
  *
  * and then keeps login running on each of the console's terminals.  A
  * third thread watches the servers and drivers, and starts some of them
@@ -109,6 +111,7 @@ static const struct service services[] = {
 	{ .path = "sbin/inet", .name = "inet" },
 	{ .path = "sbin/authd", .name = "auth" },
 	{ .path = "sbin/timed", .name = "time", .flags = SPAWN_CLOCK },
+	{ .path = "sbin/svcd", .name = "svc" },
 };
 
 /* A server or driver we watch: bit i of 'deaths' is watched[i]'s. */
@@ -607,6 +610,7 @@ static void boot(void *arg)
 		if (rc >= 0)
 			proc_wait(rc);
 	}
+	serve("svc");
 
 	keep_logins(console);
 }

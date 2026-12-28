@@ -41,7 +41,8 @@ address with DHCP then, as on any interface.
 
 wpa_supplicant (the net/wpa_supplicant port) does the joining: it joins
 the networks in /etc/wpa_supplicant.conf, which wifi join and forget
-change, and /etc/rc starts it with if the file is there.  The file is
+change, and svcd(8) starts it with (its line in /etc/svc.conf) once
+the file and the card are there.  The file is
 root's alone (mode 600), and may be edited by hand too
 (wpa_supplicant.conf(5)): wifi changes only the network blocks of the
 networks it is given, and keeps the rest.  wpa_supplicant logs to

@@ -518,4 +518,16 @@ struct io_dirent {
 				   on the service handle too */
 #define SEAT_GET_KEYMAP 0x0b07  /* -> bulk: the keymap (none: the built-in US one) */
 
+/*
+ * Services (svcd, /srv/svc): the daemons /etc/svc.conf lists, kept
+ * running.  A service's name in the bulk data; answers are text, for
+ * svc(8).  All but SVC_STATUS are the machine's root's.
+ */
+#define SVC_STATUS      0x1200  /* bulk: a name, or none for all -> bulk: a line each */
+#define SVC_START       0x1201  /* bulk: name */
+#define SVC_STOP        0x1202  /* bulk: name (SIGTERM; SIGKILL after 10 s) */
+#define SVC_RESTART     0x1203  /* bulk: name */
+#define SVC_RELOAD      0x1204  /* read /etc/svc.conf again -> bulk: what changed */
+#define SVC_SHUTDOWN    0x1205  /* stop them all (shutdown(8)), answered once they are */
+
 #endif

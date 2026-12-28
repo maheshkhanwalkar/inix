@@ -133,9 +133,11 @@ a descriptor and `close` go straight to the file's server.
    read-only at `/`, with ext2fs, in place of the initrd.  From the
    root: procfs; pipe, local and pty; the other drivers (e1000, iwm,
    virtio-gpu); then the switch, inet, authd and timed.
-4. **`/etc/rc`** sets the keymap, makes the root writable, mounts the
-   EFI system partition at `/boot`, and starts syslogd, cron and, if
-   configured, `wpa_supplicant`.
+4. **`/etc/rc`** sets the keymap, checks the disks, makes the root
+   writable and mounts the rest of `/etc/fstab`.  Then init starts
+   **svcd**, which starts the daemons `/etc/svc.conf` lists (syslogd,
+   cron, coredumpd and, if configured, `wpa_supplicant`) and keeps
+   them running.
 5. **login** runs on each of the console's terminals.  It asks authd
    to check the password; authd changes login's credentials and gives
    it a fresh namespace, and login starts the user's shell.

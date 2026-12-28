@@ -16,8 +16,8 @@
  * the layouts of <sys/core.h>), which LLDB and gdb know: the thread
  * that faulted first.  Device memory is in it with no contents.
  *
- * We stay in the foreground: /etc/rc starts us with &.  Processes the
- * kernel froze for us die without a core if we go.
+ * We stay in the foreground: svcd starts us (/etc/svc.conf).  Processes
+ * the kernel froze for us die without a core if we go.
  */
 #include <elf.h>
 #include <errno.h>

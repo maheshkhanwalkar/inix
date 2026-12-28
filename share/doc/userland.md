@@ -83,7 +83,9 @@ the initrd and keeps a root shell running on the console, with
 `mount`, `fsck.ext2`, `ls` and `cat`, to look into why.
 
 After the servers, init runs `/etc/rc` with the shell and waits for it
-(Chapter 5).  Last, it keeps `login -t N` running on each of the
+(Chapter 5), then starts svcd, which starts the daemons
+`/etc/svc.conf` lists and keeps them running (Section 5.3), and which
+init starts again if it dies.  Last, it keeps `login -t N` running on each of the
 console's terminals, each in a process group of its own, starting it
 again when it exits (after five seconds, if it failed to start).
 
@@ -308,7 +310,7 @@ five times in a minute, or cannot be started, is not started again.
 death, and the restart, as a warning, and a server left dead, or one
 that is not restarted, as an error, which the console shows too.
 init logs to the kernel's message buffer (Section 13.5.4), so nothing
-is lost while syslogd is not there: it starts later, from `/etc/rc`,
+is lost while syslogd is not there: it starts later, from svcd,
 and is away for a moment when the local server dies, the very death to
 log.
 

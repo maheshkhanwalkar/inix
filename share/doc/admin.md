@@ -11,7 +11,8 @@ After reading this chapter, you will know:
 
 - which files in `/etc` configure what;
 - what happens between the kernel starting init and the login prompt,
-  and how to start a service of your own at boot;
+  and how the daemons are started and kept running (and how to add
+  one of your own);
 - how to add and change users and groups, and grant `sudo`;
 - how the system log works, and where to find it;
 - how to schedule jobs with `cron`;
@@ -32,6 +33,7 @@ files with `vi`; changes survive reboots.
 |---|---|---|
 | `/etc/rc` | what runs at boot, after the system servers | Section 5.3 |
 | `/etc/fstab` | the file systems checked and mounted at boot | fstab(5), Section 6.6 |
+| `/etc/svc.conf` | the daemons started at boot and kept running | svc.conf(5), Section 5.3.1 |
 | `/boot/inix/loader.conf` | the root file system's device, if not the boot disk's second partition | loader.conf(5) |
 | `/etc/passwd`, `/etc/group` | users and groups | passwd(5), group(5) |
 | `/etc/shadow` | password hashes (root only, mode 600) | passwd(5) |
@@ -62,8 +64,9 @@ the list and the reasons for the order):
 3. from the root: the other servers and drivers (pipes, sockets,
    terminals, the network, the clock, ...).
 
-Then it runs `/etc/rc` with the shell, waits for it to finish, and
-starts `login` on each terminal.
+Then it runs `/etc/rc` with the shell, waits for it to finish, starts
+`svcd`, which starts the daemons (below), and starts `login` on each
+terminal.
 
 The default `/etc/rc`:
 
@@ -75,21 +78,49 @@ The default `/etc/rc`:
 4. mounts the rest of `/etc/fstab` (`mount -a`): by default the boot
    disk's EFI system partition at `/boot`, and `/local/bin`, the ports'
    commands, behind `/bin`.  One with errors noted on it is mounted
-   read-only;
-5. starts `syslogd`, `cron` and `coredumpd` (Section 5.11) in the
-   background;
-6. starts `wpa_supplicant` on `wl0`, if the port is installed, the
-   Wi-Fi driver found a card, and `/etc/wpa_supplicant.conf` exists.
-
-There is no service manager.  To run a program at boot, add it to
-`/etc/rc`, in the background if it runs on:
-
-    # Our web server, logging to syslog.
-    /local/bin/httpd -s &
+   read-only.
 
 `/etc/rc` runs as root, in the system's namespace, before anyone logs
-in.  Programs started from it run on after it finishes.  If one exits,
-nothing restarts it.
+in.  It is for what must be done once, before the daemons start.
+
+### 5.3.1. Services: svcd and /etc/svc.conf
+
+The daemons are `svcd`'s, which starts those `/etc/svc.conf` lists,
+in order, and keeps them running: when one exits, it is logged and
+started again (after a second, and longer if it keeps failing, up to a
+minute).  By default:
+
+    # name          options     command
+    syslogd         -           /sbin/syslogd
+    cron            -           /sbin/cron
+    coredumpd       -           /sbin/coredumpd
+    wpa_supplicant  needs=/srv/wlan/wl0:/etc/wpa_supplicant.conf:/local/bin/wpa_supplicant  wpa_supplicant -s -i wl0 -c /etc/wpa_supplicant.conf
+
+`needs=` holds one back until those paths are there: wpa_supplicant
+waits for a Wi-Fi card, its configuration and the port.  `user=` runs
+one as that user instead of root.  The command is the shell's and must
+stay in the foreground; what it prints goes to the system log.  To add
+one, add a line and reload:
+
+    # echo 'httpd  user=www  /local/bin/httpd -f /etc/httpd.conf' >> /etc/svc.conf
+    # svc reload
+    httpd: started
+
+`svc` shows how they are, and root starts, stops and restarts them:
+
+    $ svc
+    syslogd          running   pid 35        2h
+    cron             running   pid 51        5m, 1 restart; it was killed by signal 9 (Killed)
+    coredumpd        running   pid 41        2h
+    wpa_supplicant   waiting   for /srv/wlan/wl0, in 3s
+    # svc restart cron
+    cron: restarted
+
+A service stopped with `svc stop` stays stopped until `svc start` or
+the next boot.  Stopping sends its process group `SIGTERM`, and
+`SIGKILL` if it is still there 10 s later; `shutdown` stops them all
+that way first.  init starts svcd again if it dies (svcd(8),
+svc.conf(5), svc(8)).
 
 ## 5.4. Users and groups
 

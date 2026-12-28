@@ -22,9 +22,10 @@ again it goes on from there.
 
 SIGHUP has syslogd read its configuration again and open the files
 afresh: after moving a file aside, the next message makes a new one.
-SIGTERM ends it.  /etc/rc starts it, in the background.
+SIGTERM ends it.  svcd(8) starts it, first of the services in
+/etc/svc.conf, and again if it dies.
 .opt -f config
 Read this configuration instead of /etc/syslog.conf.
 .opt -p socket
 Take messages at this local socket instead of /dev/log.
-.see syslog.conf(5) logger(1) dmesg(1) cron(8)
+.see syslog.conf(5) logger(1) dmesg(1) cron(8) svcd(8)

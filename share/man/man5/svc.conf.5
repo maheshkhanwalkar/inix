@@ -1,0 +1,23 @@
+.brief the system's daemons
+.usage /etc/svc.conf
+/etc/svc.conf lists the daemons svcd(8) starts at boot and keeps
+running, a line each, in the order they start:
+	name        options                 command
+	syslogd     -                       /sbin/syslogd
+	httpd       user=www,needs=/www     /local/bin/httpd -f /etc/httpd.conf
+name is what svc(8) calls it (up to 31 characters).  options is -, or
+a comma-separated list of:
+.opt user=name
+Run it as this user, with the user's groups, in the user's home
+directory; else as root, in /.
+.opt needs=path[:path...]
+Start it only once these paths are there (a device in /srv, a
+configuration file, a port's program); until then it waits, and is
+looked at again every 10 s.
+
+The rest of the line is the command, for the shell (sh -c 'exec
+command'), with PATH=/bin:/sbin, and HOME, USER, LOGNAME and SHELL
+set.  It must stay in the foreground.  Lines starting with # are
+comments.  After changing the file, svc reload starts, stops and
+restarts what changed.
+.see svcd(8) svc(8)

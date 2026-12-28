@@ -1,0 +1,36 @@
+.brief keeps the system's daemons running
+.usage svcd
+svcd starts the daemons /etc/svc.conf lists (svc.conf(5)): syslogd,
+cron, coredumpd and, where there is a Wi-Fi card and its
+configuration, wpa_supplicant, and any added there.  init starts svcd
+after /etc/rc, and again if it dies.  svc(8) shows how they are and
+starts, stops and restarts them.
+
+Each runs in the foreground, as "sh -c 'exec command'", in a process
+group of its own, as root or the user its line names, at the usual
+priority, with /dev/null as its standard input.  What it writes to its
+standard output and error goes to the system's log, a line at a time,
+as svcd's: "svcd[34]: cron[38]: line".  A daemon must not go into the
+background itself (most have a flag for that, such as -d or -f): its
+first process exiting is the service exiting.
+
+When one exits, svcd logs how and starts it again after a second; if
+it keeps exiting within 10 s of starting, after twice as long each
+time, up to a minute:
+	svcd[34]: cron was killed by signal 9 (Killed); starting it again in 1 s
+What else of its process group is left is sent SIGTERM.  One whose
+needs= paths are not there yet waits, and is looked at again every
+10 s.  svc stop sends the group SIGTERM, and SIGKILL if it has not
+stopped 10 s later; it stays stopped until svc start, or the next
+boot.  shutdown(8) has svcd stop them all, the same way, before the
+file systems are unmounted.
+
+svcd logs to the kernel's message buffer, as the system's servers do,
+which syslogd copies once it runs: nothing is lost while syslogd, one
+of its services, is not there.  If svcd dies, its services run on, and
+the svcd init starts again stops them first (/var/run/svcd.pids, which
+/etc/rc removes at boot), so that none runs twice.
+.sh FILES
+	/etc/svc.conf           the services
+	/var/run/svcd.pids      what runs, for the next svcd
+.see svc(8) svc.conf(5) init(8) syslogd(8)

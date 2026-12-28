@@ -25,10 +25,10 @@ credentials since it began.  Each is logged, to the daemon facility
 A core there already for that name and process id is replaced; old
 ones stay until removed.
 
-/etc/rc starts coredumpd, in the background.  There is one at a time;
+svcd(8) starts coredumpd (/etc/svc.conf).  There is one at a time;
 the processes frozen for it die without a core if it goes.  The file
 system servers it writes through must have no core limit (init gives
 none), or a crash of one would wait on itself.
 .opt -d directory
 Write the cores here instead of /var/crash.
-.see sh(1) syslogd(8)
+.see sh(1) syslogd(8) svcd(8)

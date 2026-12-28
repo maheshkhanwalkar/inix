@@ -1,0 +1,28 @@
+.brief shows and controls the system's daemons
+.usage svc [status [name]]
+.usage svc start|stop|restart name
+.usage svc reload
+svc asks svcd(8) about the services /etc/svc.conf lists.  With no
+arguments, or status, it shows each, or the one named:
+	$ svc
+	syslogd          running   pid 35        2h
+	cron             running   pid 51        5m, 1 restart; it was killed by ...
+	coredumpd        running   pid 41        2h
+	wpa_supplicant   waiting   for /srv/wlan/wl0, in 3s
+A service is running (its process id, and for how long), waiting (for
+a path its needs= option names, or to start again after it exited),
+stopping, or stopped.  Restarts counts the times it exited and was
+started again; how it last exited follows.
+
+The others are root's:
+.opt start name
+Start a stopped service.
+.opt stop name
+Stop it: SIGTERM to its process group, SIGKILL 10 s later if it is
+still there.  It stays stopped until started, or the next boot.
+.opt restart name
+Stop it and start it again.
+.opt reload
+Read /etc/svc.conf again: start the services added, stop those gone,
+and restart those whose line changed.  Says which.
+.see svcd(8) svc.conf(5)

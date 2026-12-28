@@ -58,3 +58,9 @@ PROGS += sbin/syslogd sbin/cron sbin/coredumpd
 sbin/syslogd_SRCS := sbin/syslogd/syslogd.c
 sbin/cron_SRCS := sbin/cron/cron.c sbin/cron/tab.c
 sbin/coredumpd_SRCS := sbin/coredumpd/coredumpd.c
+
+# The services: svcd keeps the daemons /etc/svc.conf lists running, svc
+# asks it how they are.
+PROGS += sbin/svcd sbin/svc
+sbin/svcd_SRCS := sbin/svcd/svcd.c
+sbin/svc_SRCS := sbin/svc/svc.c

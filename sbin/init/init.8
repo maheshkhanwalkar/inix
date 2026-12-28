@@ -8,8 +8,9 @@ Another starts the
 servers (the console, the seat and the keyboard and mouse, vfs, tarfs,
 devfs at /dev, procfs at /proc,
 pipes, local sockets, ptys, PCI, the disk and network drivers, inet and
-authd), runs /etc/rc as a shell script,
-and then keeps a login running on each of the console's terminals.
+authd), runs /etc/rc as a shell script, starts svcd(8), which keeps
+the daemons /etc/svc.conf lists running, and then keeps a login running
+on each of the console's terminals.
 
 The servers and drivers, and init, log to the kernel's message buffer
 (dmesg(1)), which needs no server: syslogd(8) copies it to the system
@@ -22,7 +23,7 @@ dies, and what it did about it: to the daemon facility, as a warning,
 or an error if the server is left dead.  Those that programs find by
 name are started again and registered again: pipe, local, pty, switch, inet (also
 when the switch is started again: its interfaces were the switch's),
-authd and timed.  What the dead one held is lost: its pipes, sockets
+authd, timed and svcd.  What the dead one held is lost: its pipes, sockets
 and terminals fail with EPIPE, and inet's settings are DHCP's again.
 Programs find the new one themselves, the next time they ask.  One
 that dies more than five times in a minute, or does not start, is
@@ -33,4 +34,4 @@ or stops the machine.
 .sh FILES
 	/etc/rc     run at boot, as root, before login
 	/srv/init   init itself, for reboot(2)
-.see login(1) shutdown(8) mount(8) syslogd(8) dmesg(1)
+.see login(1) shutdown(8) mount(8) svcd(8) syslogd(8) dmesg(1)

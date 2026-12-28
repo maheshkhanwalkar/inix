@@ -943,6 +943,39 @@ $ ulimit -c; sh -c 'kill -ABRT $$'; ls /var/crash | grep -c root
 ^Aborted$
 ^0$
 
+== services: svcd, svc (/etc/svc.conf)
+$ svc
+^syslogd +running +pid [0-9]+ +[0-9]+[smhd]$
+^cron +running
+^coredumpd +running
+^wpa_supplicant +waiting +for /srv/wlan/wl0, in [0-9]+s$
+$ svc stop cron; sleep 1; svc status cron; pgrep cron || echo none
+^cron: stopped$
+^cron +stopped; it was killed by signal 15 \(Terminated\)$
+^none$
+$ svc start cron; sleep 1; svc status cron
+^cron: started$
+^cron +running
+# (one that dies is started again, which is logged)
+$ kill -9 $(pgrep cron); sleep 3; svc status cron; grep -c 'svcd.*: cron was killed by signal 9' /var/log/messages
+^cron +running .*, 1 restart$
+^1$
+# (one of our own, as a user, its output logged; svc reload)
+$ cp /etc/svc.conf /tmp/svc.conf; echo 'hello  user=user,needs=/tmp  sh -c "echo hello from $USER; sleep 100"' >> /etc/svc.conf; svc reload
+^hello: started$
+$ sleep 2; svc status hello; ps | grep ' sleep$'; grep -c 'hello\[[0-9]*\]: hello from user$' /var/log/messages
+^hello +running
+ user .* sleep$
+^1$
+$ cp /tmp/svc.conf /etc/svc.conf; rm /tmp/svc.conf; svc reload; sleep 1; svc status hello; pgrep sleep || echo none
+^hello: stopped \(gone from /etc/svc.conf\)$
+^svc: hello: no such service$
+^none$
+$ su user
+$ svc stop cron
+^svc: only root may do that$
+$ exit
+
 == jobs at times: cron, crontab (/etc/crontab, users' crontabs)
 $ crontab -l
 ^crontab: no crontab for root$

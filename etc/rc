@@ -1,4 +1,6 @@
-# /etc/rc: run by init at boot, as root, before login.
+# /etc/rc: run by init at boot, as root, before login.  The daemons
+# (syslogd, cron, ...) are not started here but by svcd, which init
+# starts next and which keeps them running: see /etc/svc.conf.
 
 # The keyboard: what its keys type (keymap(8); keymap -l lists them).
 keymap us
@@ -8,7 +10,7 @@ keymap us
 # what is safe to, and replaying journals.  One left with errors is
 # noted so, and mounted read-only until root repairs it (mount says so,
 # and how).  What the checks said, unless all was clean, goes to the
-# console now and to the system's log once syslogd runs.
+# console now, and to the system's log once syslogd runs (below).
 fsck_log=$(fsck -p 2>&1) && fsck_log=
 [ -z "$fsck_log" ] || printf '%s\n' "$fsck_log"
 
@@ -19,27 +21,17 @@ mount -u / || echo "/ stays read-only."
 # The rest of /etc/fstab: /boot, the ports' commands in /bin, ...
 mount -a
 
-# The system's log (syslogd(8), /etc/syslog.conf), jobs at times
-# (cron(8), /etc/crontab and users' crontabs), and the cores of
-# processes that crash, for those with a core limit (ulimit -c) in
-# /var/crash (coredumpd(8)).  The log first, for the others'.
-syslogd &
-cron &
-coredumpd &
+# What the last boot's svcd left running is not ours (svcd(8)).
+rm -f /var/run/svcd.pids
 
-# What checking the disks said (above), now that there is a log for it.
+# What checking the disks said (above), to the system's log once svcd
+# has started syslogd, after we are done.
 if [ -n "$fsck_log" ]; then
-	for i in 1 2 3 4 5 6 7 8 9 10; do
-		[ -S /dev/log ] && break
-		sleep 0.2
-	done
-	printf '%s\n' "$fsck_log" | logger -p daemon.warning -t fsck
-fi
-
-# Wireless networks: wpa_supplicant (the net/wpa_supplicant port) joins
-# those /etc/wpa_supplicant.conf names, on wl0 (iwm), if both are
-# there.  It logs to syslog (/var/log/messages).
-if [ -f /etc/wpa_supplicant.conf ] && [ -e /srv/wlan/wl0 ] && [ -x /local/bin/wpa_supplicant ]
-then
-	wpa_supplicant -s -i wl0 -c /etc/wpa_supplicant.conf &
+	(
+		for i in $(seq 1 100); do
+			[ -S /dev/log ] && break
+			sleep 0.2
+		done
+		printf '%s\n' "$fsck_log" | logger -p daemon.warning -t fsck
+	) &
 fi

@@ -72,8 +72,10 @@ it never becomes part of the base tree.
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.
 
-**sshd** (`ssh-keygen -A` makes the host keys, then run
-`/local/sbin/sshd`) logs users in as login does: the user's ids, a
+**sshd** (`ssh-keygen -A` makes the host keys; to run it at boot, kept
+running, add `sshd  needs=/local/sbin/sshd  /local/sbin/sshd -D` to
+`/etc/svc.conf` and `svc reload`: Section 5.3.1) logs users in as
+login does: the user's ids, a
 namespace of their own, the terminal at `/dev/tty` and their own
 `/tmp` (Chapter 14).  It differs from Unix's in a few ways
 (`patches/inix.patch`):

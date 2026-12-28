@@ -3,7 +3,7 @@
 cron runs the jobs of the crontabs (crontab(5)) when they are due: the
 system's, /etc/crontab, and each user's, which they change with
 crontab(1).  It reads them again each minute, so a change counts from
-the next one.  /etc/rc starts it, in the background.
+the next one.  svcd(8) starts it (/etc/svc.conf), and again if it dies.
 
 A job runs as its user, with /bin/sh -c, in their home directory, with
 HOME, LOGNAME, USER, SHELL and PATH set and the crontab's settings, in

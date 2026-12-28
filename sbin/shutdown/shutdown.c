@@ -5,8 +5,9 @@
  *   shutdown -p [now]   power off
  *   reboot              shutdown -r
  *   poweroff            shutdown -p
- * One program, installed under the three names.  init unmounts every
- * file system first.
+ * One program, installed under the three names.  The services svcd
+ * keeps are stopped first (SIGTERM, then SIGKILL if they take more than
+ * 10 s), then init unmounts every file system.
  */
 #include <err.h>
 #include <stdio.h>
@@ -14,6 +15,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/reboot.h>
+#include <inix/ipc.h>
+#include <inix/proto.h>
+#include <inix/server.h>
 
 #define WRONG 0                 /* (no RB_* we use is 0) */
 
@@ -29,6 +33,14 @@ static unsigned parse(int argc, char **argv)
 	if (strcmp(argv[1], "-p") == 0)
 		return RB_POWER_OFF;
 	return WRONG;
+}
+
+/* Have svcd stop the services, and wait until it has (if it is there). */
+static void stop_services(void)
+{
+	int cache = 0, h = ns_service(&cache, "svc", false);
+	if (h >= 0)
+		ipc_rpc(h, &(struct ipc_msg){ .tag = SVC_SHUTDOWN });
 }
 
 int main(int argc, char **argv)
@@ -51,6 +63,7 @@ int main(int argc, char **argv)
 	}
 	if (getuid() != 0)
 		errx(1, "only root may do that");
+	stop_services();
 	reboot(how);
 	err(1, NULL);
 }

@@ -20,7 +20,7 @@
  *
  * SIGHUP reads the configuration again and opens the files afresh (as
  * after moving one aside); SIGTERM ends us.  We stay in the foreground:
- * /etc/rc starts us with &.
+ * svcd starts us (/etc/svc.conf).
  */
 #include <ctype.h>
 #include <errno.h>
