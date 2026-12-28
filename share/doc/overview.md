@@ -27,8 +27,7 @@ looks like this, with arrows meaning "sends requests to":
    |
    |  paths, names (/srv)                 reads and writes go straight
    v                                      to the file's own server
-  vfs  ----------->  tarfs   (/, the initrd)
-   |   ----------->  ext2fs  (/data)   ---->  ahci, nvme, usb   (blk/...)
+  vfs  ----------->  ext2fs  (/)       ---->  ahci, nvme, usb   (blk/...)
    |   ----------->  msdosfs (/boot)   ---->  ahci, nvme, usb
    |   ----------->  init's name service (/srv)
    |   ----------->  devfs (/dev), procfs (/proc)
@@ -41,7 +40,7 @@ looks like this, with arrows meaning "sends requests to":
 ```
 
 - **init** is the first process.  It starts the servers and drivers
-  from the initrd, in order, and is also the *name service*, mounted
+  in order, the first few from the initrd and the rest from the root, and is also the *name service*, mounted
   at `/srv`.
 - **vfs** keeps the mount tables, one per namespace, and passes each
   path request to the file system that holds the path.
@@ -59,7 +58,7 @@ Chapter 13 introduces each of them.
 
 ## 10.3. A read, end to end
 
-Consider `read(fd, buf, n)` on a file in `/data`:
+Consider `read(fd, buf, n)` on a file in `/home`:
 
 1. musl makes Linux's `read` system call.  On Inix this is a function
    call into the C library's dispatcher (`__syscall_dispatch`,
@@ -86,7 +85,7 @@ mechanism, and Chapter 15 the file system's side.
 
 ## 10.4. An open, end to end
 
-`open("/data/notes", O_RDONLY)` reaches the file system through the
+`open("/home/user/notes", O_RDONLY)` reaches the file system through the
 VFS:
 
 1. The C library makes the path absolute and canonical (no `.`, `..`
@@ -94,7 +93,7 @@ VFS:
    handle*, its handle to the VFS.
 2. The VFS asks the kernel who the caller is (`ipc_cred`), finds the
    longest mount point that is a prefix of the path in the caller's
-   namespace (`/data`, served by ext2fs), and forwards `VFS_OPEN` there,
+   namespace (`/`, served by ext2fs), and forwards `VFS_OPEN` there,
    with the caller's credentials and the path relative to the mount
    point (`notes`).
 3. ext2fs checks the file's mode against the credentials, makes a new
@@ -125,24 +124,25 @@ a descriptor and `close` go straight to the file's server.
    resources covering the whole machine.
 3. **init** (`sbin/init`) has three threads.  The main thread serves
    the name service; a third watches the servers, and starts some of
-   them again if they die.  The boot thread starts the servers and drivers from
-   the initrd, each given exactly the handles it needs, waiting for
-   each to announce itself before going on: the console, the seat and
-   the PS/2 driver; the VFS and tarfs (the root); `/srv`, devfs and
-   procfs; pipe, local and pty; pci and the drivers it serves (ahci,
-   nvme, usb, e1000, iwm, virtio-gpu); then the switch, inet, authd and
-   timed.
-4. **`/etc/rc`** sets the keymap, mounts the boot disk's partitions at
-   `/boot` and `/data`, binds the data partition's directories over the
-   read-only root's, and starts syslogd, cron and, if configured,
-   `wpa_supplicant`.
+   them again if they die.  The boot thread starts the servers and drivers,
+   each given exactly the handles it needs, waiting for each to
+   announce itself before going on.  From the initrd: the console,
+   the seat and the PS/2 driver; the VFS and tarfs (the initrd as the
+   root); `/srv` and devfs; pci and the disk drivers (ahci, nvme,
+   usb).  Then it checks the boot disk's root partition and mounts it
+   read-only at `/`, with ext2fs, in place of the initrd.  From the
+   root: procfs; pipe, local and pty; the other drivers (e1000, iwm,
+   virtio-gpu); then the switch, inet, authd and timed.
+4. **`/etc/rc`** sets the keymap, makes the root writable, mounts the
+   EFI system partition at `/boot`, and starts syslogd, cron and, if
+   configured, `wpa_supplicant`.
 5. **login** runs on each of the console's terminals.  It asks authd
    to check the password; authd changes login's credentials and gives
    it a fresh namespace, and login starts the user's shell.
 
-The root file system is the initrd: a tar archive of every program,
-manual page and default configuration file, served read-only by
-tarfs from memory.  The data partition holds everything that changes.
+The root file system is the boot disk's second partition, ext4, with
+the whole system on it.  The initrd, a tar archive the loader brings
+along, holds only what reaches it, and a shell for when nothing can.
 
 ## 10.6. Where the code is
 

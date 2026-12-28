@@ -24,10 +24,8 @@ or with `sudo`.
 
 ## 5.2. Configuration files
 
-Configuration lives in `/etc`.  The initrd has a read-only copy, and
-the data partition a writable one, which `/etc/rc` binds over it at
-boot.  Edit the files with `vi`; changes to the writable copy survive
-reboots and new builds of the image.
+Configuration lives in `/etc`, on the root file system.  Edit the
+files with `vi`; changes survive reboots.
 
 | File | What it configures | Manual |
 |---|---|---|
@@ -44,31 +42,37 @@ reboots and new builds of the image.
 | `/etc/resolv.conf`, `/etc/hosts` | name resolution (optional) | Chapter 7 |
 | `/etc/wpa_supplicant.conf` | Wi-Fi networks (with the port) | Chapter 7 |
 
-> **Note:** if the data partition cannot be mounted, `/etc` stays the
-> initrd's copy.  The system still boots and root can log in, with
-> the default configuration, to repair it.
-
 ## 5.3. The boot sequence and /etc/rc
 
-The kernel starts one process, init.  init starts the system servers
-from the initrd, in a fixed order, waiting for each to say it is ready
-before starting the next (Chapter 13 has the list and the reasons for
-the order).  Then it runs `/etc/rc` with the shell, waits for it to
-finish, and starts `login` on each terminal.
+The kernel starts one process, init, from the initrd the loader
+brought along: a small archive with only what is needed to reach the
+root file system.  init starts the servers in a fixed order, waiting
+for each to say it is ready before starting the next (Chapter 13 has
+the list and the reasons for the order):
+
+1. from the initrd: the console, the keyboard, the VFS, `/dev`, the
+   PCI server and the disk drivers;
+2. it checks the root file system, the boot disk's second partition
+   (`fsck.ext2 -p`: Section 6.8), and mounts it read-only at `/` in
+   place of the initrd;
+3. from the root: the other servers and drivers (pipes, sockets,
+   terminals, the network, the clock, ...).
+
+Then it runs `/etc/rc` with the shell, waits for it to finish, and
+starts `login` on each terminal.
 
 The default `/etc/rc`:
 
 1. sets the keymap (`keymap us`);
-2. checks the boot disk's EFI system partition and its data partition
-   (`fsck.fat -p`, `fsck.ext2 -p`: Section 6.8), and mounts them at
-   `/boot` and `/data`.  A file system with errors the check could not
-   repair is mounted read-only, and the console says how to repair it;
-   one that could not be checked is not mounted;
-3. binds the data partition's `etc`, `home`, `root`, `tmp` and `var`
-   over the root's read-only directories, and `local` at `/local`,
-   with `/local/bin` added behind `/bin`;
-4. starts `syslogd` and `cron` in the background;
-5. starts `wpa_supplicant` on `wl0`, if the port is installed, the
+2. makes the root writable (`mount -u /`), unless the check left
+   errors on it: it then stays read-only, and the console says how to
+   repair it;
+3. checks the boot disk's EFI system partition (`fsck.fat -p`) and
+   mounts it at `/boot`.  If the check leaves errors, it is mounted
+   read-only; if it cannot be checked at all, it is not mounted;
+4. adds `/local/bin`, the ports' commands, behind `/bin`;
+5. starts `syslogd` and `cron` in the background;
+6. starts `wpa_supplicant` on `wl0`, if the port is installed, the
    Wi-Fi driver found a card, and `/etc/wpa_supplicant.conf` exists.
 
 There is no service manager.  To run a program at boot, add it to

@@ -14,9 +14,8 @@ Other people's programs, built for Inix.  A port is a directory,
   with `patch -p1`.
 
 `Mk/port.sh` builds a port into a package, a `.tgz`, and installs
-packages.  Everything is installed under `/local`, which `/etc/rc`
-binds from the data partition (`/data/local`), with `/local/bin` also
-in `/bin`.
+packages.  Everything is installed under `/local`, with `/local/bin`
+also in `/bin` (a union `/etc/rc` makes).
 
 ## On the host
 
@@ -59,14 +58,14 @@ Ports build on Inix itself, with `devel/llvm` (clang, lld and the binary
 tools, with Inix's C library and libc++), `devel/bmake` and
 `lang/onetrue-awk` (awk, for configure scripts) in `/local`.
 For that, set `CONFIG_IMAGE_PORTS_BUILD` (`make menuconfig`, Disk
-image), which puts them on the disk image and makes the data partition
+image), which puts them on the disk image and makes the root partition
 big enough, and make the image.  Then, on Inix:
 
     port lang/lua               fetch, build, package and install it
     port list                   the ports, and which are installed
 
 `port` (port(1)) is `Mk/port.sh` with bmake, run on the source tree's
-copy of the ports, `/data/src/ports` (or `$PORTSDIR`); it takes the same
+copy of the ports, `/src/ports` (or `$PORTSDIR`); it takes the same
 targets (`port build lang/lua`).
 
 Anyone may build.  Root keeps the distfiles, work and packages in the

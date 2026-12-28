@@ -2,53 +2,48 @@
 # Bootable disk image and QEMU targets.
 #
 ESP_DIR  := $(O)/esp
-DATA_DIR := $(O)/data
+ROOT_DIR := $(O)/root
 IMAGE    := $(O)/disk.img
 ESP_MIB  := $(or $(CONFIG_IMAGE_ESP_MB),64)
-DATA_MIB := $(or $(CONFIG_IMAGE_DATA_MB),0)
+ROOT_MIB := $(or $(CONFIG_IMAGE_ROOT_MB),128)
 # (Building ports on Inix wants room: LLVM, and the builds in /tmp.)
 ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
-DATA_MIB := $(shell [ $(DATA_MIB) -lt 1024 ] && echo 1024 || echo $(DATA_MIB))
+ROOT_MIB := $(shell [ $(ROOT_MIB) -lt 1024 ] && echo 1024 || echo $(ROOT_MIB))
 endif
 
-# The data partition gets share/data, a copy of the source tree and the
-# directories /etc/rc shows in the root: etc (the initrd's, but writable),
-# home (one directory for each user in etc/passwd from uid 1000 up, nobody
-# aside), root, tmp and var (var/log for syslogd, var/cron for cron,
-# var/run for programs' sockets: wpa_supplicant's),
-# and local, with the packages of CONFIG_IMAGE_PORTS installed in it.
+# The ESP (/boot) gets the loader, the kernel and the initrd (the few
+# programs that reach the root: inix.user.mk).  The root partition gets
+# the whole system (DESTDIR: the initrd's programs too, for upgrading
+# them in place), a copy of the source tree in /src, a home for each
+# user in etc/passwd from uid 1000 up (nobody aside), var/log for
+# syslogd, var/cron for cron, var/run for programs' sockets
+# (wpa_supplicant's), and in /local the packages of CONFIG_IMAGE_PORTS.
 # Everything on it is root's except the homes.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib ports sbin servers share sys tools
 
 $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 		$(foreach p,$(IMAGE_PORTS),$(call port-stamp,$(p)))
 	@echo "  IMAGE   $@"
-	$(Q)rm -rf $(ESP_DIR) $(DATA_DIR)
+	$(Q)rm -rf $(ESP_DIR) $(ROOT_DIR)
 	$(Q)mkdir -p $(ESP_DIR)/EFI/BOOT $(ESP_DIR)/inix
 	$(Q)cp $(EFIBOOT_EFI) $(ESP_DIR)/EFI/BOOT/
 	$(Q)cp $(KERNEL_ELF) $(ESP_DIR)/inix/inix
 	$(Q)$(if $(INITRD),cp $(INITRD) $(ESP_DIR)/inix/initrd.tar)
-ifneq ($(DATA_MIB),0)
-	$(Q)mkdir -p $(DATA_DIR)/src
-	$(Q)cp -r share/data/. $(DATA_DIR)/
-	$(Q)cp -r $(SRC_DIRS) $(DATA_DIR)/src/
-	$(Q)mkdir -p $(DATA_DIR)/home $(DATA_DIR)/root $(DATA_DIR)/tmp $(DATA_DIR)/var/log \
-		$(DATA_DIR)/var/cron/tabs $(DATA_DIR)/var/run
-	$(Q)cp -r $(DESTDIR)/etc $(DATA_DIR)/etc
-	$(Q)chmod 600 $(DATA_DIR)/etc/shadow
-	$(Q)chmod 440 $(DATA_DIR)/etc/sudoers
-	$(Q)chmod 700 $(DATA_DIR)/root
-	$(Q)chmod 1777 $(DATA_DIR)/tmp
-	$(Q)chmod 700 $(DATA_DIR)/var/cron/tabs
-	$(Q)awk -F: '$$3 >= 1000 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/data.owners
-	$(Q)while read home owner; do mkdir -p $(DATA_DIR)$$home; done < $(O)/data.owners
+	$(Q)cp -a $(DESTDIR) $(ROOT_DIR)
+	$(Q)mkdir -p $(ROOT_DIR)/src $(ROOT_DIR)/var/log $(ROOT_DIR)/var/cron/tabs \
+		$(ROOT_DIR)/var/run
+	$(Q)cp -r $(SRC_DIRS) $(ROOT_DIR)/src/
+	$(Q)chmod 700 $(ROOT_DIR)/root
+	$(Q)chmod 1777 $(ROOT_DIR)/tmp
+	$(Q)chmod 700 $(ROOT_DIR)/var/cron/tabs
+	$(Q)awk -F: '$$3 >= 1000 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/root.owners
+	$(Q)while read home owner; do mkdir -p $(ROOT_DIR)$$home; done < $(O)/root.owners
 ifneq ($(IMAGE_PORTS),)
-	$(Q)mkdir -p $(DATA_DIR)/local/bin
-	$(Q)DESTBASE=$(abspath $(DATA_DIR))/local $(PORT_SH) install $(IMAGE_PORTS)
+	$(Q)mkdir -p $(ROOT_DIR)/local/bin
+	$(Q)DESTBASE=$(abspath $(ROOT_DIR))/local $(PORT_SH) install $(IMAGE_PORTS)
 endif
-endif
-	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(DATA_MIB) $(DATA_DIR) $(O)/data.owners \
-		$(or $(call unquote,$(CONFIG_IMAGE_DATA_FS)),ext4)
+	$(Q)tools/mkimage.sh $@ $(ESP_MIB) $(ESP_DIR) $(ROOT_MIB) $(ROOT_DIR) $(O)/root.owners \
+		$(or $(call unquote,$(CONFIG_IMAGE_ROOT_FS)),ext4)
 
 # A second disk for the tests, on the machine's other kind of controller
 # (QEMU_TEST_DEVICES): a FAT partition of its own, with a file on it.

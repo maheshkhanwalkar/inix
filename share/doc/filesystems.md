@@ -96,8 +96,8 @@ take every thread.
 ### 15.3.4. Mounting and unmounting
 
 `VFS_MOUNT` takes a path, a description and a handle to a file system
-server.  `mount -t ext2fs blk/bootp2 /data` starts `/sbin/ext2fs
-blk/bootp2` with `spawnv_server`, waits for it to announce itself, and
+server.  `mount -t ext2fs blk/usb0p1 /mnt` starts `/sbin/ext2fs
+blk/usb0p1` with `spawnv_server`, waits for it to announce itself, and
 sends its handle to the VFS.  The server opens the block device itself,
 by looking its name up in `/srv`, and runs until it is unmounted.
 
@@ -105,7 +105,13 @@ by looking its name up in `/srv`, and runs until it is unmounted.
 open, unless forced, as shutdown forces it.  Otherwise it writes
 everything back and exits.  The VFS refuses to unmount a file system
 with another mounted inside it, or shown by a bind, unless forced.
-The root never goes.
+The root goes only when forced, as init forces it last at shutdown.
+
+`VFS_MOUNT` with `VFS_MOUNT_REPLACE` mounts over a mount point that
+is in use, in place of what was there, whose server is told to go:
+init puts the root on the disk so, over the initrd.  `VFS_REMOUNT`
+asks a file system mounted read-only to become writable, which a
+server does through libfs's `remount` op (`mount -u`).
 
 In the system namespace only root may change the tables; in any other,
 whoever holds it.
@@ -295,8 +301,9 @@ asks the kernel which handle is the process's namespace (`proc_ns`).
 
 ## 15.8. tarfs
 
-tarfs (`servers/tarfs`) serves the initrd as the root, read-only.  init
-gives it the initrd's memory as a device resource, which the kernel
+tarfs (`servers/tarfs`) serves the initrd as the root, read-only,
+until init mounts the root file system from the disk in its place
+(`VFS_MOUNT_REPLACE`), and the server exits.  init gives it the initrd's memory as a device resource, which the kernel
 maps read-only.  At start-up it indexes the archive into a tree of
 nodes; file data is read straight from the archive.  Directories that
 appear only as path prefixes are made up.  Symbolic links are kept;

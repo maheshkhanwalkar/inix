@@ -55,7 +55,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <limits.h>
+#include <sys/mman.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <inix/ipc.h>
@@ -92,7 +94,7 @@ static int console_nfds;
  * settings are DHCP's again.
  */
 struct service {
-	const char *path;               /* in the initrd */
+	const char *path;               /* (program()'s) */
 	const char *name;               /* in /srv */
 	unsigned flags;                 /* SPAWN_* */
 	const char *client;             /* a service that uses it, to start again too */
@@ -120,12 +122,52 @@ static struct watched {
 } watched[MAX_WATCHED];
 static int nwatched;
 
-/* Start a program from the initrd; returns its process handle. */
+static bool root_on_disk;               /* the root is a disk's (mount_root) */
+
+/*
+ * The program at path ("sbin/inet"): once the root is a disk's, the
+ * root's file, so that what is upgraded there is what starts (and
+ * starts again); before that, or if the root has none, the initrd's.
+ * *mapped: a mapping of the file, to unmap after.
+ */
+static const void *program(const char *path, size_t *len, bool *mapped)
+{
+	char full[PATH_MAX];
+	struct stat st;
+
+	*mapped = false;
+	snprintf(full, sizeof(full), "/%s", path);
+	int fd = root_on_disk ? open(full, O_RDONLY | O_CLOEXEC) : -1;
+	if (fd >= 0) {
+		void *p = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0
+			  ? mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+		close(fd);
+		if (p != MAP_FAILED) {
+			*len = st.st_size;
+			*mapped = true;
+			return p;
+		}
+	}
+	return initrd_find(path, len);
+}
+
+/* Is there a program at path, to start? */
+static bool have(const char *path)
+{
+	char full[PATH_MAX];
+	size_t len;
+
+	snprintf(full, sizeof(full), "/%s", path);
+	return (root_on_disk && access(full, X_OK) == 0) || initrd_find(path, &len);
+}
+
+/* Start a program (program()'s); returns its process handle. */
 static int start(const char *path, char *const argv[], const struct spawn_opts *opts,
 		 int *ep)
 {
 	size_t len;
-	const void *image = initrd_find(path, &len);
+	bool mapped;
+	const void *image = program(path, &len, &mapped);
 	if (!image)
 		return -ENOENT;
 	struct spawn_opts o = opts ? *opts : (struct spawn_opts){ 0 };
@@ -139,6 +181,8 @@ static int start(const char *path, char *const argv[], const struct spawn_opts *
 	}
 	int r = ep ? spawn_server(image, len, argv, &o, ep)
 		   : spawn_image(image, len, argv, NULL, &o);
+	if (mapped)
+		munmap((void *)image, len);
 	/* (A driver that ends before announcing found nothing to drive.) */
 	bool nothing = r == -ECHILD && opts && (opts->flags & SPAWN_DRIVER);
 	if (r < 0 && !nothing)
@@ -173,13 +217,12 @@ static int start_service(const struct service *s)
 	return proc;
 }
 
-/* At boot: start the service called name, if it is in the initrd, and watch it. */
+/* At boot: start the service called name, if there is its program, and watch it. */
 static void serve(const char *name)
 {
-	size_t len;
 	for (size_t i = 0; i < nitems(services); i++) {
 		const struct service *s = &services[i];
-		if (strcmp(s->name, name) == 0 && initrd_find(s->path, &len))
+		if (strcmp(s->name, name) == 0 && have(s->path))
 			watch(s->path, s, start_service(s));
 	}
 }
@@ -234,16 +277,20 @@ static void open_console(int console)
 	console_nfds = 3;
 }
 
-/* Mount file system fs ("path\0description", len bytes) in the system's namespace. */
-static void mount_fs(const char *what, size_t len, int fs)
+/*
+ * Mount file system fs ("path\0description", len bytes) in the system's
+ * namespace, with VFS_MOUNT_* flags; 0 or -errno.
+ */
+static long mount_fs(const char *what, size_t len, int fs, unsigned flags)
 {
-	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { 0, 0, 0, fs },
+	struct ipc_msg m = { .tag = VFS_MOUNT | IPC_TAG_HANDLE, .w = { flags, 0, 0, fs },
 			     .sbuf = what, .slen = len };
 	long r = fs < 0 ? fs : ipc_rpc(vfs, &m);
 	if (r < 0)
 		syslog(LOG_ERR, "cannot mount %s: %s", what, strerror(-r));
 	if (fs >= 0)
 		sys_handle_close(fs);
+	return r;
 }
 
 /* Start login on terminal t + 1; returns its process handle. */
@@ -338,6 +385,70 @@ static void console_display(int console)
 		close(fd);
 }
 
+/* A watched process of ours (named so) is to exit: not news when it does. */
+static void expect_exit(const char *name)
+{
+	for (int i = 0; i < nwatched; i++)
+		if (strcmp(watched[i].name, name) == 0 && watched[i].proc >= 0)
+			watched[i].stopped = true;
+}
+
+/*
+ * The root file system: the boot disk's second partition (the first is
+ * the EFI system partition, /boot).  It is checked as fsck -p checks at
+ * boot, with fsck.ext2 from the initrd, and mounted read-only in place
+ * of the initrd, whose server goes; /etc/rc makes it writable (mount -u
+ * /), which ext2fs refuses while errors the check left are noted.  Its
+ * server is ext2fs from the initrd.  False if there is none, or it
+ * cannot be mounted: the initrd stays the root.
+ */
+#define ROOT_DEVICE "blk/bootp2"
+
+static bool mount_root(void)
+{
+	static const char what[] = "/\0ext2fs " ROOT_DEVICE " (read-only)";
+	int fs, proc;
+
+	if (access("/srv/" ROOT_DEVICE, F_OK) < 0) {
+		syslog(LOG_ERR, "no root file system: there is no %s", ROOT_DEVICE);
+		return false;
+	}
+	/* (Its output, ours, goes to the console and the log.) */
+	proc = start("sbin/fsck.ext2", (char *[]){ "fsck.ext2", "-p", "/srv/" ROOT_DEVICE, NULL },
+		     NULL, NULL);
+	int status = proc >= 0 ? proc_wait(proc) : 0;
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 4)
+		syslog(LOG_ERR, "the root file system has errors fsck.ext2 could not repair: it stays "
+		       "read-only; to repair it, as root: fsck.ext2 -y /srv/%s; then reboot",
+		       ROOT_DEVICE);
+	if ((proc = start("sbin/ext2fs", (char *[]){ "ext2fs", "-r", ROOT_DEVICE, NULL },
+			  &server, &fs)) < 0)
+		return false;
+	watch("sbin/ext2fs", NULL, proc);
+	expect_exit("tarfs");
+	return mount_fs(what, sizeof(what) - 1, fs, VFS_MOUNT_REPLACE) == 0;
+}
+
+/*
+ * No root on a disk: a shell, root's, on the console, from the initrd
+ * (with mount, fsck.ext2, ls and cat there), started again when it
+ * exits.  As BSD's single-user mode is on a console it trusts.
+ */
+static void emergency(void)
+{
+	syslog(LOG_CRIT, "no root file system: a shell on the console, from the initrd");
+	for (;;) {
+		int sh = start("bin/sh", (char *[]){ "sh", NULL },
+			       &(struct spawn_opts){ .flags = SPAWN_SETPGID,
+						      .fds = console_nfds ? console_fds : NULL,
+						      .nfds = console_nfds }, NULL);
+		if (sh < 0)
+			sys_sleep(5000000000ull);
+		else
+			proc_wait(sh);
+	}
+}
+
 /* The seat and the keyboard and mouse driver. */
 static void start_input(void)
 {
@@ -346,8 +457,7 @@ static void start_input(void)
 		return;
 	watch("sbin/seat", NULL, proc);
 	ns_add("seat", 4, seat);
-	size_t len;
-	if (!initrd_find("sbin/i8042", &len))
+	if (!have("sbin/i8042"))
 		return;
 	struct spawn_handle dev[] = {
 		{ "seat", get_handle(seat, SEAT_DRIVER, 0, 0) },
@@ -393,28 +503,18 @@ static void boot(void *arg)
 		};
 		if ((proc = start_driver("sbin/tarfs", 0, &initrd, 1, &root)) >= 0) {
 			watch("sbin/tarfs", NULL, proc);
-			mount_fs("/\0tarfs initrd", 15, root);
+			mount_fs("/\0tarfs initrd", 15, root, 0);
 		}
-		mount_fs("/srv\0init names", 15, sys_handle_dup(names, BADGE_MOUNT));
+		mount_fs("/srv\0init names", 15, sys_handle_dup(names, BADGE_MOUNT), 0);
 		ns_add("init", 4, sys_handle_dup(names, BADGE_CONTROL));
 		/* Everything from now on is in the system's namespace, names too. */
 		ns_set(sys_handle_dup(vfs, 0));
-		int dev, procs;
+		int dev;
 		if ((proc = start("sbin/devfs", (char *[]){ "devfs", NULL }, &server, &dev)) >= 0) {
 			watch("sbin/devfs", NULL, proc);
-			mount_fs("/dev\0devfs", 10, dev);
-		}
-		if ((proc = start("sbin/procfs", (char *[]){ "procfs", NULL }, &server,
-				  &procs)) >= 0) {
-			watch("sbin/procfs", NULL, proc);
-			mount_fs("/proc\0procfs", 12, procs);
+			mount_fs("/dev\0devfs", 10, dev, 0);
 		}
 	}
-
-	size_t len;
-	serve("pipe");
-	serve("local");
-	serve("pty");
 
 	/*
 	 * The pci server needs no device privileges, only its resources:
@@ -438,7 +538,7 @@ static void boot(void *arg)
 	struct spawn_handle to_pci = { "pci", -1 };
 	static const char *const disk_drivers[] = { "sbin/ahci", "sbin/nvme" };
 	for (size_t i = 0; i < nitems(disk_drivers); i++) {
-		if (!initrd_find(disk_drivers[i], &len))
+		if (!have(disk_drivers[i]))
 			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
 		if ((proc = start_driver(disk_drivers[i], SPAWN_DRIVER, &to_pci, 1, &disks)) >= 0) {
@@ -446,7 +546,7 @@ static void boot(void *arg)
 			sys_handle_close(disks);
 		}
 	}
-	if (initrd_find("sbin/usb", &len)) {
+	if (have("sbin/usb")) {
 		struct spawn_handle usb[] = {
 			{ "pci", sys_handle_dup(pci, 0) },
 			{ "seat", seat >= 0 ? get_handle(seat, SEAT_DRIVER, 0, 0) : -EBADF },
@@ -456,10 +556,22 @@ static void boot(void *arg)
 			sys_handle_close(disks);
 		}
 	}
+
+	/* The disks are there: the rest comes from the root's. */
+	root_on_disk = vfs >= 0 && mount_root();
+	int procs;
+	if (have("sbin/procfs") &&
+	    (proc = start("sbin/procfs", (char *[]){ "procfs", NULL }, &server, &procs)) >= 0) {
+		watch("sbin/procfs", NULL, proc);
+		mount_fs("/proc\0procfs", 12, procs, 0);
+	}
+	serve("pipe");
+	serve("local");
+	serve("pty");
 	int nics;
 	static const char *const nic_drivers[] = { "sbin/e1000", "sbin/iwm" };
 	for (size_t i = 0; i < nitems(nic_drivers); i++) {
-		if (!initrd_find(nic_drivers[i], &len))
+		if (!have(nic_drivers[i]))
 			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
 		if ((proc = start_driver(nic_drivers[i], SPAWN_DRIVER, &to_pci, 1, &nics)) >= 0) {
@@ -468,12 +580,12 @@ static void boot(void *arg)
 		}
 	}
 	/* The graphics driver serves its devices as a file system, at /dev/dri. */
-	if (initrd_find("sbin/virtio-gpu", &len)) {
+	if (have("sbin/virtio-gpu")) {
 		int gpu;
 		to_pci.handle = sys_handle_dup(pci, 0);
 		if ((proc = start_driver("sbin/virtio-gpu", SPAWN_DRIVER, &to_pci, 1, &gpu)) >= 0) {
 			watch("sbin/virtio-gpu", NULL, proc);
-			mount_fs("/dev/dri\0virtio-gpu", 19, gpu);
+			mount_fs("/dev/dri\0virtio-gpu", 19, gpu, 0);
 			console_display(console);
 		}
 	}
@@ -483,8 +595,10 @@ static void boot(void *arg)
 	serve("auth");
 	serve("time");
 
+	if (!root_on_disk)
+		emergency();
 	logins = sys_endpoint_create();
-	if (initrd_find("etc/rc", &len)) {
+	if (access("/etc/rc", R_OK) == 0) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL },
 			       &(struct spawn_opts){ .fds = console_nfds ? console_fds : NULL,
 						      .nfds = console_nfds },
@@ -589,9 +703,8 @@ static long force_unmount(const char *path)
  * what they show in the mount table, so going backwards takes them
  * first; passes go on while they free something.  The unmounts are
  * forced: files still open do not stop them.  /srv is ours, and we are
- * busy here: it stays, with nothing to write back.  The root stays too,
- * but writes everything back (fsync of it: not VFS_SYNC, which would ask
- * /srv too, which we, here, cannot answer).
+ * busy here: it stays, with nothing to write back.  The root goes last,
+ * a disk's written back and left clean as the others are.
  */
 long shutdown_system(unsigned how)
 {
@@ -612,11 +725,8 @@ long shutdown_system(unsigned how)
 			    force_unmount(paths[i]) == 0)
 				progress = true;
 	}
-	int fd = open("/", O_RDONLY);
-	if (fd >= 0) {
-		fsync(fd);
-		close(fd);
-	}
+	if (vfs >= 0 && force_unmount("/") < 0)
+		syslog(LOG_WARNING, "/ could not be unmounted");
 	n = vfs >= 0 ? list_mounts(paths) : 0;
 	for (int i = 0; i < n; i++)
 		if (strcmp(paths[i], "/") != 0 && strcmp(paths[i], "/srv") != 0)

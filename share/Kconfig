@@ -8,37 +8,36 @@ config IMAGE_ESP_MB
 	  The FAT32 partition that holds the loader, the kernel and the
 	  initrd; mounted at /boot.
 
-config IMAGE_DATA_MB
-	int "data partition size (MiB, 0 for none)"
-	range 0 65536
-	default 64
+config IMAGE_ROOT_MB
+	int "root partition size (MiB)"
+	range 64 65536
+	default 128
 	help
-	  A second partition, mounted at /data.  It holds a copy of the
-	  system's source code to look at.
+	  The second partition: the root file system, with the system
+	  (all but what the initrd starts it with), its configuration,
+	  the users' homes, the ports in /local and a copy of the
+	  system's source code in /src.
 
-config IMAGE_DATA_FS
-	string "data partition file system (ext2, ext3 or ext4)"
+config IMAGE_ROOT_FS
+	string "root partition file system (ext2, ext3 or ext4)"
 	default "ext4"
-	depends on IMAGE_DATA_MB != 0
 
 config IMAGE_PORTS
 	string "ports to install in /local (category/name ..., by spaces)"
 	default ""
-	depends on IMAGE_DATA_MB != 0
 	help
-	  Ports (ports/README.md) whose packages go on the data partition,
-	  in /local, which /etc/rc shows there, with their commands in /bin.
+	  Ports (ports/README.md) whose packages go in /local, with their
+	  commands in /bin too (a union /etc/rc makes).
 	  They are built with the SDK, and the host's clang and lld.
 
 config IMAGE_PORTS_BUILD
 	bool "build ports on Inix (clang, lld, bmake and awk in /local)"
 	default n
-	depends on IMAGE_DATA_MB != 0
 	help
 	  Puts devel/llvm, devel/bmake and lang/onetrue-awk (awk, which
 	  configure scripts use) in /local, besides IMAGE_PORTS, so that
 	  ports build on Inix itself: port install lang/lua (see port(1)).
-	  The data partition is made 1024 MiB at least, for them and for
+	  The root partition is made 1024 MiB at least, for them and for
 	  the builds.  Building LLVM for the image takes a while (a
 	  quarter of an hour on many CPUs) and wants CMake and Ninja on
 	  the host, which make sets up in build/host-tools.

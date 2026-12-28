@@ -67,9 +67,9 @@ where the term is described.
   chosen in the configuration.  (Chapter 9)
 
 **initrd**
-: The tar archive of every program, manual page and default
-  configuration file, loaded by the loader and served read-only by
-  tarfs as the root file system.  (Chapter 10)
+: The small tar archive the loader brings along with the kernel: init
+  and the few servers and drivers that reach the root file system on
+  the disk, served read-only by tarfs until then.  (Chapter 13)
 
 **jail**
 : A process domain together with a namespace that holds only part of

@@ -43,14 +43,14 @@ There are three kinds of namespace in a running system:
 
 Commands run with `sudo` run in the system's namespace.  So:
 
-    $ mount -b /data/src /mnt          # this session only
-    $ sudo mount -b /data/src /mnt     # every session, and the servers
+    $ mount -b /src /mnt          # this session only
+    $ sudo mount -b /src /mnt     # every session, and the servers
 
 ### 8.2.1. Bind mounts and unions
 
 `mount -b dir path` shows `dir` again at `path`:
 
-    $ mount -b /data/src/share/doc /mnt
+    $ mount -b /src/share/doc /mnt
     $ ls /mnt
 
 `mount -a dir path` and `mount -p dir path` make `path` a *union* of
@@ -60,7 +60,7 @@ turn, and listing the union lists them all, each name once.  `-a` puts
 made in the first directory.
 
     $ mount -p $HOME/bin /bin          # your commands first, then the system's
-    $ mount -a /data/src/tools /bin    # tools after everything else
+    $ mount -a /src/tools /bin    # tools after everything else
 
 The system itself uses a union: `/etc/rc` adds `/local/bin`, the
 ports' commands, behind `/bin`.  A union holds up to 8 directories,

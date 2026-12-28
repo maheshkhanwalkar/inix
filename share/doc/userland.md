@@ -29,9 +29,13 @@ machine.  It has three threads:
 - **the supervisor** watches the servers and drivers, and starts some
   of them again when they die (Section 13.6).
 
-Servers come straight from the initrd (`sbin/init/initrd.c`), since
-nothing can read files until the VFS and tarfs are running.  Each is
-started with `spawn_server`, which waits until the server announces its
+The first servers come straight from the initrd (`sbin/init/initrd.c`),
+since nothing can read files until the VFS is running and a disk is
+found; the initrd holds only those, and the tools for a shell if the
+root cannot be mounted.  Once the root file system is the disk's,
+init starts the rest from it, and starts any server again from it, so
+that a program upgraded on the disk is what runs.  Each is started
+with `spawn_server`, which waits until the server announces its
 endpoint, or dies, and says so on the console every ten seconds while
 it waits.  Each gets exactly the handles it needs:
 
@@ -43,27 +47,38 @@ it waits.  Each gets exactly the handles it needs:
 | 4 | vfs | | (the system namespace) |
 | 5 | tarfs | `initrd` (the initrd's memory, read-only), mounted at `/` | |
 | | | init mounts its name service at `/srv`, and from here on gives every process the system namespace | `init` |
-| 6 | devfs, procfs | mounted at `/dev` and `/proc` | |
-| 7 | pipe, local, pty | | `pipe`, `local`, `pty` |
-| 8 | pci | `config`, `memory`, `io`, `msi`, `devices` | |
-| 9 | ahci, nvme | `pci`; driver rights | `blk/sd0`, `blk/nvme0n1p1`, `blk/boot`, ... |
-| 10 | usb | `pci`, `seat`; driver rights | `blk/usb0`, ... |
-| 11 | e1000, iwm | `pci`; driver rights | `nic/en0`, `nic/wl0`, `wlan/wl0` |
+| 6 | devfs | mounted at `/dev` | |
+| 7 | pci | `config`, `memory`, `io`, `msi`, `devices` | |
+| 8 | ahci, nvme | `pci`; driver rights | `blk/sd0`, `blk/nvme0n1p1`, `blk/boot`, ... |
+| 9 | usb | `pci`, `seat`; driver rights | `blk/usb0`, ... |
+| 10 | fsck.ext2 `-p`, then ext2fs `-r` | `blk/bootp2`, mounted at `/` in place of tarfs, which exits | |
+| | | from here on, programs come from the root | |
+| 11 | procfs | mounted at `/proc` | |
+| 12 | pipe, local, pty | | `pipe`, `local`, `pty` |
+| 13 | e1000, iwm | `pci`; driver rights | `nic/en0`, `nic/wl0`, `wlan/wl0` |
 | | virtio-gpu | `pci`; driver rights; mounted at `/dev/dri` | |
-| 12 | switch | | `switch`, `net/en0`, ... |
-| 13 | inet | | `inet` |
-| 14 | authd | | `auth` |
-| 15 | timed | the right to set the clock (`SPAWN_CLOCK`) | `time` |
+| 14 | switch | | `switch`, `net/en0`, ... |
+| 15 | inet | | `inet` |
+| 16 | authd | | `auth` |
+| 17 | timed | the right to set the clock (`SPAWN_CLOCK`) | `time` |
 
 Servers run at priority 12 and drivers at 8; programs run at 16.  A
-server or driver that is configured out is not in the initrd, and init
+server or driver that is configured out is not in the image, and init
 skips it.
 
 The order follows the dependencies.  The console comes first so that
-everything after can print; the VFS and tarfs before anything that
-reads a file; the disk drivers announce only once their disks are
-registered, so that `/etc/rc` finds them; the switch after the network
-drivers, whose controllers it attaches to; inet after the switch.
+everything after can print; the VFS before anything that reads a
+file; the disk drivers announce only once their disks are registered,
+so that the root's is there to check and mount; everything after the
+root comes from it; the switch after the network drivers, whose
+controllers it attaches to; inet after the switch.
+
+The root is the boot disk's second partition (`blk/bootp2`; the
+loader says which disk it came from).  init checks it as `fsck -p`
+would, and mounts it read-only; `/etc/rc` makes it writable.  If
+there is no such partition, or it cannot be mounted, init stays on
+the initrd and keeps a root shell running on the console, with
+`mount`, `fsck.ext2`, `ls` and `cat`, to look into why.
 
 After the servers, init runs `/etc/rc` with the shell and waits for it
 (Chapter 5).  Last, it keeps `login -t N` running on each of the
@@ -127,7 +142,7 @@ program asks for one with `startup_handle("name")`.
 | Server | Source | Owns | Chapter |
 |---|---|---|---|
 | vfs | `servers/vfs` | the mount tables, one per namespace; path resolution; symbolic links | 14, 15 |
-| tarfs | `servers/tarfs` | the initrd, as the read-only root | 15 |
+| tarfs | `servers/tarfs` | the initrd, as the read-only root until the disk's | 15 |
 | ext2fs | `servers/ext2fs` | ext2, ext3 and ext4 | 15 |
 | msdosfs | `servers/msdosfs` | FAT12, FAT16 and FAT32 | 15 |
 | devfs, procfs | `servers/devfs`, `servers/procfs` | `/dev` and `/proc` | 15 |

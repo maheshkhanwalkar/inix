@@ -176,13 +176,28 @@ $(DESTDIR)/share/zoneinfo/%: share/zoneinfo/%
 	$(Q)cp $< $@
 INSTALLED += $(addprefix $(DESTDIR)/,$(ZONES))
 
-ROOT_DIRS := boot data dev home local mnt proc root srv tmp var
+# The root's directories (DESTDIR is the root partition's contents).
+ROOT_DIRS := boot dev home local mnt proc root srv tmp var
+
+# The initrd: only what init needs to reach the root file system on the
+# boot disk (sbin/init's boot()), and a few tools for a shell if it
+# cannot: the console and the keyboard, the VFS, the initrd's own file
+# system, /dev, the PCI server, the disk drivers and ext2fs; fsck.ext2
+# (init checks the root), mount, sh, ls and cat.  Everything else init
+# starts from the root.  (Drivers the configuration leaves out are not
+# there to put in.)
+INITRD_PROGS := sbin/init sbin/console sbin/seat sbin/i8042 sbin/vfs sbin/tarfs sbin/devfs \
+	sbin/pci sbin/ahci sbin/nvme sbin/usb sbin/ext2fs sbin/fsck.ext2 sbin/mount \
+	bin/sh bin/ls bin/cat
+INITRD_DIRS := dev mnt proc srv tmp
+INITRD_FILES := $(filter $(addprefix $(DESTDIR)/,$(INITRD_PROGS)),$(INSTALLED))
 
 $(INITRD): $(INSTALLED)
 	@echo "  TAR     $@"
 	$(Q)mkdir -p $(addprefix $(DESTDIR)/,$(ROOT_DIRS))
-	$(Q)tar --format=ustar --owner=0 --group=0 --sort=name \
-		-C $(DESTDIR) -cf $@ .
+	$(Q)tar --format=ustar --owner=0 --group=0 --sort=name --no-recursion \
+		-C $(DESTDIR) -cf $@ $(sort $(dir $(INITRD_FILES:$(DESTDIR)/%=%)) $(INITRD_DIRS)) \
+		$(INITRD_FILES:$(DESTDIR)/%=%)
 
 .PHONY: userland
 userland: $(INITRD)

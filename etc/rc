@@ -35,24 +35,18 @@ checked() {
 	esac
 }
 
-# The EFI system partition and the data partition of the boot disk
-# (blk/boot: the disk the loader came from, whatever its driver).
+# The root file system, the boot disk's second partition, init checked
+# and mounted read-only: writable now, unless the check left errors
+# (ext2fs then refuses, and says how to repair them).
+mount -u / || note "/ stays read-only."
+
+# The EFI system partition of the boot disk (blk/boot: the disk the
+# loader came from, whatever its driver).
 checked msdosfs fsck.fat blk/bootp1 /boot
-checked ext2fs fsck.ext2 blk/bootp2 /data
 [ -z "$fsck_log" ] || printf '%s' "$fsck_log"
 
-# The writable parts of the root come from the data partition.  Without
-# it, /etc stays the initrd's: read-only, but root can still log in.
-mount -b /data/etc /etc
-mount -b /data/home /home
-mount -b /data/root /root
-mount -b /data/tmp /tmp
-mount -b /data/var /var
-
-# The ports' packages, in /local (ports/README.md), with their commands
-# in /bin too.
-if [ -d /data/local ]; then
-	mount -b /data/local /local
+# The ports' commands (ports/README.md), in /bin too.
+if [ -d /local/bin ]; then
 	mount -a /local/bin /bin
 fi
 

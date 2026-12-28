@@ -94,7 +94,7 @@ where.
 |---|---|
 | Machines | x86-64 PCs with UEFI firmware; arm64 machines with UEFI and ACPI (QEMU's `virt`); symmetric multiprocessing on both |
 | Storage | SATA (AHCI), NVMe, USB mass storage; GPT and MBR partitions |
-| File systems | ext2, ext3 and ext4 read-write, with the journal; FAT12, FAT16 and FAT32 with long names; a read-only root from the initrd |
+| File systems | ext2, ext3 and ext4 read-write, with the journal; FAT12, FAT16 and FAT32 with long names; the root on the boot disk, checked at boot |
 | Networking | Intel e1000 and e1000e Ethernet; Intel Wireless 3165 (WPA2 with `wpa_supplicant`); IPv4 and IPv6, TCP, UDP, ICMP, DHCP and SLAAC; local sockets |
 | Input and output | A framebuffer console with four terminals, the serial line, PS/2 and USB keyboards and mice, keymaps with dead keys |
 | Protection | Users and groups, file permissions, `sudo`, per-process namespaces, jails with resource limits and their own network, DMA confined by the IOMMU (VT-d, AMD-Vi) |

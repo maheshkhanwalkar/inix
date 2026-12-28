@@ -8,7 +8,7 @@
 #   port installed                  the packages installed
 #
 # A front for the ports tree's Mk/port.sh (see ports/README.md), from
-# /data/src/ports (or $PORTSDIR), with bmake.  Distfiles come from their
+# /src/ports (or $PORTSDIR), with bmake.  Distfiles come from their
 # sites.  Root keeps the distfiles, work and packages in the tree; other
 # users build in ~/.ports, and install with sudo, which then runs only
 # the step that puts a package in /local.  Building needs devel/llvm and
@@ -17,7 +17,7 @@
 #
 set -eu
 
-PORTSDIR=${PORTSDIR:-/data/src/ports}
+PORTSDIR=${PORTSDIR:-/src/ports}
 MAKE=${MAKE:-bmake}
 export PORTSDIR MAKE
 PKGDB=/local/var/db/pkg

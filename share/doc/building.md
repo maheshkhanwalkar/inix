@@ -101,9 +101,9 @@ The options, by file:
 | `sys/stand/efiboot/Kconfig` | the loader's preferred screen size (1920x1080) |
 | `drivers/Kconfig` | the drivers: i8042 (PS/2), ahci (SATA), nvme, e1000, usb (xHCI, hubs, keyboards, mice, disks), iwm (Intel Wireless 3165), virtio-gpu (virtual machines' display), and whether the image carries the Wi-Fi firmware and `wpa_supplicant` |
 | `servers/Kconfig` | msdosfs, ext2fs, inet, pty, pipe, local |
-| `share/Kconfig` | the disk image: the sizes of the EFI system partition and the data partition, the data partition's file system, the ports installed in `/local`, and whether the image can build ports itself |
+| `share/Kconfig` | the disk image: the sizes of the EFI system partition and the root partition, the root's file system, the ports installed in `/local`, and whether the image can build ports itself |
 
-A server or driver that is configured out is left out of the initrd,
+A server or driver that is configured out is left out of the image,
 and init skips it at boot.
 
 > **Note:** after pulling changes that add options, run `make
@@ -130,9 +130,9 @@ configured for arm64.
 |---|---|
 | `build/stand/BOOTX64.EFI` | the loader, a UEFI application (`BOOTAA64.EFI` on arm64) |
 | `build/sys/inix` | the kernel, an ELF executable linked at `0xffffffff80000000` |
-| `build/destdir/` | the root file system: programs, manual pages, `/etc`, keymaps |
-| `build/initrd.tar` | a ustar archive of `build/destdir` |
-| `build/data/` | the data partition's contents |
+| `build/destdir/` | the installed system: programs, libraries, manual pages, `/etc`, keymaps |
+| `build/initrd.tar` | a ustar archive of the few programs in `build/destdir` that reach the root (`INITRD_PROGS` in `share/mk/inix.user.mk`) |
+| `build/root/` | the root partition's contents |
 | `build/disk.img` | the disk image |
 
 Programs are static ELF executables, linked at 4 MiB
@@ -147,15 +147,15 @@ The disk image has a GPT with two partitions:
 1. **The EFI system partition** (FAT32, 64 MiB by default) holds the
    loader as `EFI/BOOT/BOOTX64.EFI`, the kernel as `inix/inix`, and the
    initrd as `inix/initrd.tar`.  It is mounted at `/boot`.
-2. **The data partition** (ext4 by default) holds everything writable:
-   `etc` (a writable copy of the initrd's), `home` (a directory for each
-   user from uid 1000 up), `root`, `tmp`, `var`, `local` (the ports'
-   packages), and a copy of the source tree in `src`.  It is mounted at
-   `/data`, and its directories are bound over the root's at boot.
+2. **The root partition** (ext4 by default, 128 MiB) is the root file
+   system: all of `build/destdir`, a home directory for each user
+   from uid 1000 up, `var`, `local` (the ports' packages), and a copy
+   of the source tree in `src`.
 
-The root file system is the initrd itself, served read-only from
-memory: `/bin`, `/sbin`, `/share`, and the mount points.  Chapter 4
-describes the layout as a user sees it.
+The initrd holds only what reaches the root: the console, the VFS,
+the PCI server, the disk drivers, ext2fs and fsck.ext2, and a shell
+with `mount`, `ls` and `cat` for when the root cannot be mounted.
+Chapter 4 describes the layout as a user sees it.
 
 ## 2.7. Running in QEMU
 
@@ -217,9 +217,9 @@ systems cleanly, or close QEMU's window.
 - **Compiler flags are not dependencies.**  After changing flags in
   the configuration, delete `build/user` and `build/musl/obj/lib`, or
   run `make clean`.
-- **Removed programs stay installed.**  `build/destdir` (the initrd's
-  contents) and `build/data` (the data partition's) keep whatever was
-  put there.  After removing a program, delete both.
+- **Removed programs stay installed.**  `build/destdir` and
+  `build/root` (the root partition's contents) keep whatever was put
+  there.  After removing a program, delete both.
 - **Check make's exit status,** not its output: a missing rule shows
   up only as `*** No rule to make target`.
 

@@ -29,10 +29,9 @@ A *port* is a directory in `ports/`, named by its *origin*,
 
 Building a port produces a *package*, a gzipped tar of the files it
 installs with a manifest, `name-version.tgz`.  Packages are installed
-under `/local`, which `/etc/rc` binds from the data partition
-(`/data/local`), and their commands appear in `/bin` through a union
-(Chapter 8).  So the base system in the initrd stays read-only and
-apart, and removing `/data/local` removes every package.
+under `/local`, and their commands appear in `/bin` through a union
+`/etc/rc` makes (Chapter 8).  So the base system stays apart, and
+removing `/local` removes every package.
 
 Software built by ports may be under any licence, including the GPL;
 it never becomes part of the base tree.
@@ -99,12 +98,13 @@ menuconfig`, under "Disk image":
 - **ports to install in /local** lists origins, separated by spaces:
   `lang/lua devel/git sysutils/less`;
 - **build ports on Inix** adds clang, lld, bmake and awk, so that ports
-  can be built on the machine itself (Section 9.5), and makes the data
+  can be built on the machine itself (Section 9.5), and makes the root
   partition at least 1 GiB.
 
 `make` then builds each port and its dependencies into a package and
-installs them on the data partition.  Distfiles are downloaded once,
-into `build/distfiles`, and shared by every configuration.
+installs them in the root partition's `/local`.  Distfiles are
+downloaded once, into `build/distfiles`, and shared by every
+configuration.
 
 One port can be built on its own:
 
@@ -131,7 +131,7 @@ With "build ports on Inix" set, Inix can build ports itself, with the
 (checking certificates against `/etc/ssl/cert.pem`), checks them
 against `distinfo`, applies the patches, configures, builds, packages,
 and installs.  Ports a port needs are built and installed first.  The
-ports tree is the source tree's copy, `/data/src/ports`, or the
+ports tree is the source tree's copy, `/src/ports`, or the
 directory `$PORTSDIR` names.
 
 `port`'s targets go only so far: `fetch`, `checksum`, `extract`,

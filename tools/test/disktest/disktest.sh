@@ -155,7 +155,7 @@ mount -r -t ext2fs blk/${disk}p1 /mnt && {
 }
 # Damage it leaves: at boot (rc), mounted read-only.  It stays marked.
 gzip -dc /tests/damaged.img.gz | dd of=$part bs=65536 status=none
-sed -n '/^fsck_log=/,/^# The EFI/p' /etc/rc > rc.fn
+sed -n '/^fsck_log=/,/^# The root file system/p' /etc/rc > rc.fn
 . ./rc.fn
 checked ext2fs fsck.ext2 blk/${disk}p1 /mnt
 check 'rc: errors left' "/mnt has errors fsck.ext2 could not repair: it is mounted read-only.|To repair it, as root: fsck.ext2 -y $part; then reboot.|" \

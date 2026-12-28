@@ -52,7 +52,7 @@ config DRV_IWM
 config IWM_FIRMWARE
 	bool "Intel wireless firmware in the image (net/iwm-firmware)"
 	default n
-	depends on DRV_IWM && IMAGE_DATA_MB != 0
+	depends on DRV_IWM
 	help
 	  Adds net/iwm-firmware to the ports installed in /local (as if it
 	  were in IMAGE_PORTS), for the driver to load.  Intel's binary,

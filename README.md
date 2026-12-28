@@ -43,7 +43,7 @@ For arm64, other hosts, and running on real hardware, see the handbook's
 Log in as `root` (password `root`) or `user` (password `user`), in QEMU's
 window (Alt-F1 to Alt-F4 for four terminals) or on your terminal, which
 is the serial line.  Try `ls /bin`, `man -k file`, `ps`, `mount`,
-`ls /srv`, `ping -c 3 10.0.2.2`, or `cat /data/README`.
+`ls /srv`, `ping -c 3 10.0.2.2`, or `ls /src`, the source.
 
 ## Documentation
 
@@ -68,7 +68,7 @@ a comment saying what it does and how.
     sbin/, bin/   commands, one directory each, with the manual page
     etc/          the root file system's configuration
     share/        the build system (mk), the handbook (doc), keymaps,
-                  manual pages, the data partition's contents
+                  manual pages
     contrib/      musl, compiler-rt's builtins and LibreSSL, unchanged
     ports/        the ports tree
     tools/        configuration, image building, the integration tests

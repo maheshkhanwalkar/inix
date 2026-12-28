@@ -115,7 +115,7 @@ that `man` formats and the shell completes from; man(5) describes the
 format.  Ports install their own pages in `/local/share/man`, but
 `man` cannot format troff, so those are of limited use.
 
-This handbook is in `/data/src/share/doc` on a running system, beside
+This handbook is in `/src/share/doc` on a running system, beside
 the source.
 
 ## 4.5. Editing files and working with text
@@ -132,33 +132,32 @@ The usual text tools are there: `grep`, `sed`, `awk` (from a port),
 `gunzip` for archives:
 
     $ cut -d: -f1,7 /etc/passwd | sort
-    $ grep -rl TODO /data/src/sys | xargs grep -c TODO
+    $ grep -rl TODO /src/sys | xargs grep -c TODO
     $ sed -i 's/old/new/g' file
 
 ## 4.6. The file system layout
 
 | Path | What it is |
 |---|---|
-| `/bin`, `/sbin` | commands, from the initrd (read-only); `/bin` also shows the ports' commands from `/local/bin` |
+| `/bin`, `/sbin` | commands; `/bin` also shows the ports' commands from `/local/bin` |
+| `/lib` | shared libraries: `libc.so`, the dynamic linker |
 | `/share` | manual pages, keymaps, time zones |
-| `/etc` | configuration (the data partition's, bound over the initrd's) |
-| `/home`, `/root` | home directories (the data partition's) |
+| `/etc` | configuration |
+| `/home`, `/root` | home directories |
 | `/tmp` | your own temporary directory: `$HOME/tmp`, bound there when you log in |
 | `/var` | logs (`/var/log`), crontabs (`/var/cron`), run-time files (`/var/run`) |
 | `/local` | software installed from ports (Chapter 9) |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `tty`, your terminal |
 | `/proc` | one directory per process: `status`, `ns`, `ctl` |
 | `/srv` | the system's services, by name: `ls /srv`, `ls /srv/blk` |
-| `/data` | the data partition itself, with the source tree in `/data/src` |
+| `/src` | the source of the system you are running |
 | `/boot` | the EFI system partition: the loader, the kernel and the initrd |
 | `/mnt` | for mounting by hand |
 
-The root is the initrd, a tar archive loaded with the kernel and
-served read-only from memory.  Everything that changes lives on the
-data partition, and `/etc/rc` binds its directories over the root's at
-boot (Chapter 5).  So a system whose data partition is damaged still
-boots, with the initrd's `/etc`, and root can still log in to repair
-it.
+The root is the boot disk's second partition, an ext4 file system,
+as on BSD.  The loader brings only a small initrd: the few programs
+that find the disk, check the root and mount it, and a shell for when
+they cannot.  Everything else starts from the root (Chapter 5).
 
 `/srv` is worth a look.  It lists every service the system has, as
 files: the disks (`/srv/blk/sd0`), the network (`/srv/inet`), the
@@ -183,7 +182,7 @@ else.  Each login session has its own, so a mount made in one session
 is seen only there, and mounting in your own namespace needs no root.
 
     $ ns sh                         # a shell with a namespace of its own
-    $ mount -b /data/src /mnt       # only this shell and its children see it
+    $ mount -b /src /mnt       # only this shell and its children see it
 
 Directories can be combined, as in Plan 9.  `mount -p dir path` puts
 `dir` in front of `path`, so that a name is looked up in `dir` first:
@@ -203,7 +202,7 @@ covers namespaces and jails, and Chapter 14 how they work.
 
     $ ls -l /bin; ls /srv /srv/blk
     $ ps; lsblk; mount; uptime; free; date; dmesg
-    $ grep -n sched_block_to /data/src/sys/kern/kern_ipc.c
+    $ grep -n sched_block_to /src/sys/kern/kern_ipc.c
     $ sleep 100 &        # then: kill $!
     $ ping -c 3 10.0.2.2; host example.com
     $ fetch https://example.com/

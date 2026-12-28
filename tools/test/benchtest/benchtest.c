@@ -3,7 +3,7 @@
  *
  * System calls, IPC round trips to a server process (empty, and with
  * bulk data), thread switches through a futex, calls into the real
- * servers (devfs, the VFS and tarfs, pipes), page faults, mappings,
+ * servers (devfs, the VFS and ext2fs, pipes), page faults, mappings,
  * spawning and forking, and file throughput.  Prints one line per measurement, the
  * time per operation (or MB/s).  Not one of the test cases (the numbers
  * are for people): run it by hand, ideally on an idle system.
@@ -164,7 +164,7 @@ int main(int argc, char **argv)
 	close(p[0]);
 	close(p[1]);
 	struct stat st;
-	TIME("stat /bin/sh (VFS, tarfs)", 20000, stat("/bin/sh", &st));
+	TIME("stat /bin/sh (VFS, ext2fs)", 20000, stat("/bin/sh", &st));
 	TIME("open + close /bin/sh", 20000, close(open("/bin/sh", O_RDONLY)));
 	static int fds[500];
 	TIME("open /bin/sh", 500, fds[i_] = open("/bin/sh", O_RDONLY));
@@ -200,7 +200,7 @@ int main(int argc, char **argv)
 	     pid_t pid = fork(); if (pid == 0) { page[0] = 2; _exit(0); } waitpid(pid, NULL, 0));
 	(void)page[0];
 
-	throughput("/data/bench", 64);    /* ext2fs */
+	throughput("/var/bench", 64);     /* ext2fs (the root) */
 	throughput("/boot/bench", 16);    /* msdosfs */
 	return 0;
 }

@@ -70,9 +70,9 @@ systems, that is root's to avoid.
 | | | read-only, for features it can read but not keep: quotas, bigalloc, project ids, an external journal |
 | | | refused: inline data, encryption, meta_bg |
 | FAT12, FAT16, FAT32 | `msdosfs` | read-write, with long names; every file belongs to root, mode 0644 (0444 if read-only) |
-| the initrd | `tarfs` | read-only, the root |
+| the initrd | `tarfs` | read-only, the root until init mounts the disk's |
 
-The data partition of the disk image is ext4, and the EFI system
+The root partition of the disk image is ext4, and the EFI system
 partition FAT32.
 
 ## 6.4. Partitioning a disk
@@ -206,17 +206,18 @@ replays a journal itself, by having ext2fs mount the file system and
 unmount it at once (`ext2fs -R`); a replayed journal needs no further
 check.  `-f` checks in any case.
 
-`/etc/rc` checks the boot disk's partitions so before mounting them
-(Section 5.3).  A file system with errors left is mounted read-only,
-and the console says so, and how to repair it:
+The boot disk's partitions are checked so before they are mounted
+(Section 5.3): the root by init, the EFI system partition by
+`/etc/rc`.  A file system with errors left is mounted read-only (the
+root is left so: ext2fs refuses `mount -u` while the superblock notes
+errors), and the console says so, and how to repair it:
 
-    /data has errors fsck.ext2 could not repair: it is mounted read-only.
-    To repair it, as root: fsck.ext2 -y /srv/blk/bootp2; then reboot.
+    /boot has errors fsck.fat could not repair: it is mounted read-only.
+    To repair it, as root: fsck.fat -y /srv/blk/bootp1; then reboot.
 
 A read-only mount does not claim the disk, so `fsck -y` can repair it
 while it is mounted so; rebooting then mounts it afresh.  What the
-checks said also goes to the system's log, tagged `fsck` (when `/var`
-is writable).
+checks said also goes to the system's log (when `/var` is writable).
 
 ## 6.9. USB drives
 

@@ -154,17 +154,25 @@ $ ns sh -c 'mount -a /tmp/ub /bin; cat /bin/y; ls /bin | grep -c "^cat$"; ls /bi
 $ ls /bin | grep -c '^y$'; rm /tmp/ua/x /tmp/ua/z /tmp/ub/x /tmp/ub/y /tmp/ub/n; rmdir /tmp/ua /tmp/ub
 ^0$
 
-== the initrd (tarfs)
+== the root on the boot disk, which init made it in place of the initrd's
 $ ls -1 /sbin/init /sbin/vfs
 ^/sbin/init$
 ^/sbin/vfs$
 $ cat /sbin/nothing
 No such file
+$ ps -o comm | grep -c '^tarfs$'
+^0$
+# (Remounting it, from the session's namespace, layered on the system's:
+# root may; a user may not.)
+$ mount -u / && echo writable
+^writable$
+$ sudo -u user mount -u /
+^mount: /: Operation not permitted$
 
 == mounts and disks
 $ mount
+^/ +ext2fs blk/bootp2$
 ^/boot +msdosfs blk/bootp1
-^/data +ext2fs blk/bootp2
 $ lsblk
 ^boot 
 ^bootp1
@@ -172,17 +180,17 @@ $ lsblk
 
 == the boot disk on SATA (ahci), the test disk on NVMe (nvme) [amd64]
 $ lsblk
-^boot +130 .* QEMU HARDDISK
+^boot +194 .* QEMU HARDDISK
 ^nvme0n1 +35 .* QEMU NVMe Ctrl
-^sd0 +130 .* QEMU HARDDISK
+^sd0 +194 .* QEMU HARDDISK
 $ mount -t msdosfs blk/nvme0n1p1 /mnt && cat /mnt/hello.txt && echo on nvme > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
 ^on nvme$
 
 == the boot disk on NVMe (nvme), the test disk on SATA (ahci) [arm64]
 $ lsblk
-^boot +130 .* QEMU NVMe Ctrl
-^nvme0n1 +130 .* QEMU NVMe Ctrl
+^boot +194 .* QEMU NVMe Ctrl
+^nvme0n1 +194 .* QEMU NVMe Ctrl
 ^sd0 +35 .* QEMU HARDDISK
 $ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
@@ -203,7 +211,7 @@ $ umount /mnt && mount -t msdosfs blk/usb0p1 /mnt && echo mounted again && umoun
 == a journal replayed in memory, read-only (60 s)
 # (journal.img.gz: f reads "on the disk", 12 bytes, and an unreplayed
 # transaction makes its block "from the journal".  The last mount is of
-# /data's partition, mounted, whose journal says it needs recovery.
+# the root's partition, mounted, whose journal says it needs recovery.
 # What the image goes over, the USB disk's start, is put back after.)
 $ dd if=/srv/blk/usb0p1 of=/tmp/usb.save bs=65536 count=64 2>/dev/null; gzip -dc /tests/journal.img.gz | dd of=/srv/blk/usb0p1 bs=65536 2>/dev/null; mkdir -p /tmp/j; mount -r -t ext2fs blk/usb0p1 /tmp/j && cat /tmp/j/f && echo && umount /tmp/j
 ^ext2fs: journal: replayed 1 transactions in memory \(read-only\)$
@@ -637,10 +645,10 @@ $ cd /; rm /tmp/ln/rel /tmp/ln/absdir /tmp/ln/chain /tmp/ln/bin /tmp/ln/self /tm
 ^ *0 *$
 
 == df
-$ df | grep -c '^ext2fs .* /data$'
-^ *1 *$
+$ df | grep -c '^ext2fs .* /boot$'
+^ *0 *$
 $ df -h /
-^tarfs initrd .* 100% / \(read-only\)$
+^ext2fs blk/bootp2 .* /$
 $ df /tmp
 ^/root/tmp .* /tmp$
 

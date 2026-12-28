@@ -47,10 +47,10 @@ needs.  With `make menuconfig`:
 - **Drivers.**  Keep usb if you boot from a USB drive or use a USB
   keyboard.  For a laptop with Intel's Wireless 3165, turn on iwm, and
   under it the firmware and `wpa_supplicant` (Section 3.6).
-- **Disk image.**  Make the data partition as large as you want
-  writable space: it holds home directories, `/var` and the ports.
+- **Disk image.**  Make the root partition as large as you want
+  space: it holds the system, home directories, `/var` and the ports.
   Set "build ports on Inix" if you want clang and make on the machine
-  (Chapter 9); this needs a data partition of 1 GiB or more.
+  (Chapter 9); this needs a root partition of 1 GiB or more.
 
 Then build:
 
