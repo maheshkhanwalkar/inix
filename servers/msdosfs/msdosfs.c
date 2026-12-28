@@ -1292,6 +1292,16 @@ static int set_clean(bool clean)
 	return want == v ? 0 : fat_set(1, want);
 }
 
+/*
+ * Are errors noted on it?  FAT[1]'s "no errors" bit is clear: a check
+ * (fsck.fat) left some.  It is then read-only until checked again.
+ */
+static bool errors_noted(void)
+{
+	uint32_t bit = fat_type == 16 ? 0x4000 : fat_type == 32 ? 0x04000000 : 0, v;
+	return bit && fat_get(1, &v) == 0 && !(v & bit);
+}
+
 static int m_unmount(void)
 {
 	return set_clean(true);
@@ -1312,6 +1322,10 @@ static struct fs_ops msdosfs_ops, writable_ops;
 static int m_remount(void)
 {
 	int r;
+	if (errors_noted()) {
+		fprintf(stderr, "msdosfs: errors are noted on it: check it first (fsck.fat -y)\n");
+		return -EROFS;
+	}
 	if ((r = bdev_claim(&dev)) < 0 || (r = make_writable()) < 0)
 		return r;
 	msdosfs_ops = writable_ops;
@@ -1434,6 +1448,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	writable_ops = msdosfs_ops;
+	if (!readonly && errors_noted()) {
+		fprintf(stderr, "msdosfs: %s: errors are noted on it: check it (fsck.fat); "
+			"read-only\n", device);
+		readonly = true;
+	}
 	if (readonly) {
 		dev.readonly = true;
 		msdosfs_ops.write = NULL;

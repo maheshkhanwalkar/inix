@@ -9,15 +9,17 @@ that no file reaches, and checks FAT32's free count and whether the
 file system was unmounted cleanly.  With -y it cuts bad chains (and
 fits file sizes to them), frees lost clusters, copies the first FAT
 over the others and sets the counts, and marks it cleanly unmounted
-once no errors are left.  Long names are not checked.
+once no errors are left.  If some are left, it notes so on the file
+system (FAT[1]'s "no errors" bit, FAT16 and FAT32), and msdosfs mounts
+it read-only until a check leaves none.  Long names are not checked.
 It exits 0 if the file system is clean, 1 if it was repaired, 4 if
 errors are left and 8 if it could not check it.
 .opt -n
 Only report (the default).
 .opt -p
-Preen, as at boot (/etc/rc): check and repair, as -y does, only a file
+Preen, as at boot (fsck -p): check and repair, as -y does, only a file
 system not cleanly unmounted (msdosfs marks one so while it is mounted
-writable), or FAT12, which does not say.  Otherwise it says the file
+writable) or with errors noted, or FAT12, which does not say.  Otherwise it says the file
 system is clean.
 .opt -y
 Repair.
@@ -25,4 +27,4 @@ Repair.
 With -p, check all the same.
 .opt -v
 List each file as it is checked.
-.see mkfs.fat(8) fsck.ext2(8)
+.see fsck(8) mkfs.fat(8) fsck.ext2(8)

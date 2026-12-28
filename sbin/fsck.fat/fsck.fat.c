@@ -13,11 +13,13 @@
  * fit its chain, or its chain to fit its size), lost clusters are freed,
  * the first FAT is copied to the others, and the counts are set.  Long
  * names are not checked.  The dirty flag is set again (cleanly
- * unmounted) once no errors are left.
+ * unmounted) once no errors are left; if some are, the "no errors" bit
+ * is cleared, and msdosfs then mounts it read-only.
  *
  * -p (preen, at boot) repairs as -y does, but checks only a file system
  * whose dirty flag says it was not cleanly unmounted (msdosfs clears it
- * while mounted writable), or FAT12, which has none.  -f checks all the
+ * while mounted writable) or that has errors noted, or FAT12, which has
+ * neither.  -f checks all the
  * same.
  *
  * Exits 0 if the file system is clean, 1 if it was repaired, 4 if
@@ -456,15 +458,23 @@ int main(int argc, char **argv)
 	read_at((uint64_t)reserved * bps, raw, fat_bytes);
 	decode_fat(raw, fat);
 
-	/* The dirty flag: FAT[1]'s "cleanly unmounted" bit (FAT16 and FAT32). */
+	/*
+	 * The dirty flag: FAT[1]'s "cleanly unmounted" bit (FAT16 and
+	 * FAT32); and its "no errors" bit, which a check that leaves errors
+	 * clears, so that it is mounted read-only until checked again.
+	 */
 	uint32_t clean_bit = type == 16 ? 0x8000 : type == 32 ? 0x08000000 : 0;
+	uint32_t ok_bit = type == 16 ? 0x4000 : type == 32 ? 0x04000000 : 0;
 	bool clean = clean_bit && (fat[1] & clean_bit);
-	if (preen && clean && !force) {
+	bool noted = ok_bit && !(fat[1] & ok_bit);
+	if (preen && clean && !noted && !force) {
 		printf("%s: clean\n", device);
 		return 0;
 	}
 	if (clean_bit && !clean)
 		printf("%s: not unmounted cleanly\n", device);
+	if (noted)
+		printf("%s: errors were noted on it\n", device);
 	bool fats_differ = false;
 	for (uint32_t i = 1; i < nfats; i++) {
 		read_at(((uint64_t)reserved + (uint64_t)i * fat_sectors) * bps, other, fat_bytes);
@@ -521,8 +531,11 @@ int main(int argc, char **argv)
 		free(info);
 	}
 
-	if (repair && !errors && clean_bit && !clean)
-		set_fat(1, fat[1] | clean_bit);
+	if (repair && clean_bit) {
+		uint32_t want = errors ? fat[1] & ~ok_bit : fat[1] | clean_bit | ok_bit;
+		if (want != fat[1])
+			set_fat(1, want);
+	}
 	if (fat_dirty && repair) {
 		encode_fat(raw);
 		for (uint32_t i = 0; i < nfats; i++)

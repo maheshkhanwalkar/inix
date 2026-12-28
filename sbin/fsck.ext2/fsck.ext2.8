@@ -12,12 +12,15 @@ directory names, is reported but not repaired.  The orphan list (inodes
 a crash left half removed) is dropped, and what they held freed.  A
 journal that needs recovery is replayed by mounting the file system:
 mount it and unmount it first, or use -p.
+Errors left are noted in the superblock (as ext2fs notes damage it
+finds), and ext2fs mounts the file system read-only until a check
+leaves none.
 It exits 0 if the file system is clean, 1 if it was repaired, 4 if
 errors are left and 8 if it could not check it.
 .opt -n
 Only report (the default).
 .opt -p
-Preen, as at boot (/etc/rc): replay the journal (ext2fs -R), then check
+Preen, as at boot (fsck -p): replay the journal (ext2fs -R), then check
 and repair, as -y does, only if the file system needs it: if ext2fs
 found damage on it, or without a journal, if it was not cleanly
 unmounted.  Otherwise it says the file system is clean.
@@ -25,4 +28,4 @@ unmounted.  Otherwise it says the file system is clean.
 Repair.
 .opt -f
 With -p, check all the same.
-.see mkfs.ext2(8) fsck.fat(8)
+.see fsck(8) mkfs.ext2(8) fsck.fat(8)

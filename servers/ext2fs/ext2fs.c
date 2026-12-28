@@ -30,7 +30,8 @@
  * writable.  With a journal, each commit (libfs makes them every few
  * seconds, and on fsync and sync) is one transaction (journal.c).
  * Damage found while serving is logged and noted in the superblock
- * (damaged), for fsck.ext2 -p to check at the next boot.
+ * (damaged), for fsck.ext2 -p to check at the next boot; until a check
+ * clears the note, the file system is mounted read-only.
  *
  * Metadata (bitmaps, inodes, directories, map blocks) goes through the
  * block cache in file system blocks; file data goes by bdirect_io, in
@@ -858,8 +859,12 @@ static int mount_fs(bool *ro)
 		if (!*ro && ((r = super_write()) < 0 || (r = bflush()) < 0))
 			return r;
 	}
-	if (sb.state & STATE_ERROR)
-		fprintf(stderr, "ext2fs: damage was found on it: check it (fsck.ext2)\n");
+	/* (Damage noted: read-only until checked, as remounting is.) */
+	if (sb.state & STATE_ERROR) {
+		fprintf(stderr, "ext2fs: damage was found on it: check it (fsck.ext2)%s\n",
+			*ro ? "" : "; read-only");
+		*ro = true;
+	}
 	if (*ro)
 		return 0;
 	const char *why = unwritable();
