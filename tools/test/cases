@@ -831,7 +831,7 @@ $ jail -p 0 -n /bin true
 
 == session limits (/etc/limits)
 $ ulimit -H -c; ulimit -u
-^0$
+^unlimited$
 ^1024$
 $ su user
 $ ulimit -c; ulimit -H -u; ulimit -u 2000
@@ -846,7 +846,7 @@ $ sudo -u user sh -c 'ulimit -H -u; id'
 groups=1000\(user\),0\(wheel\)$
 $ cp /etc/limits /tmp/limits; echo 'user cpu x 5' >> /etc/limits; echo '%wheel cpu 7 9' >> /etc/limits
 $ su user
-^/etc/limits:24: not a limit$
+^/etc/limits:25: not a limit$
 $ ulimit -t; ulimit -H -t
 ^7$
 ^9$
@@ -925,6 +925,23 @@ $ mv /var/log/messages /tmp/messages; kill -HUP $(pgrep syslogd); sleep 1; logge
  test: after$
 $ logger -p nonsense.x hi; rm /tmp/messages
 ^logger: nonsense.x: not a priority$
+
+== core dumps: coredumpd, ulimit -c (coretest)
+$ /tests/coretest
+^coretest: 0 failed$
+# (the shell says so; a user's core is the user's, logged)
+$ su user
+$ ulimit -c unlimited; sh -c 'kill -ABRT $$'; echo $?
+^Aborted \(core dumped\)$
+^134$
+$ ls -l /var/crash; exit
+^-rw------- +1 user +user .* sh\.[0-9]+\.core$
+$ sleep 1; grep coredumpd /var/log/messages | tail -n 1
+ coredumpd\[[0-9]+\]: sh\[[0-9]+\] \(uid 1000\): Aborted: core dumped to /var/crash/sh\.[0-9]+\.core \([0-9]+ KiB\)$
+$ ulimit -c; sh -c 'kill -ABRT $$'; ls /var/crash | grep -c root
+^0$
+^Aborted$
+^0$
 
 == jobs at times: cron, crontab (/etc/crontab, users' crontabs)
 $ crontab -l

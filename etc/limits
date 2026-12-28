@@ -19,5 +19,6 @@
 #   %guests   as        262144     262144
 #   bob       cpu       3600       -
 
-*         core      0          0
+# No core files unless asked for (ulimit -c unlimited: coredumpd(8)).
+*         core      0          unlimited
 *         nproc     1024       1024

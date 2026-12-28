@@ -155,8 +155,10 @@ can do to other processes, and what its root may do.  Together
   within it too.
 
 Login sessions also start with the resource limits `/etc/limits` gives
-their user or group (limits(5)): by default no core files, and 1024
-threads per user.
+their user or group (limits(5)): by default no core files (until
+`ulimit -c` asks for them), and 1024 threads per user.  A core file
+(coredumpd(8)) is its user's, mode 0600, or root's if the process
+changed its credentials since it began.
 
 ## 20.7. Drivers
 

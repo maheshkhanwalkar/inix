@@ -16,7 +16,8 @@ endif
 # the whole system (DESTDIR: the initrd's programs too, for upgrading
 # them in place), a copy of the source tree in /src, a home for each
 # user in etc/passwd from uid 1000 up (nobody aside), var/log for
-# syslogd, var/cron for cron, var/run for programs' sockets
+# syslogd, var/cron for cron, var/crash for cores (coredumpd), var/run
+# for programs' sockets
 # (wpa_supplicant's), and in /local the packages of CONFIG_IMAGE_PORTS.
 # Everything on it is root's except the homes.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib ports sbin servers share sys tools
@@ -31,7 +32,7 @@ $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 	$(Q)$(if $(INITRD),cp $(INITRD) $(ESP_DIR)/inix/initrd.tar)
 	$(Q)cp -a $(DESTDIR) $(ROOT_DIR)
 	$(Q)mkdir -p $(ROOT_DIR)/src $(ROOT_DIR)/var/log $(ROOT_DIR)/var/cron/tabs \
-		$(ROOT_DIR)/var/run
+		$(ROOT_DIR)/var/run $(ROOT_DIR)/var/crash
 	$(Q)cp -r $(SRC_DIRS) $(ROOT_DIR)/src/
 	$(Q)chmod 700 $(ROOT_DIR)/root
 	$(Q)chmod 1777 $(ROOT_DIR)/tmp

@@ -35,6 +35,12 @@ struct job {
 static struct job jobs[MAX_JOBS];
 static int current = -1;                /* the job fg and bg take by default */
 
+/* What a report of a process killed by a signal adds, if its core was dumped. */
+static const char *core(int status)
+{
+	return WCOREDUMP(status) ? " (core dumped)" : "";
+}
+
 /*
  * The shell's view of a wait status: the exit code, or 128 plus the
  * signal that killed the process, which an interactive shell reports
@@ -46,7 +52,7 @@ int job_status(int status)
 		return WEXITSTATUS(status);
 	int sig = WTERMSIG(status);
 	if (interactive && sig != SIGINT && sig != SIGPIPE)
-		fprintf(stderr, "%s\n", strsignal(sig));
+		fprintf(stderr, "%s%s\n", strsignal(sig), core(status));
 	return 128 + sig;
 }
 
@@ -187,7 +193,8 @@ void jobs_report(bool quiet)
 			printf("[%d]+  %s\t%s\n", i + 1, strsignal(WSTOPSIG(j->status)), j->text);
 		} else if (r == 1) {
 			if (WIFSIGNALED(j->status))
-				printf("[%d]   %s\t%s\n", i + 1, strsignal(WTERMSIG(j->status)), j->text);
+				printf("[%d]   %s%s\t%s\n", i + 1, strsignal(WTERMSIG(j->status)),
+				       core(j->status), j->text);
 			else if (WEXITSTATUS(j->status))
 				printf("[%d]   Exit %d\t%s\n", i + 1, WEXITSTATUS(j->status), j->text);
 			else

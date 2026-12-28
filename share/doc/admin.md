@@ -16,7 +16,8 @@ After reading this chapter, you will know:
 - how the system log works, and where to find it;
 - how to schedule jobs with `cron`;
 - how the clock is kept, and how to set the time zone;
-- how to change the keymap and resource limits.
+- how to change the keymap and resource limits;
+- how to get a core file of a program that crashes, for a debugger.
 
 Before reading this chapter, you should know how to log in and use the
 shell (Chapter 4).  Most commands here need root, so run them as root
@@ -75,7 +76,8 @@ The default `/etc/rc`:
    disk's EFI system partition at `/boot`, and `/local/bin`, the ports'
    commands, behind `/bin`.  One with errors noted on it is mounted
    read-only;
-5. starts `syslogd` and `cron` in the background;
+5. starts `syslogd`, `cron` and `coredumpd` (Section 5.11) in the
+   background;
 6. starts `wpa_supplicant` on `wl0`, if the port is installed, the
    Wi-Fi driver found a card, and `/etc/wpa_supplicant.conf` exists.
 
@@ -246,11 +248,13 @@ keymap(5).
 ## 5.10. Resource limits
 
 Each process has POSIX resource limits, inherited by its children.
-`ulimit` in the shell shows and lowers them:
+`ulimit` in the shell shows and changes them (raising a hard limit
+needs root):
 
     $ ulimit -a
-    $ ulimit -c 0        # no core files
-    $ ulimit -v 1048576  # at most 1 GiB of memory
+    $ ulimit -c unlimited  # core files when programs crash
+    $ ulimit -c 0          # none
+    $ ulimit -v 1048576    # at most 1 GiB of memory
 
 The kernel enforces the limits on CPU time, memory (`-v`), the main
 thread's stack and the number of threads per user; the C library
@@ -258,13 +262,39 @@ enforces the limit on open files.  A login session starts with the
 limits `/etc/limits` gives its user or group:
 
     # who      limit     soft       hard
-    *          core      0          0
+    *          core      0          unlimited
     *          nproc     1024       1024
 
 Limits on a group of processes together, rather than on each, are a
 jail's (Chapter 8).
 
-## 5.11. Shutting down
+## 5.11. Core dumps
+
+A program that dies of a signal that dumps core (a segmentation
+fault, `abort()`, ...) leaves a core file if its core limit allows
+it: by default no limit is given, so ask for one in the shell first.
+`coredumpd` writes it to `/var/crash`, named after the program and
+its process id:
+
+    $ ulimit -c unlimited
+    $ ./prog
+    Segmentation fault (core dumped)
+    $ ls /var/crash
+    prog.42.core
+
+The file is an ELF core in Linux's layout, so LLDB and gdb read it
+with the program it came from (`lldb ./prog -c /var/crash/prog.42.core`,
+here or on another machine).  It is the program's user's, mode 0600;
+a program that changed its user or group since it started gets a core
+that is root's.  A core is at most the core limit long, and memory
+the program never touched takes no room in it.  Each one is logged
+(Section 5.6).  Old cores stay until removed.
+
+How it works: the kernel freezes the dying process instead of ending
+it and tells `coredumpd`, which reads its memory and registers, writes
+the file, and then lets it die (coredumpd(8)).
+
+## 5.12. Shutting down
 
 `shutdown -p` (or `poweroff`) powers the machine off, `shutdown -r`
 (or `reboot`) restarts it, and `shutdown -h` halts it.  Each asks

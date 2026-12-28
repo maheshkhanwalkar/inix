@@ -1,0 +1,34 @@
+.brief writes the cores of processes that crash
+.usage coredumpd [-d directory]
+coredumpd writes the core of a process that dies of a signal that
+dumps core (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGQUIT,
+SIGTRAP, SIGSYS, SIGXCPU, SIGXFSZ) to /var/crash/NAME.PID.core: its
+memory and its threads' registers, as an ELF core file that LLDB and
+gdb read (the layout is Linux's).
+	$ ulimit -c unlimited
+	$ ./prog
+	Segmentation fault (core dumped)
+	$ lldb ./prog -c /var/crash/prog.42.core
+Only processes with a core limit dump core: ulimit -c (sh(1)) sets it,
+in KiB, for the shell and what it starts; none is the default.  A core
+is at most that long, cut short if need be.  Memory the process never
+touched is holes in the file, which take no room on the disk.
+
+The kernel freezes such a process rather than end it, and tells
+coredumpd, which reads it and then lets it die; its parent then sees
+it killed by its signal, with its core dumped (WCOREDUMP).  The core is
+the process's user's, mode 0600, or root's if the process changed its
+credentials since it began.  Each is logged, to the daemon facility
+(syslogd(8)):
+	Dec 28 12:00:00 inix coredumpd[40]: prog[42] (uid 1000): Segmentation
+	    fault at 0x0: core dumped to /var/crash/prog.42.core (180 KiB)
+A core there already for that name and process id is replaced; old
+ones stay until removed.
+
+/etc/rc starts coredumpd, in the background.  There is one at a time;
+the processes frozen for it die without a core if it goes.  The file
+system servers it writes through must have no core limit (init gives
+none), or a crash of one would wait on itself.
+.opt -d directory
+Write the cores here instead of /var/crash.
+.see sh(1) syslogd(8)

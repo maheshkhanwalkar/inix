@@ -53,7 +53,8 @@ sbin/groupdel_SRCS := sbin/groupdel/groupdel.c sbin/accounts/db.c
 PROGS-$(CONFIG_SRV_INET) += sbin/ntpdate
 sbin/ntpdate_SRCS := sbin/ntpdate/ntpdate.c
 
-# The log, and jobs at times.
-PROGS += sbin/syslogd sbin/cron
+# The log, jobs at times, and processes' cores.
+PROGS += sbin/syslogd sbin/cron sbin/coredumpd
 sbin/syslogd_SRCS := sbin/syslogd/syslogd.c
 sbin/cron_SRCS := sbin/cron/cron.c sbin/cron/tab.c
+sbin/coredumpd_SRCS := sbin/coredumpd/coredumpd.c

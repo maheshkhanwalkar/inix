@@ -19,10 +19,13 @@ mount -u / || echo "/ stays read-only."
 # The rest of /etc/fstab: /boot, the ports' commands in /bin, ...
 mount -a
 
-# The system's log (syslogd(8), /etc/syslog.conf) and jobs at times
-# (cron(8), /etc/crontab and users' crontabs).  The log first, for cron's.
+# The system's log (syslogd(8), /etc/syslog.conf), jobs at times
+# (cron(8), /etc/crontab and users' crontabs), and the cores of
+# processes that crash, for those with a core limit (ulimit -c) in
+# /var/crash (coredumpd(8)).  The log first, for the others'.
 syslogd &
 cron &
+coredumpd &
 
 # What checking the disks said (above), now that there is a log for it.
 if [ -n "$fsck_log" ]; then
