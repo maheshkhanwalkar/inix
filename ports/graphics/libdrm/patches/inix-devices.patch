@@ -1,0 +1,207 @@
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -81,6 +81,21 @@
+ 
+ #include "util_math.h"
+ 
++#ifdef __inix__
++/*
++ * Inix is Linux to the compiler (with musl), but has no /sys: what a
++ * device is (its PCI function) comes from its driver, as on OpenBSD
++ * (DRM_IOCTL_INIX_PCIINFO, <inix/drm.h>), and its nodes are numbered as
++ * on Linux (card<n>, renderD<128 + n>).
++ */
++#include <inix/drm.h>
++#endif
++#if defined(__linux__) && !defined(__inix__)
++#define DRM_SYSFS 1             /* (what a device is, from /sys) */
++#else
++#define DRM_SYSFS 0
++#endif
++
+ #ifdef __DragonFly__
+ #define DRM_MAJOR 145
+ #endif
+@@ -3323,7 +3338,7 @@
+ 
+ static bool drmNodeIsDRM(int maj, int min)
+ {
+-#ifdef __linux__
++#if DRM_SYSFS
+     char path[64];
+     struct stat sbuf;
+ 
+@@ -3411,7 +3426,7 @@
+ 
+ static char *drmGetMinorNameForFD(int fd, int type)
+ {
+-#ifdef __linux__
++#if DRM_SYSFS
+     DIR *sysdir;
+     struct dirent *ent;
+     struct stat sbuf;
+@@ -3496,6 +3511,30 @@
+          id + drmGetMinorBase(type));
+ 
+     return strdup(name);
++#elif defined(__inix__)
++    struct stat sbuf;
++    char name[64];
++    int maj, min, nodetype;
++
++    if (fstat(fd, &sbuf))
++        return NULL;
++
++    maj = major(sbuf.st_rdev);
++    min = minor(sbuf.st_rdev);
++
++    if (!drmNodeIsDRM(maj, min) || !S_ISCHR(sbuf.st_mode))
++        return NULL;
++
++    nodetype = drmGetMinorType(maj, min);
++    if (nodetype == -1 || !drmGetMinorName(type))
++        return NULL;
++
++    snprintf(name, sizeof(name), DRM_DIR_NAME "/%s%d", drmGetMinorName(type),
++             min - drmGetMinorBase(nodetype) + drmGetMinorBase(type));
++    if (access(name, F_OK))
++        return NULL;
++
++    return strdup(name);
+ #else
+     struct stat sbuf;
+     char buf[PATH_MAX + 1];
+@@ -3580,7 +3619,7 @@
+ /* Little white lie to avoid major rework of the existing code */
+ #define DRM_BUS_VIRTIO 0x10
+ 
+-#ifdef __linux__
++#if DRM_SYSFS
+ static int get_subsystem_type(const char *device_path)
+ {
+     char path[PATH_MAX + 1] = "";
+@@ -3620,7 +3659,7 @@
+ 
+ static int drmParseSubsystemType(int maj, int min)
+ {
+-#ifdef __linux__
++#if DRM_SYSFS
+     char path[PATH_MAX + 1] = "";
+     char real_path[PATH_MAX + 1] = "";
+     int subsystem_type;
+@@ -3639,7 +3678,8 @@
+             return DRM_BUS_VIRTIO;
+      }
+     return subsystem_type;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__)
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__) || \
++      defined(__inix__)
+     return DRM_BUS_PCI;
+ #else
+ #warning "Missing implementation of drmParseSubsystemType"
+@@ -3647,7 +3687,7 @@
+ #endif
+ }
+ 
+-#ifdef __linux__
++#if DRM_SYSFS
+ static void
+ get_pci_path(int maj, int min, char *pci_path)
+ {
+@@ -3722,9 +3762,54 @@
+ }
+ #endif
+ 
++#ifdef __inix__
++/*
++ * The driver says, on the device's render node if it has one: an open
++ * of its primary node while no program has it would make us the master
++ * for a moment, which takes the screen from the console.
++ */
++static int drmInixPciInfo(int maj, int min, struct drm_inix_pciinfo *info)
++{
++    int type = drmGetMinorType(maj, min), fd;
++
++    if (type == -1)
++        return -ENODEV;
++    if (type == DRM_NODE_PRIMARY &&
++        drmGetMinorType(maj, min + drmGetMinorBase(DRM_NODE_RENDER)) == DRM_NODE_RENDER) {
++        min += drmGetMinorBase(DRM_NODE_RENDER);
++        type = DRM_NODE_RENDER;
++    }
++
++    fd = drmOpenMinor(min, 0, type);
++    if (fd < 0)
++        return fd;
++
++    if (drmIoctl(fd, DRM_IOCTL_INIX_PCIINFO, info)) {
++        int err = -errno;
++        close(fd);
++        return err;
++    }
++    close(fd);
++    return 0;
++}
++#endif
++
+ static int drmParsePciBusInfo(int maj, int min, drmPciBusInfoPtr info)
+ {
+-#ifdef __linux__
++#ifdef __inix__
++    struct drm_inix_pciinfo pinfo;
++    int ret = drmInixPciInfo(maj, min, &pinfo);
++
++    if (ret)
++        return ret;
++
++    info->domain = pinfo.domain;
++    info->bus = pinfo.bus;
++    info->dev = pinfo.dev;
++    info->func = pinfo.func;
++
++    return 0;
++#elif defined(__linux__)
+     unsigned int domain, bus, dev, func;
+     char pci_path[PATH_MAX + 1], *value;
+     int num;
+@@ -3832,7 +3917,7 @@
+            3 /* length of the node number */;
+ }
+ 
+-#ifdef __linux__
++#if DRM_SYSFS
+ static int parse_separate_sysfs_files(int maj, int min,
+                                       drmPciDeviceInfoPtr device,
+                                       bool ignore_revision)
+@@ -3910,7 +3995,21 @@
+                                  drmPciDeviceInfoPtr device,
+                                  uint32_t flags)
+ {
+-#ifdef __linux__
++#ifdef __inix__
++    struct drm_inix_pciinfo pinfo;
++    int ret = drmInixPciInfo(maj, min, &pinfo);
++
++    if (ret)
++        return ret;
++
++    device->vendor_id = pinfo.vendor_id;
++    device->device_id = pinfo.device_id;
++    device->revision_id = pinfo.revision_id;
++    device->subvendor_id = pinfo.subvendor_id;
++    device->subdevice_id = pinfo.subdevice_id;
++
++    return 0;
++#elif defined(__linux__)
+     if (!(flags & DRM_DEVICE_GET_PCI_REVISION))
+         return parse_separate_sysfs_files(maj, min, device, true);
+ 
+@@ -4915,7 +5014,7 @@
+ 
+ drm_public char *drmGetDeviceNameFromFd2(int fd)
+ {
+-#ifdef __linux__
++#if DRM_SYSFS
+     struct stat sbuf;
+     char path[PATH_MAX + 1], *value;
+     unsigned int maj, min;

@@ -3,6 +3,7 @@
 # programs: modetest, which lists what a card has and sets modes.
 name=libdrm
 version=2.4.134
+revision=1
 comment="Library for the Direct Rendering Manager interface"
 license=MIT
 www=https://gitlab.freedesktop.org/mesa/libdrm
@@ -10,7 +11,10 @@ distfiles="https://dri.freedesktop.org/libdrm/libdrm-$version.tar.xz"
 style=meson
 
 # The core only: no hardware drivers' libraries (there are no drivers
-# for them), no udev, no manual pages (they need docutils).
+# for them), no udev, no manual pages (they need docutils).  Static,
+# but position independent (Meson's), as Mesa's shared libraries link
+# it in.  patches/inix-devices.patch: what a device is (drmGetDevice2)
+# from its driver, as Inix has no /sys.
 meson_args="-Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled \
 	-Dvmwgfx=disabled -Domap=disabled -Dexynos=disabled -Dfreedreno=disabled \
 	-Dtegra=disabled -Dvc4=disabled -Detnaviv=disabled -Dcairo-tests=disabled \
