@@ -57,7 +57,9 @@ it never becomes part of the base tree.
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
+| `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
+| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL and GBM, drawn by the host's GPU (virgl) |
 | `lang/lua` | Lua |
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
@@ -66,6 +68,7 @@ it never becomes part of the base tree.
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
+| `textproc/expat` | the Expat XML parser (a library) |
 
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.

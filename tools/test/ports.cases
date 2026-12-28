@@ -9,12 +9,14 @@ $ ls /local/var/db/pkg | cat
 ^curl$
 ^fossil$
 ^git$
+^kmscube$
 ^less$
 ^libcxx$
 ^libdrm$
 ^libedit$
 ^llvm$
 ^lua$
+^mesa$
 ^ncurses$
 ^onetrue-awk$
 ^openssh$
@@ -239,6 +241,23 @@ $ (sleep 8 | modetest -M virtio_gpu -s 4@1:1024x768 > /tmp/modetest.log 2>&1 &);
 @ gpu 10,10=c0c0c0 1000,10=0000c0
 $ sleep 6; cat /tmp/modetest.log; rm /tmp/modetest.log
 ^setting mode 1024x768-59\.87Hz on connectors 4, crtc 1$
+
+== Mesa (graphics/mesa): kmscube spins its cube with the host's GPU (virgl) (60 s) [gl]
+# OpenGL ES on EGL and GBM, drawn by the host (the renderer says so),
+# shown with DRM's mode setting.  (-N: it does not watch its input.)
+$ kmscube -N -D /dev/dri/card0 > /tmp/kmscube.log 2>&1 &
+$ sleep 3; grep -e version: -e renderer: /tmp/kmscube.log
+^  version: "OpenGL ES 3\.2 Mesa
+^  renderer: "virgl
+# Its clear colour, about the cube.
+@ gpu 10,10=808080 1000,700=808080
+$ kill %1; wait; rm /tmp/kmscube.log
+# A thousand frames, and an end.
+$ kmscube -N -D /dev/dri/card0 -c 1000 > /dev/null; echo status $?
+^status 0$
+# The console's again.
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
 
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
 $ pkg-config --version; pkg-config --cflags --libs zlib

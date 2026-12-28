@@ -28,7 +28,8 @@ ports' own libraries are static), and configure scripts work with
 `--host`.
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
-    make host-tools             CMake, Meson and Ninja (for ports that use them;
+    make host-tools             CMake, Meson and Ninja, and Python's Mako,
+                                PyYAML and packaging (for ports that use them;
                                 made when such a port is built, if not there)
 
 The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
@@ -151,8 +152,18 @@ package removes the one of its name installed before.
   links one statically (`devel/llvm` is).  The ports' libraries are
   static (`--disable-shared` and the like), so `devel/pkgconf`'s
   `pkg-config` gives the flags for linking statically (with a library's
-  own libraries) without `--static`.  `dlopen` works, but no port has a
-  shared library to open yet.
+  own libraries) without `--static`.  But for `devel/libcxx`'s
+  `libc++.so.1` and `graphics/mesa`'s libraries (`libEGL`, `libGLESv2`
+  and `libgbm`, and the `libgallium` they share), which are shared: a
+  static library linked into one must be position independent
+  (`--with-pic`, as `textproc/expat`'s is).  `libgbm` opens its backend,
+  `/local/lib/gbm/dri_gbm.so`, with `dlopen`.
+- Graphics: `graphics/libdrm` finds the virtio GPU without Linux's
+  `/sys` (`patches/inix-devices.patch`: the driver says where it is on
+  PCI, `DRM_IOCTL_INIX_PCIINFO`), and `graphics/mesa` draws with the
+  host's GPU (virgl) through EGL and GBM, as `graphics/kmscube` shows.
+  It needs QEMU's `virtio-gpu-gl-pci` (`make run` and `make test` use it
+  when the host has a render node, `/dev/dri/renderD128`).
 - musl has Linux's `eventfd`, `signalfd`, `timerfd` and `inotify`, which
   Inix has not (`Mk/config.site` says so to configure scripts); `epoll`
   works.
