@@ -880,7 +880,9 @@ static struct fs_ops ext2fs_ops, writable_ops;
 /*
  * mount -u: mounted read-only, made writable in place.  A journal
  * replayed in memory (bdev_overlay) is replayed onto the disk, which
- * then holds what the overlay did, and so do the caches.
+ * then holds what the overlay did, and so do the caches.  Not while
+ * damage is noted (fsck.ext2 left errors, say): the root stays
+ * read-only after a boot whose check could not repair it.
  */
 static int e_remount(void)
 {
@@ -888,6 +890,11 @@ static int e_remount(void)
 
 	if (unwritable())
 		return -EROFS;
+	if (sb.state & STATE_ERROR) {
+		fprintf(stderr, "ext2fs: %s: damage was found on it: check it first (fsck.ext2 -y)\n",
+			device);
+		return -EROFS;          /* (EUCLEAN, but musl has no words for it) */
+	}
 	if ((r = bdev_claim(&dev)) < 0)
 		return r;
 	if (replayed_in_memory) {
