@@ -283,6 +283,28 @@ static bool file_get(uint64_t badge, struct open_file *f, bool close)
 	return found;
 }
 
+int fs_device_file(struct fs_node *n, int flags, void *state)
+{
+	int64_t badge = file_new(n, flags, true, state);
+	if (badge < 0)
+		return badge;
+	int h = sys_handle_dup_watched(endpoint, badge);
+	if (h < 0) {
+		struct open_file f;
+		file_get(badge, &f, true);
+	}
+	return h;
+}
+
+void *fs_device_state(int h)
+{
+	uint64_t badge;
+	struct open_file f;
+	if (sys_handle_badge(endpoint, h, &badge) < 0 || !file_get(badge, &f, false))
+		return NULL;
+	return f.device ? f.state : NULL;
+}
+
 /* --------------------------------------------------------- permissions */
 
 #define MAY_READ  4

@@ -39,7 +39,10 @@
  * release is called when the last handle to the open file goes.  A
  * driver's own threads (one waiting for the device's interrupts, say)
  * call fs_notify to have notify called, with the requests, as one: so
- * the device's state is changed alone, as by a request.
+ * the device's state is changed alone, as by a request.  A request may
+ * make another open file, for the caller (fs_device_file: a DRM
+ * buffer's dma-buf), and know one of its files when a request hands
+ * it back (fs_device_state).
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -129,6 +132,17 @@ const struct cred *fs_caller(void);
 #define FS_UNHANDLED (LONG_MIN + 1)
 
 #define COMMIT_SECONDS 5               /* the longest a change waits for its commit */
+
+/*
+ * In a device's request: a new open file of node (flags: O_ACCMODE),
+ * whose state is 'state', released by release when it is closed: a
+ * handle to it, for the reply to move to the caller (IPC_TAG_HANDLE),
+ * or -errno (and the state is still the caller's).
+ */
+int fs_device_file(struct fs_node *node, int flags, void *state);
+
+/* The state of the open device file of ours that handle h reaches (one a request carried), or NULL. */
+void *fs_device_state(int h);
 
 /* Have notify called (above), from any thread; before fs_serve has started, nothing. */
 void fs_notify(void);

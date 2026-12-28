@@ -271,6 +271,9 @@ static inline long sys_proc_setns(int h)
 { return __inix_syscall1(SYS_proc_setns, h); }
 static inline long sys_proc_ns(int pid, int ep, uint64_t *badge)
 { return __inix_syscall3(SYS_proc_ns, pid, ep, (long)badge); }
+/* The badge of a handle we were given, if it is to ep (ours): -ENOENT if not. */
+static inline long sys_handle_badge(int ep, int h, uint64_t *badge)
+{ return __inix_syscall3(SYS_handle_badge, ep, h, (long)badge); }
 
 /* Futexes: <sys/futex.h>. */
 static inline long sys_futex(volatile uint32_t *addr, int op, uint32_t val, long timeout_or_n,

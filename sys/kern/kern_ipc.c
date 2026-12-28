@@ -319,6 +319,26 @@ long sys_proc_ns(struct trap_frame *f)
 	return copyout(&badge, (void *)frame_arg(f, 2), sizeof(badge)) ? -EFAULT : 0;
 }
 
+/*
+ * (endpoint, handle, uint64_t *badge): which of its badges a handle we
+ * were given carries, if it is to an endpoint of ours.  So a server
+ * knows a thing of its own when a client hands it back (a file it
+ * served, given to another of its requests: a DRM buffer's dma-buf).
+ */
+long sys_handle_badge(struct trap_frame *f)
+{
+	struct endpoint *ep = get_endpoint(frame_arg(f, 0), NULL);
+	uint64_t badge;
+
+	if (!ep)
+		return -EBADF;
+	if (ep->ep_owner != curproc)
+		return -EPERM;
+	if (handle_get(curproc, frame_arg(f, 1), KOBJ_ENDPOINT, &badge) != &ep->ep_kobj)
+		return -ENOENT;
+	return copyout(&badge, (void *)frame_arg(f, 2), sizeof(badge)) ? -EFAULT : 0;
+}
+
 /* --------------------------------------------------------------- transfer */
 
 /*

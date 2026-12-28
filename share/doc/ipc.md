@@ -196,6 +196,12 @@ A *weak* copy (`handle_dup` with `HANDLE_WEAK`) is not counted: it
 reaches the object while it lasts, without keeping it.  The VFS holds
 the files it shows at a path (a session's `/dev/tty`) this way.
 
+A client may hand a server back a handle the server made, in a request:
+a graphics driver's buffer, shared as a file (a dma-buf), given to
+another of its clients.  The server asks which of its badges the handle
+carries (`handle_badge(ep, h, &badge)`: only for a handle to an
+endpoint of its own, else `ENOENT`), and so knows the thing it named.
+
 ## 12.7. Credentials and large data
 
 A server asks who is calling with `sys_ipc_cred(token, &cred)`: the
