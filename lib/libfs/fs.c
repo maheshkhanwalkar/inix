@@ -72,6 +72,8 @@ struct open_file {
 
 static const struct fs_ops *ops;
 static int endpoint;
+static bool serving;                    /* endpoint is set (atomic) */
+#define NOTIFY_DEVICE   (1ull << 62)    /* fs_notify's (bit 0 is the locks', lock.c) */
 static struct open_file *files;         /* (files_lock) */
 static size_t nfiles;
 static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -970,7 +972,9 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
 		if (req->w[0] & IPC_NOTIFY_RELEASED)
 			released();
-		if (req->w[0] & ~IPC_NOTIFY_RELEASED)
+		if ((req->w[0] & NOTIFY_DEVICE) && ops->notify)
+			ops->notify();
+		if (req->w[0] & ~(IPC_NOTIFY_RELEASED | NOTIFY_DEVICE))
 			lock_reap();    /* a process holding (or waiting for) a lock died */
 		return 0;
 	}
@@ -1046,12 +1050,19 @@ static void worker(void *arg)
 	server_run(endpoint, buf, IPC_MAX_BULK, request);
 }
 
+void fs_notify(void)
+{
+	if (__atomic_load_n(&serving, __ATOMIC_ACQUIRE))
+		ipc_notify(endpoint, NOTIFY_DEVICE);
+}
+
 void fs_serve(const struct fs_ops *fs_ops)
 {
 	ops = fs_ops;
 	endpoint = sys_endpoint_create();
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		exit(1);
+	__atomic_store_n(&serving, true, __ATOMIC_RELEASE);
 	if (ops->sync && thread_create(committer, NULL, 0) < 0)
 		commit.each = true;
 	worker(NULL);

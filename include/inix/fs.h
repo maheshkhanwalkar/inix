@@ -36,7 +36,10 @@
  * and answers those it knows: FILE_IOCTL, FILE_MAP, FILE_POLL, its own
  * FILE_READ; it returns FS_UNHANDLED for the rest, which libfs answers as
  * for any file.  It may answer later (SERVER_DEFER, <inix/server.h>).
- * release is called when the last handle to the open file goes.
+ * release is called when the last handle to the open file goes.  A
+ * driver's own threads (one waiting for the device's interrupts, say)
+ * call fs_notify to have notify called, with the requests, as one: so
+ * the device's state is changed alone, as by a request.
  */
 #ifndef _INIX_FS_H_
 #define _INIX_FS_H_
@@ -110,6 +113,7 @@ struct fs_ops {
 	int (*open)(struct fs_node *node, int flags, const struct cred *cr, void **file);
 	long (*request)(void *file, struct ipc_msg *req, void *buf, struct ipc_msg *reply);
 	void (*release)(void *file);
+	void (*notify)(void);           /* fs_notify was called */
 
 	bool concurrent;                /* looking requests may run together (above) */
 };
@@ -125,6 +129,9 @@ const struct cred *fs_caller(void);
 #define FS_UNHANDLED (LONG_MIN + 1)
 
 #define COMMIT_SECONDS 5               /* the longest a change waits for its commit */
+
+/* Have notify called (above), from any thread; before fs_serve has started, nothing. */
+void fs_notify(void);
 
 /* Announce ourselves to our parent and serve forever. */
 void fs_serve(const struct fs_ops *ops) __attribute__((noreturn));

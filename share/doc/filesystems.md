@@ -124,7 +124,8 @@ type of its own:
   whether one is due now: optional;
 - `concurrent`: a flag, set if lookups and reads may run in several
   threads at once;
-- `open`, `request` and `release`, for devices (below): optional.
+- `open`, `request`, `release` and `notify`, for devices (below):
+  optional.
 
 It then calls `fs_serve(&ops)`, and libfs does the rest:
 
@@ -177,9 +178,11 @@ It then calls `fs_serve(&ops)`, and libfs does the rest:
   `write` operation).  Every request on the open file goes to
   `request` first, handle and all, which answers those it knows
   (`FILE_IOCTL`, `FILE_MAP`, `FILE_POLL`, its own `FILE_READ`, perhaps
-  later, with `SERVER_DEFER`) and returns `FS_UNHANDLED` for the rest, which
-  libfs answers as for any file.  `release` is called when the open
-  file goes.
+  later, with `SERVER_DEFER`) and returns `FS_UNHANDLED` for the rest,
+  which libfs answers as for any file.  `release` is called when the
+  open file goes.  A thread of the driver's own (one taking the
+  device's interrupts) calls `fs_notify` to have `notify` called with
+  the requests, as one of them: so the device's state changes alone.
 
 ## 15.5. The caches
 
