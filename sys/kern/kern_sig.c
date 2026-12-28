@@ -21,6 +21,7 @@
  * calls, wait) and are interrupted are made again (td_restart) if the
  * handler asks for it with SA_RESTART, or if no handler ran at all.
  */
+#include <sys/core.h>
 #include <sys/errno.h>
 #include <sys/kernel.h>
 #include <sys/machdep.h>
@@ -48,13 +49,23 @@ static bool ignored(const struct proc *p, int sig)
 	       (h == SIG_IGN || (h == SIG_DFL && (HARMLESS & sigbit(sig))));
 }
 
+/*
+ * p dies of sig (sent as ki; td: a thread it hit, or NULL): frozen first
+ * for its core to be dumped, if it is to be.
+ */
+static void killed(struct proc *p, struct thread *td, int sig, const struct ksiginfo *ki)
+{
+	if (!core_begin(p, td, sig, ki))
+		proc_exit(p, W_EXITCODE(0, sig));
+}
+
 /* The default action of a signal that does something: stop, or terminate. */
-static void act(struct proc *p, int sig)
+static void act(struct proc *p, struct thread *td, int sig, const struct ksiginfo *ki)
 {
 	if (STOPS & sigbit(sig))
 		proc_stop(p, sig);
 	else
-		proc_exit(p, W_EXITCODE(0, sig));
+		killed(p, td, sig, ki);
 }
 
 /*
@@ -132,6 +143,8 @@ static void sendsig(struct proc *p, struct thread *target, int sig, const struct
 
 	if (p == &proc0 || (p->p_flags & (P_EXITING | P_ZOMBIE)))
 		return;
+	if ((p->p_flags & P_DUMPING) && sig != SIGKILL)
+		return;                 /* (frozen: <sys/core.h>) */
 	if (sig == SIGCONT) {
 		proc_continue(p);
 		cancel_pending(p, STOPS);
@@ -143,7 +156,7 @@ static void sendsig(struct proc *p, struct thread *target, int sig, const struct
 	if (td && !awaited && ignored(p, sig))
 		return;
 	if ((UNCATCHABLE & sigbit(sig)) || (sa->sa_handler == SIG_DFL && td && !awaited)) {
-		act(p, sig);
+		act(p, td, sig, ki);
 		return;
 	}
 	if (target) {
@@ -178,13 +191,16 @@ bool trapsignal(struct thread *td, int sig, int code, uintptr_t addr)
 {
 	struct proc *p = td->td_proc;
 	void (*h)(int) = p->p_sigacts[sig].sa_handler;
+	struct ksiginfo ki = { .code = code, .addr = addr };
 
+	if (p->p_flags & P_DUMPING)
+		return true;            /* (another thread's fault froze it: this one waits) */
 	if (h != SIG_DFL && h != SIG_IGN && !(td->td_sigmask & sigbit(sig))) {
 		td->td_sigpending |= sigbit(sig);       /* taken right away, by td */
-		td->td_siginfo[sig] = (struct ksiginfo){ .code = code, .addr = addr };
+		td->td_siginfo[sig] = ki;
 		return true;
 	}
-	proc_exit(p, W_EXITCODE(0, sig));
+	killed(p, td, sig, &ki);
 	return false;
 }
 
@@ -239,7 +255,7 @@ void postsig(void)
 	if (ignored(p, sig))
 		return;
 	if (sa->sa_handler == SIG_DFL) {
-		act(p, sig);
+		act(p, td, sig, &ki);
 		return;
 	}
 	/* An interrupted call is made again after the handler, if it asks. */
@@ -251,7 +267,7 @@ void postsig(void)
 	/* The handler returns to the mask before sigsuspend changed it. */
 	siginfo_t si = siginfo_of(sig, &ki);
 	if (cpu_sendsig(td, sig, sa, td->td_oldmask_set ? td->td_oldmask : td->td_sigmask, &si) < 0) {
-		proc_exit(p, W_EXITCODE(0, SIGSEGV));   /* no room on its stack */
+		killed(p, td, SIGSEGV, &(struct ksiginfo){ .code = SI_KERNEL });  /* no room on its stack */
 		return;
 	}
 	td->td_oldmask_set = false;

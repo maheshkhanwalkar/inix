@@ -19,6 +19,7 @@ kern-y += sys/kern/kern_random.c
 kern-y += sys/kern/kern_resource.c
 kern-y += sys/kern/kern_sched.c
 kern-y += sys/kern/kern_sig.c
+kern-y += sys/kern/kern_core.c
 kern-y += sys/kern/kern_syscall.c
 kern-y += sys/kern/kern_thread.c
 kern-y += sys/kern/subr_kmem.c

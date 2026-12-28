@@ -102,6 +102,9 @@ struct thread {
 #define P_CLOCK    0x80             /* may change the time of day (SPAWN_CLOCK) */
 #define P_EXEC     0x100            /* a thread execs: the others are dying */
 #define P_VFORK    0x200            /* a vfork child, on its parent's memory */
+#define P_DUMPING  0x400            /* frozen, for its core to be dumped (<sys/core.h>) */
+#define P_CORETAKEN 0x800           /* ... and the dumper has it */
+#define P_CREDCHANGED 0x1000        /* its credentials changed since it exec'd */
 
 /* An endpoint to notify when a process exits (proc_watch, ipc_watch). */
 struct proc_watch {
@@ -158,6 +161,9 @@ struct proc {
 	struct threadq p_lastq;         /* our thread in exec, until it is the only one */
 	struct threadq p_vforkq;        /* P_VFORK: our parent's thread, until we let go */
 	int p_stopsig;                  /* what stopped us */
+	int p_coresig;                  /* P_DUMPING: what we die of, */
+	struct ksiginfo p_coreinfo;     /* ... sent as this, */
+	uint32_t p_coretid;             /* ... hitting this thread (0: none) */
 	struct threadq p_callers;       /* IPC callers waiting for our reply */
 	struct cred p_cred;             /* who the process acts for */
 	struct domain *p_domain;        /* (counted; p_cred.domain is its id) */

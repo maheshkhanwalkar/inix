@@ -61,7 +61,7 @@ long sys_fork(struct trap_frame *f)
 		return -EINVAL;
 	if ((err = domain_proc_check(parent->p_domain)) || (err = res_thread_check(parent)))
 		return err;
-	struct proc *p = proc_create(parent->p_name, parent->p_flags & (P_DRIVER | P_CLOCK));
+	struct proc *p = proc_create(parent->p_name, parent->p_flags & (P_DRIVER | P_CLOCK | P_CREDCHANGED));
 	if (!p)
 		return -ENOMEM;
 	memcpy(p->p_sigacts, parent->p_sigacts, sizeof(p->p_sigacts));

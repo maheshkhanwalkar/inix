@@ -9,6 +9,7 @@
  * address space is torn down only when the last thread is gone, because
  * until then threads on other CPUs may still be running on it.
  */
+#include <sys/core.h>
 #include <sys/errno.h>
 #include <sys/kmem.h>
 #include <sys/kobj.h>
@@ -168,6 +169,7 @@ void proc_exit(struct proc *p, int status)
 	p->p_flags |= P_EXITING;
 	p->p_status = status;
 	proc_timers_clear(p, true);
+	core_dumper_exit(p);
 
 	struct thread *td;
 	LIST_FOREACH(td, &p->p_threads, td_plist)

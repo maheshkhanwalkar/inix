@@ -97,6 +97,8 @@ static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
  */
 static inline long sys_vm_map_copy(int h, uint64_t offset, size_t size, int prot, void *addr)
 { return __inix_syscall6(SYS_vm_map_copy, h, offset, size, prot, (long)addr, 0); }
+static inline long sys_core(int op, int h, void *p, size_t n, uint64_t addr)
+{ return __inix_syscall6(SYS_core, op, h, (long)p, n, addr, 0); }
 
 /* Copy out of, or into, the object (a discardable one's way in: -ENOENT if a page was taken back). */
 static inline long sys_memobj_read(int h, uint64_t offset, void *buf, size_t len)

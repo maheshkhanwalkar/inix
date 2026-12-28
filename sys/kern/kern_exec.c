@@ -231,6 +231,7 @@ static long exec_self(struct trap_frame *f, const struct spawn_args *a, const ch
 	}
 
 	p->p_ns = 0;                            /* (the program says which, if any) */
+	p->p_flags &= ~P_CREDCHANGED;           /* (its memory is all new) */
 	proc_timers_clear(p, false);
 	for (int sig = 1; sig < NSIG; sig++)
 		if (p->p_sigacts[sig].sa_handler != SIG_IGN)

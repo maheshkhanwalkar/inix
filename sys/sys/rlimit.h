@@ -15,6 +15,8 @@
  *   RLIMIT_NPROC   threads of its user (each process has one at least),
  *                  as on Linux: a new one past it fails with EAGAIN.
  *                  Not the machine's root.
+ *   RLIMIT_CORE    the core dumped as it dies (<sys/core.h>): 0, none
+ *                  (the kernel's default); the dumper holds it to it
  *
  * and libc to RLIMIT_NOFILE.  The others are kept, not enforced.
  *

@@ -1,4 +1,5 @@
 /* Signal delivery on amd64 (see kern_sig.c and <machine/signal.h>). */
+#include <sys/core.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/signalvar.h>
@@ -124,4 +125,29 @@ int cpu_sigreturn(struct trap_frame *f, sigset_t *mask)
 	f->error = 0;
 	*mask = uc.uc_sigmask;
 	return 0;
+}
+
+/*
+ * A thread's registers for its core (<sys/core.h>): Linux's struct
+ * user_regs_struct and its FXSAVE image, which a thread not running has
+ * saved (cpu_switch).
+ */
+void cpu_core_thread(struct thread *td, struct core_thread *ct)
+{
+	const struct trap_frame *f = td->td_frame;
+	uint64_t regs[] = {
+		f->r15, f->r14, f->r13, f->r12, f->rbp, f->rbx, f->r11, f->r10,
+		f->r9, f->r8, f->rax, f->rcx, f->rdx, f->rsi, f->rdi,
+		f->vector == VEC_SYSCALL ? f->rax : ~0ul,      /* orig_rax: the call, if in one */
+		f->rip, f->cs, f->rflags, f->rsp, f->ss,
+		td->td_md.md_fsbase, 0,                         /* fs_base, gs_base */
+		0, 0, 0, 0,                                     /* ds, es, fs, gs */
+	};
+	_Static_assert(sizeof(regs) / sizeof(regs[0]) <= CORE_NREGS, "core regs");
+	_Static_assert(sizeof(td->td_md.md_fpu) <= CORE_FPSIZE, "core fp");
+	memcpy(ct->regs, regs, sizeof(regs));
+	ct->nregs = sizeof(regs) / sizeof(regs[0]);
+	memcpy(ct->fp, td->td_md.md_fpu, sizeof(td->td_md.md_fpu));
+	ct->fpsize = sizeof(td->td_md.md_fpu);
+	ct->tls = td->td_md.md_fsbase;
 }

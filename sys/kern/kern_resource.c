@@ -200,5 +200,8 @@ void res_set_cred(struct proc *p, const struct cred *cr)
 		uid_count(p->p_cred.uid, -p->p_nthreads);
 		uid_count(cr->uid, p->p_nthreads);
 	}
+	/* Its memory may have what its old self could see: its core is root's. */
+	if (p->p_cred.uid != cr->uid || p->p_cred.gid != cr->gid)
+		p->p_flags |= P_CREDCHANGED;
 	p->p_cred = *cr;
 }

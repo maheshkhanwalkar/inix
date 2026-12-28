@@ -1,12 +1,14 @@
 /*
  * Status as SYS_wait returns it: the exit code in bits 8-15, or the
- * signal that terminated the process in bits 0-6; or, for a stopped
+ * signal that terminated the process in bits 0-6 (and 0x80 if its core
+ * was dumped: <sys/core.h>); or, for a stopped
  * one, 0x7f and the signal that stopped it in bits 8-15.
  */
 #ifndef _SYS_WAIT_H_
 #define _SYS_WAIT_H_
 
 #define W_EXITCODE(code, sig) (((code) & 0xff) << 8 | (sig))
+#define WCOREFLAG   0x80                /* (with a signal) its core was dumped */
 
 #define W_STOPCODE(sig)       ((sig) << 8 | 0x7f)
 

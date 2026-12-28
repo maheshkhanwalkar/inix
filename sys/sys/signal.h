@@ -7,7 +7,8 @@
  * a process's is taken by any of its threads that does not block it, on
  * its way back to user mode, and a thread waiting in the kernel stops
  * waiting (EINTR).  Each signal is ignored, caught by a handler, or has
- * its default action: terminating the process; nothing (SIGCHLD,
+ * its default action: terminating the process (and for some, such as
+ * SIGSEGV and SIGABRT, dumping its core: <sys/core.h>); nothing (SIGCHLD,
  * SIGCONT, SIGURG, SIGWINCH); or stopping it (SIGSTOP, SIGTSTP, SIGTTIN,
  * SIGTTOU), until SIGCONT, which always continues a stopped process.
  * SIGKILL and SIGSTOP cannot be caught, ignored or blocked.  A signal

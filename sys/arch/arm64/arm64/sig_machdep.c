@@ -1,4 +1,5 @@
 /* Signal delivery on arm64 (see kern_sig.c and <machine/signal.h>). */
+#include <sys/core.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/signalvar.h>
@@ -96,4 +97,25 @@ int cpu_sigreturn(struct trap_frame *f, sigset_t *mask)
 	f->spsr = (f->spsr & ~PSR_NZCV) | (sc->pstate & PSR_NZCV);
 	*mask = uc.uc_sigmask;
 	return 0;
+}
+
+/*
+ * A thread's registers for its core (<sys/core.h>): x0 - x30, sp, pc and
+ * pstate, then its FP/SIMD registers, which a thread not running has
+ * saved (cpu_switch), as Linux's struct user_fpsimd_state.
+ */
+void cpu_core_thread(struct thread *td, struct core_thread *ct)
+{
+	const struct trap_frame *f = td->td_frame;
+
+	_Static_assert(31 + 3 <= CORE_NREGS, "core regs");
+	_Static_assert(sizeof(td->td_md.md_fpu) <= CORE_FPSIZE, "core fp");
+	memcpy(ct->regs, f->x, sizeof(f->x));
+	ct->regs[31] = f->sp;
+	ct->regs[32] = f->elr;
+	ct->regs[33] = f->spsr;
+	ct->nregs = 34;
+	memcpy(ct->fp, &td->td_md.md_fpu, sizeof(td->td_md.md_fpu));
+	ct->fpsize = sizeof(td->td_md.md_fpu);
+	ct->tls = td->td_md.md_tpidr;
 }

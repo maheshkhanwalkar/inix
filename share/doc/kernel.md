@@ -437,7 +437,7 @@ smaller device resources.  Chapter 12 shows how servers use badges.
 
 ## 11.9. System calls
 
-There are 77 system calls (`sys/sys/syscall.h`).  Each handler lives
+There are 89 system calls (`sys/sys/syscall.h`).  Each handler lives
 with what it works on, and `sys/sys/sysproto.h` says where.  Handlers
 get the trap frame, fetch their arguments with `frame_arg`, and copy
 user memory with `copyin` and `copyout`.  The return value is a result
@@ -452,7 +452,7 @@ or a negative errno.
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |
 | credentials and limits | `getcred`, `setcred`, `rlimit`, `domain_info`, `cputime` |
-| signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack` |
+| signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack`, `core` (core dumps) |
 | time | `clock`, `realtime`, `clock_adjust`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
 | the log | `klog_write`, `klog_read`, `klog_watch`, `klog_level` |
 | other | `futex`, `getrandom`, `sysinfo`, `reboot` |
@@ -635,6 +635,14 @@ fits unchanged (`sys/sys/signal.h`, `sys/kern/kern_sig.c`).
 - **Interrupted IPC.**  A signal never makes a server do something
   twice: an interrupted call that a server is already working on waits
   for the server to answer it or set it aside first (Chapter 12).
+- **Core dumps.**  The kernel writes no files, so a process dying of a
+  signal that dumps core, with a core limit, is frozen instead (its
+  threads wait in `userret`, taking no signal but `SIGKILL`) and the
+  dumper is told (`kern_core.c`, `<sys/core.h>`).  The dumper,
+  `coredumpd`, reads its regions, registers and memory with `core`,
+  untouched pages as zeroes without making them, writes the file, and
+  ends it with `WCOREFLAG` in its status.  If the dumper exits, the
+  processes frozen for it die as they would have.
 
 ## 11.15. Futexes
 

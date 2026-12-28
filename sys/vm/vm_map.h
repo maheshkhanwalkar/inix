@@ -148,7 +148,14 @@ int vm_fault(struct vmspace *vs, vaddr_t va, int access);
  * or -ENOMEM if a page touched for the first time cannot be had.
  */
 int vm_copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len);
-/* The same, but may write to read-only memory (loading programs). */
+/*
+ * Copy from another space without changing it, for a core dump: pages
+ * never touched are zeroes, as they would be (they are not made), and
+ * device memory is not read (-EACCES).
+ */
+int vm_copy_core(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
+		 size_t len);
+/* The same as vm_copy, but may write to read-only memory (loading programs). */
 int vm_copy_init(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
 		 size_t len);
 

@@ -173,8 +173,9 @@ void thread_exit(void)
 
 /*
  * Work to do before returning to user mode: take a signal, die, or wait
- * while the process is stopped (taking signals that come meanwhile).  A
- * system call interrupted with no handler run is made again.
+ * while the process is stopped (taking signals that come meanwhile) or
+ * frozen for its core to be dumped (taking none).  A system call
+ * interrupted with no handler run is made again.
  */
 void userret(void)
 {
@@ -184,11 +185,12 @@ void userret(void)
 	if (td->td_cpucheck)
 		rlimit_cpu(td);                 /* may send SIGXCPU or SIGKILL */
 	for (;;) {
-		if (!td->td_killed && ((p->p_sigpending | td->td_sigpending) & ~td->td_sigmask))
-			postsig();      /* may terminate or stop the process */
+		if (!td->td_killed && !(p->p_flags & P_DUMPING) &&
+		    ((p->p_sigpending | td->td_sigpending) & ~td->td_sigmask))
+			postsig();      /* may terminate, stop or freeze the process */
 		if (td->td_killed)
 			thread_exit();
-		if (!(p->p_flags & P_STOPPED))
+		if (!(p->p_flags & (P_STOPPED | P_DUMPING)))
 			break;
 		sched_wait(&p->p_stopq);        /* until SIGCONT, or death */
 	}

@@ -653,6 +653,33 @@ int vm_copy_init(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t 
 	return copy(dst, dva, src, sva, len, false);
 }
 
+int vm_copy_core(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva, size_t len)
+{
+	static const char zeroes[PAGE_SIZE];
+
+	while (len) {
+		struct vm_region *r = sva < USER_TOP ? region_find(src, sva) : NULL;
+		paddr_t pa;
+		const char *page = zeroes;
+		if (!r)
+			return -EFAULT;
+		if (r->r_type == VMR_PHYS || r->r_type == VMR_DMA)
+			return -EACCES;
+		/* Mapped, or a copy's page of its object not read yet; else zeroes. */
+		if (pmap_extract(src->vs_pmap, sva, &pa, NULL) ||
+		    (pa = obj_page(r, ALIGN_DOWN(sva, PAGE_SIZE))))
+			page = phys_to_virt(ALIGN_DOWN(pa, PAGE_SIZE));
+		size_t off = sva & (PAGE_SIZE - 1), n = MIN(len, PAGE_SIZE - off);
+		int err = vm_copy(dst, dva, NULL, (vaddr_t)(page + off), n);
+		if (err)
+			return err;
+		dva += n;
+		sva += n;
+		len -= n;
+	}
+	return 0;
+}
+
 int copyin(const void *uaddr, void *kaddr, size_t len)
 {
 	return vm_copy(NULL, (vaddr_t)kaddr, curproc->p_vmspace, (vaddr_t)uaddr, len);
