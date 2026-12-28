@@ -69,8 +69,9 @@
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
 				   w2: start, w3: length (0: to the end) */
 #define FILE_SEEK       0x020b  /* w0: offset, w1: SEEK_SET, _CUR or _END -> the position */
-#define FILE_MAP        0x020c  /* w0: offset, w1: length, w2: PROT_READ | PROT_WRITE ->
-				   w3: a memory object, w1: where offset is in it */
+#define FILE_MAP        0x020c  /* w0: offset, w1: length, w2: PROT_READ | PROT_WRITE
+				   (| FILE_MAP_COPY) -> w3: a memory object, w1: where
+				   offset is in it */
 
 /*
  * IO_NOWAIT (O_NONBLOCK): a read or write that would wait fails with
@@ -129,7 +130,14 @@
  * was asked for and allowed.  The offset in it is page aligned.  Files
  * whose server does not understand it (ENOSYS) are copied instead,
  * where a copy will do: mapped privately, or read only.
+ *
+ * With FILE_MAP_COPY, the object is to be copied (vm_map_copy): a
+ * read-only handle to the file's contents as they are now, which no
+ * later write changes.  So a disk file's server (libfs) gives the
+ * object for every process mapping a program or library, which share
+ * its pages; it answers nothing else.
  */
+#define FILE_MAP_COPY   0x100
 
 /* FILE_IOCTL requests. */
 #define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */

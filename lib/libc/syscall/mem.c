@@ -3,8 +3,12 @@
  *
  * Anonymous memory and memfds (memory objects, shared) map directly; a
  * private mapping of another file is a copy of its contents, which is
- * what it would be once written to anyway.  There is no program break:
- * malloc maps what it needs.
+ * what it would be once written to anyway.  Where the file's server
+ * gives its contents as a memory object (FILE_MAP_COPY: a disk file's),
+ * the copy is the kernel's, copy on write (vm_map_copy), and the pages
+ * not written are shared with everyone mapping the file: programs'
+ * text, libraries.  Otherwise it is read in.  There is no program
+ * break: malloc maps what it needs.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +40,26 @@ static long file_map(struct ofile *of, off_t off, size_t len, int prot)
 	if (!(m.tag & IPC_TAG_HANDLE))
 		return -EIO;
 	r = sys_vm_map_obj(m.w[3], m.w[1], len, prot & (PROT_READ | PROT_WRITE));
+	sys_handle_close(m.w[3]);       /* (the mapping keeps it) */
+	return r;
+}
+
+/*
+ * A copy of [off, off + len) of a file, copy on write, at 'at' if not
+ * NULL: if the file's server gives its contents as an object (else
+ * -ENOSYS, or another error: it is read in instead).
+ */
+static long file_copy(struct ofile *of, void *at, off_t off, size_t len, int prot)
+{
+	struct ipc_msg m = { .tag = FILE_MAP, .w = { off, len, PROT_READ | FILE_MAP_COPY } };
+	long r = ipc_rpc(of->handle, &m);
+	if (r < 0)
+		return r;
+	if (!(m.tag & IPC_TAG_HANDLE))
+		return -EIO;
+	if (at)
+		sys_vm_free(at, len);
+	r = sys_vm_map_copy(m.w[3], m.w[1], len, prot, at);
 	sys_handle_close(m.w[3]);       /* (the mapping keeps it) */
 	return r;
 }
@@ -75,12 +99,15 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 			r = -ENXIO;     /* empty: no ftruncate yet */
 		else
 			r = sys_vm_map_obj(of->handle, off, len, prot & (PROT_READ | PROT_WRITE));
-	} else if (of->type == OF_FILE && (type == MAP_PRIVATE || !(prot & PROT_WRITE))) {
+	} else if (of->type == OF_FILE && (type == MAP_PRIVATE || !(prot & PROT_WRITE)) &&
+		   (r = file_copy(of, at, off, len, prot)) >= 0) {
 		/*
 		 * A copy of the file: private, or shared but read only, where
 		 * it differs only in not seeing later changes (musl maps time
-		 * zone files so).
+		 * zone files so).  The kernel's, of the object the server gave.
 		 */
+	} else if (of->type == OF_FILE && (type == MAP_PRIVATE || !(prot & PROT_WRITE))) {
+		/* The same, read in (a server with no object to give). */
 		r = alloc_at(at, len, PROT_READ | PROT_WRITE | (prot & PROT_EXEC));
 		for (size_t done = 0; r >= 0 && done < len; ) {
 			long n = lx_pread64(fd, (char *)r + done, len - done, off + done);

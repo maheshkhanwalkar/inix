@@ -187,7 +187,8 @@ It then calls `fs_serve(&ops)`, and libfs does the rest:
 ## 15.5. The caches
 
 libfs gives disk file systems two caches (`<inix/bcache.h>`,
-`lib/libfs/bcache.c`), one for metadata and one for file data.
+`lib/libfs/bcache.c`), one for metadata and one for file data, and
+every file system its files as memory objects to map (Section 15.5.3).
 
 ### 15.5.1. The block cache
 
@@ -233,6 +234,28 @@ taken is found missing (`ENOENT`) the next time it is read or
 updated; it is forgotten and read again from the disk.  Hits cost a
 system call each, to copy the block out, which measured no slower
 than the `memcpy` it replaced.
+
+### 15.5.3. Files as memory objects
+
+Programs and libraries are mapped as private copies of a memory
+object holding the file (`FILE_MAP` with `FILE_MAP_COPY`,
+`lib/libfs/filemap.c`), so every process running a program shares the
+pages none of them writes (Section 11.4.4).  libfs makes a file's
+object at its first such map, reading the file in whole, and hands out
+read-only handles to it.  The object never changes: a write to the
+file, or a truncation, retires it, and the next map makes another,
+while those who mapped the old keep it, as copies they were.  An
+object is also checked, before it is handed out again, against the
+file's inode, size and modification time, which catch the rest (a
+file truncated by its open, an inode reused).  The objects of the
+files mapped last are kept (sixteen, and at most 128 MiB), so the next
+spawn of a program finds its object made; an object outlives that
+while anyone maps it.  Its memory is the server's, charged to its
+domain, and is not taken back when memory runs short, as the file
+data cache's is.  Every libfs file
+system has them, tarfs's `/lib` and ext2fs's `/local/lib` among them;
+a file larger than a memory object can be (256 MiB) is read in by the
+mapper instead.
 
 ## 15.6. Block devices
 

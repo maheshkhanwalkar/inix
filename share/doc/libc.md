@@ -316,8 +316,14 @@ is no frequency to discipline.
   (`FILE_MAP`), which may give the memory object the file is: a
   graphics driver's buffer, for one (Chapter 17, Section 17.9);
 - private mappings of other files are copies of their contents, which
-  they would become once written anyway; a shared, writable mapping of
-  a file whose server does not answer `FILE_MAP` fails with `ENODEV`;
+  they would become once written anyway, and so are shared read-only
+  ones (which only miss later changes).  A disk file's server gives the
+  file's contents as a memory object (`FILE_MAP_COPY`, Section 15.5.3),
+  and the copy is the kernel's, copy on write, sharing every page not
+  written with the others mapping the file (programs' text and
+  libraries); otherwise the file is read in.  A shared, writable mapping
+  of a file whose server does not answer `FILE_MAP` fails with
+  `ENODEV`;
 - there is no program break: `brk` says the break is at 0 and never
   moves it, so malloc maps what it needs;
 - a shared, anonymous mapping is a memory object, so that it stays

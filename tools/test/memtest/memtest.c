@@ -13,10 +13,15 @@
  * out, rather than a process failing.  And copies of objects
  * (vm_map_copy, as programs and libraries are mapped): read, they are
  * the object's pages, costing nothing; written, a page is copied, the
- * object left alone, in a forked child too.  Prints "memtest: N failed".
+ * object left alone, in a forked child too.  And files mapped privately,
+ * whose server gives their contents as an object to copy (a disk file's):
+ * mapped twice for the cost of once, written privately, and a write to
+ * the file seen by the next mapping but not by those before.  Prints
+ * "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -443,6 +448,87 @@ static void copies(void)
 	check("copy: and the object is freed after", mem_free() + (1 << 20) >= free0);
 }
 
+/* A file of n pages, page i holding "file i" (and v at its end). */
+static bool write_pages(const char *path, int n, char v)
+{
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	static char page[PAGE];
+	bool ok = fd >= 0;
+	for (int i = 0; ok && i < n; i++) {
+		memset(page, 0, PAGE);
+		snprintf(page, PAGE, "file %d", i);
+		page[PAGE - 1] = v;
+		ok = write(fd, page, PAGE) == PAGE;
+	}
+	if (fd >= 0)
+		close(fd);
+	return ok;
+}
+
+static char *map_file(const char *path, size_t len, int prot)
+{
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return MAP_FAILED;
+	char *p = mmap(NULL, len, prot, MAP_PRIVATE, fd, 0);
+	close(fd);
+	return p;
+}
+
+static void file_copies(void)
+{
+	const char *path = "/tmp/memtest.map";
+	const int n = 1024;                     /* (4 MiB) */
+	if (!write_pages(path, n, 'a')) {
+		check("a file to map", false);
+		return;
+	}
+	uint64_t free0 = mem_free();
+	char *a = map_file(path, n * PAGE, PROT_READ);
+	char *b = map_file(path, (n + 2) * PAGE, PROT_READ | PROT_WRITE);
+	if (a == MAP_FAILED || b == MAP_FAILED) {
+		check("file: mapped", false);
+		return;
+	}
+	long sum = 0;
+	for (int i = 0; i < n; i++)
+		sum += a[i * PAGE + PAGE - 1] + b[i * PAGE + PAGE - 1];
+	check("file: mapped, read", sum == 2l * n * 'a' && strcmp(a + 7 * PAGE, "file 7") == 0);
+	check("file: twice, for the cost of once (its object)",
+	      free0 - mem_free() < (uint64_t)n * PAGE + (1 << 20));
+	check("file: past its end, zeroes", b[n * PAGE] == 0 && b[(n + 2) * PAGE - 1] == 0);
+
+	strcpy(b + 3 * PAGE, "private");
+	char check3[8] = "";
+	int fd = open(path, O_RDONLY);
+	pread(fd, check3, 7, 3 * PAGE);
+	close(fd);
+	check("file: written privately, the file and the other mapping untouched",
+	      strcmp(b + 3 * PAGE, "private") == 0 && strcmp(a + 3 * PAGE, "file 3") == 0 &&
+	      strcmp(check3, "file 3") == 0);
+
+	/* The file rewritten (the same size): the next mapping sees it, these do not. */
+	write_pages(path, n, 'b');
+	char *c = map_file(path, n * PAGE, PROT_READ);
+	check("file: rewritten, a new mapping sees it", c != MAP_FAILED &&
+	      c[5 * PAGE + PAGE - 1] == 'b');
+	check("file: and the old mappings keep what they had",
+	      a[5 * PAGE + PAGE - 1] == 'a' && b[5 * PAGE + PAGE - 1] == 'a');
+	munmap(a, n * PAGE);
+	munmap(b, (n + 2) * PAGE);
+	if (c != MAP_FAILED)
+		munmap(c, n * PAGE);
+
+	/* Truncated: shorter, then mapped again. */
+	truncate(path, PAGE + 10);
+	c = map_file(path, 2 * PAGE, PROT_READ);
+	check("file: truncated, mapped again", c != MAP_FAILED && strcmp(c, "file 0") == 0 &&
+	      strcmp(c + PAGE, "file 1") == 0 && c[2 * PAGE - 1] == 0);
+	if (c != MAP_FAILED)
+		munmap(c, 2 * PAGE);
+	unlink(path);
+}
+
 /* -------------------------------------------------------- discardable */
 
 static uint64_t mem_cached(void)
@@ -568,6 +654,7 @@ int main(int argc, char **argv)
 	lifetime();
 	demand_zero(argv[0]);
 	copies();
+	file_copies();
 	discardable_calls();
 	discardable_reclaim();
 	printf("memtest: %d failed\n", failures);

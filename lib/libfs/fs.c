@@ -50,6 +50,7 @@
 #include <inix/sys.h>
 #include <inix/sys/ucred.h>
 #include <inix/thread.h>
+#include "filemap.h"
 #include "lock.h"
 
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
@@ -834,6 +835,8 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 			off = st.st_size;
 		}
 		r = ops->write(f->node, off, buf, req->rlen);
+		if (r > 0)
+			fs_map_retire(ops, f->node);
 		if (at_pos)
 			position_done(f->pos, r > 0 ? off + r : f->pos->offset, reply);
 		return r;
@@ -882,7 +885,17 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 	case FILE_TRUNCATE:
 		if ((f->flags & O_ACCMODE) == O_RDONLY)
 			return -EBADF;
-		return ops->truncate ? ops->truncate(f->node, req->w[0]) : -EROFS;
+		if (!ops->truncate)
+			return -EROFS;
+		fs_map_retire(ops, f->node);
+		return ops->truncate(f->node, req->w[0]);
+	case FILE_MAP:
+		/* Only to copy (programs, libraries): a shared, writable mapping is not. */
+		if (!(req->w[2] & FILE_MAP_COPY))
+			return -ENOSYS;
+		if ((f->flags & O_ACCMODE) == O_WRONLY)
+			return -EACCES;
+		return fs_map_copy(ops, f->node, req->w[0], reply);
 	case FILE_SYNC:
 		return sync_all();
 	case FILE_LOCK: {
