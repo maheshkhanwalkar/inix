@@ -113,19 +113,42 @@ and keeps them.
 ## 6.6. Mounting
 
 `mount` with no arguments lists what is mounted.  To mount a file
-system, name its type, its block device and a directory:
+system, name its block device and a directory:
 
-    # mount -t ext2fs blk/sd1p2 /mnt
-    # mount -r -t msdosfs blk/usb0p1 /mnt      # read-only
+    # mount blk/sd1p2 /mnt
+    # mount -r blk/usb0p1 /mnt                 # read-only
+    # mount LABEL=music /mnt                   # by its label
     # umount /mnt
 
-`mount -t type` starts the file system's server, `/sbin/type`, for
-that device.  The server runs until the file system is unmounted; it
-then writes everything back and exits.  The device may be named as
-the name service has it (`blk/sd1p2`) or by its path
-(`/srv/blk/sd1p2`).  `lsblk` shows each partition's type: on a disk
-Inix was installed on, the first partition is the EFI system partition,
-which is FAT (`msdosfs`), and the second ext2.
+`mount` starts the file system's server, `/sbin/type`, for that
+device, the type being what its superblock says (`-t ext2fs` or
+`-t msdosfs` names it).  The server runs until the file system is
+unmounted; it then writes everything back and exits.  The device may
+be named as the name service has it (`blk/sd1p2`), by its path
+(`/srv/blk/sd1p2`), or by its file system's label or UUID
+(`LABEL=music`, `UUID=...`), which `lsblk -f` lists:
+
+    $ lsblk -f
+    NAME       TYPE     LABEL            UUID
+    bootp1     msdosfs  INIX-ESP         7B6E-CD02
+    bootp2     ext2fs   inix-root        8cc835ad-2222-4c48-a1cb-58b1f14251e3
+
+A file system with errors noted on it (a check left some, or its
+server found damage) is mounted read-only, and `mount` says how to
+repair it (Section 6.8).
+
+`/etc/fstab` (fstab(5)) lists the file systems to mount at boot, in
+order, which `mount -a` mounts: a line for each, with the device, the
+mount point, the type, options (`ro`, `noauto`, `nofail`, ...) and
+`fsck`'s pass.  `mount /mnt` mounts what its line says.  The default:
+
+    blk/bootp2      /       ext2fs   rw            0     1
+    blk/bootp1      /boot   msdosfs  rw            0     2
+    /local/bin      /bin    union    after,nofail  0     0
+
+To mount a USB drive at boot whenever it is plugged in:
+
+    LABEL=music     /music  ext2fs   ro,nofail     0     2
 
 A file system mounted writable has its device to itself.  Its server
 claims the device, and while it holds the claim the device can be
@@ -181,12 +204,17 @@ other programs need memory: `free` shows it as cache.
 
 ## 6.8. Checking file systems
 
-`fsck.ext2` and `fsck.fat` check a file system that is not mounted,
-and with `-y` repair what they can:
+`fsck` checks a file system that is not mounted, and with `-y`
+repairs what it can, through the checker for its type, `fsck.ext2` or
+`fsck.fat`:
 
     # umount /mnt
-    # fsck.ext2 /srv/blk/sd1p2
-    # fsck.ext2 -y /srv/blk/sd1p2
+    # fsck blk/sd1p2
+    # fsck -y blk/sd1p2
+    # fsck -y /mnt                  # as its line in /etc/fstab says
+
+Without operands it checks the file systems `/etc/fstab` gives a pass
+number, in pass order.
 
 `fsck.ext2` checks every inode's blocks, every directory, link counts,
 the bitmaps and free counts, and checksums.  It repairs bitmaps,
@@ -194,26 +222,29 @@ counts, link counts and checksums, and reports, but does not repair,
 blocks claimed twice and inodes no directory names.  It exits 0 if
 the file system is clean, 1 if it repaired it, 4 if errors are left,
 and 8 if it could not check it.  A journal that needs recovery is
-replayed by mounting: mount and unmount the file system first.
+replayed by mounting: mount and unmount the file system first.  A
+check that leaves errors notes them on the file system (ext2's
+superblock state; FAT16's and FAT32's "no errors" bit in the FAT),
+which is then mounted read-only until a check leaves none.
 
 With `-p` (preen), they check only a file system that says it needs
 it, and repair what `-y` does.  That is one not unmounted cleanly
 (without a journal: ext2, FAT16 and FAT32 keep a flag; FAT12 has none,
-so is always checked), or one where ext2fs found damage while serving
-it.  ext2fs logs damage it finds (a bad checksum, an entry or block
-number that cannot be) and marks the superblock so.  `fsck.ext2 -p`
+so is always checked), or one with errors noted, by a check or by
+ext2fs, which notes damage it finds while serving it.  ext2fs logs damage it finds (a bad checksum, an entry or block
+number that cannot be) and notes it in the superblock.  `fsck.ext2 -p`
 replays a journal itself, by having ext2fs mount the file system and
 unmount it at once (`ext2fs -R`); a replayed journal needs no further
 check.  `-f` checks in any case.
 
-The boot disk's partitions are checked so before they are mounted
-(Section 5.3): the root by init, the EFI system partition by
-`/etc/rc`.  A file system with errors left is mounted read-only (the
-root is left so: ext2fs refuses `mount -u` while the superblock notes
-errors), and the console says so, and how to repair it:
+File systems are checked so at boot, before they are mounted (Section
+5.3): the root by init, the rest of `/etc/fstab` by `/etc/rc` (`fsck
+-p`).  A file system with errors left is mounted read-only (the root
+is left so: its server refuses `mount -u` while errors are noted),
+and the console says so, and how to repair it:
 
-    /boot has errors fsck.fat could not repair: it is mounted read-only.
-    To repair it, as root: fsck.fat -y /srv/blk/bootp1; then reboot.
+    mount: /boot has errors noted on it: it is mounted read-only; to
+    repair it, as root: fsck -y blk/bootp1
 
 A read-only mount does not claim the disk, so `fsck -y` can repair it
 while it is mounted so; rebooting then mounts it afresh.  What the

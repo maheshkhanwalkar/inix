@@ -178,6 +178,23 @@ $ lsblk
 ^bootp1
 ^bootp2
 
+== /etc/fstab: mount -a, mount by it, fsck, lsblk -f
+$ lsblk -f
+^bootp1 +msdosfs +INIX-ESP +[0-9A-F]{4}-[0-9A-F]{4}$
+^bootp2 +ext2fs +inix-root +[0-9a-f-]{36}$
+$ mount blk/usb0p1 /mnt && cat /mnt/hello.txt && umount /mnt
+^the USB disk$
+$ lsblk -f | grep usb0p1 | while read n t l u; do mount -r UUID=$u /mnt; done; mount | grep /mnt; umount /mnt
+^/mnt +msdosfs blk/usb0p1 \(read-only\)$
+$ cp /etc/fstab /tmp/fstab; echo 'blk/usb0p1 /mnt auto ro,noauto' >> /etc/fstab; mount /mnt && mount | grep /mnt; umount /mnt
+^/mnt +msdosfs blk/usb0p1 \(read-only\)$
+$ mount -a; mount | grep -c /mnt; cp /tmp/fstab /etc/fstab
+^0$
+$ fsck -n /boot blk/usb0p1 > /dev/null; echo status $?
+^status 0$
+$ fsck -p; echo status $?
+^status 0$
+
 == the boot disk on SATA (ahci), the test disk on NVMe (nvme) [amd64]
 $ lsblk
 ^boot +194 .* QEMU HARDDISK

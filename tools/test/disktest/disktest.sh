@@ -153,19 +153,25 @@ mount -r -t ext2fs blk/${disk}p1 /mnt && {
 	check 'the journal replayed' 'from the jou' "$(cat /mnt/f)"
 	umount /mnt
 }
-# Damage it leaves: at boot (rc), mounted read-only.  It stays marked.
+# Damage it leaves (fsck -p, as at boot) stays noted on it, and it is
+# mounted read-only, mount says, until a check leaves none.
 gzip -dc /tests/damaged.img.gz | dd of=$part bs=65536 status=none
-sed -n '/^fsck_log=/,/^# The root file system/p' /etc/rc > rc.fn
-. ./rc.fn
-checked ext2fs fsck.ext2 blk/${disk}p1 /mnt
-check 'rc: errors left' "/mnt has errors fsck.ext2 could not repair: it is mounted read-only.|To repair it, as root: fsck.ext2 -y $part; then reboot.|" \
-	"$(printf '%s' "$fsck_log" | tail -n 2 | tr '\n' '|')"
-check 'rc: read-only' "ext2fs blk/${disk}p1 (read-only)" "$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
-check 'rc: its files' 'file a' "$(cat /mnt/a)"
+check 'fsck -p: errors left' 4 "$(status fsck -p blk/${disk}p1)"
+check 'lsblk -f: errors noted' 1 "$(lsblk -f | grep -c "^${disk}p1 .*(errors noted)$")"
+# (Its output to a file: the server it starts keeps a pipe open.)
+mount blk/${disk}p1 /mnt > out 2>&1
+check 'mount: errors noted' "mount: /mnt has errors noted on it: it is mounted read-only; to repair it, as root: fsck -y blk/${disk}p1" \
+	"$(grep '^mount:' out)"
+check 'mount: read-only' "ext2fs blk/${disk}p1 (read-only)" "$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
+check 'mount: its files' 'file a' "$(cat /mnt/a)"
+check 'mount -u refused' 1 "$(status mount -u /mnt)"
 # (Read-only, it does not claim the disk: fsck -y may go over it, for a reboot after.)
 check 'fsck.ext2 -y while read-only' 4 "$(status fsck.ext2 -y $part)"
 umount /mnt
 check 'fsck.ext2 -p still' 4 "$(status fsck.ext2 -p $part)"
+mount -t ext2fs blk/${disk}p1 /mnt > /dev/null 2>&1
+check 'mount -t: read-only too' 1 "$(status touch /mnt/x)"
+umount /mnt
 
 # FAT: FAT12 has no dirty flag, so is always checked; FAT16 and 32 have.
 check 'fsck.fat -p FAT12' 'fat.img: FAT12, 0 files, 0 directories, 0/2036 clusters used|0' \
@@ -184,6 +190,21 @@ mount -t msdosfs blk/${disk}p1 /mnt && {
 check 'fsck.fat -p after a crash' 'not unmounted cleanly' \
 	"$(fsck.fat -p $part | head -n 1 | sed 's/^.*: //')"
 check 'fsck.fat -p then clean' "$part: clean|0" "$(last fsck.fat -p $part)"
+# Errors noted (FAT[1]'s "no errors" bit clear, as fsck.fat leaves it
+# when it cannot repair them; FAT16's FAT[1] is at 514): mounted
+# read-only until a check finds none.
+mkfs.fat -q -I -F 16 $part
+printf '\277' | dd of=$part bs=1 seek=515 conv=notrunc status=none
+check 'FAT: errors noted' 1 "$(lsblk -f | grep -c "^${disk}p1 .*(errors noted)$")"
+mount blk/${disk}p1 /mnt > /dev/null 2>&1
+check 'FAT: read-only' "msdosfs blk/${disk}p1 (read-only)" \
+	"$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
+umount /mnt
+check 'fsck.fat -p checks it' 'errors were noted on it' \
+	"$(fsck.fat -p $part | head -n 1 | sed 's/^.*: //')"
+mount blk/${disk}p1 /mnt > /dev/null 2>&1
+check 'FAT: then writable' "msdosfs blk/${disk}p1" "$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
+umount /mnt
 
 # Remounting (mount -u): read-only, made writable in place, a file
 # held open on it throughout.

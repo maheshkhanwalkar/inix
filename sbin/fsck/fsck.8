@@ -1,0 +1,29 @@
+.brief check file systems
+.usage fsck [-n | -p | -y] [-fv] [dir | device ...]
+.args file
+fsck checks file systems, each with the checker for its type:
+fsck.ext2(8) for ext2fs, fsck.fat(8) for msdosfs, which it runs with
+the flags it was given.  Without operands, it checks those
+/etc/fstab (fstab(5)) gives a pass number, pass 1 before pass 2 and so
+on, in the order of their lines within a pass.  An operand is a mount
+point or a device /etc/fstab lists, or else a device (blk/sd0p1,
+LABEL=name, UUID=id), whose superblock says its type.  A device
+/etc/fstab says nofail for is skipped if it is not there.
+A check that leaves errors notes them on the file system, which is
+then mounted read-only (mount(8)) until a check leaves none.
+fsck exits with the checkers' statuses or'ed together: 0 if every file
+system was clean, 1 if one was repaired, 4 if errors are left on one
+and 8 if one could not be checked.
+.opt -n
+Only report (the default).
+.opt -p
+Preen, as /etc/rc does at boot: check, and repair what is safe to, only
+a file system that says it needs it.  File systems mounted already are
+left out (the root: init checked it, as it mounted it).
+.opt -y
+Repair.
+.opt -f
+With -p, check all the same.
+.opt -v
+List each file as it is checked.
+.see fstab(5) fsck.ext2(8) fsck.fat(8) mount(8) lsblk(1)

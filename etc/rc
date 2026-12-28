@@ -3,52 +3,21 @@
 # The keyboard: what its keys type (keymap(8); keymap -l lists them).
 keymap us
 
-# Check a disk, then mount it: "checked TYPE CHECKER DEVICE DIR".  The
-# checker's -p (preen) checks only a file system that says it needs it
-# (not cleanly unmounted, or damaged), repairing what it safely can, and
-# replays a journal.  It is mounted writable if it is clean or was
-# repaired; read-only if errors are left, for root to repair and reboot;
-# not at all if it could not be checked.  What was said goes to the
-# console now and to the system's log (fsck_log) once syslogd runs.
-fsck_log=
-note() {
-	fsck_log="$fsck_log$1
-"
-}
-checked() {
-	[ -e "/srv/$3" ] || return 0
-	out=$("$2" -p "/srv/$3" 2>&1)
-	case $? in
-	0)
-		mount -t "$1" "$3" "$4" ;;
-	1)
-		note "$out"
-		mount -t "$1" "$3" "$4" ;;
-	4)
-		note "$out"
-		note "$4 has errors $2 could not repair: it is mounted read-only."
-		note "To repair it, as root: $2 -y /srv/$3; then reboot."
-		mount -r -t "$1" "$3" "$4" ;;
-	*)
-		note "$out"
-		note "$4 could not be checked: it is not mounted." ;;
-	esac
-}
+# Check the file systems /etc/fstab lists (fsck(8), fstab(5)): those
+# that say they need it (not cleanly unmounted, or damaged), repairing
+# what is safe to, and replaying journals.  One left with errors is
+# noted so, and mounted read-only until root repairs it (mount says so,
+# and how).  What the checks said, unless all was clean, goes to the
+# console now and to the system's log once syslogd runs.
+fsck_log=$(fsck -p 2>&1) && fsck_log=
+[ -z "$fsck_log" ] || printf '%s\n' "$fsck_log"
 
-# The root file system, the boot disk's second partition, init checked
-# and mounted read-only: writable now, unless the check left errors
-# (ext2fs then refuses, and says how to repair them).
-mount -u / || note "/ stays read-only."
+# The root, which init checked and mounted read-only: writable now,
+# unless errors are noted on it (ext2fs then says how to repair them).
+mount -u / || echo "/ stays read-only."
 
-# The EFI system partition of the boot disk (blk/boot: the disk the
-# loader came from, whatever its driver).
-checked msdosfs fsck.fat blk/bootp1 /boot
-[ -z "$fsck_log" ] || printf '%s' "$fsck_log"
-
-# The ports' commands (ports/README.md), in /bin too.
-if [ -d /local/bin ]; then
-	mount -a /local/bin /bin
-fi
+# The rest of /etc/fstab: /boot, the ports' commands in /bin, ...
+mount -a
 
 # The system's log (syslogd(8), /etc/syslog.conf) and jobs at times
 # (cron(8), /etc/crontab and users' crontabs).  The log first, for cron's.
@@ -61,7 +30,7 @@ if [ -n "$fsck_log" ]; then
 		[ -S /dev/log ] && break
 		sleep 0.2
 	done
-	printf '%s' "$fsck_log" | logger -p daemon.warning -t fsck
+	printf '%s\n' "$fsck_log" | logger -p daemon.warning -t fsck
 fi
 
 # Wireless networks: wpa_supplicant (the net/wpa_supplicant port) joins

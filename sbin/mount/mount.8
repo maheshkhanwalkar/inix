@@ -1,22 +1,29 @@
 .brief attach file systems
-.usage mount
-.usage mount [-r] -t type device directory
+.usage mount [-a]
+.usage mount [-r] [-t type] device directory
+.usage mount [-r] directory|device
 .usage mount -u directory
 .usage mount -b olddir directory
 .usage mount -a|-p olddir directory
 .args disk dir
 mount lists what is mounted, or mounts the file system on a block
-device (such as blk/bootp1 or /srv/blk/bootp1, see lsblk(1)) at a
-directory.  The file system's server is /sbin/type; it runs until it is
-unmounted.  A device mounted writable is the server's alone: it cannot
-be mounted writable again, under any of its names, nor written by
-anything else, until it is unmounted (mount says it is in use).
+device (such as blk/bootp1 or /srv/blk/bootp1, see lsblk(1), or
+LABEL=label or UUID=id, as lsblk -f shows them) at a directory.  The
+file system's server is /sbin/type; it runs until it is unmounted.
+Given only a directory or a device, mount mounts it as its line in
+/etc/fstab (fstab(5)) says.  A file system with errors noted on it (a
+check left some, or its server found damage) is mounted read-only,
+until fsck(8) leaves none.  A device mounted writable is the server's
+alone: it cannot be mounted writable again, under any of its names,
+nor written by anything else, until it is unmounted (mount says it is
+in use).
 Both are in the caller's namespace (see ns(1)): only root may change the
 system's, and anyone their own.  A login session has a namespace of its
 own, so what root mounts there only that session sees; sudo mount
 mounts in the system's, for everyone.
-.opt -t msdosfs|ext2fs
-The kind of file system.
+.opt -t msdosfs|ext2fs|auto
+The kind of file system; without it, or with auto, what its superblock
+says.
 .opt -r
 Read-only.
 .opt -u
@@ -26,12 +33,14 @@ above), and a journal replayed in memory is replayed onto it.
 .opt -b
 Show directory olddir at directory too: a bind mount.
 .opt -a
-Make directory a union of what it shows and olddir, behind it: a name
-is looked for in each in turn, and the directory lists them all, each
-name once (as Plan 9's bind -a).
+Alone: mount what /etc/fstab lists, in order, all but what is mounted
+already (the root, at boot) and what it says noauto for.  With olddir
+and directory: make directory a union of what it shows and olddir,
+behind it: a name is looked for in each in turn, and the directory
+lists them all, each name once (as Plan 9's bind -a).
 .opt -p
 The same, with olddir in front: looked in first, and where new names
 are made.
 	mount -p $HOME/bin /bin       your own commands first
 A union has up to 8 directories.  umount of it takes it all away.
-.see umount(8) ns(1) df(1) lsblk(1)
+.see fstab(5) fsck(8) umount(8) ns(1) df(1) lsblk(1)

@@ -34,7 +34,8 @@ PROGS += sbin/tzset
 sbin/tzset_SRCS := sbin/tzset/tzset.c
 
 # Disks: partitions, file systems and their checks.
-PROGS += sbin/gpt sbin/mkfs.ext2 sbin/fsck.ext2 sbin/mkfs.fat sbin/fsck.fat
+PROGS += sbin/gpt sbin/mkfs.ext2 sbin/fsck.ext2 sbin/mkfs.fat sbin/fsck.fat sbin/fsck
+sbin/fsck_SRCS := sbin/fsck/fsck.c
 sbin/gpt_SRCS := sbin/gpt/gpt.c
 sbin/mkfs.ext2_SRCS := sbin/mkfs.ext2/mkfs.ext2.c servers/ext2fs/csum.c
 sbin/fsck.ext2_SRCS := sbin/fsck.ext2/fsck.ext2.c servers/ext2fs/csum.c

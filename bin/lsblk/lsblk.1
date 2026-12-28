@@ -1,6 +1,12 @@
 .brief list block devices
-.usage lsblk
-lsblk lists the disks and partitions the drivers registered (/srv/blk/...), with their sizes:
-sd0, sd0p1, ... on SATA, nvme0n1, nvme0n1p1, ... on NVMe.  The disk the
-system booted from is listed again as boot, bootp1, ...
-.see mount(8) df(1)
+.usage lsblk [-f]
+lsblk lists the disks and partitions the drivers registered
+(/srv/blk/...), with their sizes: sd0, sd0p1, ... on SATA, nvme0n1,
+nvme0n1p1, ... on NVMe.  The disk the system booted from is listed
+again as boot, bootp1, ...
+.opt -f
+List the file systems on them instead, from their superblocks: the
+type (as mount(8) names it), the label and the UUID, which
+/etc/fstab may name a device by (fstab(5)), and whether errors are
+noted on one (it is mounted read-only until checked: fsck(8)).
+.see mount(8) fsck(8) fstab(5) df(1)

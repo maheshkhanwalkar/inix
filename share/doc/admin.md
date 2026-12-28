@@ -30,6 +30,7 @@ files with `vi`; changes survive reboots.
 | File | What it configures | Manual |
 |---|---|---|
 | `/etc/rc` | what runs at boot, after the system servers | Section 5.3 |
+| `/etc/fstab` | the file systems checked and mounted at boot | fstab(5), Section 6.6 |
 | `/etc/passwd`, `/etc/group` | users and groups | passwd(5), group(5) |
 | `/etc/shadow` | password hashes (root only, mode 600) | passwd(5) |
 | `/etc/sudoers` | who may run what with `sudo` | sudoers(5) |
@@ -64,13 +65,14 @@ starts `login` on each terminal.
 The default `/etc/rc`:
 
 1. sets the keymap (`keymap us`);
-2. makes the root writable (`mount -u /`), unless the check left
-   errors on it: it then stays read-only, and the console says how to
-   repair it;
-3. checks the boot disk's EFI system partition (`fsck.fat -p`) and
-   mounts it at `/boot`.  If the check leaves errors, it is mounted
-   read-only; if it cannot be checked at all, it is not mounted;
-4. adds `/local/bin`, the ports' commands, behind `/bin`;
+2. checks the file systems `/etc/fstab` lists (`fsck -p`: Section
+   6.8), but the root, which init checked;
+3. makes the root writable (`mount -u /`), unless errors are noted on
+   it: it then stays read-only, and the console says how to repair it;
+4. mounts the rest of `/etc/fstab` (`mount -a`): by default the boot
+   disk's EFI system partition at `/boot`, and `/local/bin`, the ports'
+   commands, behind `/bin`.  One with errors noted on it is mounted
+   read-only;
 5. starts `syslogd` and `cron` in the background;
 6. starts `wpa_supplicant` on `wl0`, if the port is installed, the
    Wi-Fi driver found a card, and `/etc/wpa_supplicant.conf` exists.

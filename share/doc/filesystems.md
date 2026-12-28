@@ -328,6 +328,9 @@ names, read-write.
   the second FAT entry, as Windows does.  msdosfs clears it when it
   mounts a file system writable, on the disk before anything else, and
   sets it again on unmount; `fsck.fat -p` checks one with it clear.
+  Its "no errors" bit, beside it, `fsck.fat` clears when it leaves
+  errors, and sets once none are left; while it is clear, msdosfs
+  mounts the file system read-only and refuses `mount -u`.
 
 ## 15.10. ext2fs
 

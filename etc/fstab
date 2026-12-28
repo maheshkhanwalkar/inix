@@ -1,0 +1,8 @@
+# /etc/fstab: the file systems fsck checks and mount -a mounts at boot
+# (/etc/rc), in order; see fstab(5).  The root's line is for fsck and
+# mount: init mounts the boot disk's second partition at / itself.
+#
+# device        dir     type     options       dump  pass
+blk/bootp2      /       ext2fs   rw            0     1
+blk/bootp1      /boot   msdosfs  rw            0     2
+/local/bin      /bin    union    after,nofail  0     0

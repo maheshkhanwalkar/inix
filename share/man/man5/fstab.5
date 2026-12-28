@@ -1,0 +1,36 @@
+.brief the file systems to check and mount
+.usage /etc/fstab
+/etc/fstab lists the file systems that fsck(8) checks and mount -a
+mounts at boot (/etc/rc), and that mount(8) and fsck take a mount
+point of, for short: a line for each, as
+	device       dir    type     options     dump  pass
+For example:
+	blk/bootp2   /      ext2fs   rw          0     1
+	blk/bootp1   /boot  msdosfs  rw          0     2
+	LABEL=music  /mnt   ext2fs   ro,nofail   0     2
+	/local/bin   /bin   union    after       0     0
+
+device is a block device (blk/sd0p1, as lsblk(1) lists them),
+LABEL=label or UUID=id (as lsblk -f shows them), or for a bind or a
+union, a directory.  dir is where it is mounted.  type is the file
+system's: ext2fs (ext2, ext3, ext4) or msdosfs (FAT), whose server
+/sbin/type serves it, or auto for whatever the superblock says; bind,
+to show directory device at dir too; or union, to add directory device
+to dir's (after it, or before it with the option before).  options are
+by commas:
+	rw         writable (the default)
+	ro         read-only
+	noauto     not mounted by mount -a
+	nofail     skipped if it is not there, and failing does not
+	           fail mount -a or fsck
+	before     (a union) in front: looked in first
+	after      (a union) behind (the default)
+dump is kept, for other systems' sake.  pass is fsck's order: 1 for
+the root, 2 for the others, 0 not to check.  dump and pass may be left
+out (0).  Text after # is a comment.
+
+The root is the boot disk's second partition, which init checks and
+mounts itself, from the initrd, before /etc/fstab can be read; its
+line is for fsck and mount.  Lines are mounted in order, so a file
+system comes before what is mounted in it.
+.see mount(8) fsck(8) lsblk(1)
