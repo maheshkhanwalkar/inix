@@ -71,8 +71,27 @@ static int inherited(struct spawn_fd *out, int n)
 	return count;
 }
 
+/* A program's process name: the last part of argv[0] (or, as given, prog's). */
+static const char *proc_name(const char *prog, char *const argv[])
+{
+	const char *s = prog ? prog : argv[0];
+	if (!s)
+		return "?";
+	const char *slash = strrchr(s, '/');
+	return slash ? slash + 1 : s;
+}
+
+static int spawn_named(const char *name, const void *image, size_t len, char *const argv[],
+		       char *const envp[], const struct spawn_opts *opts);
+
 int spawn_image(const void *image, size_t len, char *const argv[],
 		char *const envp[], const struct spawn_opts *opts)
+{
+	return spawn_named(proc_name(NULL, argv), image, len, argv, envp, opts);
+}
+
+static int spawn_named(const char *name, const void *image, size_t len, char *const argv[],
+		       char *const envp[], const struct spawn_opts *opts)
 {
 	static const struct spawn_opts none;
 	int handles[SPAWN_MAX_HANDLES];
@@ -161,9 +180,8 @@ int spawn_image(const void *image, size_t len, char *const argv[],
 		pos += n;
 	}
 
-	const char *name = argc ? strrchr(argv[0], '/') : NULL;
 	struct spawn_args a = {
-		.name = name ? name + 1 : argc ? argv[0] : "?",
+		.name = name,
 		.startup = block,
 		.startup_len = total,
 		.handles = handles,
@@ -307,7 +325,8 @@ static int elf_interp(const void *image, size_t len, char *buf, size_t size)
  * A dynamically linked program: its dynamic linker (libc.so) runs as a
  * command, "interp --argv0 argv0 path args...", which opens the program
  * at path and starts it with argv as it was (lib/libc/ldso/dlstart.c).
- * The dynamic linker may name none itself.
+ * The dynamic linker may name none itself.  The process is named for
+ * the program, not the linker (ps, pgrep).
  */
 static int spawn_dynamic(const char *interp, const char *path, char *const argv[],
 			 char *const envp[], const struct spawn_opts *opts)
@@ -335,7 +354,8 @@ static int spawn_dynamic(const char *interp, const char *path, char *const argv[
 		vfork_hold(iimage);
 		/* (No room for its name: elf_interp says it has one all the same.) */
 		r = elf_interp(iimage, ilen, NULL, 0) ? -ELIBBAD
-			: spawn_image(iimage, ilen, nargv, envp, opts);
+			: spawn_named(proc_name(argc ? argv[0] : path, argv), iimage, ilen,
+				      nargv, envp, opts);
 		vfork_unhold(iimage);
 		vfork_unhold(nargv);
 		free(iimage);
