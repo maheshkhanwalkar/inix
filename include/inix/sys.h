@@ -90,6 +90,14 @@ static inline long sys_memobj_resize(int h, size_t size)
 static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
 { return __inix_syscall4(SYS_vm_map_obj, h, offset, size, prot); }
 
+/*
+ * A private copy of the object from offset, copy on write (PROT_READ,
+ * PROT_WRITE, PROT_EXEC; zeroes past its end), at addr, or where the
+ * kernel likes if 0.
+ */
+static inline long sys_vm_map_copy(int h, uint64_t offset, size_t size, int prot, void *addr)
+{ return __inix_syscall6(SYS_vm_map_copy, h, offset, size, prot, (long)addr, 0); }
+
 /* Copy out of, or into, the object (a discardable one's way in: -ENOENT if a page was taken back). */
 static inline long sys_memobj_read(int h, uint64_t offset, void *buf, size_t len)
 { return __inix_syscall4(SYS_memobj_read, h, offset, (long)buf, len); }

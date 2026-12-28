@@ -95,7 +95,8 @@
 #define SYS_getsid          84   /* (pid, 0: us) -> its session */
 #define SYS_memobj_pages    85   /* (handle, first, paddr_t *out, n, device): a DMA object's pages */
 #define SYS_handle_badge    86   /* (endpoint, handle, uint64_t *badge): a handle to it, ours */
-#define SYS_MAXSYSCALL      87
+#define SYS_vm_map_copy     87   /* (handle, offset, size, prot, addr) -> addr: copy on write */
+#define SYS_MAXSYSCALL      88
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

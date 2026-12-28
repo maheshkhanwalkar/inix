@@ -33,6 +33,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_handle_badge] = sys_handle_badge,
 	[SYS_memobj_size] = sys_memobj_size,
 	[SYS_vm_map_obj] = sys_vm_map_obj,
+	[SYS_vm_map_copy] = sys_vm_map_copy,
 	[SYS_memobj_read] = sys_memobj_read,
 	[SYS_memobj_write] = sys_memobj_write,
 	[SYS_ipc_watch] = sys_ipc_watch,

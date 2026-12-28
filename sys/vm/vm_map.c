@@ -107,12 +107,27 @@ static struct vm_region *region_find(struct vmspace *vs, vaddr_t va)
 	return NULL;
 }
 
+/* A copy's object page for va (in r), or 0: none (not a copy, or past the end). */
+static paddr_t obj_page(const struct vm_region *r, vaddr_t va)
+{
+	if (r->r_type != VMR_ANON || !r->r_obj)
+		return 0;
+	size_t i = r->r_objpage + (va - r->r_start) / PAGE_SIZE;
+	return i < r->r_obj->mo_npages ? r->r_obj->mo_pages[i] : 0;
+}
+
+/* Is page pa at va the region's own (anonymous, not a copy's object page)? */
+static bool owned(const struct vm_region *r, vaddr_t va, paddr_t pa)
+{
+	return r->r_type == VMR_ANON && pa != obj_page(r, va);
+}
+
 /* Unmap all pages of a region and release what it owns. */
 static void region_release(struct vmspace *vs, struct vm_region *r)
 {
 	for (vaddr_t va = r->r_start; va < r->r_end; ) {
 		paddr_t pa = pmap_remove(vs->vs_pmap, va);
-		if (pa && r->r_type == VMR_ANON)
+		if (pa && owned(r, va, pa))
 			vm_page_release(pa);    /* (freed with the last space to map it) */
 		if (pa && r->r_type != VMR_PHYS)
 			vs->vs_resident -= PAGE_SIZE;
@@ -124,11 +139,11 @@ static void region_release(struct vmspace *vs, struct vm_region *r)
 		iommu_unmap(r->r_dev, r->r_phys, r->r_end - r->r_start);
 		vm_phys_free(r->r_phys, r->r_order);
 	}
-	if (r->r_type == VMR_SHARED && r->r_obj)
+	if (r->r_obj)
 		kobj_unref(&r->r_obj->mo_kobj);    /* may free the pages */
 	if (r->r_type != VMR_PHYS)
 		vs->vs_size -= r->r_end - r->r_start;
-	if ((r->r_type == VMR_ANON || r->r_type == VMR_DMA) && vs->vs_domain)
+	if ((r->r_charged || r->r_type == VMR_DMA) && vs->vs_domain)
 		domain_uncharge_mem(vs->vs_domain, r->r_end - r->r_start);
 	TAILQ_REMOVE(&vs->vs_regions, r, r_link);
 	kmem_free(r, sizeof(*r));
@@ -149,7 +164,33 @@ int vm_map_anon(struct vmspace *vs, vaddr_t *addr, size_t size, int prot)
 	r->r_type = VMR_ANON;
 	r->r_prot = prot;
 	r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
+	r->r_charged = true;
 	vs->vs_size += size;            /* (region_release takes it all back) */
+	return 0;                       /* (its pages come when touched: vm_fault) */
+}
+
+int vm_map_copy(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
+		size_t size, int prot)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	bool writable = prot & VM_PROT_WRITE;
+	int err = writable ? charge(vs, size) : fits(vs, size) ? 0 : -ENOMEM;
+	if (err)
+		return err;
+	struct vm_region *r = region_insert(vs, addr, size);
+	if (!r) {
+		if (writable && vs->vs_domain)
+			domain_uncharge_mem(vs->vs_domain, size);
+		return -EINVAL;
+	}
+	r->r_type = VMR_ANON;
+	r->r_prot = prot;
+	r->r_maxprot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE;
+	r->r_charged = writable;
+	r->r_obj = m;
+	r->r_objpage = first;
+	kobj_ref(&m->mo_kobj);
+	vs->vs_size += size;
 	return 0;                       /* (its pages come when touched: vm_fault) */
 }
 
@@ -252,7 +293,9 @@ static int region_split(struct vmspace *vs, struct vm_region *r, vaddr_t at)
 	r->r_end = at;
 	if (r->r_type == VMR_PHYS)
 		n->r_phys += at - r->r_start;
-	if (r->r_type == VMR_SHARED)
+	if (r->r_type == VMR_ANON)
+		n->r_objpage += (at - r->r_start) / PAGE_SIZE;     /* (a copy's) */
+	if (r->r_obj)
 		kobj_ref(&r->r_obj->mo_kobj);
 	TAILQ_INSERT_AFTER(&vs->vs_regions, r, n, r_link);
 	return 0;
@@ -328,11 +371,24 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot)
 	int err = isolate(vs, addr, end);
 	if (err)
 		return err;
+	/* Read-only copies made writable are charged now: all, or none of them. */
+	size_t more = 0;
+	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
+		if (r->r_start >= end)
+			break;
+		if (r->r_start >= addr && r->r_type == VMR_ANON && !r->r_charged)
+			more += r->r_end - r->r_start;
+	}
+	if ((prot & VM_PROT_WRITE) && more && vs->vs_domain &&
+	    (err = domain_charge_mem(vs->vs_domain, more)))
+		return err;
 	TAILQ_FOREACH(r, &vs->vs_regions, r_link) {
 		if (r->r_start >= end)
 			break;
 		if (r->r_start < addr)
 			continue;
+		if ((prot & VM_PROT_WRITE) && r->r_type == VMR_ANON)
+			r->r_charged = true;
 		r->r_prot = prot;
 		for (vaddr_t va = r->r_start; va < r->r_end; ) {
 			paddr_t pa;
@@ -341,7 +397,8 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot)
 				continue;
 			}
 			/* (A page shared copy-on-write is written only once copied.) */
-			bool shared = r->r_type == VMR_ANON && vm_page_shared(pa);
+			bool shared = r->r_type == VMR_ANON &&
+				      (!owned(r, va, pa) || vm_page_shared(pa));
 			pmap_protect(vs->vs_pmap, va, shared ? prot & ~VM_PROT_WRITE : prot);
 			va += PAGE_SIZE;
 		}
@@ -362,7 +419,7 @@ static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_
 	struct vm_region *r;
 	int err;
 
-	if (pr->r_type == VMR_ANON) {
+	if (pr->r_charged) {
 		if ((err = charge(child, size)))
 			return err;
 		if (!(r = region_insert(child, &addr, size))) {
@@ -373,12 +430,15 @@ static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_
 	} else {
 		if (!fits(child, size) || !(r = region_insert(child, &addr, size)))
 			return -ENOMEM;
-		kobj_ref(&pr->r_obj->mo_kobj);
 	}
+	if (pr->r_obj)
+		kobj_ref(&pr->r_obj->mo_kobj);
 	r->r_type = pr->r_type;
 	r->r_prot = pr->r_prot;
 	r->r_maxprot = pr->r_maxprot;
 	r->r_obj = pr->r_obj;
+	r->r_objpage = pr->r_objpage;
+	r->r_charged = pr->r_charged;
 	child->vs_size += size;         /* (from here, region_release undoes it all) */
 
 	paddr_t pa;
@@ -388,7 +448,9 @@ static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_
 			continue;
 		}
 		int prot = r->r_prot;
-		if (r->r_type == VMR_ANON) {
+		if (r->r_type == VMR_ANON && !owned(r, va, pa)) {
+			prot &= ~VM_PROT_WRITE;         /* (the object's page, as in the parent) */
+		} else if (r->r_type == VMR_ANON) {
 			if (vm_page_share(pa)) {
 				prot &= ~VM_PROT_WRITE;
 				pmap_protect(parent->vs_pmap, va, prot);
@@ -402,7 +464,7 @@ static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_
 			}
 		}
 		if (pmap_enter(child->vs_pmap, va, pa, prot, 0)) {
-			if (r->r_type == VMR_ANON)
+			if (owned(r, va, pa))
 				vm_page_release(pa);
 			return -ENOMEM;
 		}
@@ -449,12 +511,14 @@ void vmspace_release(struct vmspace *vs)
 
 /*
  * Anonymous page pa, at va in r, is to be written: if another space maps
- * it too (fork), it becomes a copy of our own; if not (any more), it is
- * ours already, and only needs the region's protection back.
+ * it too (fork), or it is a copy's object page, it becomes a copy of our
+ * own; if not (any more), it is ours already, and only needs the
+ * region's protection back.
  */
 static int unshare(struct vmspace *vs, struct vm_region *r, vaddr_t va, paddr_t pa)
 {
-	if (vm_page_shared(pa)) {
+	bool objs = !owned(r, va, pa);
+	if (objs || vm_page_shared(pa)) {
 		paddr_t copy = vm_phys_alloc(0);
 		if (!copy)
 			return -ENOMEM;
@@ -465,7 +529,8 @@ static int unshare(struct vmspace *vs, struct vm_region *r, vaddr_t va, paddr_t 
 			vm_phys_free(copy, 0);
 			return -ENOMEM;
 		}
-		vm_page_release(pa);
+		if (!objs)
+			vm_page_release(pa);
 	} else {
 		pmap_protect(vs->vs_pmap, va, r->r_prot);
 	}
@@ -491,9 +556,19 @@ static int fault(struct vmspace *vs, vaddr_t va, int access, bool force)
 			return unshare(vs, r, va, pa);
 		return 0;               /* (another thread got there first) */
 	}
-	pa = vm_phys_alloc_zeroed(0);
+	paddr_t opa = obj_page(r, va);
+	if (opa && !(access & VM_PROT_WRITE)) {
+		/* A copy's page, read: the object's, until written. */
+		if (pmap_enter(vs->vs_pmap, va, opa, r->r_prot & ~VM_PROT_WRITE, 0))
+			return -ENOMEM;
+		vs->vs_resident += PAGE_SIZE;
+		return 0;
+	}
+	pa = opa ? vm_phys_alloc(0) : vm_phys_alloc_zeroed(0);
 	if (!pa)
 		return -ENOMEM;
+	if (opa)
+		memcpy(phys_to_virt(pa), phys_to_virt(opa), PAGE_SIZE);
 	if (pmap_enter(vs->vs_pmap, va, pa, r->r_prot, 0)) {
 		vm_phys_free(pa, 0);
 		return -ENOMEM;

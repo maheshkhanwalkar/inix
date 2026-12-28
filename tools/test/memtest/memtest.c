@@ -10,7 +10,10 @@
  * page touched (by us, or by the kernel for us) is zeroed, protection
  * holds for pages not touched yet.  And discardable objects: copied in
  * and out, never mapped, and their pages taken back when memory runs
- * out, rather than a process failing.  Prints "memtest: N failed".
+ * out, rather than a process failing.  And copies of objects
+ * (vm_map_copy, as programs and libraries are mapped): read, they are
+ * the object's pages, costing nothing; written, a page is copied, the
+ * object left alone, in a forked child too.  Prints "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
@@ -351,6 +354,95 @@ static void demand_zero(char *self)
 	      resident() <= rss0 + PAGE);
 }
 
+/* -------------------------------------------------------------- copies */
+
+static void copies(void)
+{
+	/* An object of four pages, each starting with its number. */
+	int h = sys_memobj_create(4 * PAGE, 0), ro = sys_handle_dup(h, MEMOBJ_RDONLY);
+	char *obj = (char *)sys_vm_map_obj(h, 0, 4 * PAGE, PROT_READ | PROT_WRITE);
+	if (h < 0 || ro < 0 || (long)obj < 0) {
+		check("an object to copy", false);
+		return;
+	}
+	for (int i = 0; i < 4; i++)
+		snprintf(obj + i * PAGE, PAGE, "page %d", i);
+
+	check("copy: a bad offset", sys_vm_map_copy(h, 100, PAGE, PROT_READ, NULL) == -EINVAL &&
+	      sys_vm_map_copy(h, 5 * PAGE, PAGE, PROT_READ, NULL) == -EINVAL);
+	check("copy: a bad protection", sys_vm_map_copy(h, 0, PAGE, 8, NULL) == -EINVAL);
+	int d = sys_memobj_create(PAGE, MEMOBJ_DISCARDABLE);
+	check("copy: not of a discardable object",
+	      sys_vm_map_copy(d, 0, PAGE, PROT_READ, NULL) == -EINVAL);
+	sys_handle_close(d);
+
+	/* Read: the object's pages (from page 1), zeroes past its end. */
+	char *c = (char *)sys_vm_map_copy(ro, PAGE, 5 * PAGE, PROT_READ | PROT_WRITE, NULL);
+	check("copy: of a read-only handle, writable", (long)c > 0);
+	if ((long)c < 0)
+		return;
+	check("copy: reads the object", strcmp(c, "page 1") == 0 &&
+	      strcmp(c + 2 * PAGE, "page 3") == 0);
+	check("copy: zeroes past the object's end", c[3 * PAGE] == 0 && c[5 * PAGE - 1] == 0);
+	obj[PAGE + 10] = 'u';
+	check("copy: a page not written is the object's", c[10] == 'u');
+
+	/* Written: a copy of the page, the object untouched. */
+	strcpy(c, "mine");
+	check("copy: a write copies the page", strcmp(c, "mine") == 0 &&
+	      strcmp(obj + PAGE, "page 1") == 0);
+	obj[PAGE + 20] = 'v';
+	check("copy: and the object's later writes are not seen there", c[20] != 'v');
+	c[3 * PAGE] = 'z';
+	check("copy: past the end, written", c[3 * PAGE] == 'z');
+
+	/* A forked child writes too: its copies, not ours or the object's. */
+	fflush(stdout);
+	pid_t pid = fork();
+	if (pid == 0) {
+		bool ok = strcmp(c, "mine") == 0 && strcmp(c + PAGE, "page 2") == 0;
+		strcpy(c, "child");
+		strcpy(c + PAGE, "child 2");
+		_exit(ok ? 0 : 1);
+	}
+	int status = -1;
+	waitpid(pid, &status, 0);
+	check("copy: a forked child sees ours, and writes its own",
+	      WIFEXITED(status) && WEXITSTATUS(status) == 0 && strcmp(c, "mine") == 0 &&
+	      strcmp(c + PAGE, "page 2") == 0 && strcmp(obj + 2 * PAGE, "page 2") == 0);
+
+	/* Read-only, made writable; a part unmapped. */
+	char *r = (char *)sys_vm_map_copy(h, 0, 4 * PAGE, PROT_READ, NULL);
+	check("copy: read-only", (long)r > 0 && strcmp(r + 3 * PAGE, "page 3") == 0);
+	check("copy: made writable, written", mprotect(r, 2 * PAGE, PROT_READ | PROT_WRITE) == 0);
+	strcpy(r + PAGE, "written");
+	check("copy: and the object untouched", strcmp(obj + PAGE, "page 1") == 0);
+	check("copy: a part unmapped, the rest stays", munmap(r + PAGE, PAGE) == 0 &&
+	      strcmp(r, "page 0") == 0 && strcmp(r + 2 * PAGE, "page 2") == 0);
+	munmap(r, 4 * PAGE);
+	munmap(c, 5 * PAGE);
+
+	/* A big object read through copies costs nothing more; all of it is freed. */
+	munmap(obj, 4 * PAGE);
+	sys_handle_close(ro);
+	sys_handle_close(h);
+	const size_t big = 16 << 20;
+	uint64_t free0 = mem_free();
+	h = sys_memobj_create(big, 0);
+	uint64_t free1 = mem_free();
+	char *a = (char *)sys_vm_map_copy(h, 0, big, PROT_READ, NULL);
+	char *b = (char *)sys_vm_map_copy(h, 0, big, PROT_READ, NULL);
+	long sum = 0;
+	for (size_t off = 0; (long)a > 0 && (long)b > 0 && off < big; off += PAGE)
+		sum += a[off] + b[off];
+	check("copy: read, two copies cost no more memory",
+	      (long)a > 0 && sum == 0 && free1 - mem_free() < (1 << 20));
+	munmap(a, big);
+	munmap(b, big);
+	sys_handle_close(h);
+	check("copy: and the object is freed after", mem_free() + (1 << 20) >= free0);
+}
+
 /* -------------------------------------------------------- discardable */
 
 static uint64_t mem_cached(void)
@@ -475,6 +567,7 @@ int main(int argc, char **argv)
 	growing();
 	lifetime();
 	demand_zero(argv[0]);
+	copies();
 	discardable_calls();
 	discardable_reclaim();
 	printf("memtest: %d failed\n", failures);

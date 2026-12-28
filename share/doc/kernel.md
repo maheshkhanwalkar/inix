@@ -130,7 +130,7 @@ instructions reach every CPU by themselves.
 An address space (`sys/vm/vm_map.c`) is a pmap and a sorted list of
 regions.  There are four kinds of region:
 
-- anonymous memory, demand-zero;
+- anonymous memory, demand-zero, or a private copy of a memory object;
 - device memory (not owned);
 - DMA memory (physically contiguous, for drivers);
 - a memory object's pages (shared).
@@ -151,6 +151,22 @@ memory is not reserved, though: a page that cannot be had when first
 touched raises `SIGBUS`, or fails a system call with `ENOMEM`.  In
 `/proc/N/status`, `memory` is what a process has mapped and `resident`
 how much of it is in memory.
+
+Anonymous memory may start as a memory object's contents instead of
+zeroes (`vm_map_copy`): a private copy of the object, copy on write,
+which is how programs and libraries are mapped.  A page read is the
+object's own, mapped read-only, so every process copying the object
+shares it; a page written is copied first, as after `fork`, and the
+object is left alone.  The region keeps a reference to the object and
+the offset it starts at, and a page present in it is the object's if
+it is the object's page at that offset, the region's own if not: no
+state is kept for each page.  Past the object's end it is zeroes.
+Only what may be written is charged to the domain: a read-only copy
+(a program's text) is the object's pages, charged where the object
+was made, until `vm_protect` makes it writable.  As a page not
+written is the object's, an object that changes shows the change in
+its copies' pages not written yet: whoever hands out an object to
+copy keeps it as it is.
 
 ### 11.4.5. Memory objects
 
@@ -421,7 +437,7 @@ or a negative errno.
 |---|---|
 | processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid`, `getsid`, `setsid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
-| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `memobj_read`, `memobj_write`, `memobj_pages` |
+| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `vm_map_copy`, `memobj_read`, `memobj_write`, `memobj_pages` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `handle_badge`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |

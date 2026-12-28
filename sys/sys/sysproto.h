@@ -120,6 +120,7 @@ long sys_vm_alloc_dma(struct trap_frame *f);
 long sys_memobj_create(struct trap_frame *f);
 long sys_memobj_pages(struct trap_frame *f);
 long sys_handle_badge(struct trap_frame *f);
+long sys_vm_map_copy(struct trap_frame *f);
 long sys_memobj_size(struct trap_frame *f);
 long sys_vm_map_obj(struct trap_frame *f);
 long sys_memobj_read(struct trap_frame *f);

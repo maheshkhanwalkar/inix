@@ -15,6 +15,17 @@
  * memory is not reserved, though: a page that cannot be had when it is
  * first touched is a SIGBUS for the process (or ENOMEM for the call).
  *
+ * Anonymous memory may start as a memory object's contents rather than
+ * zeroes (vm_map_copy): a private copy of the object, copy on write.
+ * Its pages are the object's own, read-only, until written, when the
+ * writer gets a copy of the page; so processes mapping the same program
+ * or library share every page none of them writes.  A page present in
+ * such a region is the object's if it is the object's page at that
+ * offset, the region's own if not.  Pages past the object's end are
+ * zeroes.  Only memory that may be written is charged to the domain:
+ * read-only copies (programs' text) are the object's pages, or, once
+ * made writable (vm_protect), charged then.
+ *
  * A region's protection may change (vm_protect), within the most it was
  * given (r_maxprot: a read-only object stays read-only); a region with
  * none keeps its pages, unreachable.  Changing or unmapping part of a
@@ -45,7 +56,9 @@ struct vm_region {
 	enum vm_region_type r_type;
 	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
 	unsigned r_order;        /* VMR_DMA: buddy order */
-	struct memobj *r_obj;    /* VMR_SHARED: the object (a reference) */
+	struct memobj *r_obj;    /* VMR_SHARED, and VMR_ANON copied: the object (a reference) */
+	size_t r_objpage;        /* VMR_ANON copied: the object's page at r_start */
+	bool r_charged;          /* VMR_ANON: charged to the domain (writable once) */
 	uint32_t r_dev;          /* VMR_DMA: the device it is for (<sys/iommu.h>) */
 };
 
@@ -93,6 +106,13 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, uint32_t dev, pad
  */
 int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
 	       size_t size, int prot, int maxprot);
+/*
+ * Anonymous memory whose pages start as the object's from page first
+ * (zeroes past its end), copied when written.  The caller checks first
+ * is within the object, and that no discardable or DMA object is given.
+ */
+int vm_map_copy(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
+		size_t size, int prot);
 
 /*
  * Unmap whatever is mapped in [addr, addr + size) (nothing is fine).  DMA
@@ -108,7 +128,8 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot);
 
 /*
  * The page at va is not present: if it is anonymous memory not touched
- * yet, and the region allows 'access' (VM_PROT_*), give it a zeroed page.
+ * yet, and the region allows 'access' (VM_PROT_*), give it a zeroed page
+ * (or the object's page, or a copy of it to write, for a copy).
  * Returns 0 (or the page was there already), -EFAULT (nothing is mapped
  * there), -EACCES (not for that access), or -ENOMEM.
  */
