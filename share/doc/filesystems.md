@@ -317,6 +317,10 @@ names, read-write.
 - **I/O.**  The FATs and directories go through the block cache in
   sectors; file data through the file data cache, in runs of contiguous
   clusters.
+- **Clean unmounts.**  FAT16 and FAT32 keep a "cleanly unmounted" bit in
+  the second FAT entry, as Windows does.  msdosfs clears it when it
+  mounts a file system writable, on the disk before anything else, and
+  sets it again on unmount; `fsck.fat -p` checks one with it clear.
 
 ## 15.10. ext2fs
 
@@ -339,6 +343,18 @@ Its parts (`servers/ext2fs/ext2fs.h`):
 | `dir.c` | directories; an htree directory is read as a plain one, and its index is dropped when it changes (as Linux and e2fsck accept) |
 | `csum.c` | CRC32C on all metadata (metadata_csum), CRC16 on group descriptors (uninit_bg) |
 | `journal.c` | the JBD2 journal |
+
+Without a journal, the superblock's state says the file system is not
+clean while it is mounted writable; with one, the journal's "needs
+recovery" flag says so, as Linux has it.  Damage found while serving
+(a bad checksum, a bad directory entry or extent tree, an inode or
+block number that cannot be, a block or inode freed twice) fails the
+request with `EIO`, is logged (the first ten times) and is noted in
+the superblock (`STATE_ERROR`, at the next commit), so that
+`fsck.ext2 -p` checks the file system at the next boot.  The rest is
+served on.  `ext2fs -R` mounts a file system writable, which replays
+its journal and finishes its orphans, then unmounts it and exits:
+`fsck.ext2 -p` uses it.
 
 ### 15.10.1. The journal
 

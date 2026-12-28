@@ -13,12 +13,16 @@ $(DESTDIR)/tests/$(1): tools/test/$(1)/$(1).sh
 endef
 $(foreach s,$(TEST_SCRIPTS),$(eval $(call test-script,$(s))))
 
-# Data for make test, made here: an ext4 file system whose journal needs
-# recovery (with the host's e2fsprogs, as tools/mkimage.sh uses).
-TEST_DATA := journal.img.gz
+# Data for make test, made here with the host's e2fsprogs (as
+# tools/mkimage.sh uses): an ext4 file system whose journal needs
+# recovery, and an ext2 one with damage fsck.ext2 leaves.
+TEST_DATA := journal.img.gz damaged.img.gz
 $(DESTDIR)/tests/journal.img.gz: tools/test/journal/mkjournal.sh
 	@mkdir -p $(dir $@)
 	$(Q)tools/test/journal/mkjournal.sh $@
+$(DESTDIR)/tests/damaged.img.gz: tools/test/fsck/mkdamaged.sh
+	@mkdir -p $(dir $@)
+	$(Q)tools/test/fsck/mkdamaged.sh $@
 
 # Dynamic linking (dyntest): a position independent program, run by the
 # dynamic linker (libc.so), with a library it needs and one it opens,

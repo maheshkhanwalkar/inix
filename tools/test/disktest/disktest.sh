@@ -19,6 +19,18 @@ status() {
 	"$@" > /dev/null 2>&1
 	echo $?
 }
+# Its output's last line, and its exit status: "line|status".
+last() {
+	o=$("$@" 2>&1)
+	s=$?
+	printf '%s|%s' "$(printf '%s\n' "$o" | tail -n 1)" "$s"
+}
+# Stop the newest server named $1, as a crash would, and drop its mount.
+crash() {
+	kill -9 "$(pgrep -n "$1")"
+	sleep 1
+	umount /mnt 2> /dev/null
+}
 
 disk=${1:?usage: disktest disk}
 part=/srv/blk/${disk}p1
@@ -108,6 +120,70 @@ dd if=/dev/zero of=e.img bs=1 seek=1036 count=4 conv=notrunc status=none
 check 'fsck.ext2 -n finds' 4 "$(status fsck.ext2 -n e.img)"
 check 'fsck.ext2 -y repairs' 1 "$(status fsck.ext2 -y e.img)"
 check 'fsck.ext2 then clean' 0 "$(status fsck.ext2 e.img)"
+
+# Checking at boot (-p): only what says it needs it.  Clean: not checked.
+check 'fsck.ext2 -p clean' 'e.img: clean|0' "$(last fsck.ext2 -p e.img)"
+check 'fsck.ext2 -p -f checks' 'e.img: 11/2048 files, 530/8192 blocks|0' \
+	"$(last fsck.ext2 -p -f e.img)"
+# Damage noted by ext2fs (the superblock's state, at 1024 + 58: valid,
+# errors): checked, and clean once nothing is found.
+printf '\003' | dd of=e.img bs=1 seek=1082 conv=notrunc status=none
+check 'fsck.ext2 -p damage noted' 'e.img: 11/2048 files, 530/8192 blocks|0' \
+	"$(last fsck.ext2 -p e.img)"
+check 'fsck.ext2 -p then clean' 'e.img: clean|0' "$(last fsck.ext2 -p e.img)"
+# A crash, without a journal: a file unlinked while open is an orphan
+# (inode, blocks) to free; the file system is not clean.
+mkfs.ext2 -q -F $part
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	seq 1 50000 > /mnt/seq.txt
+	sleep 60 < /mnt/seq.txt &
+	holder=$!
+	rm /mnt/seq.txt
+	sync
+	crash ext2fs
+	kill $holder
+}
+check 'fsck.ext2 -p after a crash' 1 "$(status fsck.ext2 -p $part)"
+check 'fsck.ext2 -p then clean' "$part: clean|0" "$(last fsck.ext2 -p $part)"
+# With a journal to replay: ext2fs -R replays it, and it is clean.
+gzip -dc /tests/journal.img.gz | dd of=$part bs=65536 status=none
+check 'fsck.ext2 -p replays' "ext2fs: journal: replayed 1 transactions|$part: clean|0" \
+	"$(fsck.ext2 -p $part > out 2>&1; s=$?; tr '\n' '|' < out; echo $s)"
+mount -r -t ext2fs blk/${disk}p1 /mnt && {
+	check 'the journal replayed' 'from the jou' "$(cat /mnt/f)"
+	umount /mnt
+}
+# Damage it leaves: at boot (rc), mounted read-only.  It stays marked.
+gzip -dc /tests/damaged.img.gz | dd of=$part bs=65536 status=none
+sed -n '/^fsck_log=/,/^# The EFI/p' /etc/rc > rc.fn
+. ./rc.fn
+checked ext2fs fsck.ext2 blk/${disk}p1 /mnt
+check 'rc: errors left' "/mnt has errors fsck.ext2 could not repair: it is mounted read-only.|To repair it, as root: fsck.ext2 -y $part; then reboot.|" \
+	"$(printf '%s' "$fsck_log" | tail -n 2 | tr '\n' '|')"
+check 'rc: read-only' "ext2fs blk/${disk}p1 (read-only)" "$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
+check 'rc: its files' 'file a' "$(cat /mnt/a)"
+# (Read-only, it does not claim the disk: fsck -y may go over it, for a reboot after.)
+check 'fsck.ext2 -y while read-only' 4 "$(status fsck.ext2 -y $part)"
+umount /mnt
+check 'fsck.ext2 -p still' 4 "$(status fsck.ext2 -p $part)"
+
+# FAT: FAT12 has no dirty flag, so is always checked; FAT16 and 32 have.
+check 'fsck.fat -p FAT12' 'fat.img: FAT12, 0 files, 0 directories, 0/2036 clusters used|0' \
+	"$(last fsck.fat -p fat.img)"
+mkfs.fat -q -I $part
+mount -t msdosfs blk/${disk}p1 /mnt && {
+	echo kept > /mnt/f.txt
+	umount /mnt
+}
+check 'fsck.fat -p clean' "$part: clean|0" "$(last fsck.fat -p $part)"
+mount -t msdosfs blk/${disk}p1 /mnt && {
+	seq 1 1000 > /mnt/seq.txt
+	sync
+	crash msdosfs
+}
+check 'fsck.fat -p after a crash' 'not unmounted cleanly' \
+	"$(fsck.fat -p $part | head -n 1 | sed 's/^.*: //')"
+check 'fsck.fat -p then clean' "$part: clean|0" "$(last fsck.fat -p $part)"
 
 cd / && rm -r "$dir"
 echo "disktest: $failed failed"

@@ -170,7 +170,8 @@ calls `fsync`.
   read-only mount replays it in memory and writes nothing, leaving
   the journal for the next writable mount.
 - **ext2 and FAT** have no journal.  After a crash, check them with
-  `fsck` before mounting them again.
+  `fsck` before mounting them again: the boot disk's are checked at
+  boot (Section 6.8).
 
 Both the metadata and the file data that a file system reads are
 cached in memory (Chapter 15).  A file read again, such as the
@@ -194,6 +195,28 @@ blocks claimed twice and inodes no directory names.  It exits 0 if
 the file system is clean, 1 if it repaired it, 4 if errors are left,
 and 8 if it could not check it.  A journal that needs recovery is
 replayed by mounting: mount and unmount the file system first.
+
+With `-p` (preen), they check only a file system that says it needs
+it, and repair what `-y` does.  That is one not unmounted cleanly
+(without a journal: ext2, FAT16 and FAT32 keep a flag; FAT12 has none,
+so is always checked), or one where ext2fs found damage while serving
+it.  ext2fs logs damage it finds (a bad checksum, an entry or block
+number that cannot be) and marks the superblock so.  `fsck.ext2 -p`
+replays a journal itself, by having ext2fs mount the file system and
+unmount it at once (`ext2fs -R`); a replayed journal needs no further
+check.  `-f` checks in any case.
+
+`/etc/rc` checks the boot disk's partitions so before mounting them
+(Section 5.3).  A file system with errors left is mounted read-only,
+and the console says so, and how to repair it:
+
+    /data has errors fsck.ext2 could not repair: it is mounted read-only.
+    To repair it, as root: fsck.ext2 -y /srv/blk/bootp2; then reboot.
+
+A read-only mount does not claim the disk, so `fsck -y` can repair it
+while it is mounted so; rebooting then mounts it afresh.  What the
+checks said also goes to the system's log, tagged `fsck` (when `/var`
+is writable).
 
 ## 6.9. USB drives
 

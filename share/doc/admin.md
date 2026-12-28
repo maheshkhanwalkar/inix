@@ -59,8 +59,11 @@ finish, and starts `login` on each terminal.
 The default `/etc/rc`:
 
 1. sets the keymap (`keymap us`);
-2. mounts the boot disk's EFI system partition at `/boot` and its data
-   partition at `/data`;
+2. checks the boot disk's EFI system partition and its data partition
+   (`fsck.fat -p`, `fsck.ext2 -p`: Section 6.8), and mounts them at
+   `/boot` and `/data`.  A file system with errors the check could not
+   repair is mounted read-only, and the console says how to repair it;
+   one that could not be checked is not mounted;
 3. binds the data partition's `etc`, `home`, `root`, `tmp` and `var`
    over the root's read-only directories, and `local` at `/local`,
    with `/local/bin` added behind `/bin`;
@@ -264,4 +267,4 @@ Only root may shut the system down.
 File systems commit their changes every five seconds, so a crash or a
 power cut loses at most the last few seconds' changes.  ext4's journal
 keeps the file system consistent across one; FAT and ext2 without a
-journal may need `fsck` afterwards (Chapter 6).
+journal are checked at the next boot (Section 6.8).
