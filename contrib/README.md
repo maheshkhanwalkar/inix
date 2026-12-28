@@ -73,8 +73,9 @@ the SDK, `-DENABLE_ASM=OFF`; its `compile_commands.json`).
 ## DRM's interface
 
 `contrib/drm/drm` is Linux's interface to its graphics drivers (the
-Direct Rendering Manager): `drm.h`, `drm_mode.h` and `drm_fourcc.h`
-from Linux 7.3's `include/uapi/drm`, as Fedora's `kernel-headers`
+Direct Rendering Manager): `drm.h`, `drm_mode.h` and `drm_fourcc.h`,
+and the virtio GPU driver's own requests, `virtgpu_drm.h` (what Mesa's
+virgl driver makes), from Linux 7.3's `include/uapi/drm`, as Fedora's `kernel-headers`
 7.3.3 installs them in `/usr/include/drm` (MIT license, each file's own
 notice).  Inix's graphics drivers speak it over IPC (see
 `share/doc/drivers.md`, Section 17.9), so that programs written for

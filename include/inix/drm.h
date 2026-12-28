@@ -26,6 +26,9 @@
  * pointers themselves are left as they are; the driver ignores them.
  * Everything must fit in IPC_MAX_BULK each way (else E2BIG).
  *
+ * The table has the drivers' own requests too: virtio-gpu's
+ * (<drm/virtgpu_drm.h>).
+ *
  * mmap of a buffer (DRM_IOCTL_MODE_MAP_DUMB's offset) is FILE_MAP: the
  * driver gives the buffer's memory object.
  *
@@ -60,10 +63,11 @@ struct drm_inix_event_master {
 #define DRM_IPC_OUT     0x02    /* back from it */
 #define DRM_IPC_SIZE_T  0x04    /* the length is a size_t (else a __u32) */
 #define DRM_IPC_SUM     0x08    /* the length is the sum of the __u32s of array 'count' */
+#define DRM_IPC_FIXED   0x10    /* the length is 'count' itself (a pointer to one value) */
 
 struct drm_ipc_array {
 	uint16_t ptr;           /* offset of its pointer (a __u64) in the struct */
-	uint16_t count;         /* offset of its length, in elements (or see DRM_IPC_SUM) */
+	uint16_t count;         /* offset of its length, in elements (or see SUM, FIXED) */
 	uint16_t size;          /* of an element, in bytes */
 	uint16_t flags;
 };

@@ -10,6 +10,8 @@
  * the rest: it serves /dev/dri/card0 as a file system (libfs, with its
  * device operations), each open of it a client with buffers of its own
  * (GEM handles), framebuffers, and the events it reads (page flips);
+ * and /dev/dri/renderD128, the render node, whose clients may make and
+ * use buffers and the driver's own requests, but not set modes;
  * the master, the one client that may set modes (the first to open, or
  * SET_MASTER when there is none), and the console's clients, which may
  * while there is none (<inix/drm.h>); the properties; and mmap of
@@ -18,9 +20,11 @@
  * What is done: dumb buffers, framebuffers of one plane (XRGB8888 and
  * ARGB8888), legacy mode setting (SETCRTC, PAGE_FLIP, DIRTYFB),
  * universal planes (a primary plane for each CRTC, and its "type"), and
- * DPMS.  Not yet: atomic mode setting, cursors, gamma, overlay planes,
- * PRIME (buffers shared between devices and processes), vblank events
- * paced to the display (a flip's event comes when the flip is done).
+ * DPMS; and the driver's own requests (Linux's, for its driver), which
+ * the driver serves with the helpers below.  Not yet: atomic mode
+ * setting, cursors, gamma, overlay planes, PRIME (buffers shared between
+ * devices and processes), vblank events paced to the display (a flip's
+ * event comes when the flip is done).
  */
 #ifndef _INIX_DRMSRV_H_
 #define _INIX_DRMSRV_H_
@@ -29,6 +33,7 @@
 #include <stdint.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+#include <inix/drm.h>
 
 #define DRM_MAX_MODES   16              /* a connector's */
 
@@ -91,6 +96,34 @@ struct drm_connector {
 	void *priv;             /* the driver's */
 };
 
+/*
+ * A request, as its function sees it: the struct (arg), and the arrays
+ * the C library's table says it has (<inix/drm.h>): those given (in[i],
+ * len[i] elements), and room for those given back (out[i], len[i]
+ * elements; see drm_req_put).
+ */
+struct drm_req {
+	struct drm_file *file;
+	void *arg;
+	const struct drm_ipc_ioctl *d;
+	const void *in[DRM_IPC_MAX_ARRAYS];
+	void *out[DRM_IPC_MAX_ARRAYS];
+	long len[DRM_IPC_MAX_ARRAYS];
+};
+
+/* Give array i back: n elements, as many as there is room for, and the length n. */
+void drm_req_put(struct drm_req *r, unsigned i, const void *elems, size_t n);
+
+#define DRM_REQ_MASTER  0x1     /* the master's alone */
+#define DRM_REQ_RENDER  0x2     /* the render node's clients' too */
+
+/* A request of the driver's own (DRM_COMMAND_BASE ...): 0, or -errno. */
+struct drm_driver_ioctl {
+	uint32_t request;
+	long (*fn)(struct drm_req *r);
+	unsigned flags;         /* DRM_REQ_* */
+};
+
 struct drm_driver {
 	const char *name, *desc, *date;         /* DRM_IOCTL_VERSION's */
 	int major, minor, patchlevel;
@@ -126,7 +159,33 @@ struct drm_driver {
 	 * requests, as one, so it may do what requests do.
 	 */
 	void (*notify)(void);
+
+	/* Optional: its own requests. */
+	const struct drm_driver_ioctl *ioctls;
+	unsigned nioctls;
+	/*
+	 * Optional: a client came (open of card0 or the render node; 0 or
+	 * -errno), or went, after its buffers (its references to them).
+	 */
+	int (*open)(struct drm_file *f);
+	void (*close)(struct drm_file *f);
 };
+
+/* The driver's own, for each client. */
+void *drm_file_priv(struct drm_file *f);
+void drm_file_set_priv(struct drm_file *f, void *priv);
+
+/*
+ * Buffers of the driver's making (its own requests'): a new one (one
+ * reference, its mmap offset set, no memory yet: memobj -1), freed with
+ * bo_free when the last reference goes; a handle for it in f's table,
+ * taking the reference given (0 if out of memory); the buffer of f's
+ * handle (NULL if none).
+ */
+struct drm_bo *drm_bo_new(void);
+uint32_t drm_bo_handle(struct drm_file *f, struct drm_bo *bo);
+struct drm_bo *drm_bo_lookup(struct drm_file *f, uint32_t handle);
+void drm_bo_put(struct drm_bo *bo);
 
 /*
  * The mode objects, made before drm_serve: a CRTC (with its primary
@@ -154,8 +213,9 @@ void drm_hotplug(void);
 void drm_notify(void);
 
 /*
- * Serve /dev/dri, the directory with card0 in it, as a file system for
- * whoever started us to mount (announced to it, as a server is).
+ * Serve /dev/dri, the directory with card0 and renderD128 in it, as a
+ * file system for whoever started us to mount (announced to it, as a
+ * server is).
  */
 void drm_serve(const struct drm_driver *d) __attribute__((noreturn));
 

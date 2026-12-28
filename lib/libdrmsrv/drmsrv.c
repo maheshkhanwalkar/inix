@@ -4,8 +4,10 @@
  *
  * Every mode object (CRTC, encoder, connector, plane, framebuffer,
  * property) has an id from one space, as on Linux, kept in objs[].
- * Each open of card0 is a struct drm_file: its buffers by GEM handle,
- * the events it has to read, whether it asked for universal planes.
+ * Each open of card0, or of the render node, is a struct drm_file: its
+ * buffers by GEM handle, the events it has to read, whether it asked
+ * for universal planes.  A render node's file may only make and use
+ * buffers (the requests marked DRM_REQ_RENDER), and is never the master.
  * Framebuffers belong to the file that made them and go with it.
  *
  * The master is the one client that may set modes, as on Linux; and
@@ -229,6 +231,8 @@ struct drm_file {
 	struct drm_file *next;          /* (files: every open one) */
 	bool root;                      /* opened by root */
 	bool console;                   /* the console's (DRM_IOCTL_INIX_CONSOLE) */
+	bool render;                    /* opened as the render node */
+	void *priv;                     /* the driver's */
 	struct drm_bo **bos;            /* by GEM handle - 1 */
 	uint32_t nbos;
 	bool universal_planes;
@@ -243,7 +247,7 @@ static struct drm_file *files;
 static struct drm_file *master;         /* the one that may set modes */
 static uint64_t next_offset = 1ull << 32;       /* a buffer's for mmap: one 4 GiB each */
 
-static void bo_put(struct drm_bo *bo)
+void drm_bo_put(struct drm_bo *bo)
 {
 	if (--bo->refs > 0)
 		return;
@@ -251,13 +255,34 @@ static void bo_put(struct drm_bo *bo)
 	free(bo);
 }
 
-static struct drm_bo *bo_lookup(struct drm_file *f, uint32_t handle)
+struct drm_bo *drm_bo_lookup(struct drm_file *f, uint32_t handle)
 {
 	return handle && handle <= f->nbos ? f->bos[handle - 1] : NULL;
 }
 
-/* A GEM handle for bo in f (taking the reference given): 0 if out of memory. */
-static uint32_t handle_add(struct drm_file *f, struct drm_bo *bo)
+struct drm_bo *drm_bo_new(void)
+{
+	struct drm_bo *bo = calloc(1, sizeof(*bo));
+	if (!bo)
+		return NULL;
+	bo->refs = 1;
+	bo->memobj = -1;
+	bo->offset = next_offset;
+	next_offset += 1ull << 32;
+	return bo;
+}
+
+void *drm_file_priv(struct drm_file *f)
+{
+	return f->priv;
+}
+
+void drm_file_set_priv(struct drm_file *f, void *priv)
+{
+	f->priv = priv;
+}
+
+uint32_t drm_bo_handle(struct drm_file *f, struct drm_bo *bo)
 {
 	uint32_t i;
 	for (i = 0; i < f->nbos && f->bos[i]; i++)
@@ -349,7 +374,7 @@ static void fb_remove(struct drm_fb *fb)
 	if (drv->fb_free)
 		drv->fb_free(fb);
 	obj_remove(fb->id);
-	bo_put(fb->bo);
+	drm_bo_put(fb->bo);
 	free(fb);
 }
 
@@ -362,7 +387,7 @@ static bool format_ok(uint32_t format)
 static int fb_add(struct drm_file *f, uint32_t handle, uint32_t w, uint32_t h, uint32_t format,
 		  uint32_t pitch, uint32_t offset, uint32_t *id)
 {
-	struct drm_bo *bo = bo_lookup(f, handle);
+	struct drm_bo *bo = drm_bo_lookup(f, handle);
 	if (!bo)
 		return -ENOENT;
 	if (!format_ok(format))
@@ -393,29 +418,19 @@ static int fb_add(struct drm_file *f, uint32_t handle, uint32_t w, uint32_t h, u
 
 /* ------------------------------------------------------------ requests */
 
-struct ioc {
-	struct drm_file *f;
-	void *arg;                                      /* the struct */
-	const struct drm_ipc_ioctl *d;                  /* its arrays: */
-	const void *in[DRM_IPC_MAX_ARRAYS];             /* those given, */
-	void *out[DRM_IPC_MAX_ARRAYS];                  /* where to put those given back, */
-	long len[DRM_IPC_MAX_ARRAYS];                   /* how long, or how much room */
-};
-
-/* Give array i back: n elements, as many as there is room for, and the length n. */
-static void put_array(struct ioc *io, unsigned i, const void *elems, size_t n)
+void drm_req_put(struct drm_req *io, unsigned i, const void *elems, size_t n)
 {
 	size_t room = (size_t)io->len[i] < n ? (size_t)io->len[i] : n;
 	memcpy(io->out[i], elems, room * io->d->a[i].size);
 	drm_ipc_set_count(io->d, i, io->arg, n);
 }
 
-static void put_string(struct ioc *io, unsigned i, const char *s)
+static void put_string(struct drm_req *io, unsigned i, const char *s)
 {
-	put_array(io, i, s, strlen(s));
+	drm_req_put(io, i, s, strlen(s));
 }
 
-static long version(struct ioc *io)
+static long version(struct drm_req *io)
 {
 	struct drm_version *v = io->arg;
 	v->version_major = drv->major;
@@ -427,24 +442,24 @@ static long version(struct ioc *io)
 	return 0;
 }
 
-static long get_unique(struct ioc *io)
+static long get_unique(struct drm_req *io)
 {
 	put_string(io, 0, "");
 	return 0;
 }
 
-static long get_magic(struct ioc *io)
+static long get_magic(struct drm_req *io)
 {
 	((struct drm_auth *)io->arg)->magic = 1;        /* (every client may render) */
 	return 0;
 }
 
-static long auth_magic(struct ioc *io)
+static long auth_magic(struct drm_req *io)
 {
 	return 0;
 }
 
-static long get_cap(struct ioc *io)
+static long get_cap(struct drm_req *io)
 {
 	struct drm_get_cap *c = io->arg;
 	switch (c->capability) {
@@ -471,14 +486,14 @@ static long get_cap(struct ioc *io)
 	}
 }
 
-static long set_client_cap(struct ioc *io)
+static long set_client_cap(struct drm_req *io)
 {
 	struct drm_set_client_cap *c = io->arg;
 	switch (c->capability) {
 	case DRM_CLIENT_CAP_UNIVERSAL_PLANES:
 		if (c->value > 1)
 			return -EINVAL;
-		io->f->universal_planes = c->value;
+		io->file->universal_planes = c->value;
 		return 0;
 	case DRM_CLIENT_CAP_STEREO_3D:
 	case DRM_CLIENT_CAP_ASPECT_RATIO:
@@ -490,51 +505,51 @@ static long set_client_cap(struct ioc *io)
 	}
 }
 
-static long set_master(struct ioc *io)
+static long set_master(struct drm_req *io)
 {
-	if (io->f->console)
+	if (io->file->console)
 		return -EINVAL;         /* (it never is: it draws when nobody is) */
-	if (master && master != io->f)
+	if (master && master != io->file)
 		return -EBUSY;
-	master_is(io->f);
+	master_is(io->file);
 	return 0;
 }
 
-static long drop_master(struct ioc *io)
+static long drop_master(struct drm_req *io)
 {
-	if (master != io->f)
+	if (master != io->file)
 		return -EINVAL;
 	master_is(NULL);
 	return 0;
 }
 
 /* The console's client, opened by root: never the master (<inix/drm.h>). */
-static long inix_console(struct ioc *io)
+static long inix_console(struct drm_req *io)
 {
-	if (!io->f->root)
+	if (!io->file->root)
 		return -EACCES;
-	if (master == io->f)
+	if (master == io->file)
 		master_is(NULL);        /* (before it hears of masters) */
-	io->f->console = true;
+	io->file->console = true;
 	if (master) {
 		struct drm_inix_event_master ev = { { DRM_INIX_EVENT_MASTER, sizeof(ev) }, 1, 0 };
-		event_add(io->f, &ev, sizeof(ev));      /* (one came first) */
+		event_add(io->file, &ev, sizeof(ev));      /* (one came first) */
 	}
 	return 0;
 }
 
-static long gem_close(struct ioc *io)
+static long gem_close(struct drm_req *io)
 {
 	uint32_t handle = ((struct drm_gem_close *)io->arg)->handle;
-	struct drm_bo *bo = bo_lookup(io->f, handle);
+	struct drm_bo *bo = drm_bo_lookup(io->file, handle);
 	if (!bo)
 		return -EINVAL;
-	io->f->bos[handle - 1] = NULL;
-	bo_put(bo);
+	io->file->bos[handle - 1] = NULL;
+	drm_bo_put(bo);
 	return 0;
 }
 
-static long get_resources(struct ioc *io)
+static long get_resources(struct drm_req *io)
 {
 	struct drm_mode_card_res *r = io->arg;
 	uint32_t ids[MAX_OUTPUTS];
@@ -543,7 +558,7 @@ static long get_resources(struct ioc *io)
 	/* The framebuffers are the caller's own. */
 	for (uint32_t i = 0; i < nobjs; i++) {
 		struct drm_fb *fb = objs[i].p;
-		if (objs[i].type == DRM_MODE_OBJECT_FB && fb->owner == io->f) {
+		if (objs[i].type == DRM_MODE_OBJECT_FB && fb->owner == io->file) {
 			if ((long)n < io->len[0])
 				((uint32_t *)io->out[0])[n] = fb->id;
 			n++;
@@ -552,20 +567,20 @@ static long get_resources(struct ioc *io)
 	drm_ipc_set_count(io->d, 0, r, n);
 	for (n = 0; n < ncrtcs; n++)
 		ids[n] = crtcs[n]->id;
-	put_array(io, 1, ids, n);
+	drm_req_put(io, 1, ids, n);
 	for (n = 0; n < nconnectors; n++)
 		ids[n] = connectors[n]->id;
-	put_array(io, 2, ids, n);
+	drm_req_put(io, 2, ids, n);
 	for (n = 0; n < nencoders; n++)
 		ids[n] = encoders[n]->id;
-	put_array(io, 3, ids, n);
+	drm_req_put(io, 3, ids, n);
 	r->min_width = r->min_height = 1;
 	r->max_width = drv->max_width;
 	r->max_height = drv->max_height;
 	return 0;
 }
 
-static long get_crtc(struct ioc *io)
+static long get_crtc(struct drm_req *io)
 {
 	struct drm_mode_crtc *r = io->arg;
 	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
@@ -581,7 +596,7 @@ static long get_crtc(struct ioc *io)
 	return 0;
 }
 
-static long set_crtc(struct ioc *io)
+static long set_crtc(struct drm_req *io)
 {
 	struct drm_mode_crtc *r = io->arg;
 	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
@@ -619,7 +634,7 @@ static long set_crtc(struct ioc *io)
 	return 0;
 }
 
-static long get_encoder(struct ioc *io)
+static long get_encoder(struct drm_req *io)
 {
 	struct drm_mode_get_encoder *r = io->arg;
 	struct drm_encoder *e = obj_find(r->encoder_id, DRM_MODE_OBJECT_ENCODER);
@@ -632,7 +647,7 @@ static long get_encoder(struct ioc *io)
 	return 0;
 }
 
-static long get_connector(struct ioc *io)
+static long get_connector(struct drm_req *io)
 {
 	struct drm_mode_get_connector *r = io->arg;
 	struct drm_connector *c = obj_find(r->connector_id, DRM_MODE_OBJECT_CONNECTOR);
@@ -644,11 +659,11 @@ static long get_connector(struct ioc *io)
 	if (r->count_modes == 0 && drv->detect)
 		drv->detect();          /* (asking how many modes: look again, as Linux does) */
 	uint32_t enc = c->encoder ? c->encoder->id : 0;
-	put_array(io, 0, &enc, enc ? 1 : 0);
-	put_array(io, 1, c->modes, c->connected ? c->nmodes : 0);
+	drm_req_put(io, 0, &enc, enc ? 1 : 0);
+	drm_req_put(io, 1, c->modes, c->connected ? c->nmodes : 0);
 	unsigned n = obj_props(DRM_MODE_OBJECT_CONNECTOR, c, ids, values);
-	put_array(io, 2, ids, n);
-	put_array(io, 3, values, n);
+	drm_req_put(io, 2, ids, n);
+	drm_req_put(io, 3, values, n);
 	r->encoder_id = c->encoder && c->encoder->crtc && c->encoder->crtc->active ? enc : 0;
 	r->connector_type = c->type;
 	r->connector_type_id = c->type_id;
@@ -664,7 +679,7 @@ static struct prop *prop_find(uint32_t id)
 	return obj_find(id, DRM_MODE_OBJECT_PROPERTY);
 }
 
-static long get_property(struct ioc *io)
+static long get_property(struct drm_req *io)
 {
 	struct drm_mode_get_property *r = io->arg;
 	struct prop *p = prop_find(r->prop_id);
@@ -676,8 +691,8 @@ static long get_property(struct ioc *io)
 	snprintf(r->name, sizeof(r->name), "%s", p->name);
 	for (unsigned i = 0; i < p->nenums; i++)
 		values[i] = p->enums[i].value;
-	put_array(io, 0, values, p->nenums);
-	put_array(io, 1, p->enums, p->nenums);
+	drm_req_put(io, 0, values, p->nenums);
+	drm_req_put(io, 1, p->enums, p->nenums);
 	return 0;
 }
 
@@ -693,19 +708,19 @@ static int set_prop(uint32_t obj, uint32_t type, uint32_t prop, uint64_t value)
 	return 0;
 }
 
-static long set_property(struct ioc *io)
+static long set_property(struct drm_req *io)
 {
 	struct drm_mode_connector_set_property *r = io->arg;
 	return set_prop(r->connector_id, DRM_MODE_OBJECT_CONNECTOR, r->prop_id, r->value);
 }
 
-static long obj_set_property(struct ioc *io)
+static long obj_set_property(struct drm_req *io)
 {
 	struct drm_mode_obj_set_property *r = io->arg;
 	return set_prop(r->obj_id, r->obj_type, r->prop_id, r->value);
 }
 
-static long obj_get_properties(struct ioc *io)
+static long obj_get_properties(struct drm_req *io)
 {
 	struct drm_mode_obj_get_properties *r = io->arg;
 	uint32_t ids[4];
@@ -714,22 +729,22 @@ static long obj_get_properties(struct ioc *io)
 	if (!p)
 		return -ENOENT;
 	unsigned n = obj_props(r->obj_type, p, ids, values);
-	put_array(io, 0, ids, n);
-	put_array(io, 1, values, n);
+	drm_req_put(io, 0, ids, n);
+	drm_req_put(io, 1, values, n);
 	return 0;
 }
 
-static long get_plane_resources(struct ioc *io)
+static long get_plane_resources(struct drm_req *io)
 {
 	uint32_t ids[MAX_OUTPUTS];
 	unsigned n = 0;
-	for (unsigned i = 0; i < ncrtcs && io->f->universal_planes; i++)
+	for (unsigned i = 0; i < ncrtcs && io->file->universal_planes; i++)
 		ids[n++] = crtcs[i]->primary.id;        /* (without: only overlays, of which none) */
-	put_array(io, 0, ids, n);
+	drm_req_put(io, 0, ids, n);
 	return 0;
 }
 
-static long get_plane(struct ioc *io)
+static long get_plane(struct drm_req *io)
 {
 	static const uint32_t formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
 	struct drm_mode_get_plane *r = io->arg;
@@ -741,30 +756,29 @@ static long get_plane(struct ioc *io)
 	r->fb_id = p->fb ? p->fb->id : 0;
 	r->possible_crtcs = 1u << c->index;
 	r->gamma_size = 0;
-	put_array(io, 0, formats, 2);
+	drm_req_put(io, 0, formats, 2);
 	return 0;
 }
 
-static long create_dumb(struct ioc *io)
+static long create_dumb(struct drm_req *io)
 {
 	struct drm_mode_create_dumb *r = io->arg;
 	if (!r->width || !r->height || r->bpp != 32 || r->flags ||
 	    r->width > drv->max_width || r->height > drv->max_height)
 		return -EINVAL;
-	struct drm_bo *bo = calloc(1, sizeof(*bo));
+	struct drm_bo *bo = drm_bo_new();
 	if (!bo)
 		return -ENOMEM;
-	*bo = (struct drm_bo){ .refs = 1, .width = r->width, .height = r->height, .bpp = r->bpp,
-			       .memobj = -1 };
+	bo->width = r->width;
+	bo->height = r->height;
+	bo->bpp = r->bpp;
 	int err = drv->dumb_create(bo);
 	if (err) {
 		free(bo);
 		return err;
 	}
-	bo->offset = next_offset;
-	next_offset += 1ull << 32;
-	if (!(r->handle = handle_add(io->f, bo))) {
-		bo_put(bo);
+	if (!(r->handle = drm_bo_handle(io->file, bo))) {
+		drm_bo_put(bo);
 		return -ENOMEM;
 	}
 	r->pitch = bo->pitch;
@@ -772,33 +786,33 @@ static long create_dumb(struct ioc *io)
 	return 0;
 }
 
-static long map_dumb(struct ioc *io)
+static long map_dumb(struct drm_req *io)
 {
 	struct drm_mode_map_dumb *r = io->arg;
-	struct drm_bo *bo = bo_lookup(io->f, r->handle);
+	struct drm_bo *bo = drm_bo_lookup(io->file, r->handle);
 	if (!bo)
 		return -ENOENT;
 	r->offset = bo->offset;
 	return 0;
 }
 
-static long destroy_dumb(struct ioc *io)
+static long destroy_dumb(struct drm_req *io)
 {
 	struct drm_gem_close c = { .handle = ((struct drm_mode_destroy_dumb *)io->arg)->handle };
-	struct ioc close = { .f = io->f, .arg = &c };
+	struct drm_req close = { .file = io->file, .arg = &c };
 	return gem_close(&close);
 }
 
 /* Legacy framebuffers say bpp and depth for the format. */
-static long add_fb(struct ioc *io)
+static long add_fb(struct drm_req *io)
 {
 	struct drm_mode_fb_cmd *r = io->arg;
 	uint32_t format = r->bpp == 32 && r->depth == 24 ? DRM_FORMAT_XRGB8888 :
 			  r->bpp == 32 && r->depth == 32 ? DRM_FORMAT_ARGB8888 : 0;
-	return fb_add(io->f, r->handle, r->width, r->height, format, r->pitch, 0, &r->fb_id);
+	return fb_add(io->file, r->handle, r->width, r->height, format, r->pitch, 0, &r->fb_id);
 }
 
-static long add_fb2(struct ioc *io)
+static long add_fb2(struct drm_req *io)
 {
 	struct drm_mode_fb_cmd2 *r = io->arg;
 	if ((r->flags & ~DRM_MODE_FB_MODIFIERS) ||
@@ -807,20 +821,20 @@ static long add_fb2(struct ioc *io)
 	for (int i = 1; i < 4; i++)
 		if (r->handles[i])
 			return -EINVAL;         /* (formats of one plane only) */
-	return fb_add(io->f, r->handles[0], r->width, r->height, r->pixel_format, r->pitches[0],
+	return fb_add(io->file, r->handles[0], r->width, r->height, r->pixel_format, r->pitches[0],
 		      r->offsets[0], &r->fb_id);
 }
 
-static long rm_fb(struct ioc *io)
+static long rm_fb(struct drm_req *io)
 {
 	struct drm_fb *fb = obj_find(*(uint32_t *)io->arg, DRM_MODE_OBJECT_FB);
-	if (!fb || fb->owner != io->f)
+	if (!fb || fb->owner != io->file)
 		return -ENOENT;
 	fb_remove(fb);
 	return 0;
 }
 
-static long get_fb(struct ioc *io)
+static long get_fb(struct drm_req *io)
 {
 	struct drm_mode_fb_cmd *r = io->arg;
 	struct drm_fb *fb = obj_find(r->fb_id, DRM_MODE_OBJECT_FB);
@@ -835,7 +849,7 @@ static long get_fb(struct ioc *io)
 	return 0;
 }
 
-static long dirty_fb(struct ioc *io)
+static long dirty_fb(struct drm_req *io)
 {
 	struct drm_mode_fb_dirty_cmd *r = io->arg;
 	struct drm_fb *fb = obj_find(r->fb_id, DRM_MODE_OBJECT_FB);
@@ -844,7 +858,7 @@ static long dirty_fb(struct ioc *io)
 	return drv->dirty(fb, io->in[0], io->len[0]);
 }
 
-static long page_flip(struct ioc *io)
+static long page_flip(struct drm_req *io)
 {
 	struct drm_mode_crtc_page_flip *r = io->arg;
 	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
@@ -872,62 +886,62 @@ static long page_flip(struct ioc *io)
 			.tv_sec = ns / 1000000000, .tv_usec = ns % 1000000000 / 1000,
 			.crtc_id = c->id,
 		};
-		event_add(io->f, &ev, sizeof(ev));
+		event_add(io->file, &ev, sizeof(ev));
 	}
 	return 0;
 }
 
-static long no_cursor(struct ioc *io)
+static long no_cursor(struct drm_req *io)
 {
 	return -ENXIO;                  /* (programs draw one themselves) */
 }
 
-static long no_gamma(struct ioc *io)
+static long no_gamma(struct drm_req *io)
 {
 	return -ENOSYS;                 /* (as Linux says it: no gamma ramp to set) */
 }
 
-typedef long ioctl_fn(struct ioc *io);
+typedef long ioctl_fn(struct drm_req *io);
 
 static const struct {
 	uint32_t request;
 	ioctl_fn *fn;
-	bool master;                    /* the master's alone */
+	unsigned flags;                 /* DRM_REQ_* */
 } ioctls[] = {
-	{ DRM_IOCTL_VERSION, version, false },
-	{ DRM_IOCTL_GET_UNIQUE, get_unique, false },
-	{ DRM_IOCTL_GET_MAGIC, get_magic, false },
-	{ DRM_IOCTL_AUTH_MAGIC, auth_magic, true },
-	{ DRM_IOCTL_GET_CAP, get_cap, false },
-	{ DRM_IOCTL_SET_CLIENT_CAP, set_client_cap, false },
-	{ DRM_IOCTL_SET_MASTER, set_master, false },
-	{ DRM_IOCTL_DROP_MASTER, drop_master, false },
-	{ DRM_IOCTL_GEM_CLOSE, gem_close, false },
-	{ DRM_IOCTL_MODE_GETRESOURCES, get_resources, false },
-	{ DRM_IOCTL_MODE_GETCRTC, get_crtc, false },
-	{ DRM_IOCTL_MODE_SETCRTC, set_crtc, true },
-	{ DRM_IOCTL_MODE_GETENCODER, get_encoder, false },
-	{ DRM_IOCTL_MODE_GETCONNECTOR, get_connector, false },
-	{ DRM_IOCTL_MODE_GETPROPERTY, get_property, false },
-	{ DRM_IOCTL_MODE_SETPROPERTY, set_property, true },
-	{ DRM_IOCTL_MODE_OBJ_GETPROPERTIES, obj_get_properties, false },
-	{ DRM_IOCTL_MODE_OBJ_SETPROPERTY, obj_set_property, true },
-	{ DRM_IOCTL_MODE_GETPLANERESOURCES, get_plane_resources, false },
-	{ DRM_IOCTL_MODE_GETPLANE, get_plane, false },
-	{ DRM_IOCTL_MODE_CREATE_DUMB, create_dumb, false },
-	{ DRM_IOCTL_MODE_MAP_DUMB, map_dumb, false },
-	{ DRM_IOCTL_MODE_DESTROY_DUMB, destroy_dumb, false },
-	{ DRM_IOCTL_MODE_ADDFB, add_fb, false },
-	{ DRM_IOCTL_MODE_ADDFB2, add_fb2, false },
-	{ DRM_IOCTL_MODE_RMFB, rm_fb, false },
-	{ DRM_IOCTL_MODE_GETFB, get_fb, false },
-	{ DRM_IOCTL_MODE_DIRTYFB, dirty_fb, false },
-	{ DRM_IOCTL_MODE_PAGE_FLIP, page_flip, true },
-	{ DRM_IOCTL_MODE_CURSOR, no_cursor, true },
-	{ DRM_IOCTL_MODE_CURSOR2, no_cursor, true },
-	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, false },
-	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, true },
-	{ DRM_IOCTL_INIX_CONSOLE, inix_console, false },
+	{ DRM_IOCTL_VERSION, version, DRM_REQ_RENDER },
+	{ DRM_IOCTL_GET_UNIQUE, get_unique, 0 },
+	{ DRM_IOCTL_GET_MAGIC, get_magic, 0 },
+	{ DRM_IOCTL_AUTH_MAGIC, auth_magic, DRM_REQ_MASTER },
+	{ DRM_IOCTL_GET_CAP, get_cap, DRM_REQ_RENDER },
+	{ DRM_IOCTL_SET_CLIENT_CAP, set_client_cap, 0 },
+	{ DRM_IOCTL_SET_MASTER, set_master, 0 },
+	{ DRM_IOCTL_DROP_MASTER, drop_master, 0 },
+	{ DRM_IOCTL_GEM_CLOSE, gem_close, DRM_REQ_RENDER },
+	{ DRM_IOCTL_MODE_GETRESOURCES, get_resources, 0 },
+	{ DRM_IOCTL_MODE_GETCRTC, get_crtc, 0 },
+	{ DRM_IOCTL_MODE_SETCRTC, set_crtc, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_GETENCODER, get_encoder, 0 },
+	{ DRM_IOCTL_MODE_GETCONNECTOR, get_connector, 0 },
+	{ DRM_IOCTL_MODE_GETPROPERTY, get_property, 0 },
+	{ DRM_IOCTL_MODE_SETPROPERTY, set_property, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_OBJ_GETPROPERTIES, obj_get_properties, 0 },
+	{ DRM_IOCTL_MODE_OBJ_SETPROPERTY, obj_set_property, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_GETPLANERESOURCES, get_plane_resources, 0 },
+	{ DRM_IOCTL_MODE_GETPLANE, get_plane, 0 },
+	{ DRM_IOCTL_MODE_CREATE_DUMB, create_dumb, 0 },
+	{ DRM_IOCTL_MODE_MAP_DUMB, map_dumb, 0 },
+	{ DRM_IOCTL_MODE_DESTROY_DUMB, destroy_dumb, 0 },
+	{ DRM_IOCTL_MODE_ADDFB, add_fb, 0 },
+	{ DRM_IOCTL_MODE_ADDFB2, add_fb2, 0 },
+	{ DRM_IOCTL_MODE_RMFB, rm_fb, 0 },
+	{ DRM_IOCTL_MODE_GETFB, get_fb, 0 },
+	{ DRM_IOCTL_MODE_DIRTYFB, dirty_fb, 0 },
+	{ DRM_IOCTL_MODE_PAGE_FLIP, page_flip, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_CURSOR, no_cursor, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_CURSOR2, no_cursor, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, 0 },
+	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, DRM_REQ_MASTER },
+	{ DRM_IOCTL_INIX_CONSOLE, inix_console, 0 },
 };
 
 /*
@@ -946,14 +960,26 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 
 	if (_IOC_TYPE(request) != DRM_IOCTL_BASE)
 		return -ENOTTY;
-	for (i = 0; i < sizeof(ioctls) / sizeof(ioctls[0]) && ioctls[i].request != request; i++)
-		;
-	if (i == sizeof(ioctls) / sizeof(ioctls[0]) || size > sizeof(arg))
+	ioctl_fn *fn = NULL;
+	unsigned flags = 0;
+	for (i = 0; i < sizeof(ioctls) / sizeof(ioctls[0]) && !fn; i++)
+		if (ioctls[i].request == request) {
+			fn = ioctls[i].fn;
+			flags = ioctls[i].flags;
+		}
+	for (i = 0; i < drv->nioctls && !fn; i++)
+		if (drv->ioctls[i].request == request) {
+			fn = drv->ioctls[i].fn;
+			flags = drv->ioctls[i].flags;
+		}
+	if (!fn || size > sizeof(arg))
 		return -EINVAL;
-	if (ioctls[i].master && f != master && !(f->console && !master))
+	if ((flags & DRM_REQ_MASTER) && f != master && !(f->console && !master))
+		return -EACCES;
+	if (f->render && !(flags & DRM_REQ_RENDER))
 		return -EACCES;
 
-	struct ioc io = { .f = f, .arg = arg, .d = drm_ipc_find(request) };
+	struct drm_req io = { .file = f, .arg = arg, .d = drm_ipc_find(request) };
 	size_t head = io.d ? DRM_IPC_ALIGN(size) : size, at = head, out_at = head;
 	memset(arg, 0, sizeof(arg));
 	if (_IOC_DIR(request) & _IOC_WRITE) {
@@ -979,7 +1005,7 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 			out_at += len;
 		}
 	}
-	long r = ioctls[i].fn(&io);
+	long r = fn(&io);
 	if (r < 0 || !(_IOC_DIR(request) & _IOC_READ))
 		return r;
 
@@ -1056,18 +1082,26 @@ static long do_map(struct drm_file *f, struct ipc_msg *req, struct ipc_msg *repl
 
 /* ------------------------------------------------------- the files */
 
+/* The directory, card0 and the render node, with Linux's device numbers (major 226). */
 struct fs_node {
-	bool dir;
+	const char *name;
+	uint32_t ino, minor;
+	bool dir, render;
 };
 
-static struct fs_node root = { true }, card = { false };
+static struct fs_node root = { "", 1, 0, true, false }, card = { "card0", 2, 0, false, false },
+		      render = { "renderD128", 3, 128, false, true };
+
+
 
 static int d_lookup(const char *path, struct fs_node **node)
 {
 	if (!*path)
 		*node = &root;
-	else if (strcmp(path, "card0") == 0)
+	else if (strcmp(path, card.name) == 0)
 		*node = &card;
+	else if (strcmp(path, render.name) == 0)
+		*node = &render;
 	else
 		return -ENOENT;
 	return 0;
@@ -1076,10 +1110,10 @@ static int d_lookup(const char *path, struct fs_node **node)
 static int d_stat(struct fs_node *n, struct stat *st)
 {
 	*st = (struct stat){
-		.st_ino = n->dir ? 1 : 2,
+		.st_ino = n->ino,
 		.st_mode = n->dir ? S_IFDIR | 0755 : S_IFCHR | 0666,
 		.st_nlink = n->dir ? 2 : 1,
-		.st_rdev = n->dir ? 0 : makedev(226, 0),        /* (Linux's DRM major) */
+		.st_rdev = n->dir ? 0 : makedev(226, n->minor),
 	};
 	return 0;
 }
@@ -1091,11 +1125,14 @@ static ssize_t d_read(struct fs_node *n, off_t off, void *buf, size_t len)
 
 static int d_readdir(struct fs_node *n, uint64_t *cookie, struct fs_dirbuf *b)
 {
-	static const char *const names[] = { ".", "..", "card0" };
-	for (; *cookie < 3; ++*cookie)
-		if (!fs_dirbuf_add(b, *cookie == 2 ? 2 : 1, *cookie == 2 ? DT_CHR : DT_DIR,
-				   names[*cookie], strlen(names[*cookie])))
+	static const struct fs_node dot = { ".", 1, 0, true, false },
+				    dotdot = { "..", 1, 0, true, false };
+	static const struct fs_node *const nodes[] = { &dot, &dotdot, &card, &render };
+	for (; *cookie < sizeof(nodes) / sizeof(nodes[0]); ++*cookie) {
+		const struct fs_node *e = nodes[*cookie];
+		if (!fs_dirbuf_add(b, e->ino, e->dir ? DT_DIR : DT_CHR, e->name, strlen(e->name)))
 			break;
+	}
 	return 0;
 }
 
@@ -1105,9 +1142,15 @@ static int d_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 	if (!f)
 		return -ENOMEM;
 	f->root = cred_is_root(cr);
+	f->render = n->render;
+	int err = drv->open ? drv->open(f) : 0;
+	if (err) {
+		free(f);
+		return err;
+	}
 	f->next = files;
 	files = f;
-	if (!master)
+	if (!master && !f->render)
 		master_is(f);           /* (the first to open, as on Linux) */
 	*state = f;
 	return 0;
@@ -1142,7 +1185,9 @@ static void d_release(void *state)
 	}
 	for (uint32_t i = 0; i < f->nbos; i++)
 		if (f->bos[i])
-			bo_put(f->bos[i]);
+			drm_bo_put(f->bos[i]);
+	if (drv->close)
+		drv->close(f);
 	for (struct drm_file **p = &files; *p; p = &(*p)->next)
 		if (*p == f) {
 			*p = f->next;

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <drm/drm.h>
+#include <drm/virtgpu_drm.h>
 #include <inix/drm.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
@@ -19,6 +20,8 @@
 #define ARRAY(type, p, n, sz, fl) \
 	{ offsetof(type, p), offsetof(type, n), sz, fl }
 #define IDS(type, p, n)  ARRAY(type, p, n, 4, DRM_IPC_OUT)
+#define ONE(type, p, sz, fl) \
+	{ offsetof(type, p), 1, sz, (fl) | DRM_IPC_FIXED }
 
 static const struct drm_ipc_ioctl table[] = {
 	{ DRM_IOCTL_VERSION, 3, {
@@ -75,6 +78,16 @@ static const struct drm_ipc_ioctl table[] = {
 		{ offsetof(struct drm_mode_atomic, props_ptr), 1, 4, DRM_IPC_IN | DRM_IPC_SUM },
 		{ offsetof(struct drm_mode_atomic, prop_values_ptr), 1, 8,
 		  DRM_IPC_IN | DRM_IPC_SUM } } },
+
+	/* virtio-gpu's (drivers/virtio-gpu).  GETPARAM's value points at an int. */
+	{ DRM_IOCTL_VIRTGPU_GETPARAM, 1, {
+		ONE(struct drm_virtgpu_getparam, value, 4, DRM_IPC_OUT) } },
+	{ DRM_IOCTL_VIRTGPU_GET_CAPS, 1, {
+		ARRAY(struct drm_virtgpu_get_caps, addr, size, 1, DRM_IPC_OUT) } },
+	{ DRM_IOCTL_VIRTGPU_EXECBUFFER, 2, {
+		ARRAY(struct drm_virtgpu_execbuffer, command, size, 1, DRM_IPC_IN),
+		ARRAY(struct drm_virtgpu_execbuffer, bo_handles, num_bo_handles, 4,
+		      DRM_IPC_IN) } },
 };
 
 const struct drm_ipc_ioctl *drm_ipc_find(unsigned long request)
@@ -91,7 +104,9 @@ long drm_ipc_count(const struct drm_ipc_ioctl *d, unsigned i, const void *arg,
 	const struct drm_ipc_array *a = &d->a[i];
 	uint64_t n = 0;
 
-	if (a->flags & DRM_IPC_SUM) {
+	if (a->flags & DRM_IPC_FIXED) {
+		n = a->count;
+	} else if (a->flags & DRM_IPC_SUM) {
 		long m = drm_ipc_count(d, a->count, arg, data);
 		const uint32_t *counts = data[a->count];
 		if (m < 0 || (m > 0 && !counts))
@@ -113,7 +128,7 @@ long drm_ipc_count(const struct drm_ipc_ioctl *d, unsigned i, const void *arg,
 void drm_ipc_set_count(const struct drm_ipc_ioctl *d, unsigned i, void *arg, size_t n)
 {
 	const struct drm_ipc_array *a = &d->a[i];
-	if (a->flags & DRM_IPC_SUM)
+	if (a->flags & (DRM_IPC_SUM | DRM_IPC_FIXED))
 		return;
 	if (a->flags & DRM_IPC_SIZE_T) {
 		memcpy((char *)arg + a->count, &n, sizeof(n));
@@ -193,7 +208,6 @@ long drm_ioctl(struct ofile *of, unsigned long req, void *arg)
 	 * that are not a graphics card's say ENOTTY for any ioctl.)
 	 */
 	r = ipc_rpc(of->handle, &m);
-
 	/* The struct back, then the arrays given back, as many as there is room for. */
 	if (r >= 0 && rmax) {
 		if (m.rlen < size) {
