@@ -211,7 +211,9 @@ struct io_dirent {
 #define VFS_MOUNT       0x0301  /* bulk: "path\0description", w3: file system handle;
 				   w0: VFS_MOUNT_FILE: an open file instead, shown at
 				   path itself (open gives a copy, stat its status);
-				   VFS_MOUNT_SERVICE: a service's handle */
+				   VFS_MOUNT_SERVICE: a service's handle; with
+				   VFS_MOUNT_REPLACE, in place of what is mounted
+				   there (the root on disk over the initrd's) */
 #define VFS_UNMOUNT     0x0302  /* bulk: path, w0: 1 to unmount even with files open */
 #define VFS_UNLINK      0x0303  /* bulk: path */
 #define VFS_MKDIR       0x0304  /* bulk: path, w1: mode */
@@ -255,6 +257,7 @@ struct io_dirent {
 #define VFS_MOUNT_FILE  1
 #define VFS_MOUNT_SERVICE 2     /* a service's handle, shown at path itself as a
 				   name in /srv is (NS_LOOKUP there gives a copy) */
+#define VFS_MOUNT_REPLACE 0x100 /* (or'ed in) the old mount let go, its server told to go */
 #define VFS_BIND_BEFORE 1       /* in front: searched first, and new names made there */
 #define VFS_BIND_AFTER  2       /* behind */
 

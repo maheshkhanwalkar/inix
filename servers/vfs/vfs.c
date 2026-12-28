@@ -82,7 +82,7 @@
 
 /*
  * A mount table entry is a file system, a bind (a directory of another
- * mount shown again elsewhere: "mount -b /data/home /home"), or a file
+ * mount shown again elsewhere: "mount -b /src/share/doc /mnt"), or a file
  * (an open file shown at a path: a session's terminal at /dev/tty).
  * A bind forwards to the mount under it, with its directory put in
  * front of the path.  A union is a list of binds, which are in no table.
@@ -457,8 +457,12 @@ static struct mount *walk(struct ns *ns, const char *path, char *rel, const char
 /*
  * A new entry for mount point 'path' in ns's own table (the table
  * locked), or NULL with *err set.  The table holds its one reference.
+ * One there already is EBUSY; or, if 'replaced' is not NULL, the new
+ * one takes its place, and *replaced gets it (the table's reference,
+ * for the caller to put() unlocked).
  */
-static struct mount *new_mount(struct ns *ns, const char *path, long *err)
+static struct mount *new_mount(struct ns *ns, const char *path, long *err,
+			       struct mount **replaced)
 {
 	int free_slot = -1;
 
@@ -468,7 +472,10 @@ static struct mount *new_mount(struct ns *ns, const char *path, long *err)
 	for (int i = 0; i < MAX_MOUNTS; i++) {
 		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0) {
 			*err = -EBUSY;
-			return NULL;
+			if (!replaced)
+				return NULL;
+			*replaced = ns->mounts[i];
+			ns->mounts[i] = NULL;
 		}
 		if (!ns->mounts[i] && free_slot < 0)
 			free_slot = i;
@@ -480,6 +487,9 @@ static struct mount *new_mount(struct ns *ns, const char *path, long *err)
 		mp->refs = 1;
 		strlcpy(mp->path, path, sizeof(mp->path));
 		ns->mounts[free_slot] = mp;
+	} else if (replaced && *replaced) {
+		ns->mounts[free_slot] = *replaced;      /* (as it was) */
+		*replaced = NULL;
 	}
 	return mp;
 }
@@ -490,7 +500,7 @@ static long add_bind(struct ns *ns, const char *path, struct mount *under, const
 {
 	long err;
 	pthread_mutex_lock(&lock);
-	struct mount *mp = new_mount(ns, path, &err);
+	struct mount *mp = new_mount(ns, path, &err, NULL);
 	if (mp) {
 		mp->under = under;      /* (the caller's reference is now the bind's) */
 		strlcpy(mp->sub, sub, sizeof(mp->sub));
@@ -508,8 +518,11 @@ static long add_bind(struct ns *ns, const char *path, struct mount *under, const
 static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, unsigned kind)
 {
 	const char *what = memchr(buf, '\0', len) ? buf + strlen(buf) + 1 : "";
+	bool replace = kind & VFS_MOUNT_REPLACE;
+	struct mount *old = NULL;
 	long err;
 
+	kind &= ~VFS_MOUNT_REPLACE;
 	if (kind != 0 && kind != VFS_MOUNT_FILE && kind != VFS_MOUNT_SERVICE) {
 		sys_handle_close(fs);
 		return -EINVAL;
@@ -522,7 +535,7 @@ static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, un
 		fs = weak;
 	}
 	pthread_mutex_lock(&lock);
-	struct mount *mp = new_mount(ns, buf, &err);
+	struct mount *mp = new_mount(ns, buf, &err, replace ? &old : NULL);
 	if (mp) {
 		strlcpy(mp->what, what < buf + len ? what : "", sizeof(mp->what));
 		mp->fs = fs;
@@ -531,6 +544,7 @@ static long do_mount(struct ns *ns, char *buf, size_t len, int fs, bool user, un
 		mp->service = kind == VFS_MOUNT_SERVICE;
 	}
 	pthread_mutex_unlock(&lock);
+	put(old);               /* (the last reference tells its server to go) */
 	if (!mp) {
 		sys_handle_close(fs);
 		return err;
@@ -721,8 +735,8 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 	struct mount *mp = NULL;
 	long err = -EINVAL;
 
-	if (strcmp(path, "/") == 0)
-		return -EBUSY;
+	if (strcmp(path, "/") == 0 && !force)
+		return -EBUSY;          /* (init's, last, at shutdown: forced) */
 	pthread_mutex_lock(&lock);
 	for (int i = 0; i < MAX_MOUNTS && !mp; i++)
 		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0)
@@ -762,24 +776,31 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 }
 
 /*
- * VFS_REMOUNT: the file system mounted at path (in ns's own table),
- * read-only, made writable in place.  Its description loses its
- * " (read-only)", if it says so.
+ * VFS_REMOUNT: the file system mounted at path, read-only, made
+ * writable in place.  It is looked for in ns's own table, then in those
+ * ns is layered on: root's login session sees the system's root so.
+ * Only root may remount one of those, as it changes the file system
+ * for all who see it.  Its description loses its " (read-only)", if it
+ * says so.
  */
-static long do_remount(struct ns *ns, const char *path)
+static long do_remount(struct ns *ns, const char *path, const struct cred *cr)
 {
 	static const char ro[] = " (read-only)";
 	struct mount *mp = NULL;
+	long err = -EINVAL;
 
 	pthread_mutex_lock(&lock);
-	for (int i = 0; i < MAX_MOUNTS && !mp; i++)
-		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0)
-			mp = ns->mounts[i];
+	for (struct ns *in = ns; in && !mp; in = in->parent)
+		for (int i = 0; i < MAX_MOUNTS && !mp; i++)
+			if (in->mounts[i] && strcmp(in->mounts[i]->path, path) == 0)
+				mp = in->mounts[i], err = in == ns || cred_is_root(cr) ? 0 : -EPERM;
+	if (err < 0)
+		mp = NULL;
 	if (mp)
 		mp->refs++;
 	pthread_mutex_unlock(&lock);
 	if (!mp)
-		return -EINVAL;
+		return err;
 	long r;
 	if (!mp->fs || mp->file || mp->service) {
 		r = -EINVAL;                    /* (a bind, or no file system) */
@@ -1668,7 +1689,7 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);
 	case VFS_REMOUNT:
-		return do_remount(ns, buf);
+		return do_remount(ns, buf, cr);
 	case VFS_BIND:
 		return do_bind(ns, buf, req->rlen, req->w[0], cr);
 	case VFS_MOUNTS:
