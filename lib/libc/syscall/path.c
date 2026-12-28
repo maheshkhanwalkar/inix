@@ -584,3 +584,9 @@ int vfs_unmount(const char *path)
 	struct ipc_msg m;
 	return __seterr(vfs_call(VFS_UNMOUNT, AT_FDCWD, path, 0, 0, NULL, 0, &m, 0));
 }
+
+int vfs_remount(const char *path)
+{
+	struct ipc_msg m;
+	return __seterr(vfs_call(VFS_REMOUNT, AT_FDCWD, path, 0, 0, NULL, 0, &m, 0));
+}

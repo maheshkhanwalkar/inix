@@ -36,6 +36,8 @@ struct bdev {
  * 'readonly'.  -EBUSY if it is claimed already (mounted).
  */
 int bdev_open(struct bdev *d, const char *name, bool readonly);
+/* Claim a device opened read-only, to write on it from now on (remounting). */
+int bdev_claim(struct bdev *d);
 /* Transfer whole sectors (any number); 0 or -errno. */
 int bdev_read(struct bdev *d, uint64_t sector, uint64_t count, void *buf);
 int bdev_write(struct bdev *d, uint64_t sector, uint64_t count, const void *buf);
@@ -48,6 +50,8 @@ int bdev_sync(struct bdev *d);
  * to it; a second of the same sectors replaces the first.  0 or -errno.
  */
 int bdev_overlay(struct bdev *d, uint64_t sector, uint64_t count, const void *data);
+/* Forget the overlays: what they hold is on the disk now (the journal replayed there). */
+void bdev_overlay_drop(struct bdev *d);
 
 struct buf {
 	uint64_t blkno;

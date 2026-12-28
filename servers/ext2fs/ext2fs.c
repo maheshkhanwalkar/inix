@@ -766,6 +766,47 @@ static int orphans(void)
 	return r;
 }
 
+static bool replayed_in_memory;         /* the disk's journal still to replay */
+
+/* Why the file system cannot be written, or NULL. */
+static const char *unwritable(void)
+{
+	if ((sb.feature_incompat & ~INCOMPAT_WRITE) || (sb.feature_ro_compat & ~RO_COMPAT_WRITE))
+		return "features this driver cannot write";
+	return NULL;
+}
+
+/*
+ * Start writing, the device claimed: the journal opened, and the file
+ * system marked as not clean while mounted (e_unmount says it is again:
+ * with a journal, "needs recovery" says so, as Linux has it), orphans
+ * finished.
+ */
+static int make_writable(void)
+{
+	int r;
+
+	if (has_compat(COMPAT_HAS_JOURNAL) && (r = journal_open()) < 0) {
+		fprintf(stderr, "ext2fs: %s: read-only\n", r == -ENOTSUP ?
+			"a journal this driver cannot write" : "a bad journal");
+		return -EROFS;
+	}
+	if (journaling) {
+		sb.feature_incompat |= INCOMPAT_RECOVER;
+	} else {
+		if (!(sb.state & STATE_VALID))
+			fprintf(stderr, "ext2fs: not cleanly unmounted: check it (fsck.ext2)\n");
+		sb.state &= ~STATE_VALID;
+	}
+	sb.mtime = now();
+	sb.mnt_count++;
+	if ((r = super_write()) < 0 || (r = bflush()) < 0 || (r = bdev_sync(&dev)) < 0)
+		return r;
+	if (sb.last_orphan && ((r = orphans()) < 0 || (r = e_sync()) < 0))
+		return r;
+	return 0;
+}
+
 static int mount_fs(bool *ro)
 {
 	int r;
@@ -813,47 +854,57 @@ static int mount_fs(bool *ro)
 		if ((r = read_super()) < 0 || (r = groups_load()) < 0)
 			return r;
 		sb.feature_incompat &= ~INCOMPAT_RECOVER;
+		replayed_in_memory = *ro;
 		if (!*ro && ((r = super_write()) < 0 || (r = bflush()) < 0))
 			return r;
 	}
-
-	const char *why = NULL;
-	if ((sb.feature_incompat & ~INCOMPAT_WRITE) || (sb.feature_ro_compat & ~RO_COMPAT_WRITE))
-		why = "features this driver cannot write";
-	else if (has_compat(COMPAT_HAS_JOURNAL) && !*ro && (r = journal_open()) < 0)
-		why = r == -ENOTSUP ? "a journal this driver cannot write" : "a bad journal";
-	if (why) {
-		if (!*ro)
-			fprintf(stderr, "ext2fs: %s: read-only\n", why);
-		*ro = true;
-	}
 	if (sb.state & STATE_ERROR)
 		fprintf(stderr, "ext2fs: damage was found on it: check it (fsck.ext2)\n");
-
-	if (!*ro) {
-		/*
-		 * Not clean while mounted; e_unmount says it is again.  With a
-		 * journal, "needs recovery" is what says so (as Linux has it).
-		 */
-		if (journaling) {
-			sb.feature_incompat |= INCOMPAT_RECOVER;
-		} else {
-			if (!(sb.state & STATE_VALID))
-				fprintf(stderr, "ext2fs: not cleanly unmounted: check it (fsck.ext2)\n");
-			sb.state &= ~STATE_VALID;
-		}
-		sb.mtime = now();
-		sb.mnt_count++;
-		if ((r = super_write()) < 0 || (r = bflush()) < 0 || (r = bdev_sync(&dev)) < 0)
-			return r;
-		if (sb.last_orphan && ((r = orphans()) < 0 || (r = e_sync()) < 0))
-			return r;
+	if (*ro)
+		return 0;
+	const char *why = unwritable();
+	if (why) {
+		fprintf(stderr, "ext2fs: %s: read-only\n", why);
+		*ro = true;
+		return 0;
 	}
+	if ((r = make_writable()) == -EROFS) {
+		*ro = true;
+		return 0;
+	}
+	return r;
+}
+
+static struct fs_ops ext2fs_ops, writable_ops;
+
+/*
+ * mount -u: mounted read-only, made writable in place.  A journal
+ * replayed in memory (bdev_overlay) is replayed onto the disk, which
+ * then holds what the overlay did, and so do the caches.
+ */
+static int e_remount(void)
+{
+	int r;
+
+	if (unwritable())
+		return -EROFS;
+	if ((r = bdev_claim(&dev)) < 0)
+		return r;
+	if (replayed_in_memory) {
+		if ((r = journal_recover(false)) < 0)
+			return r;
+		bdev_overlay_drop(&dev);
+		replayed_in_memory = false;
+	}
+	if ((r = make_writable()) < 0)
+		return r;
+	readonly = false;
+	ext2fs_ops = writable_ops;
 	return 0;
 }
 
 static struct fs_ops ext2fs_ops = {
-	.concurrent = true,
+	.concurrent = true, .remount = e_remount,
 	.lookup = e_lookup, .put = e_put, .stat = e_stat, .read = e_read,
 	.readdir = e_readdir, .write = e_write, .truncate = e_truncate,
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
@@ -897,6 +948,7 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
+	writable_ops = ext2fs_ops;
 	if (readonly) {
 		dev.readonly = true;
 		ext2fs_ops.write = NULL;

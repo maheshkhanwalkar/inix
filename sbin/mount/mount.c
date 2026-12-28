@@ -4,6 +4,8 @@
  *   mount                               list what is mounted
  *   mount [-r] -t type device dir       mount 'device' (a block device
  *                                       such as blk/sd0p1) at 'dir'
+ *   mount -u dir                        make the file system mounted
+ *                                       read-only at 'dir' writable
  *   mount -b olddir dir                 show directory 'olddir' at 'dir'
  *                                       too (a bind mount)
  *   mount -a olddir dir                 make 'dir' a union of what it
@@ -35,6 +37,7 @@ static int list(void)
 static int usage(void)
 {
 	fprintf(stderr, "usage: mount [-r] -t type device dir\n"
+			"       mount -u dir\n"
 			"       mount -b|-a|-p olddir dir\n");
 	return 2;
 }
@@ -47,6 +50,13 @@ int main(int argc, char **argv)
 
 	if (argc == 1)
 		return list();
+	if (!strcmp(argv[1], "-u")) {
+		if (argc != 3)
+			return usage();
+		if (vfs_remount(argv[2]) < 0)
+			err(1, "%s", argv[2]);
+		return 0;
+	}
 	if (!strcmp(argv[1], "-b") || !strcmp(argv[1], "-a") || !strcmp(argv[1], "-p")) {
 		if (argc != 4)
 			return usage();

@@ -1297,6 +1297,27 @@ static int m_unmount(void)
 	return set_clean(true);
 }
 
+/* Writable from now on: not clean until unmounted, on the disk before anything else is. */
+static int make_writable(void)
+{
+	int r;
+	if ((r = set_clean(false)) < 0 || (r = bflush()) < 0 || (r = bdev_sync(&dev)) < 0)
+		return r;
+	return 0;
+}
+
+static struct fs_ops msdosfs_ops, writable_ops;
+
+/* mount -u: mounted read-only, made writable in place. */
+static int m_remount(void)
+{
+	int r;
+	if ((r = bdev_claim(&dev)) < 0 || (r = make_writable()) < 0)
+		return r;
+	msdosfs_ops = writable_ops;
+	return 0;
+}
+
 /* ----------------------------------------------------------- mounting */
 
 static uint16_t le16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -1389,7 +1410,7 @@ static struct fs_ops msdosfs_ops = {
 	.readdir = m_readdir, .write = m_write, .truncate = m_truncate,
 	.create = m_create, .mkdir = m_mkdir, .unlink = m_unlink, .rmdir = m_rmdir,
 	.rename = m_rename, .utimes = m_utimes, .sync = m_sync, .statfs = m_statfs,
-	.unmount = m_unmount,
+	.unmount = m_unmount, .remount = m_remount,
 };
 
 int main(int argc, char **argv)
@@ -1412,6 +1433,7 @@ int main(int argc, char **argv)
 			r == -EINVAL ? "not a FAT file system" : strerror(-r));
 		return 1;
 	}
+	writable_ops = msdosfs_ops;
 	if (readonly) {
 		dev.readonly = true;
 		msdosfs_ops.write = NULL;
@@ -1421,10 +1443,10 @@ int main(int argc, char **argv)
 		msdosfs_ops.unlink = NULL;
 		msdosfs_ops.rmdir = NULL;
 		msdosfs_ops.rename = NULL;
+		msdosfs_ops.utimes = NULL;
 		msdosfs_ops.sync = NULL;
 		msdosfs_ops.unmount = NULL;
-	} else if ((r = set_clean(false)) < 0 || (r = bflush()) < 0 || (r = bdev_sync(&dev)) < 0) {
-		/* (Not clean until unmounted, on the disk before anything else is.) */
+	} else if ((r = make_writable()) < 0) {
 		fprintf(stderr, "msdosfs: %s: %s\n", device, strerror(-r));
 		return 1;
 	}

@@ -762,6 +762,47 @@ static long do_unmount(struct ns *ns, const char *path, bool force)
 }
 
 /*
+ * VFS_REMOUNT: the file system mounted at path (in ns's own table),
+ * read-only, made writable in place.  Its description loses its
+ * " (read-only)", if it says so.
+ */
+static long do_remount(struct ns *ns, const char *path)
+{
+	static const char ro[] = " (read-only)";
+	struct mount *mp = NULL;
+
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < MAX_MOUNTS && !mp; i++)
+		if (ns->mounts[i] && strcmp(ns->mounts[i]->path, path) == 0)
+			mp = ns->mounts[i];
+	if (mp)
+		mp->refs++;
+	pthread_mutex_unlock(&lock);
+	if (!mp)
+		return -EINVAL;
+	long r;
+	if (!mp->fs || mp->file || mp->service) {
+		r = -EINVAL;                    /* (a bind, or no file system) */
+	} else if (!enter(mp)) {
+		r = -EAGAIN;
+	} else {
+		struct ipc_msg m = { .tag = VFS_REMOUNT };
+		r = ipc_call(mp->fs, &m);
+		r = r < 0 ? r : (long)m.w[0];
+		leave(mp);
+	}
+	if (r == 0) {
+		pthread_mutex_lock(&lock);
+		size_t n = strlen(mp->what);
+		if (n >= sizeof(ro) - 1 && strcmp(mp->what + n - (sizeof(ro) - 1), ro) == 0)
+			mp->what[n - (sizeof(ro) - 1)] = '\0';
+		pthread_mutex_unlock(&lock);
+	}
+	put(mp);
+	return r;
+}
+
+/*
  * VFS_SYNC: tell every file system ns sees to write everything back
  * (FILE_SYNC, which a file system answers with its handle unbadged).
  * One shown in several places, or shadowed, is merely told twice.
@@ -1612,7 +1653,8 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 			struct ipc_msg *reply)
 {
 	uint32_t label = IPC_LABEL(req->tag);
-	bool changes = label == VFS_MOUNT || label == VFS_UNMOUNT || label == VFS_BIND;
+	bool changes = label == VFS_MOUNT || label == VFS_UNMOUNT || label == VFS_BIND ||
+		       label == VFS_REMOUNT;
 
 	buf[req->rlen] = '\0';
 	if (changes && ns == &system_ns && !cred_is_root(cr))
@@ -1625,6 +1667,8 @@ static long vfs_request(struct ns *ns, struct ipc_msg *req, char *buf, const str
 				req->w[0]);
 	case VFS_UNMOUNT:
 		return do_unmount(ns, buf, req->w[0] == 1);
+	case VFS_REMOUNT:
+		return do_remount(ns, buf);
 	case VFS_BIND:
 		return do_bind(ns, buf, req->rlen, req->w[0], cr);
 	case VFS_MOUNTS:

@@ -1,6 +1,7 @@
 .brief attach file systems
 .usage mount
 .usage mount [-r] -t type device directory
+.usage mount -u directory
 .usage mount -b olddir directory
 .usage mount -a|-p olddir directory
 .args disk dir
@@ -18,6 +19,10 @@ mounts in the system's, for everyone.
 The kind of file system.
 .opt -r
 Read-only.
+.opt -u
+Make the file system mounted read-only at directory writable, in place:
+files open on it stay open.  Its device becomes the server's alone (as
+above), and a journal replayed in memory is replayed onto it.
 .opt -b
 Show directory olddir at directory too: a bind mount.
 .opt -a

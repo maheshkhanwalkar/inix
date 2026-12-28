@@ -57,6 +57,17 @@ int bdev_open(struct bdev *d, const char *name, bool readonly)
 	return 0;
 }
 
+int bdev_claim(struct bdev *d)
+{
+	int c = blk_claim(d->handle);
+	if (c < 0)
+		return c;
+	sys_handle_close(d->handle);
+	d->handle = c;
+	d->readonly = false;
+	return 0;
+}
+
 static void data_written(struct bdev *d, uint64_t off, const char *src, size_t len, bool ok,
 			 bool add);
 
@@ -111,6 +122,21 @@ int bdev_overlay(struct bdev *d, uint64_t sector, uint64_t count, const void *da
 	}
 	memcpy(b->data, data, bytes);
 	return 0;
+}
+
+void bdev_overlay_drop(struct bdev *d)
+{
+	struct bdev_overlay *o = d->overlay;
+	if (!o)
+		return;
+	for (size_t i = 0; i < o->nbuckets; i++) {
+		for (struct ovl_blk *b = o->buckets[i], *next; b; b = next) {
+			next = b->next;
+			free(b);
+		}
+	}
+	free(o);
+	d->overlay = NULL;
 }
 
 /* n sectors at 'sector' were read into buf: put the overlays over them. */

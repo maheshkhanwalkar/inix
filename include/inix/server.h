@@ -208,6 +208,8 @@ int vfs_getmount(int i, char *path, size_t pathlen, char *what, size_t whatlen);
 /* The same, of process pid's namespace (/proc/N/ns): its user's or root's. */
 int vfs_getmount_of(int pid, int i, char *path, size_t pathlen, char *what, size_t whatlen);
 int vfs_unmount(const char *path);
+/* Make the file system mounted read-only at 'path' writable, in place (mount -u). */
+int vfs_remount(const char *path);
 
 /*
  * Shares: a server with a table of n things (pipes, sockets, terminals)

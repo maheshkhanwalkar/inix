@@ -111,6 +111,13 @@ struct fs_ops {
 	int (*statfs)(struct statvfs *st);
 	/* Optional: called on unmount (with no files open), before the final sync. */
 	int (*unmount)(void);
+	/*
+	 * Optional: a file system mounted read-only (its writing operations
+	 * NULL) made writable in place, with files open (mount -u): it claims
+	 * its device, and fills in its writing operations, sync included.
+	 * Alone.  Without it, remounting is EROFS.
+	 */
+	int (*remount)(void);
 
 	/* Optional: devices (above). */
 	int (*open)(struct fs_node *node, int flags, const struct cred *cr, void **file);

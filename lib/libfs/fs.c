@@ -992,7 +992,7 @@ static bool runs_alone(const struct ipc_msg *req)
 	switch (IPC_LABEL(req->tag)) {
 	case IPC_LABEL_NOTIFY:
 	case FILE_LOCK: case FILE_CLOSE: case FILE_SYNC:
-	case VFS_STATFS: case VFS_UNMOUNT:
+	case VFS_STATFS: case VFS_UNMOUNT: case VFS_REMOUNT:
 		return true;
 	default:
 		return false;
@@ -1017,6 +1017,8 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 		return -EINVAL;                 /* (only a device takes handles) */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
 		return do_unmount(req, reply);
+	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_REMOUNT)
+		return ops->write ? 0 : ops->remount ? ops->remount() : -EROFS;
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == FILE_SYNC)
 		return sync_all();              /* (the VFS's, for sync) */
 	if (req->badge == BADGE_SERVICE)
@@ -1104,7 +1106,8 @@ void fs_serve(const struct fs_ops *fs_ops)
 	if (endpoint < 0 || server_announce(endpoint) < 0)
 		exit(1);
 	__atomic_store_n(&serving, true, __ATOMIC_RELEASE);
-	if (ops->sync && thread_create(committer, NULL, 0) < 0)
+	/* (Read-only, one that may be remounted needs it later.) */
+	if ((ops->sync || ops->remount) && thread_create(committer, NULL, 0) < 0)
 		commit.each = true;
 	worker(NULL);
 	exit(1);                /* (no memory for even one) */

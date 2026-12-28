@@ -185,5 +185,46 @@ check 'fsck.fat -p after a crash' 'not unmounted cleanly' \
 	"$(fsck.fat -p $part | head -n 1 | sed 's/^.*: //')"
 check 'fsck.fat -p then clean' "$part: clean|0" "$(last fsck.fat -p $part)"
 
+# Remounting (mount -u): read-only, made writable in place, a file
+# held open on it throughout.
+mkfs.ext2 -q -F -j $part
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	seq 1 1000 > /mnt/seq.txt
+	umount /mnt
+}
+mount -r -t ext2fs blk/${disk}p1 /mnt && {
+	exec 3< /mnt/seq.txt
+	read first <&3
+	check 'read-only refuses' 1 "$(status touch /mnt/new)"
+	check 'mount -u' 0 "$(status mount -u /mnt)"
+	check 'mount -u: writable' 'ext2fs blk/'${disk}'p1' \
+		"$(mount | grep '^/mnt ' | tr -s ' ' | cut -d' ' -f2-)"
+	check 'mount -u: writes' 0 "$(status touch /mnt/new)"
+	read second <&3
+	check 'mount -u: open files' '1 2' "$first $second"
+	exec 3<&-
+	check 'mount -u again' 0 "$(status mount -u /mnt)"
+	umount /mnt
+}
+check 'mount -u: clean after' 0 "$(status fsck.ext2 $part)"
+# A journal replayed in memory, read-only, goes onto the disk.
+gzip -dc /tests/journal.img.gz | dd of=$part bs=65536 status=none
+mount -r -t ext2fs blk/${disk}p1 /mnt 2> /dev/null && {
+	mount -u /mnt 2> /dev/null
+	check 'mount -u: the journal' 'from the jou' "$(cat /mnt/f)"
+	umount /mnt
+}
+check 'mount -u: journal replayed' 0 "$(status fsck.ext2 $part)"
+# FAT likewise; and only a file system mounted at the directory remounts.
+mkfs.fat -q -I $part
+mount -r -t msdosfs blk/${disk}p1 /mnt && {
+	check 'FAT read-only refuses' 1 "$(status touch /mnt/new)"
+	mount -u /mnt
+	echo kept > /mnt/f.txt
+	umount /mnt
+}
+check 'FAT mount -u: clean after' "$part: clean|0" "$(last fsck.fat -p $part)"
+check 'mount -u: not a mount' 1 "$(status mount -u /mnt)"
+
 cd / && rm -r "$dir"
 echo "disktest: $failed failed"
