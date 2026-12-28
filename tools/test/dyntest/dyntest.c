@@ -20,6 +20,7 @@ extern __thread int dyn_tls;
 int dyn_constructed(void);
 int dyn_add(int a, int b);
 int *dyn_tls_addr(void);
+int dyn_tls_big_ok(void);
 char *dyn_greeting(const char *name);
 
 static __thread int own_tls = 3;
@@ -35,7 +36,7 @@ static int failed;
 static void *thread_main(void *arg)
 {
 	/* A new thread's copies: as the images have them, not as main left them. */
-	int ok = dyn_tls == 7 && own_tls == 3 && dyn_tls_addr() == &dyn_tls;
+	int ok = dyn_tls == 7 && own_tls == 3 && dyn_tls_addr() == &dyn_tls && dyn_tls_big_ok();
 	dyn_tls = 70;
 	long (*plug)(long) = arg;
 	ok = ok && plug(1) == 102;              /* (its own plug_tls: 100) */
@@ -71,6 +72,7 @@ int main(int argc, char **argv)
 	/* Thread-local data, the library's and ours. */
 	CHECK(dyn_tls == 7 && own_tls == 3);
 	CHECK(dyn_tls_addr() == &dyn_tls);
+	CHECK(dyn_tls_big_ok());
 	dyn_tls = 8;
 	own_tls = 4;
 

@@ -2045,7 +2045,19 @@ void __dls3(size_t *sp, size_t *auxv)
 	/* Actual copying to new TLS needs to happen after relocations,
 	 * since the TLS images might have contained relocated addresses. */
 	if (initial_tls != builtin_tls) {
-		if (__init_tp(__copy_tls(initial_tls)) < 0) {
+		/*
+		 * (Inix: the thread-specific data go along.  libc keeps
+		 * some, which its calls so far may have made: a read of
+		 * the path file is a cancellation point, which says so in
+		 * a key, syscall/dispatch.c.  The new block is the one
+		 * __copy_tls made, not __pthread_self() again, whose read
+		 * of the thread pointer the compiler may take as the old.)
+		 */
+		pthread_t old = __pthread_self();
+		pthread_t self = __copy_tls(initial_tls);
+		self->tsd = old->tsd;
+		self->tsd_used = old->tsd_used;
+		if (__init_tp(self) < 0) {
 			a_crash();
 		}
 	} else {
