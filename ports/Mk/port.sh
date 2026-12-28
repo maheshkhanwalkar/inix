@@ -261,12 +261,19 @@ cmake_toolchain() {
 
 # pkg-config for cross builds: the SDK's .pc files alone, whose /local
 # paths are where they sit in the SDK (--define-prefix: the prefix from
-# where the file is).
+# where the file is).  The SDK's lib, which its compiler searches anyway,
+# is a system directory: left out of -L (whatever Meson asks: it sets
+# PKG_CONFIG_ALLOW_SYSTEM_LIBS), its libraries are -lname, not paths to
+# files, which Meson would give a build rpath for.  (For a machine it
+# cannot run, Meson leaves an empty -rpath instead, which swallows the
+# next argument: Meson 1.13.)
 pkg_config_wrapper() {
 	cat > "$wrkdir/pkg-config" <<-EOF
 	#!/bin/sh
 	PKG_CONFIG_LIBDIR=$LOCALBASE/lib/pkgconfig:$LOCALBASE/share/pkgconfig \\
-	PKG_CONFIG_PATH= exec pkg-config --define-prefix --static "\$@"
+	PKG_CONFIG_SYSTEM_LIBRARY_PATH=$LOCALBASE/lib \\
+	PKG_CONFIG_PATH= exec env -u PKG_CONFIG_ALLOW_SYSTEM_LIBS \\
+	    pkg-config --define-prefix --static "\$@"
 	EOF
 	chmod +x "$wrkdir/pkg-config"
 }

@@ -5,8 +5,10 @@
 #
 #   make port P=lang/lua        lang/lua's package, in $(O)/packages
 #   make host-tools             CMake, Meson and Ninja, for the ports that
-#                               build with them, in build/host-tools (made when
-#                               such a port is built, if not there)
+#                               build with them, and Python's Mako, PyYAML
+#                               and packaging (Mesa's generators), in
+#                               build/host-tools (made when such a port is
+#                               built, if not there)
 #
 # A port is packaged again when a file of its own changes; PORT_FLAGS=-f
 # makes it so anyway (after the SDK changed, say).  Distfiles are kept
@@ -22,6 +24,7 @@ PORTS_ENV      = MAKEFLAGS= MFLAGS= \
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 HOST_CMAKE    := build/host-tools/bin/cmake
 HOST_MESON    := build/host-tools/bin/meson
+HOST_MAKO     := build/host-tools/bin/mako-render
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -47,7 +50,7 @@ port-sdk-stamp = $(O)/ports/$(1)/.in-sdk
 port-deps      = $(shell sed -n 's/^depends=//p' ports/$(1)/recipe | tr -d '"')
 port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(d))
 port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_CMAKE)) \
-		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON))
+		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON) $(HOST_MAKO))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
@@ -69,7 +72,7 @@ $(call port-stamp,devel/sysroot): PORT_FLAGS = -f
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools: $(HOST_CMAKE) $(HOST_MESON)
+host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -77,3 +80,6 @@ $(HOST_CMAKE):
 $(HOST_MESON): | $(HOST_CMAKE)
 	@echo "  GEN     build/host-tools (Meson)"
 	$(Q)build/host-tools/bin/pip install -q meson
+$(HOST_MAKO): | $(HOST_CMAKE)
+	@echo "  GEN     build/host-tools (Mako, PyYAML and packaging)"
+	$(Q)build/host-tools/bin/pip install -q mako pyyaml packaging
