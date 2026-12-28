@@ -29,8 +29,8 @@ dump is kept, for other systems' sake.  pass is fsck's order: 1 for
 the root, 2 for the others, 0 not to check.  dump and pass may be left
 out (0).  Text after # is a comment.
 
-The root is the boot disk's second partition, which init checks and
-mounts itself, from the initrd, before /etc/fstab can be read; its
-line is for fsck and mount.  Lines are mounted in order, so a file
+The root is the boot disk's second partition, or what loader.conf(5)
+says, which init checks and mounts itself, from the initrd, before
+/etc/fstab can be read; its line is for fsck and mount.  Lines are mounted in order, so a file
 system comes before what is mounted in it.
-.see mount(8) fsck(8) lsblk(1)
+.see mount(8) fsck(8) lsblk(1) loader.conf(5)

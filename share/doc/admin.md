@@ -31,6 +31,7 @@ files with `vi`; changes survive reboots.
 |---|---|---|
 | `/etc/rc` | what runs at boot, after the system servers | Section 5.3 |
 | `/etc/fstab` | the file systems checked and mounted at boot | fstab(5), Section 6.6 |
+| `/boot/inix/loader.conf` | the root file system's device, if not the boot disk's second partition | loader.conf(5) |
 | `/etc/passwd`, `/etc/group` | users and groups | passwd(5), group(5) |
 | `/etc/shadow` | password hashes (root only, mode 600) | passwd(5) |
 | `/etc/sudoers` | who may run what with `sudo` | sudoers(5) |
@@ -55,7 +56,8 @@ the list and the reasons for the order):
    PCI server and the disk drivers;
 2. it checks the root file system, the boot disk's second partition
    (`fsck.ext2 -p`: Section 6.8), and mounts it read-only at `/` in
-   place of the initrd;
+   place of the initrd.  `/boot/inix/loader.conf` may name another
+   device for it, as `root=LABEL=myroot` (loader.conf(5));
 3. from the root: the other servers and drivers (pipes, sockets,
    terminals, the network, the clock, ...).
 

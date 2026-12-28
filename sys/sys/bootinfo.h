@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 #define BOOTINFO_MAGIC   0x544f4f4258494e49ull   /* "INIXBOOT" */
-#define BOOTINFO_VERSION 5
+#define BOOTINFO_VERSION 6
 
 #if defined(__x86_64__) || defined(__aarch64__)
 #define BOOT_HHDM_BASE   0xffff800000000000ull
@@ -92,6 +92,12 @@ struct bootinfo {
 	 * stored on disk (zero if not known, or not on a GPT disk).
 	 */
 	uint8_t boot_part[16];
+	/*
+	 * The root file system's device, as \inix\loader.conf's root=
+	 * names it ("blk/sd0p2", "LABEL=root", "UUID=..."): for init to
+	 * mount; empty for the boot disk's second partition.
+	 */
+	char root[64];
 };
 
 #endif

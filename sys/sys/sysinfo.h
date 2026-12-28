@@ -71,6 +71,8 @@ struct sys_bootinfo {
 	uint32_t pad2;
 	/* The boot partition's GPT unique GUID (as on disk), or zero. */
 	uint8_t boot_part[16];
+	/* The root file system's device, as the loader was told it (loader.conf), or "". */
+	char root[64];
 };
 
 #define SERIAL_NONE  0

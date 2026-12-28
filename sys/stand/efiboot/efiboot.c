@@ -3,6 +3,7 @@
  *
  * Steps:
  *   1. read \inix\inix (the kernel) and \inix\initrd.tar from the boot volume,
+ *      and \inix\loader.conf's settings, if there is one,
  *   2. load the kernel's PT_LOAD segments into physically contiguous memory,
  *   3. collect the framebuffer, ACPI RSDP and memory map into a bootinfo,
  *   4. build page tables (arch code), exit boot services and jump.
@@ -20,6 +21,7 @@
 
 #define KERNEL_PATH u"\\inix\\inix"
 #define INITRD_PATH u"\\inix\\initrd.tar"
+#define CONF_PATH   u"\\inix\\loader.conf"
 
 static EFI_SYSTEM_TABLE *st;
 static EFI_BOOT_SERVICES *bs;
@@ -156,6 +158,39 @@ static void *read_file(EFI_FILE_PROTOCOL *root, const CHAR16 *path,
 		fatal("cannot read a boot file", s);
 	f->close(f);
 	return buf;
+}
+
+/*
+ * \inix\loader.conf: settings, "name=value" a line, # for comments.
+ * The one there is: root=, the root file system's device, for init
+ * (struct bootinfo's root).
+ */
+static void read_conf(EFI_FILE_PROTOCOL *root, struct bootinfo *bi)
+{
+	uint64_t size, phys;
+	const char *p = read_file(root, CONF_PATH, &size, &phys, true), *end = p + size;
+
+	if (!p)
+		return;
+	while (p < end) {
+		const char *line = p, *eol = p;
+		while (eol < end && *eol != '\n')
+			eol++;
+		p = eol + 1;
+		while (line < eol && (*line == ' ' || *line == '\t'))
+			line++;
+		while (eol > line && (eol[-1] == ' ' || eol[-1] == '\t' || eol[-1] == '\r'))
+			eol--;
+		if (eol - line > 5 && line[0] == 'r' && line[1] == 'o' && line[2] == 'o' &&
+		    line[3] == 't' && line[4] == '=') {
+			size_t n = 0;
+			for (line += 5; line < eol && n < sizeof(bi->root) - 1; line++)
+				bi->root[n++] = *line;
+			bi->root[n] = '\0';
+			log("root: %s\n", bi->root);
+		}
+	}
+	bs->free_pages(phys, PAGES(size ? size : 1));
 }
 
 /* ---------------------------------------------------------------- kernel */
@@ -438,6 +473,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bs->free_pages(kfile_phys, PAGES(ksize));
 	if (!read_file(root, INITRD_PATH, &bi->initrd_size, &bi->initrd_phys, true))
 		log("inix-boot: no initrd found\n");
+	read_conf(root, bi);
 	log("kernel: %lu KiB at %lx, initrd: %lu KiB\n",
 	    (unsigned long)bi->kernel_size / 1024, (unsigned long)bi->kernel_phys,
 	    (unsigned long)bi->initrd_size / 1024);

@@ -394,39 +394,40 @@ static void expect_exit(const char *name)
 }
 
 /*
- * The root file system: the boot disk's second partition (the first is
- * the EFI system partition, /boot).  It is checked as fsck -p checks at
- * boot, with fsck.ext2 from the initrd, and mounted read-only in place
- * of the initrd, whose server goes; /etc/rc makes it writable (mount -u
- * /), which ext2fs refuses while errors the check left are noted.  Its
- * server is ext2fs from the initrd.  False if there is none, or it
- * cannot be mounted: the initrd stays the root.
+ * The root file system: the device \inix\loader.conf's root= names
+ * (blk/sd0p2, LABEL=root, UUID=...), or the boot disk's second
+ * partition (the first is the EFI system partition, /boot).  It is
+ * checked as fsck -p checks at boot, with fsck.ext2 from the initrd,
+ * and mounted read-only in place of the initrd, whose server goes;
+ * /etc/rc makes it writable (mount -u /), which ext2fs refuses while
+ * errors are noted on it.  Its server is ext2fs from the initrd.  False
+ * if there is none, or it cannot be mounted: the initrd stays the root.
  */
-#define ROOT_DEVICE "blk/bootp2"
-
-static bool mount_root(void)
+static bool mount_root(const char *spec)
 {
-	static const char what[] = "/\0ext2fs " ROOT_DEVICE " (read-only)";
+	char dev[64], path[80], what[128];
 	int fs, proc;
 
-	if (access("/srv/" ROOT_DEVICE, F_OK) < 0) {
-		syslog(LOG_ERR, "no root file system: there is no %s", ROOT_DEVICE);
+	if (!*spec)
+		spec = "blk/bootp2";
+	if (blk_find(spec, dev, sizeof(dev)) < 0) {
+		syslog(LOG_ERR, "no root file system: there is no %s", spec);
 		return false;
 	}
+	snprintf(path, sizeof(path), "/srv/%s", dev);
 	/* (Its output, ours, goes to the console and the log.) */
-	proc = start("sbin/fsck.ext2", (char *[]){ "fsck.ext2", "-p", "/srv/" ROOT_DEVICE, NULL },
-		     NULL, NULL);
+	proc = start("sbin/fsck.ext2", (char *[]){ "fsck.ext2", "-p", path, NULL }, NULL, NULL);
 	int status = proc >= 0 ? proc_wait(proc) : 0;
 	if (WIFEXITED(status) && WEXITSTATUS(status) == 4)
 		syslog(LOG_ERR, "the root file system has errors fsck.ext2 could not repair: it stays "
-		       "read-only; to repair it, as root: fsck.ext2 -y /srv/%s; then reboot",
-		       ROOT_DEVICE);
-	if ((proc = start("sbin/ext2fs", (char *[]){ "ext2fs", "-r", ROOT_DEVICE, NULL },
+		       "read-only; to repair it, as root: fsck -y %s; then reboot", dev);
+	if ((proc = start("sbin/ext2fs", (char *[]){ "ext2fs", "-r", dev, NULL },
 			  &server, &fs)) < 0)
 		return false;
 	watch("sbin/ext2fs", NULL, proc);
 	expect_exit("tarfs");
-	return mount_fs(what, sizeof(what) - 1, fs, VFS_MOUNT_REPLACE) == 0;
+	int n = snprintf(what, sizeof(what), "/%cext2fs %s (read-only)", '\0', dev);
+	return mount_fs(what, n, fs, VFS_MOUNT_REPLACE) == 0;
 }
 
 /*
@@ -558,7 +559,7 @@ static void boot(void *arg)
 	}
 
 	/* The disks are there: the rest comes from the root's. */
-	root_on_disk = vfs >= 0 && mount_root();
+	root_on_disk = vfs >= 0 && mount_root(bi.root);
 	int procs;
 	if (have("sbin/procfs") &&
 	    (proc = start("sbin/procfs", (char *[]){ "procfs", NULL }, &server, &procs)) >= 0) {

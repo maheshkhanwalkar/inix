@@ -74,7 +74,9 @@ root comes from it; the switch after the network drivers, whose
 controllers it attaches to; inet after the switch.
 
 The root is the boot disk's second partition (`blk/bootp2`; the
-loader says which disk it came from).  init checks it as `fsck -p`
+loader says which disk it came from), or the device `root=` names in
+`\inix\loader.conf` on the EFI system partition (`LABEL=...` too),
+which the loader passes on.  init checks it as `fsck -p`
 would, and mounts it read-only; `/etc/rc` makes it writable.  If
 there is no such partition, or it cannot be mounted, init stays on
 the initrd and keeps a root shell running on the console, with
