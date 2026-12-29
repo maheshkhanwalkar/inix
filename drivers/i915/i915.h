@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <inix/pci.h>
+#include <drm/drm_mode.h>
 
 extern struct pci_dev i915_dev;
 extern volatile uint8_t *i915_regs;     /* BAR 0: the registers, then the global GTT */
@@ -58,6 +59,16 @@ int dp_dpcd_write(int port, uint32_t addr, const void *buf, size_t len);
 /* The display's EDID (at most max bytes, of 256): its length, or -errno. */
 int dp_edid(int port, uint8_t *edid, size_t max);
 
+/*
+ * HDMI's DDC, through GMBUS (gmbus.c), on the VBT's pins: len bytes
+ * (at most GMBUS_MAX) of I2C device addr from register index; the
+ * display's EDID (at most max bytes, 256: the first block and one
+ * more).  The length, or -errno (-ENXIO: nothing answered).
+ */
+#define GMBUS_MAX       256
+int gmbus_read(int pin, uint8_t addr, uint8_t index, void *buf, size_t len);
+int hdmi_edid(int pin, uint8_t *edid, size_t max);
+
 /* The board's wiring, from the VBT (vbt.c). */
 #define VBT_MAX_PORTS   8
 
@@ -91,6 +102,25 @@ struct vbt {
 int vbt_parse(const void *buf, size_t len, struct vbt *v);
 /* A port's description, for messages: "DDI B: DP, HDMI (AUX B, USB-C)". */
 void vbt_port_string(const struct vbt_port *p, char *buf, size_t len);
+
+/*
+ * An output lit by us (modeset.c): HDMI (as DVI) on DDI ddi, from pipe
+ * pipe through its transcoder, clocked by DPLL pll (1 to 3); off again.
+ * The planes are the caller's.
+ */
+#define HDMI_MAX_KHZ    300000
+int hdmi_on(int pipe, int ddi, int pll, const struct vbt_port *port,
+	    const struct drm_mode_modeinfo *m);
+void hdmi_off(int pipe, int ddi, int pll);
+/*
+ * DisplayPort (SST) likewise, the link of lanes at link_khz (its
+ * port's clock: 162000, 270000, 540000) trained; what the display can
+ * take (dp_caps: -errno if none answers on the AUX channel).
+ */
+int dp_on(int pipe, int ddi, int pll, int lanes, uint32_t link_khz, bool enhanced,
+	  const struct drm_mode_modeinfo *m);
+void dp_off(int pipe, int ddi, int pll);
+int dp_caps(int ddi, int *lanes, uint32_t *link_khz, bool *enhanced);
 
 /* What the GPU is and what the firmware left on the display (i915 -i). */
 int i915_info(void);

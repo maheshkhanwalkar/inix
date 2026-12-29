@@ -113,31 +113,38 @@ static void timings(const char *what, uint32_t h, uint32_t v)
 }
 
 /* The panel: what its DPCD says it can do, and its EDID (over AUX: reads only). */
-static void panel(int port)
+/* An EDID read (n: its length, or -errno): who made the display, its size and modes. */
+static void report_edid(const char *what, int n, const uint8_t *edid)
 {
-	static const char *const rates[] = { [0x06] = "1.62", [0x0a] = "2.7", [0x14] = "5.4",
-					     [0x1e] = "8.1" };
-	uint8_t dpcd[16], edid[256];
-	struct drm_edid e;
-	int n = dp_dpcd_read(port, 0, dpcd, sizeof(dpcd));
-	if (n < 0) {
-		printf("eDP AUX: %s\n", strerror(-n));
+	static struct drm_edid e;
+	if (n < 0 || drm_edid_parse(edid, n, &e) < 0) {
+		printf("%s: %s\n", what, n < 0 ? strerror(-n) : "not one");
 		return;
 	}
-	printf("eDP DPCD: %u.%u, %u lanes at %s Gb/s at most%s\n", dpcd[0] >> 4, dpcd[0] & 0xf,
-	       dpcd[2] & 0x1f, dpcd[1] < sizeof(rates) / sizeof(rates[0]) && rates[dpcd[1]] ?
-	       rates[dpcd[1]] : "?", dpcd[0x0d] & 0x08 ? ", its own display controls (AUX)" : "");
-	if ((n = dp_edid(port, edid, sizeof(edid))) < 0 || drm_edid_parse(edid, n, &e) < 0) {
-		printf("EDID: %s\n", n < 0 ? strerror(-n) : "not one");
-		return;
-	}
-	printf("EDID: %s %04x%s%s, %ux%u mm, %u modes:", e.maker, e.product,
+	printf("%s: %s %04x%s%s, %ux%u mm, %u modes:", what, e.maker, e.product,
 	       e.name[0] ? " " : "", e.name, e.mm_width, e.mm_height, e.nmodes);
 	for (unsigned i = 0; i < e.nmodes; i++)
 		printf(" %ux%u@%u (%u kHz)%s", e.modes[i].hdisplay, e.modes[i].vdisplay,
 		       e.modes[i].vrefresh, e.modes[i].clock,
 		       e.modes[i].type & DRM_MODE_TYPE_PREFERRED ? "*" : "");
 	printf("\n");
+}
+
+/* A DisplayPort display's DPCD (what it can do) and EDID, over port's AUX channel. */
+static void dp_report(const char *what, int port)
+{
+	static const char *const rates[] = { [0x06] = "1.62", [0x0a] = "2.7", [0x14] = "5.4",
+					     [0x1e] = "8.1" };
+	uint8_t dpcd[16], edid[256];
+	int n = dp_dpcd_read(port, 0, dpcd, sizeof(dpcd));
+	if (n < 0) {
+		printf("%s AUX: %s\n", what, strerror(-n));
+		return;
+	}
+	printf("%s DPCD: %u.%u, %u lanes at %s Gb/s at most%s\n", what, dpcd[0] >> 4, dpcd[0] & 0xf,
+	       dpcd[2] & 0x1f, dpcd[1] < sizeof(rates) / sizeof(rates[0]) && rates[dpcd[1]] ?
+	       rates[dpcd[1]] : "?", dpcd[0x0d] & 0x08 ? ", its own display controls (AUX)" : "");
+	report_edid(port ? "  DP EDID" : "EDID", dp_edid(port, edid, sizeof(edid)), edid);
 }
 
 static void display(void)
@@ -181,7 +188,7 @@ static void display(void)
 	       rd(BLC_PWM_PCH_CTL2) >> 16);
 	printf("power wells: 0x%08x\n", rd(PWR_WELL_CTL2));
 	if (edp_pipe >= 0)
-		panel(DDI_FUNC_PORT(edp));
+		dp_report("eDP", DDI_FUNC_PORT(edp));
 }
 
 /* The board's wiring, as the VBT says. */
@@ -207,6 +214,24 @@ static void board(void)
 	if (v.pwm_hz)
 		printf("  backlight: PWM at %u Hz%s, at least %u of 255\n", v.pwm_hz,
 		       v.pwm_active_low ? ", active low" : "", v.min_brightness);
+	uint32_t isr = rd(SDEISR);
+	printf("hotplug: SDEISR 0x%08x, detection 0x%08x; GMBUS2 0x%08x\n", isr,
+	       rd(PCH_PORT_HOTPLUG), rd(GMBUS2));
+	for (unsigned i = 0; i < v.nports; i++) {
+		const struct vbt_port *p = &v.ports[i];
+		if (p->edp)
+			continue;
+		uint32_t buf_ctl = rd(DDI_BUF_CTL(p->ddi));
+		printf("DDI %c: buffer %s, live %s\n", 'A' + p->ddi,
+		       buf_ctl & DDI_BUF_ENABLE ? "on" : "off",
+		       p->ddi && (isr & SDE_PORT_HOTPLUG(p->ddi)) ? "yes" : "no");
+		/* (DDC only if no AUX: see hdmi_detect.) */
+		bool live = p->ddi && (isr & SDE_PORT_HOTPLUG(p->ddi));
+		if (p->dp && p->aux)
+			dp_report("  DP", p->ddi);
+		else if (p->hdmi && p->ddc_pin && live)
+			report_edid("  HDMI EDID", hdmi_edid(p->ddc_pin, buf, 256), buf);
+	}
 }
 
 int i915_edp_pipe(void)

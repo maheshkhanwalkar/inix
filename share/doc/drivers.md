@@ -379,7 +379,13 @@ and keeps it as the connector's `EDID` property (a blob: `GETPROPBLOB`).
 `display` lists the outputs so.  A built-in panel's backlight is Inix's
 own request, as Linux has it in `/sys` (`DRM_IOCTL_INIX_BACKLIGHT`:
 anyone may ask, root and the master may set it), through the driver's
-`backlight`; `backlight` sets it.
+`backlight`; `backlight` sets it.  A mode a user chose for an output
+is another (`DRM_IOCTL_INIX_USER_MODE`, root's: Linux's `video=`
+option): libdrmsrv keeps its size and rate for the connector, marks
+the mode that matches `DRM_MODE_TYPE_USERDEF` when the modes are
+asked for, and tells the console (`drm_hotplug`).  `display -m` chooses
+one, and `display -s` keeps it in `/etc/display.conf`, which `/etc/rc`
+gives `display -r` at boot.
 
 **Vertical blanks**: each CRTC counts them while it is on.  A driver
 whose device interrupts at each says so (`drm_driver`'s `vblank_irq`)
@@ -411,9 +417,13 @@ none.  So a program that opens the card is the master and has the
 screen (modetest, run from a terminal, say), and when it goes the
 console draws everything again.  The console reads two events of its
 own (`<inix/drm.h>`): a master came or went, and the outputs changed,
-which the driver says with `drm_hotplug`.  On that it takes the size
-the display now likes, in a new buffer, and its terminals take the new
-size too, telling their programs (`SIGWINCH`).  A driver learns of such
+which the driver says with `drm_hotplug`.  On that it looks at the
+displays again.  It shows itself on each connected one: the first's
+mode (the one its user chose, else the one it prefers, at its highest
+rate) is the buffer's size, and the others show the same buffer in a
+mode of that size if they have one, else the largest that fits; those
+gone are turned off.  A new size is a new buffer, and its terminals
+take it too, telling their programs (`SIGWINCH`).  A driver learns of such
 changes on a thread of its own (the one taking the device's
 interrupts), which has libdrmsrv call the driver's `notify` with the
 requests (`drm_notify`, libfs's `fs_notify`).
@@ -506,11 +516,39 @@ the driver is up.
 Gen 9 and 9.5 (Skylake to Comet Lake: HD and UHD Graphics 5xx and 6xx),
 with the registers of Intel's public manuals (`i915reg.h`).  Init
 starts it after the virtio GPU's driver, and mounts whichever finds a
-card.  It does not set modes yet: it offers the built-in panel in the
-mode the firmware lit it in (through a pipe, the eDP transcoder and
-DDI A), the timings read from the transcoder and the pixel clock from
-the link's rate and M/N, and shows buffers through the pipe's primary
-plane.  It reads the panel's EDID over the DisplayPort AUX channel
+card.  The built-in panel keeps the timings the firmware lit it with
+(through a pipe, the eDP transcoder and DDI A), read from the
+transcoder, the pixel clock from the link's rate and M/N; its smaller
+modes are those timings with a smaller picture (`PIPESRC`), which the
+pipe's scaler makes the panel's size, keeping its shape (black bars
+around it), as Linux's do by default.  Each other port the VBT has
+gets a pipe of its own and a DPLL, and is lit when a mode is set on it
+(`modeset.c`, in the order of Linux's i915): a DisplayPort one if it
+has an AUX channel (a USB-C port's, which the laptop's own controller
+switches to DisplayPort), else HDMI.
+
+- HDMI: the port's power, the DPLL at the mode's clock (as Linux's
+  WRPLL sum has it), the DDI's levels for HDMI, the transcoder's
+  timings, the pipe, the DDI; sent as DVI (so without info frames: RGB
+  of the full range), at most 300 MHz.
+- DisplayPort: the DPLL at the link's rate (the most the display's
+  DPCD says, on as many lanes), the DDI's table of levels (Kaby Lake's,
+  from Linux), the display woken (`SET_POWER`), the link trained
+  (clock recovery, then equalization, at the levels the display asks
+  for), then the transcoder's timings and its M/N; modes up to what
+  the link carries.  The DDI's register says the lanes' number too:
+  training passes on any (its patterns go on every lane), but the
+  pixels go on as many as it says.
+
+A pipe's part of the display's buffer is a share of what the panel's
+leaves, its watermark two lines' worth.  A thread looks at the ports'
+hotplug lines in the PCH twice a second; a display plugged in has its
+EDID read on the serving thread (HDMI's over DDC, `gmbus.c`, the PCH's
+I2C; DisplayPort's over AUX), and the console is told.  DDC is read
+only when a display is there, and never on a port with AUX: pins with
+nothing on them (the USB-C port's) may hold a read until it times out,
+which leaves GMBUS stuck for every port.  Buffers are shown through the
+pipes' primary planes.  It reads the panel's EDID over the DisplayPort AUX channel
 (`aux.c`: native and I2C-over-AUX transactions, the DPCD), for its name
 and size, and of the panel's modes offers the one the firmware set.
 The backlight is the PCH's PWM, as the firmware set it up: its period
@@ -546,9 +584,11 @@ driver by hand and mounts it.  What differs between generations
 (registers, the GTT's entries, the planes) is to be a row of its table
 of platforms, not code apart; QEMU has no Intel GPU, so each
 generation needs a machine to be tried on (Gen 9.5: a Kaby Lake
-laptop's UHD Graphics 620).  Not yet: setting modes, the other outputs
-(DisplayPort and HDMI, hotplug), and the GPU's engines (3D, Mesa's
-iris).
+laptop's UHD Graphics 620, with an HDMI monitor, and a DisplayPort
+one on its USB-C port).  Not yet: the panel's other refresh rates
+(which need its link set again), DisplayPort's dual mode (HDMI through
+a passive adapter), MST, audio, raising the display's clock (CDCLK)
+for modes above 300 MHz, and the GPU's engines (3D, Mesa's iris).
 
 ## 17.10. Writing a driver
 

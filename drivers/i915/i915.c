@@ -9,10 +9,12 @@
  *
  * The firmware (UEFI's GOP) has lit the built-in panel: a pipe feeds
  * the eDP transcoder and DDI A, showing a framebuffer in stolen memory
- * through the pipe's primary plane (info.c).  The driver keeps that
- * mode, the one it offers, and shows buffers of its own through the
- * plane instead; setting modes, other outputs and the GPU's own
- * engines (3D) are not done yet.
+ * through the pipe's primary plane (info.c).  The driver keeps the
+ * panel's timings, and shows buffers of its own through the plane, of
+ * the panel's size or smaller, scaled by the pipe.  The VBT's other
+ * ports (HDMI, DisplayPort) each have a pipe of their own, which we
+ * light (modeset.c) when a mode is set on them.  The GPU's own engines (3D)
+ * are not done yet.
  *
  * Buffers are DMA memory objects, write-combining (MEMOBJ_WC: the
  * display does not look in the CPUs' caches), each at an address of the
@@ -50,12 +52,52 @@ uint64_t i915_regs_size;
 
 static int dma_res;                     /* our PCI function's device resource */
 static struct vbt vbt;                  /* the board's wiring */
-static int panel = -1;                  /* the pipe feeding the panel */
-static struct drm_crtc *crtc;
 
-/* The firmware's plane, as it left it: shown again when we show nothing. */
+/*
+ * A pipe, and the output it feeds: the panel's is the firmware's; each
+ * other port (HDMI, DisplayPort) has another, and a DPLL.  Each has a part of the display's
+ * buffer (the planes' fetches wait there): its plane's, then its
+ * cursor's 8 blocks.
+ */
+#define NPIPES          3
+#define CURSOR_SIZE     64
+#define CURSOR_BYTES    (CURSOR_SIZE * CURSOR_SIZE * 4)
+#define DDB_BLOCKS      892     /* (896, less 4 for the bypass path's) */
+
+struct pipe {
+	int n;                          /* A, B, C: 0, 1, 2 */
+	bool panel;                     /* (else HDMI, or DisplayPort if dp) */
+	bool dp;
+	int lanes;                      /* (DisplayPort) the link: its lanes, rate, framing */
+	uint32_t link_khz;
+	bool enhanced;
+	struct drm_crtc *crtc;
+	struct drm_connector *conn;
+	int ddi, pll;
+	const struct vbt_port *port;    /* the VBT's (NULL: the panel's, if it says none) */
+	bool lit;                       /* its transcoder runs (the panel's always does) */
+	struct drm_mode_modeinfo sent;  /* the timings it sends */
+	uint32_t shown_w, shown_h;      /* its picture (PIPESRC), scaled to them if smaller */
+	uint32_t ddb_first, ddb_last;   /* its part of the display's buffer */
+	bool live;                      /* (HDMI) plugged in, as the PCH said last */
+	unsigned tries;                 /* (HDMI) looks at the display left, plugged in */
+	uint32_t *cursor_pixels;        /* two images, shown in turn (mapped) */
+	uint32_t cursor_gtt;
+	unsigned cursor_next;           /* the image to make next */
+	uint32_t cursor_base;           /* the one shown (0: none) */
+	uint64_t blank_at;              /* its last vertical blank's time (sys_clock) */
+	unsigned blanks;                /* not yet told to libdrmsrv */
+};
+
+static struct pipe pipes[NPIPES];
+static unsigned npipes;
+static struct pipe *panel;              /* the panel's: pipes[0] */
+static bool vblank_irqs;
+
+/* The firmware's plane and pipe, as it left them: shown again when we show nothing. */
 static struct {
 	uint32_t ctl, stride, pos, size, offset, surf;
+	uint32_t pipesrc, ps_ctrl, ps_win_pos, ps_win_sz;
 } fw;
 
 /* --------------------------------------------------------- the GTT */
@@ -176,17 +218,21 @@ static int dumb_create(struct drm_bo *bo)
 }
 
 /*
- * Wait (at most 100 ms: a few frames) until the plane does not show
- * [addr, addr + size): a surface written counts from the next vertical
- * blank, and until then the plane shows the one before.
+ * Wait (at most 100 ms: a few frames) until no plane shows [addr, addr
+ * + size): a surface written counts from the next vertical blank, and
+ * until then the plane shows the one before.
  */
 static void plane_leave(uint32_t addr, uint64_t size)
 {
-	for (int i = 0; i < 100; i++) {
-		uint32_t live = rd(PLANE_SURFLIVE(panel, 1)) & ~0xfffu;
-		if (live < addr || live >= addr + size)
-			return;
-		usleep(1000);
+	for (unsigned i = 0; i < npipes; i++) {
+		if (!pipes[i].lit)
+			continue;
+		for (int t = 0; t < 100; t++) {
+			uint32_t live = rd(PLANE_SURFLIVE(pipes[i].n, 1)) & ~0xfffu;
+			if (live < addr || live >= addr + size)
+				break;
+			usleep(1000);
+		}
 	}
 }
 
@@ -207,53 +253,279 @@ static int fb_create(struct drm_fb *fb)
 	return 0;
 }
 
-/* ------------------------------------------------------- the display */
+/* -------------------------------------------------- the panel's pipe */
 
-/* Show fb from (x, y), in the mode the pipe has. */
-static void plane_show(const struct drm_fb *fb, uint32_t x, uint32_t y)
+static struct drm_mode_modeinfo native;  /* the panel's own mode: its timings */
+
+/*
+ * The scaler's initial phase, as Linux's skl_scaler_calc_phase has it
+ * for RGB: half a source pixel's step, less half a pixel, in [-0.5,
+ * 1.5) (scale: source over window, 16.16).
+ */
+static uint32_t scaler_phase(uint32_t scale)
 {
-	const struct drm_mode_modeinfo *m = &crtc->mode;
-	uint32_t ctl = fw.ctl & ~(PLANE_CTL_FORMAT_MASK | PLANE_CTL_RGBX | PLANE_CTL_TILING_MASK |
-				  PLANE_CTL_ALPHA_MASK);
-	wr(PLANE_CTL(panel, 1), ctl | PLANE_CTL_ENABLE | PLANE_CTL_FORMAT_8888);
-	wr(PLANE_STRIDE(panel, 1), fb->pitch / 64);
-	wr(PLANE_POS(panel, 1), 0);
-	wr(PLANE_OFFSET(panel, 1), y << 16 | x);
-	wr(PLANE_SIZE(panel, 1), (uint32_t)(m->vdisplay - 1) << 16 | (m->hdisplay - 1));
-	wr(PLANE_SURF(panel, 1), ((struct gem *)fb->bo->priv)->gtt);     /* (last: it counts) */
+	int phase = -0x8000 + (int)(scale / 2);
+	uint32_t trip = 0;
+	if (phase < 0)
+		phase += 0x10000;
+	else
+		trip = 1;
+	return ((uint32_t)(phase >> 2) & 0xfffe) | trip;
 }
 
-/* Show the firmware's framebuffer again, as it was. */
+/*
+ * The panel's picture made w by h: the whole panel if that is its size,
+ * else scaled up by the pipe's first scaler to the largest window of
+ * the same shape, in the middle (black around it).  The timings stay
+ * the panel's.  It counts at the next vertical blank, with the plane.
+ */
+static void pipe_picture(struct pipe *p, uint32_t w, uint32_t h)
+{
+	if (w == p->shown_w && h == p->shown_h)
+		return;
+	uint32_t pw = native.hdisplay, ph = native.vdisplay;
+	wr(PIPESRC(p->n), (w - 1) << 16 | (h - 1));
+	if (w == pw && h == ph) {
+		wr(PS_CTRL(p->n, 0), 0);
+		wr(PS_WIN_POS(p->n, 0), 0);
+		wr(PS_WIN_SZ(p->n, 0), 0);
+	} else {
+		uint32_t ww = pw, wh = ph;
+		if ((uint64_t)w * ph > (uint64_t)h * pw)
+			wh = (h * pw / w + 1) & ~1u;    /* (wider: bars above and below) */
+		else
+			ww = (w * ph / h + 1) & ~1u;    /* (narrower: at the sides) */
+		uint32_t hscale = (uint32_t)(((uint64_t)w << 16) / ww);
+		uint32_t vscale = (uint32_t)(((uint64_t)h << 16) / wh);
+		wr(PS_CTRL(p->n, 0), PS_SCALER_EN);
+		wr(PS_VPHASE(p->n, 0), scaler_phase(vscale));
+		wr(PS_HPHASE(p->n, 0), scaler_phase(hscale));
+		wr(PS_WIN_POS(p->n, 0), (pw - ww) / 2 << 16 | (ph - wh) / 2);
+		wr(PS_WIN_SZ(p->n, 0), ww << 16 | wh);
+	}
+	p->shown_w = w;
+	p->shown_h = h;
+}
+
+/*
+ * The panel's modes: its own, then the usual smaller pictures, each on
+ * its timings (the clock, the totals, the syncs: what the panel gets
+ * is its own mode, so the rate said is the rate it has), scaled.
+ */
+static void panel_modes(struct drm_connector *c)
+{
+	static const uint16_t usual[][2] = {
+		{ 2560, 1600 }, { 2560, 1440 }, { 1920, 1200 }, { 1920, 1080 }, { 1680, 1050 },
+		{ 1600, 1200 }, { 1600, 900 }, { 1440, 900 }, { 1366, 768 }, { 1280, 1024 },
+		{ 1280, 800 }, { 1280, 720 }, { 1024, 768 }, { 800, 600 }, { 640, 480 },
+	};
+	native = c->modes[0];
+	c->nmodes = 1;
+	for (size_t i = 0; i < sizeof(usual) / sizeof(usual[0]) && c->nmodes < DRM_MAX_MODES; i++) {
+		uint32_t w = usual[i][0], h = usual[i][1];
+		if (w > native.hdisplay || h > native.vdisplay ||
+		    (w == native.hdisplay && h == native.vdisplay))
+			continue;
+		struct drm_mode_modeinfo *m = &c->modes[c->nmodes++];
+		*m = native;
+		m->hdisplay = w;
+		m->vdisplay = h;
+		m->type = DRM_MODE_TYPE_DRIVER;
+		snprintf(m->name, sizeof(m->name), "%ux%u", w, h);
+	}
+}
+
+/* Show the firmware's framebuffer on the panel again, as it was. */
 static void plane_firmware(void)
 {
-	wr(PLANE_CTL(panel, 1), fw.ctl);
-	wr(PLANE_STRIDE(panel, 1), fw.stride);
-	wr(PLANE_POS(panel, 1), fw.pos);
-	wr(PLANE_OFFSET(panel, 1), fw.offset);
-	wr(PLANE_SIZE(panel, 1), fw.size);
-	wr(PLANE_SURF(panel, 1), fw.surf);
+	int n = panel->n;
+	wr(PIPESRC(n), fw.pipesrc);
+	wr(PS_CTRL(n, 0), fw.ps_ctrl);
+	wr(PS_WIN_POS(n, 0), fw.ps_win_pos);
+	wr(PS_WIN_SZ(n, 0), fw.ps_win_sz);
+	panel->shown_w = panel->shown_h = 0;
+	wr(PLANE_CTL(n, 1), fw.ctl);
+	wr(PLANE_STRIDE(n, 1), fw.stride);
+	wr(PLANE_POS(n, 1), fw.pos);
+	wr(PLANE_OFFSET(n, 1), fw.offset);
+	wr(PLANE_SIZE(n, 1), fw.size);
+	wr(PLANE_SURF(n, 1), fw.surf);
+}
+
+/* ------------------------------------------------------- the planes */
+
+/* Show fb from (x, y) through p's primary plane, in the mode its CRTC has. */
+static void plane_show(struct pipe *p, const struct drm_fb *fb, uint32_t x, uint32_t y)
+{
+	const struct drm_mode_modeinfo *m = &p->crtc->mode;
+	uint32_t ctl = p->panel ? fw.ctl & ~(PLANE_CTL_FORMAT_MASK | PLANE_CTL_RGBX |
+					     PLANE_CTL_TILING_MASK | PLANE_CTL_ALPHA_MASK) : 0;
+	wr(PLANE_CTL(p->n, 1), ctl | PLANE_CTL_ENABLE | PLANE_CTL_FORMAT_8888);
+	wr(PLANE_STRIDE(p->n, 1), fb->pitch / 64);
+	wr(PLANE_POS(p->n, 1), 0);
+	wr(PLANE_OFFSET(p->n, 1), y << 16 | x);
+	wr(PLANE_SIZE(p->n, 1), (uint32_t)(m->vdisplay - 1) << 16 | (m->hdisplay - 1));
+	wr(PLANE_SURF(p->n, 1), ((struct gem *)fb->bo->priv)->gtt);      /* (last: it counts) */
+}
+
+/*
+ * The cursor's part of the display's buffer: the 8 blocks after the
+ * plane's (the firmware gave the panel's cursor none), as Linux gives a
+ * cursor on Gen 9; and its watermark for level 0, a line and 7 blocks
+ * (it is fetched as soon as that is free).  Levels 1 and up stay off:
+ * the memory's deeper sleeps wait for it.  They count from CURBASE's
+ * write, as the rest.
+ */
+static void cursor_buffer(struct pipe *p)
+{
+	uint32_t plane_end = (rd(PLANE_BUF_CFG(p->n, 1)) >> 16) & 0x3ff;
+	wr(CUR_BUF_CFG(p->n), (plane_end + 8) << 16 | (plane_end + 1));
+	wr(CUR_WM(p->n, 0), WM_ENABLE | WM_LINES(1) | WM_BLOCKS(7));
+	for (int l = 1; l < 8; l++)
+		wr(CUR_WM(p->n, l), 0);
+	p->ddb_last = plane_end + 8;
+}
+
+/*
+ * A plane's part of the display's buffer and its watermark for level 0
+ * (when to fetch again): two lines' worth of blocks of 512 bytes, or
+ * what 5 us of the pixels take if more (the memory's latency, more
+ * than its level 0 has).  Levels 1 and up off, as the cursor's.
+ */
+static void plane_buffer(struct pipe *p, const struct drm_mode_modeinfo *m)
+{
+	uint32_t per_line = (m->hdisplay * 4 + 511) / 512;
+	uint32_t latency = ((uint64_t)m->clock * 5 * 4 + 511999) / 512000;
+	uint32_t blocks = (2 * per_line > latency ? 2 * per_line : latency) + 1;
+	uint32_t plane_last = p->ddb_last - 8;
+	if (blocks > plane_last - p->ddb_first)
+		blocks = plane_last - p->ddb_first;
+	wr(PLANE_BUF_CFG(p->n, 1), plane_last << 16 | p->ddb_first);
+	wr(PLANE_WM(p->n, 1, 0), WM_ENABLE | WM_LINES(2) | WM_BLOCKS(blocks));
+	for (int l = 1; l < 8; l++)
+		wr(PLANE_WM(p->n, 1, l), 0);
+	wr(PLANE_WM_TRANS(p->n, 1), 0);
+	wr(CUR_BUF_CFG(p->n), p->ddb_last << 16 | (p->ddb_last - 7));
+	wr(CUR_WM(p->n, 0), WM_ENABLE | WM_LINES(1) | WM_BLOCKS(7));
+	for (int l = 1; l < 8; l++)
+		wr(CUR_WM(p->n, l), 0);
+	wr(CUR_WM_TRANS(p->n), 0);
+}
+
+/* ------------------------------------------------------- the outputs */
+
+static void blanks_pipe(struct pipe *p, bool on);
+
+/* Light an HDMI or DisplayPort pipe in mode m (its timings). */
+static int pipe_light(struct pipe *p, const struct drm_mode_modeinfo *m)
+{
+	int err = p->dp ? dp_on(p->n, p->ddi, p->pll, p->lanes, p->link_khz, p->enhanced, m) :
+		  hdmi_on(p->n, p->ddi, p->pll, p->port, m);
+	if (err < 0) {
+		if (p->dp)
+			dp_off(p->n, p->ddi, p->pll);
+		else
+			hdmi_off(p->n, p->ddi, p->pll);
+		return err;
+	}
+	plane_buffer(p, m);
+	p->lit = true;
+	p->sent = *m;
+	if (vblank_irqs)
+		blanks_pipe(p, true);
+	syslog(LOG_INFO, "card0: %s on DDI %c: %ux%u at %u Hz, from pipe %c",
+	       p->dp ? "DisplayPort" : "HDMI", 'A' + p->ddi,
+	       m->hdisplay, m->vdisplay, m->vrefresh, 'A' + p->n);
+	return 0;
+}
+
+/* An HDMI or DisplayPort pipe off: its planes, then the rest. */
+static void pipe_dark(struct pipe *p)
+{
+	if (!p->lit)
+		return;
+	if (vblank_irqs)
+		blanks_pipe(p, false);
+	wr(PLANE_CTL(p->n, 1), 0);
+	wr(PLANE_SURF(p->n, 1), 0);
+	wr(CURCNTR(p->n), 0);
+	wr(CURBASE(p->n), 0);
+	usleep(20000);                          /* (a frame: they are off) */
+	if (p->dp)
+		dp_off(p->n, p->ddi, p->pll);
+	else
+		hdmi_off(p->n, p->ddi, p->pll);
+	p->lit = false;
+	p->cursor_base = 0;
+}
+
+/*
+ * The most a DisplayPort link carries, as pixels' clock (24 bits each,
+ * 8 of 10 of the link's bits); and no more than the display's clock
+ * (CDCLK, which the firmware set) takes, with room, as HDMI's.
+ */
+static uint32_t dp_max_khz(const struct pipe *p)
+{
+	uint32_t link = (uint32_t)((uint64_t)p->link_khz * p->lanes * 8 / 24);
+	return link < HDMI_MAX_KHZ ? link : HDMI_MAX_KHZ;
+}
+
+static bool same_timings(const struct drm_mode_modeinfo *a, const struct drm_mode_modeinfo *b)
+{
+	return a->clock == b->clock && a->hdisplay == b->hdisplay && a->vdisplay == b->vdisplay &&
+	       a->htotal == b->htotal && a->vtotal == b->vtotal &&
+	       a->hsync_start == b->hsync_start && a->hsync_end == b->hsync_end &&
+	       a->vsync_start == b->vsync_start && a->vsync_end == b->vsync_end &&
+	       a->flags == b->flags;
 }
 
 static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t y,
 		    const struct drm_mode_modeinfo *mode, struct drm_connector *connector)
 {
+	struct pipe *p = c->priv;
+	(void)connector;
 	if (!fb) {
-		plane_firmware();
+		if (p->panel)
+			plane_firmware();
+		else
+			pipe_dark(p);
 		return 0;
 	}
-	/* (Only the mode the panel is in: changing it is not done yet.) */
-	const struct drm_mode_modeinfo *m = &connector->modes[0];
-	if (mode->hdisplay != m->hdisplay || mode->vdisplay != m->vdisplay ||
-	    mode->htotal != m->htotal || mode->vtotal != m->vtotal || mode->clock != m->clock)
+	if (p->panel) {
+		/*
+		 * The panel's timings, a picture no bigger than it (the
+		 * panel's modes, or any like them), 8 by 8 at least (the
+		 * scaler's least).
+		 */
+		const struct drm_mode_modeinfo *m = &native;
+		if (mode->htotal != m->htotal || mode->vtotal != m->vtotal ||
+		    mode->clock != m->clock || mode->hdisplay > m->hdisplay ||
+		    mode->vdisplay > m->vdisplay || mode->hdisplay < 8 || mode->vdisplay < 8)
+			return -EINVAL;
+		c->mode = *mode;        /* (libdrmsrv sets it too, after) */
+		pipe_picture(p, mode->hdisplay, mode->vdisplay);
+		plane_show(p, fb, x, y);
+		return 0;
+	}
+	/* HDMI, DisplayPort: any mode it can send, the display's or not. */
+	if (mode->clock > (p->dp ? dp_max_khz(p) : HDMI_MAX_KHZ) || mode->clock < 25000 ||
+	    mode->hdisplay > 4096 ||
+	    mode->vdisplay > 4096 || mode->htotal <= mode->hdisplay ||
+	    mode->vtotal <= mode->vdisplay || (mode->flags & DRM_MODE_FLAG_INTERLACE))
 		return -EINVAL;
-	c->mode = *mode;                /* (libdrmsrv sets it too, after) */
-	plane_show(fb, x, y);
+	if (p->lit && !same_timings(&p->sent, mode))
+		pipe_dark(p);
+	int err = p->lit ? 0 : pipe_light(p, mode);
+	if (err < 0)
+		return err;
+	c->mode = *mode;
+	plane_show(p, fb, x, y);
 	return 0;
 }
 
 static int page_flip(struct drm_crtc *c, struct drm_fb *fb)
 {
-	plane_show(fb, c->x, c->y);
+	plane_show(c->priv, fb, c->x, c->y);
 	return 0;
 }
 
@@ -268,53 +540,25 @@ static int dirty(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned 
 
 /* -------------------------------------------------------- the cursor */
 
-/*
- * Two images of 64 by 64, ARGB8888, shown in turn: one is made while
- * the other is shown.
- */
-#define CURSOR_SIZE     64
-#define CURSOR_BYTES    (CURSOR_SIZE * CURSOR_SIZE * 4)
-
-static uint32_t *cursor_pixels;         /* (mapped: both images) */
-static uint32_t cursor_gtt;
-static unsigned cursor_next;            /* the image to make next */
-static uint32_t cursor_base;            /* the one shown (0: none) */
-
-/*
- * The cursor's part of the display's buffer, which the firmware gave
- * it none of (the plane has it all from block 0): the 8 blocks after
- * the plane's, as Linux gives a cursor on Gen 9; and its watermark for
- * level 0, a line and 7 blocks (it is fetched as soon as that is free).
- * Levels 1 and up stay off: the memory's deeper sleeps wait for it.
- * They count from CURBASE's write, as the rest.
- */
-static void cursor_buffer(void)
+/* (Each pipe's: two images of 64 by 64, ARGB8888, one made while the other is shown.) */
+static void cursor_arm(struct pipe *p)
 {
-	uint32_t plane_end = (rd(PLANE_BUF_CFG(panel, 1)) >> 16) & 0x3ff;
-	wr(CUR_BUF_CFG(panel), (plane_end + 8) << 16 | (plane_end + 1));
-	wr(CUR_WM(panel, 0), WM_ENABLE | WM_LINES(1) | WM_BLOCKS(7));
-	for (int l = 1; l < 8; l++)
-		wr(CUR_WM(panel, l), 0);
-}
-
-static void cursor_arm(void)
-{
-	wr(CURCNTR(panel), cursor_base ? CURCNTR_64_ARGB : 0);
-	wr(CURBASE(panel), cursor_base ? cursor_base : cursor_gtt);     /* (last: it counts) */
+	wr(CURCNTR(p->n), p->cursor_base ? CURCNTR_64_ARGB : 0);
+	wr(CURBASE(p->n), p->cursor_base ? p->cursor_base : p->cursor_gtt);     /* (last: it counts) */
 }
 
 static int cursor_set(struct drm_crtc *c, struct drm_bo *bo, uint32_t w, uint32_t h,
 		      int32_t hot_x, int32_t hot_y)
 {
-	(void)c;
+	struct pipe *p = c->priv;
 	(void)hot_x;
 	(void)hot_y;
 	if (!bo) {
-		cursor_base = 0;
-		cursor_arm();
+		p->cursor_base = 0;
+		cursor_arm(p);
 		return 0;
 	}
-	uint32_t *img = cursor_pixels + cursor_next * CURSOR_SIZE * CURSOR_SIZE;
+	uint32_t *img = p->cursor_pixels + p->cursor_next * CURSOR_SIZE * CURSOR_SIZE;
 	memset(img, 0, CURSOR_BYTES);
 	for (uint32_t y = 0; y < h; y++) {
 		long err = sys_memobj_read(bo->memobj, (uint64_t)y * bo->pitch,
@@ -322,31 +566,30 @@ static int cursor_set(struct drm_crtc *c, struct drm_bo *bo, uint32_t w, uint32_
 		if (err < 0)
 			return err;
 	}
-	cursor_base = cursor_gtt + cursor_next * CURSOR_BYTES;
-	cursor_next ^= 1;
-	cursor_arm();
+	p->cursor_base = p->cursor_gtt + p->cursor_next * CURSOR_BYTES;
+	p->cursor_next ^= 1;
+	cursor_arm(p);
 	return 0;
 }
 
 /* (CURPOS has each as a sign and a magnitude.) */
 static int cursor_move(struct drm_crtc *c, int32_t x, int32_t y)
 {
-	(void)c;
+	struct pipe *p = c->priv;
 	uint32_t ypos = y < 0 ? 1u << 15 | (uint32_t)(-y & 0xfff) : (uint32_t)(y & 0xfff);
 	uint32_t xpos = x < 0 ? 1u << 15 | (uint32_t)(-x & 0xfff) : (uint32_t)(x & 0xfff);
-	wr(CURPOS(panel), ypos << 16 | xpos);
-	cursor_arm();
+	wr(CURPOS(p->n), ypos << 16 | xpos);
+	cursor_arm(p);
 	return 0;
 }
 
 /* --------------------------------------------- the vertical blanks */
 
 static int irq_ep = -1;
-static uint64_t blank_at;               /* the last one's time (sys_clock) */
-static unsigned blanks;                 /* not yet told to libdrmsrv */
+static volatile bool replug;            /* an HDMI port's live state changed */
 
 /*
- * The pipe's interrupt: the master switch off while its cause is
+ * The pipes' interrupts: the master switch off while their causes are
  * cleared, so that the next is a new message (MSI).
  */
 static void interrupts(void *arg)
@@ -357,54 +600,106 @@ static void interrupts(void *arg)
 		if (ipc_recv(irq_ep, &m) < 0)
 			continue;
 		uint64_t now = sys_clock();
+		bool any = false;
 		wr(MASTER_IRQ, 0);
-		uint32_t iir = rd(DE_PIPE_IIR(panel));
-		wr(DE_PIPE_IIR(panel), iir);
+		for (unsigned i = 0; i < npipes; i++) {
+			uint32_t iir = rd(DE_PIPE_IIR(pipes[i].n));
+			wr(DE_PIPE_IIR(pipes[i].n), iir);
+			if (iir & DE_PIPE_VBLANK) {
+				__atomic_store_n(&pipes[i].blank_at, now, __ATOMIC_RELAXED);
+				__atomic_add_fetch(&pipes[i].blanks, 1, __ATOMIC_RELEASE);
+				any = true;
+			}
+		}
 		wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
-		if (iir & DE_PIPE_VBLANK) {
-			__atomic_store_n(&blank_at, now, __ATOMIC_RELAXED);
-			__atomic_add_fetch(&blanks, 1, __ATOMIC_RELEASE);
+		if (any)
 			drm_notify();
+	}
+}
+
+/*
+ * The PCH's ports' live state, looked at twice a second (HDMI's hotplug
+ * interrupts would do as well, with the PCH's interrupt routed too): a
+ * change has the serving thread look at the display (detect); and
+ * again, for 5 s, while a display plugged in has not answered (one
+ * takes a moment to, after its plug).
+ */
+static void hotplug_watch(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		usleep(500000);
+		uint32_t isr = rd(SDEISR);
+		for (unsigned i = 0; i < npipes; i++) {
+			struct pipe *p = &pipes[i];
+			if (p->panel || p->ddi < 1)
+				continue;
+			bool live = isr & SDE_PORT_HOTPLUG(p->ddi);
+			bool again = live && p->tries && !p->conn->connected;
+			if (live != p->live)
+				p->tries = live ? 10 : 0;
+			else if (again)
+				p->tries--;
+			if (live != p->live || again) {
+				p->live = live;
+				replug = true;
+				drm_notify();
+			}
 		}
 	}
 }
 
+static void detect(void);
+
 static void notify(void)
 {
-	unsigned n = __atomic_exchange_n(&blanks, 0, __ATOMIC_ACQUIRE);
-	uint64_t at = __atomic_load_n(&blank_at, __ATOMIC_RELAXED);
-	while (n-- > 0)
-		drm_vblank(crtc, at);
+	for (unsigned i = 0; i < npipes; i++) {
+		unsigned n = __atomic_exchange_n(&pipes[i].blanks, 0, __ATOMIC_ACQUIRE);
+		uint64_t at = __atomic_load_n(&pipes[i].blank_at, __ATOMIC_RELAXED);
+		while (n-- > 0)
+			drm_vblank(pipes[i].crtc, at);
+	}
+	if (replug) {
+		replug = false;
+		detect();
+		drm_hotplug();
+	}
 }
 
-/* The pipe's vertical blanks, by MSI: true if one came within 100 ms. */
+/* A pipe's vertical blank interrupts on or off. */
+static void blanks_pipe(struct pipe *p, bool on)
+{
+	wr(MASTER_IRQ, 0);
+	wr(DE_PIPE_IMR(p->n), ~0u);
+	wr(DE_PIPE_IER(p->n), on ? DE_PIPE_VBLANK : 0);
+	wr(DE_PIPE_IIR(p->n), ~0u);
+	wr(DE_PIPE_IIR(p->n), ~0u);     /* (it may hold two: Intel's advice) */
+	if (on)
+		wr(DE_PIPE_IMR(p->n), ~DE_PIPE_VBLANK);
+	wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
+}
+
+/* The panel's vertical blanks, by MSI: true if one came within 100 ms. */
 static bool blanks_on(void)
 {
 	if ((irq_ep = sys_endpoint_create()) < 0 || pci_enable_msi(&i915_dev, irq_ep, 1) < 0)
 		return false;
-	wr(MASTER_IRQ, 0);
-	wr(DE_PIPE_IMR(panel), ~0u);
-	wr(DE_PIPE_IER(panel), DE_PIPE_VBLANK);
-	wr(DE_PIPE_IIR(panel), ~0u);
-	wr(DE_PIPE_IIR(panel), ~0u);     /* (it may hold two: Intel's advice) */
-	wr(DE_PIPE_IMR(panel), ~DE_PIPE_VBLANK);
-	wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
+	blanks_pipe(panel, true);
 	struct ipc_msg m = { 0 };
 	if (ipc_recv_until(irq_ep, sys_clock() + 100000000, &m) < 0)
 		return false;
 	/* (As the thread does for each.) */
 	wr(MASTER_IRQ, 0);
-	wr(DE_PIPE_IIR(panel), rd(DE_PIPE_IIR(panel)));
+	wr(DE_PIPE_IIR(panel->n), rd(DE_PIPE_IIR(panel->n)));
 	wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
 	return true;
 }
 
 static void blanks_off(void)
 {
+	for (unsigned i = 0; i < npipes; i++)
+		blanks_pipe(&pipes[i], false);
 	wr(MASTER_IRQ, 0);
-	wr(DE_PIPE_IMR(panel), ~0u);
-	wr(DE_PIPE_IER(panel), 0);
-	wr(DE_PIPE_IIR(panel), ~0u);
 }
 
 /* ----------------------------------------------------- the panel's mode */
@@ -450,8 +745,9 @@ static void edp_mode(struct drm_mode_modeinfo *m)
 /*
  * The panel's EDID, over its port's AUX channel: its size, and its
  * "EDID" property.  Of its modes, the one the panel is in, as the EDID
- * has it (the clock to 10 kHz, which the link's M/N gives roughly), as
- * modes are not set yet; if it has none like it, the firmware's.
+ * has it (the clock to 10 kHz, which the link's M/N gives roughly):
+ * its others would need the link set again; if it has none like it,
+ * the firmware's.
  */
 static void panel_edid(struct drm_connector *c, int port)
 {
@@ -484,7 +780,8 @@ static void panel_edid(struct drm_connector *c, int port)
  */
 static int backlight(struct drm_connector *c, bool set, uint32_t *level, uint32_t *max)
 {
-	(void)c;
+	if (c != panel->conn)
+		return -ENODEV;
 	uint32_t ctl2 = rd(BLC_PWM_PCH_CTL2), period = ctl2 >> 16;
 	if (!(rd(BLC_PWM_PCH_CTL1) & BLC_PWM_PCH_ENABLE) || period < 2)
 		return -ENODEV;
@@ -498,18 +795,99 @@ static int backlight(struct drm_connector *c, bool set, uint32_t *level, uint32_
 	return 0;
 }
 
+/* ------------------------------------------------------ HDMI's displays */
+
+/*
+ * Look at an HDMI port's display: its EDID, over DDC (GMBUS), says it
+ * is there, and its modes, those we can send.  None: not connected.
+ * Only if one is plugged in (its hotplug line, live): DDC pins with
+ * nothing on them may hold a read up until it times out, which leaves
+ * GMBUS stuck, for every port's, until the display's power changes.
+ */
+static void hdmi_detect(struct pipe *p)
+{
+	uint8_t edid[256];
+	struct drm_connector *c = p->conn;
+	int n = !p->live ? -ENXIO : p->port && p->port->ddc_pin ?
+		hdmi_edid(p->port->ddc_pin, edid, sizeof(edid)) : -ENODEV;
+	bool was = c->connected;
+	c->connected = n >= 128 && drm_connector_edid(c, edid, n) == 0;
+	if (!c->connected) {
+		drm_connector_edid(c, NULL, 0);
+		c->nmodes = 0;
+		c->mm_width = c->mm_height = 0;
+	}
+	unsigned k = 0;
+	for (unsigned i = 0; i < c->nmodes; i++)
+		if (c->modes[i].clock <= HDMI_MAX_KHZ)
+			c->modes[k++] = c->modes[i];
+	c->nmodes = k;
+	if (c->connected && !c->nmodes)
+		drm_connector_modes(c, 1024, 768);      /* (none it can be sent: VESA's least) */
+	if (c->connected != was)
+		syslog(LOG_INFO, "card0: HDMI on DDI %c: %s", 'A' + p->ddi,
+		       c->connected ? "a display" : "no display");
+}
+
+/*
+ * Look at a DisplayPort port's display: its DPCD (the link it can
+ * take) and its EDID, over the AUX channel, if one is plugged in.
+ */
+static void dp_detect(struct pipe *p)
+{
+	uint8_t edid[256];
+	struct drm_connector *c = p->conn;
+	bool was = c->connected;
+	int n = !p->live ? -ENXIO : dp_caps(p->ddi, &p->lanes, &p->link_khz, &p->enhanced);
+	if (n == 0)
+		n = dp_edid(p->ddi, edid, sizeof(edid));
+	c->connected = n >= 128 && drm_connector_edid(c, edid, n) == 0;
+	if (!c->connected) {
+		drm_connector_edid(c, NULL, 0);
+		c->nmodes = 0;
+		c->mm_width = c->mm_height = 0;
+	}
+	unsigned k = 0;
+	for (unsigned i = 0; i < c->nmodes; i++)
+		if (c->modes[i].clock <= dp_max_khz(p))
+			c->modes[k++] = c->modes[i];
+	c->nmodes = k;
+	if (c->connected && !c->nmodes)
+		drm_connector_modes(c, 1024, 768);
+	if (c->connected != was)
+		syslog(LOG_INFO, "card0: DisplayPort on DDI %c: %s", 'A' + p->ddi,
+		       c->connected ? "a display" : "no display");
+}
+
+static void detect(void)
+{
+	for (unsigned i = 0; i < npipes; i++) {
+		if (pipes[i].panel)
+			continue;
+		if (pipes[i].dp)
+			dp_detect(&pipes[i]);
+		else
+			hdmi_detect(&pipes[i]);
+	}
+}
+
 /* ------------------------------------------------------------- serving */
 
-/* Told to end: the firmware's framebuffer shown again (the console's), and out. */
+/* Told to end: HDMI off, the firmware's framebuffer on the panel (the console's), and out. */
 static void ended(int sig)
 {
 	(void)sig;
 	blanks_off();
-	cursor_base = 0;
-	cursor_arm();
+	for (unsigned i = 0; i < npipes; i++) {
+		pipes[i].cursor_base = 0;
+		if (pipes[i].panel)
+			cursor_arm(&pipes[i]);
+		else
+			pipe_dark(&pipes[i]);
+	}
 	plane_firmware();
 	/* (Before our memory goes with us: the firmware's surface shown.) */
-	for (int i = 0; i < 100 && (rd(PLANE_SURFLIVE(panel, 1)) & ~0xfffu) != (fw.surf & ~0xfffu); i++)
+	for (int i = 0; i < 100 && (rd(PLANE_SURFLIVE(panel->n, 1)) & ~0xfffu) != (fw.surf & ~0xfffu); i++)
 		usleep(1000);
 	_exit(0);
 }
@@ -532,6 +910,7 @@ static struct drm_driver driver = {
 	.cursor_set = cursor_set,
 	.cursor_move = cursor_move,
 	.backlight = backlight,
+	.detect = detect,
 	.notify = notify,
 };
 
@@ -562,25 +941,60 @@ int i915_attach(bool loud)
 	return 0;
 }
 
-/* Serve the panel, as the firmware lit it. */
+static bool pipe_used(int n)
+{
+	for (unsigned i = 0; i < npipes; i++)
+		if (pipes[i].n == n)
+			return true;
+	return false;
+}
+
+/* A pipe's CRTC, encoder and connector, and its cursor's images: NULL if no memory. */
+static struct pipe *pipe_add(int n, uint32_t encoder, uint32_t connector)
+{
+	struct pipe *p = &pipes[npipes];
+	struct drm_crtc *c = drm_add_crtc();
+	struct drm_encoder *e = c ? drm_add_encoder(encoder, c) : NULL;
+	struct drm_connector *conn = e ? drm_add_connector(connector, e) : NULL;
+	long h = conn && dma_res >= 0 ? sys_memobj_create_wc(2 * CURSOR_BYTES, dma_res) : -ENOMEM;
+	long va = h >= 0 ? sys_vm_map_obj(h, 0, 2 * CURSOR_BYTES, PROT_READ | PROT_WRITE) : h;
+	if (va < 0 || !(p->cursor_gtt = gtt_map(h, 2 * CURSOR_BYTES))) {
+		syslog(LOG_ERR, "card0: cannot set the device up: %s",
+		       strerror(va < 0 ? (int)-va : ENOMEM));
+		return NULL;
+	}
+	p->n = n;
+	p->crtc = c;
+	p->conn = conn;
+	p->cursor_pixels = (uint32_t *)va;
+	c->priv = p;
+	npipes++;
+	return p;
+}
+
+/* Serve the panel, as the firmware lit it, and the HDMI ports the VBT says the board has. */
 static int serve(void)
 {
 	openlog("i915", 0, LOG_KERN);
 	if (i915_attach(false) < 0)
 		return 0;               /* (nothing to drive) */
-	panel = i915_edp_pipe();
-	uint32_t ctl = panel >= 0 ? rd(PLANE_CTL(panel, 1)) : 0;
+	int pn = i915_edp_pipe();
+	uint32_t ctl = pn >= 0 ? rd(PLANE_CTL(pn, 1)) : 0;
 	if (!(ctl & PLANE_CTL_ENABLE)) {
 		syslog(LOG_ERR, "card0: the firmware lit no built-in panel: other outputs are "
-		       "not driven yet");
+		       "not driven without one yet");
 		return 1;
 	}
 	fw.ctl = ctl;
-	fw.stride = rd(PLANE_STRIDE(panel, 1));
-	fw.pos = rd(PLANE_POS(panel, 1));
-	fw.size = rd(PLANE_SIZE(panel, 1));
-	fw.offset = rd(PLANE_OFFSET(panel, 1));
-	fw.surf = rd(PLANE_SURF(panel, 1));
+	fw.stride = rd(PLANE_STRIDE(pn, 1));
+	fw.pos = rd(PLANE_POS(pn, 1));
+	fw.size = rd(PLANE_SIZE(pn, 1));
+	fw.offset = rd(PLANE_OFFSET(pn, 1));
+	fw.surf = rd(PLANE_SURF(pn, 1));
+	fw.pipesrc = rd(PIPESRC(pn));
+	fw.ps_ctrl = rd(PS_CTRL(pn, 0));
+	fw.ps_win_pos = rd(PS_WIN_POS(pn, 0));
+	fw.ps_win_sz = rd(PS_WIN_SZ(pn, 0));
 
 	uint64_t stolen, gtt_size;
 	uint32_t stolen_base;
@@ -603,7 +1017,7 @@ static int serve(void)
 		    pci_read16(&i915_dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
 	dma_res = pci_dma_resource(&i915_dev);
 
-	/* The scratch page, and the cursor's two images. */
+	/* The scratch page. */
 	long s = dma_res >= 0 ? sys_memobj_create_wc(4096, dma_res) : -ENOMEM;
 	if (s < 0 || sys_memobj_pages(s, 0, &scratch, 1, dma_res) != 1) {
 		syslog(LOG_ERR, "card0: cannot set the device up: %s",
@@ -611,15 +1025,63 @@ static int serve(void)
 		return 1;
 	}
 	gtt_init();
-	long h = dma_res >= 0 ? sys_memobj_create_wc(2 * CURSOR_BYTES, dma_res) : -ENOMEM;
-	long va = h >= 0 ? sys_vm_map_obj(h, 0, 2 * CURSOR_BYTES, PROT_READ | PROT_WRITE) : h;
-	if (va < 0 || !(cursor_gtt = gtt_map(h, 2 * CURSOR_BYTES))) {
-		syslog(LOG_ERR, "card0: cannot set the device up: %s",
-		       strerror(va < 0 ? (int)-va : ENOMEM));
+
+	/* The panel, on the firmware's pipe. */
+	if (!(panel = pipe_add(pn, DRM_MODE_ENCODER_TMDS, DRM_MODE_CONNECTOR_eDP)))
 		return 1;
+	panel->panel = true;
+	panel->lit = true;
+	panel->ddi = DDI_FUNC_PORT(rd(TRANS_DDI_FUNC_CTL_EDP));
+	panel->ddb_first = rd(PLANE_BUF_CFG(pn, 1)) & 0x3ff;
+	cursor_buffer(panel);
+	struct drm_connector *conn = panel->conn;
+	conn->connected = true;
+	edp_mode(&conn->modes[0]);
+	conn->nmodes = 1;
+	panel_edid(conn, panel->ddi);
+	panel_modes(conn);
+	panel->sent = native;
+
+	/*
+	 * Each other port on a pipe of its own, with a DPLL (1, 2: the panel
+	 * has 0), and a part of what is left of the display's buffer: a
+	 * DisplayPort one if it has an AUX channel (a USB-C port's is so),
+	 * else HDMI.  (DisplayPort's dual mode, HDMI through a passive
+	 * adapter, is not done.)
+	 */
+	uint32_t pll_used = 1u << DPLL_CTRL2_PLL(rd(DPLL_CTRL2), panel->ddi);
+	uint32_t first = panel->ddb_last + 1, each = (DDB_BLOCKS - first) / (NPIPES - 1);
+	for (unsigned k = 0; k < 2 * vbt.nports && npipes < NPIPES; k++) {
+		/* (DisplayPort's first, then HDMI's: as tried on a laptop.) */
+		const struct vbt_port *vp = &vbt.ports[k % vbt.nports];
+		bool dp = vp->dp && vp->aux;
+		if (dp != (k < vbt.nports))
+			continue;
+		if (vp->edp || !(vp->hdmi || dp) || vp->ddi == panel->ddi || vp->ddi < 1 ||
+		    vp->ddi > 3)
+			continue;
+		int n = 0, pll = 1;
+		while (pipe_used(n))
+			n++;
+		while (pll_used & (1u << pll))
+			pll++;
+		struct pipe *p = dp ? pipe_add(n, DRM_MODE_ENCODER_TMDS, DRM_MODE_CONNECTOR_DisplayPort) :
+				 pipe_add(n, DRM_MODE_ENCODER_TMDS, DRM_MODE_CONNECTOR_HDMIA);
+		if (!p)
+			return 1;
+		p->dp = dp;
+		p->ddi = vp->ddi;
+		p->pll = pll;
+		p->port = vp;
+		pll_used |= 1u << pll;
+		p->ddb_first = first + (npipes - 2) * each;
+		p->ddb_last = p->ddb_first + each - 1;
+		p->live = rd(SDEISR) & SDE_PORT_HOTPLUG(p->ddi);
+		if (dp)
+			dp_detect(p);
+		else
+			hdmi_detect(p);
 	}
-	cursor_pixels = (uint32_t *)va;
-	cursor_buffer();
 
 	pciinfo = (struct drm_inix_pciinfo){
 		.bus = i915_dev.bus, .dev = i915_dev.dev, .func = i915_dev.fn,
@@ -628,28 +1090,21 @@ static int serve(void)
 		.subvendor_id = pci_read16(&i915_dev, 0x2c),
 		.subdevice_id = pci_read16(&i915_dev, 0x2e),
 	};
-	struct drm_encoder *e = (crtc = drm_add_crtc()) ?
-				drm_add_encoder(DRM_MODE_ENCODER_TMDS, crtc) : NULL;
-	struct drm_connector *conn = e ? drm_add_connector(DRM_MODE_CONNECTOR_eDP, e) : NULL;
-	if (!conn)
-		return 1;
-	conn->connected = true;
-	edp_mode(&conn->modes[0]);
-	conn->nmodes = 1;
-	panel_edid(conn, DDI_FUNC_PORT(rd(TRANS_DDI_FUNC_CTL_EDP)));
 
 	struct sigaction sa = { .sa_handler = ended };
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
-	bool irq = blanks_on() && thread_create(interrupts, NULL, 16384) >= 0;
-	if (!irq) {
+	vblank_irqs = blanks_on() && thread_create(interrupts, NULL, 16384) >= 0;
+	if (!vblank_irqs) {
 		blanks_off();
 		driver.vblank_irq = false;      /* (kept by the clock, then) */
 	}
-	const struct drm_mode_modeinfo *m = &conn->modes[0];
+	if (npipes > 1 && thread_create(hotplug_watch, NULL, 16384) < 0)
+		syslog(LOG_WARNING, "card0: displays plugged in later are not seen");
 	syslog(LOG_INFO, "card0: %s, %s: eDP %ux%u at %u Hz, from pipe %c%s",
-	       i915_name(i915_dev.device), i915_platform(i915_dev.device), m->hdisplay,
-	       m->vdisplay, m->vrefresh, 'A' + panel, irq ? "" : " (no vertical blank interrupts)");
+	       i915_name(i915_dev.device), i915_platform(i915_dev.device), native.hdisplay,
+	       native.vdisplay, native.vrefresh, 'A' + pn,
+	       vblank_irqs ? "" : " (no vertical blank interrupts)");
 	drm_serve(&driver);
 }
 
