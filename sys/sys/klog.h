@@ -84,6 +84,7 @@ unsigned long klog_lock(void);          /* (interrupts off: returns how they wer
 void klog_unlock(unsigned long flags);
 void klog_lock_reset(void);             /* (panic: whoever had it has stopped) */
 void klog_putc(char c);
+void klog_line_level(int level);        /* (log's: the line's level, until its end) */
 uint64_t klog_next_seq(void);
 void klog_replay(void (*write)(void *arg, const char *buf, size_t len), void *arg);
 #endif

@@ -29,7 +29,7 @@ void madt_init(void)
 
 	cpus[0].arch.apic_id = bsp;
 	if (!madt) {
-		printf("madt: no MADT, running on the boot CPU only\n");
+		log(LOG_WARNING, "madt: no MADT, running on the boot CPU only\n");
 		return;
 	}
 

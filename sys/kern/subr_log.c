@@ -24,11 +24,6 @@
 #include <machine/frame.h>
 #include <lib/libkern/libkern.h>
 
-#define LOG_KERN        0               /* (syslog(3)'s facility and levels) */
-#define LOG_WARNING     4
-#define LOG_INFO        6
-#define LOG_DEBUG       7
-
 #define MAX_WATCHERS    4               /* endpoints told of new records */
 #define WRITE_MAX       1024            /* bytes taken by one klog_write */
 #define RATE_NS         (1000000000ull / KLOG_RATE)
@@ -37,12 +32,14 @@ static char klog[CONFIG_KERNEL_LOG_SIZE] __aligned(KLOG_ALIGN);
 static uint64_t klog_head;              /* bytes ever written */
 static uint64_t klog_tail;              /* where the oldest record starts */
 static uint64_t klog_seq;               /* the next record's number */
-static int console_level = LOG_INFO;    /* the consoles show records this urgent */
+static int console_level = CONFIG_CONSOLE_LEVEL; /* the consoles show records this urgent */
 static bool unseen;                     /* records the watchers have not been told of */
 static spinlock_t lock = SPINLOCK_INIT;
 
 static char kline[KLOG_TEXT_MAX];       /* the kernel's line, so far */
 static size_t kline_len;
+static int kernel_level = LOG_INFO;     /* printf's lines' */
+static int kline_level = -1;            /* log's, for this line; else printf's */
 
 static struct {
 	struct kobj *ep;                /* (a reference) NULL: free */
@@ -124,9 +121,22 @@ void klog_putc(char c)
 	if (c != '\n')
 		kline[kline_len++] = c;
 	if (c == '\n' || kline_len == sizeof(kline)) {
-		add(0, "kernel", LOG_KERN | LOG_INFO, kline, kline_len);
+		int level = kline_level >= 0 ? kline_level : kernel_level;
+		add(0, "kernel", LOG_KERN | level, kline, kline_len);
 		kline_len = 0;
+		if (c == '\n')
+			kline_level = -1;
 	}
+}
+
+void klog_line_level(int level)
+{
+	kline_level = level & 7;
+}
+
+void klog_kernel_level(int level)
+{
+	kernel_level = level & 7;
 }
 
 /* The records a console registered now should show (under the lock). */

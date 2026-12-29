@@ -35,12 +35,12 @@ static const struct acpi_table_header *map_table(paddr_t pa)
 bool acpi_init(void)
 {
 	if (!boot_info.acpi_rsdp) {
-		printf("acpi: no RSDP from firmware\n");
+		log(LOG_WARNING, "acpi: no RSDP from firmware\n");
 		return false;
 	}
 	const struct acpi_rsdp *rsdp = vm_map_device(boot_info.acpi_rsdp, sizeof(*rsdp), 0);
 	if (memcmp(rsdp->signature, "RSD PTR ", 8) || !checksum_ok(rsdp, 20)) {
-		printf("acpi: bad RSDP\n");
+		log(LOG_WARNING, "acpi: bad RSDP\n");
 		return false;
 	}
 
@@ -57,7 +57,7 @@ bool acpi_init(void)
 		memcpy(&pa, entries + i * entry_size, entry_size);
 		const struct acpi_table_header *t = map_table(pa);
 		if (!checksum_ok(t, t->length)) {
-			printf("acpi: skipping %.4s with bad checksum\n", t->signature);
+			log(LOG_WARNING, "acpi: skipping %.4s with bad checksum\n", t->signature);
 			continue;
 		}
 		tables[ntables++] = t;

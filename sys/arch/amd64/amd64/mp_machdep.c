@@ -122,7 +122,7 @@ void cpu_boot_secondary_processors(void)
 		return;
 	paddr_t tramp = setup_trampoline();
 	if (!tramp) {
-		printf("smp: no low memory for the AP trampoline\n");
+		log(LOG_ERR, "smp: no low memory for the AP trampoline\n");
 		cpu_count = 1;
 		return;
 	}

@@ -379,17 +379,17 @@ static void dmar_poll(struct iommu_unit *u)
 		}
 		char name[16];
 		iommu_dev_name(hi & 0xffff, name);
-		printf("iommu: %s: device %s: blocked DMA %s at %#lx (%s)\n", u->name, name,
-		       read ? "read" : "write", addr,
-		       reason < ARRAY_SIZE(fault_reasons) && fault_reasons[reason] ?
-		       fault_reasons[reason] : "fault");
+		log(LOG_WARNING, "iommu: %s: device %s: blocked DMA %s at %#lx (%s)\n",
+		    u->name, name, read ? "read" : "write", addr,
+		    reason < ARRAY_SIZE(fault_reasons) && fault_reasons[reason] ?
+		    fault_reasons[reason] : "fault");
 	}
 	if (more)
 		printf("iommu: %s: and %d more\n", u->name, more);
 	if (sts & FSTS_PFO)
 		printf("iommu: %s: fault records overflowed\n", u->name);
 	if (sts & FSTS_IQE)
-		printf("iommu: %s: bad invalidation\n", u->name);
+		log(LOG_ERR, "iommu: %s: bad invalidation\n", u->name);
 	wr32(m, FSTS, sts & FSTS_ERRORS);
 }
 
@@ -488,7 +488,7 @@ static struct dmar *setup(const struct dmar_drhd *h)
 
 	unsigned sagaw = CAP_SAGAW(m->cap);
 	if (!(sagaw & 6)) {
-		printf("iommu: %s: no 3- or 4-level page tables (SAGAW %#x)\n", m->u.name, sagaw);
+		log(LOG_ERR, "iommu: %s: no 3- or 4-level page tables (SAGAW %#x)\n", m->u.name, sagaw);
 		return NULL;
 	}
 	m->u.levels = sagaw & 4 ? 4 : 3;
@@ -581,8 +581,8 @@ static void reserve(const struct dmar_rmrr *r)
 			break;
 		char name[16];
 		if (!resolve(s, &dev, &first, &last)) {
-			printf("iommu: VT-d: reserved memory %#lx-%#lx: no device for its scope\n",
-			       r->base, r->limit);
+			log(LOG_WARNING, "iommu: VT-d: reserved memory %#lx-%#lx: no device "
+			    "for its scope\n", r->base, r->limit);
 			continue;
 		}
 		iommu_dev_name(dev, name);

@@ -104,7 +104,7 @@ void cpu_boot_secondary_processors(void)
 		.virt = (uint64_t)ap_virtual,
 	};
 	if (!ap_boot.ttbr0) {
-		printf("smp: no memory to start the other CPUs\n");
+		log(LOG_ERR, "smp: no memory to start the other CPUs\n");
 		cpu_count = 1;
 		return;
 	}

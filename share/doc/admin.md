@@ -212,8 +212,11 @@ The kernel, the system's servers and drivers, and init log to the
 kernel's message buffer instead, which syslogd copies to the same
 files: the kernel's lines and the drivers' as facility `kern`, the
 servers' as `daemon`.  The consoles show the buffer's lines as they
-come, those at level `info` or more urgent; `dmesg -n` changes that,
-and `dmesg` prints the buffer, every line, as far back as it goes.
+come, those at level `info` or more urgent while the system starts
+and stops (all but `debug`), and only errors while it runs, from when
+init starts login: `dmesg -n` changes that (in `/etc/rc` too, which
+init then leaves be).  `dmesg` prints the buffer, every line, as far
+back as it goes.
 
 ## 5.7. Scheduled jobs: cron
 

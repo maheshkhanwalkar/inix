@@ -82,6 +82,18 @@ void vprintf(const char *fmt, va_list ap)
 	klog_unlock(flags);
 }
 
+/* As printf, at a level of syslog(3)'s (<sys/systm.h>). */
+void log(int level, const char *fmt, ...)
+{
+	va_list ap;
+	unsigned long flags = klog_lock();
+	klog_line_level(level);
+	va_start(ap, fmt);
+	vformat(putc_log, NULL, fmt, ap);
+	va_end(ap);
+	klog_unlock(flags);
+}
+
 void printf(const char *fmt, ...)
 {
 	va_list ap;

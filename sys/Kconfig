@@ -66,6 +66,18 @@ config KERNEL_LOG_SIZE
 	  system servers' and drivers' (<sys/klog.h>).  It must hold all
 	  of them from boot until syslogd has read them.
 
+config CONSOLE_LEVEL
+	int "Console log level while the system starts"
+	range 0 7
+	default 6
+	help
+	  The consoles show the log's lines at this level or more urgent
+	  (syslog(3)'s levels: 3 err, 4 warning, 5 notice, 6 info, 7
+	  debug) until init starts login: then only errors, as on a
+	  running system (init(8)), until it stops again.  At 6 the
+	  machine's devices are shown as they are found; 5 shows little
+	  but the banner.  All of them go into the buffer whatever it is.
+
 menu "Kernel consoles"
 
 config SERIAL_CONSOLE

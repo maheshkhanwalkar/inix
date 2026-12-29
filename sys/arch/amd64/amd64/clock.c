@@ -300,7 +300,7 @@ void clock_init(void)
 	       cpu_features.invariant_tsc ? " (invariant)" : "",
 	       lapic_ticks_per_hz, hz);
 	if (!cpu_features.invariant_tsc)
-		printf("clock: warning: TSC may drift with CPU power states\n");
+		log(LOG_WARNING, "clock: TSC may drift with CPU power states\n");
 
 	boot_ns = boot_info.boot_time * 1000000000;
 	if (fadt && fadt->hdr.length > offsetof(struct acpi_fadt, century))

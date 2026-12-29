@@ -63,9 +63,10 @@ static const char *exception_name(uint64_t esr)
 	}
 }
 
-/* An exception in the kernel is always a bug. */
+/* An exception in the kernel is always a bug: on the consoles, all of it. */
 static void kernel_exception(struct trap_frame *f, const char *what)
 {
+	klog_kernel_level(LOG_ERR);
 	printf("\n*** CPU %u: %s in kernel mode (esr %#lx)\n", this_cpu()->id, what, f->esr);
 	dump_trap_frame(f);
 	panic("%s in kernel mode", what);

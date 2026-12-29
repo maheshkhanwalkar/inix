@@ -127,7 +127,7 @@ static void print_banner(void)
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(art); i++)
-		printf("%s\n", art[i]);
+		log(LOG_NOTICE, "%s\n", art[i]);       /* (on the console, as boots go) */
 }
 
 void kmain(struct bootinfo *bi)

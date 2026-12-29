@@ -6,7 +6,9 @@ as the buffer goes back.  syslogd(8) copies them to the system's log,
 which goes back further.
 
 The consoles show the lines at a level (syslog(3)'s) or more urgent:
-info, at first, which leaves out debug.  dmesg prints them all.
+info as the system starts (the kernel's CONSOLE_LEVEL), all but debug;
+err once login runs (init(8)), until the system stops.  dmesg prints
+them all.
 .opt -v
 Show when each line was written (seconds since the system started),
 by which process (its name and id) and at what level.

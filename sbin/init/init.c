@@ -37,7 +37,9 @@
  *   svcd      the daemons /etc/svc.conf lists (syslogd, cron, ...),
  *             which it keeps running
  *
- * and then keeps login running on each of the console's terminals.  A
+ * and then keeps login running on each of the console's terminals,
+ * showing only errors from the log on the console from then on (the
+ * lines before are the system starting; all are in the log).  A
  * third thread watches the servers and drivers, and starts some of them
  * again when they die (see supervise()).  On INIT_REBOOT (from
  * shutdown, reboot or poweroff) it unmounts every file system and then
@@ -84,6 +86,7 @@ static int vfs = -1;                    /* the system's namespace */
 static int names;                       /* the name service's endpoint (ours) */
 static int seat = -1;                   /* the seat's service handle */
 static int logins = -1;                 /* keep_logins' endpoint */
+static long boot_level = -1;            /* the consoles' log level as the system started */
 static int deaths = -1;                 /* supervise()'s endpoint */
 static volatile bool stopping;          /* shutting down: let them die */
 static struct spawn_fd console_fds[3];  /* the console, for /etc/rc and login */
@@ -626,6 +629,7 @@ static void boot(void *arg)
 
 	if (!root_on_disk)
 		emergency();
+	boot_level = sys_klog_level(-1);
 	logins = sys_endpoint_create();
 	if (access("/etc/rc", R_OK) == 0) {
 		int rc = start("bin/sh", (char *[]){ "sh", "/etc/rc", NULL },
@@ -637,6 +641,12 @@ static void boot(void *arg)
 	}
 	serve("svc");
 
+	/*
+	 * The system is up: the console shows errors only, unless /etc/rc
+	 * chose a level of its own (dmesg -n); the rest is in the log.
+	 */
+	if (boot_level >= 0 && sys_klog_level(-1) == boot_level && boot_level > LOG_ERR)
+		sys_klog_level(LOG_ERR);
 	keep_logins(console);
 }
 
@@ -699,9 +709,14 @@ static void supervise(void *arg)
 				snprintf(how, sizeof(how), "was killed by signal %d", WTERMSIG(status));
 			else
 				snprintf(how, sizeof(how), "exited with status %d", WEXITSTATUS(status));
+			/*
+			 * (A driver that finds nothing to drive ends so, with 0:
+			 * worth a line in the log, not on the console.)
+			 */
+			int level = w->svc ? LOG_WARNING : status == 0 ? LOG_INFO : LOG_ERR;
 			if (!w->stopped)
-				syslog(w->svc ? LOG_WARNING : LOG_ERR, "%s %s; %s", w->name, how,
-					w->svc ? "starting it again" : "it is not restarted");
+				syslog(level, "%s %s; %s", w->name, how,
+				       w->svc ? "starting it again" : "it is not restarted");
 			w->stopped = false;
 			if (w->svc)
 				restart(w);
@@ -745,6 +760,9 @@ long shutdown_system(unsigned how)
 	if (how != RB_AUTOBOOT && how != RB_HALT_SYSTEM && how != RB_POWER_OFF)
 		return -EINVAL;
 	stopping = true;
+	/* (As it started: the console shows what stopping does.) */
+	if (boot_level > sys_klog_level(-1))
+		sys_klog_level(boot_level);
 	syslog(LOG_NOTICE, "%s; unmounting file systems", how == RB_AUTOBOOT ? "restarting" :
 	       how == RB_HALT_SYSTEM ? "halting" : "powering off");
 	while (vfs >= 0 && progress) {

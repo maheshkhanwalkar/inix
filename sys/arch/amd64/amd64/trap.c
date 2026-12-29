@@ -96,9 +96,10 @@ static const char *exception_name(uint64_t vec)
 	return name ? name : "unknown exception";
 }
 
-/* An exception in the kernel is always a bug. */
+/* An exception in the kernel is always a bug: on the consoles, all of it. */
 static void kernel_exception(struct trap_frame *f)
 {
+	klog_kernel_level(LOG_ERR);
 	printf("\n*** CPU %u: %s (vector %lu, error %#lx)\n",
 	       this_cpu()->id, exception_name(f->vector), f->vector, f->error);
 	dump_trap_frame(f);

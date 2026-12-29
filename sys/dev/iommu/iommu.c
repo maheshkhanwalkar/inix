@@ -140,7 +140,7 @@ static struct iommu_domain *domain_of(uint32_t dev, bool create)
 		if (d->ndevs == (int)ARRAY_SIZE(d->devs) || u->ops->attach(u, ids[i], d) < 0) {
 			char name[16];
 			iommu_dev_name(ids[i], name);
-			printf("iommu: %s: cannot translate for %s\n", u->name, name);
+			log(LOG_ERR, "iommu: %s: cannot translate for %s\n", u->name, name);
 			continue;
 		}
 		d->devs[d->ndevs++] = ids[i];
@@ -213,12 +213,12 @@ static void reserve(uint32_t dev, paddr_t pa, size_t size, int prot)
 
 	iommu_dev_name(dev, name);
 	if (!d) {
-		printf("iommu: cannot keep %#lx-%#lx for %s\n", pa, pa + size - 1, name);
+		log(LOG_ERR, "iommu: cannot keep %#lx-%#lx for %s\n", pa, pa + size - 1, name);
 		return;
 	}
 	paddr_t start = ALIGN_DOWN(pa, PAGE_SIZE);
 	if (map_range(d, start, ALIGN_UP(pa + size, PAGE_SIZE) - start, prot) < 0)
-		printf("iommu: cannot keep %#lx-%#lx for %s\n", pa, pa + size - 1, name);
+		log(LOG_ERR, "iommu: cannot keep %#lx-%#lx for %s\n", pa, pa + size - 1, name);
 	else
 		d->unit->ops->flush(d->unit, d);
 }

@@ -234,7 +234,7 @@ static void bind_lease(struct netif *ifp, const struct dhcp_msg *msg, const uint
 		char buf[16];
 		strcpy(buf, inet_ntoa(ia));
 		ia.s_addr = router;
-		syslog(LOG_INFO, "%s: %s/%d from DHCP, gateway %s", ifp->info.name, buf,
+		syslog(LOG_NOTICE, "%s: %s/%d from DHCP, gateway %s", ifp->info.name, buf,
 		       __builtin_popcount(mask), router ? inet_ntoa(ia) : "none");
 	}
 }

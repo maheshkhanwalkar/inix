@@ -713,7 +713,13 @@ touched under.  Root may have four endpoints watching.
 The kernel's consoles, the serial line and the framebuffer, show the
 records at the console level or more urgent, until the console server
 takes them over (`console_release`, Section 11.3), which shows the same
-on its first terminal and the serial port.  The level is `info` at first, leaving
-out `debug`.  `klog_level` sets it (root alone) or asks it: `dmesg -n`.
+on its first terminal and the serial port.  The level is `info` at
+first (`CONFIG_CONSOLE_LEVEL`), leaving out `debug`; init makes it
+`err` when the system is up, as it starts login, and `info` again as
+the system stops.  `klog_level` sets it (root alone)
+or asks it: `dmesg -n`.  The kernel's own lines are `info` from
+`printf`; `log(level, ...)` gives one a level, as the banner (`notice`)
+and the warnings and errors have, and a kernel exception makes all of
+them errors (`klog_kernel_level`), so the lines before its panic show.
 A panic is shown whatever the level.
 

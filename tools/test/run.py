@@ -599,10 +599,10 @@ def main():
         if not con.wait(PROMPT.pattern):
             print('FAIL login: no shell prompt')
             return 1
-        # The Internet server says when DHCP has given an address; let
-        # that not come in the middle of a command line: wait for its
-        # line, and the prompt the shell draws again below it.
-        con.wait(r'from DHCP[^\n]*\n[^\n]*@inix:[^\n]*[#$] ', timeout=20)
+        # The cases want the address DHCP gives (which the console no
+        # longer says, once login runs: errors only).
+        con.run('for i in $(seq 100); do ifconfig en0 | grep -q "inet " && break; '
+                'sleep 0.2; done', False, 30)
 
         for name, tags, timeout, commands in cases:
             machines = [t for t in tags or [] if t in MACHINES]

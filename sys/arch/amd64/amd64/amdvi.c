@@ -270,12 +270,12 @@ static void amdvi_poll(struct iommu_unit *u)
 		}
 		iommu_dev_name(e[0] & 0xffff, name);
 		if (code == EVT_IO_PAGE_FAULT)
-			printf("iommu: %s: device %s: blocked DMA %s at %#lx\n", u->name, name,
-			       flags & EVT_FLAG_RW ? "write" : "read", addr);
+			log(LOG_WARNING, "iommu: %s: device %s: blocked DMA %s at %#lx\n",
+			    u->name, name, flags & EVT_FLAG_RW ? "write" : "read", addr);
 		else
-			printf("iommu: %s: %s (device %s, address %#lx)\n", u->name,
-			       code < ARRAY_SIZE(event_names) && event_names[code] ?
-			       event_names[code] : "event", name, addr);
+			log(LOG_WARNING, "iommu: %s: %s (device %s, address %#lx)\n", u->name,
+			    code < ARRAY_SIZE(event_names) && event_names[code] ?
+			    event_names[code] : "event", name, addr);
 	}
 	wr(a, EVT_HEAD, head);
 	if (more)
@@ -445,7 +445,7 @@ void amdvi_init(void)
 		return;
 	devtab_pa = vm_phys_alloc_zeroed(DEV_TAB_ORDER);
 	if (!devtab_pa) {
-		printf("iommu: AMD-Vi: no memory for the device table\n");
+		log(LOG_ERR, "iommu: AMD-Vi: no memory for the device table\n");
 		return;
 	}
 	devtab = phys_to_virt(devtab_pa);

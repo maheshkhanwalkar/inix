@@ -34,7 +34,7 @@ static uint64_t random64(void)
 	if (cpu_random(&v))
 		return v;
 	if (!warned) {
-		printf("random: no hardware generator; randomness is weak\n");
+		log(LOG_WARNING, "random: no hardware generator; randomness is weak\n");
 		warned = true;
 	}
 	state ^= cpu_counter() ^ (nanouptime() << 17);
