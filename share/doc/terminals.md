@@ -37,7 +37,8 @@ step is a process, and each boundary a message.
 **Input drivers** (Chapter 17) send events to the seat
 (`<inix/input.h>`).  An event is a key or button going down or up,
 motion, or a turn of the wheel; an `EV_SYN` ends a group of events
-that belong together.  Keys are named by where they are, not by what
+that belong together (a mouse's packet, a USB keyboard's report), and
+follows a key on its own too.  Keys are named by where they are, not by what
 they type: the codes are USB HID usages, so `KEY_A` is the key that
 types "a" on a US keyboard and "q" on a French one.
 
@@ -66,7 +67,24 @@ virtual terminal is on the screen.
   it (`SEAT_KEYMAP`, the `keymap` command), and each session is told
   and fetches it.
 - **A monitor** is a session without terminals.  It gets every event,
-  whoever has the input, for testing (`/tests/inputtest`).
+  whoever has the input: evdev's (below), and for testing
+  (`/tests/inputtest`).  If its queue fills, the newest events are lost,
+  and what it fetches next begins with `SEAT_DROPPED`.
+
+**evdev** (`servers/evdev`, evdev(4)) gives Linux's programs the input
+devices as Linux has them, so that libinput, and the Wayland
+compositors on it, work unchanged: `/dev/input/event0`, the keyboards,
+and `event1`, the mice (the seat does not say which device an event is
+from, so there is one of each kind).  Each reads Linux's
+`struct input_event`, with Linux's codes (`KEY_A` is 30, `BTN_LEFT`
+0x110), and answers Linux's requests (`EVIOC*`, `<linux/input.h>`):
+what the device is and has, which keys are down, the events' clock,
+grabbing it, revoking a file.  It is a monitor of the seat, so its
+files see every event, whichever terminal is shown, as on Linux; a
+graphical session will be given its files by root, which revokes them
+when its terminal leaves the screen, as Linux's logind does.  The C
+library carries the requests to it as the graphics drivers' (Chapter
+17, Section 17.9).
 
 ## 18.4. Keymaps
 

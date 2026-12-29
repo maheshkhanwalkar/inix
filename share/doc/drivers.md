@@ -278,6 +278,9 @@ wheel, which it turns on by the IntelliMouse sequence).  A key that
 comes down again without going up is the keyboard repeating it.
 
 The usb driver's keyboards and mice speak to the seat the same way.
+Each key, and each report of a USB keyboard, ends with an `EV_SYN`,
+as each mouse packet does: Linux's programs, through evdev (Chapter
+18), take nothing until it comes.
 
 ## 17.9. Graphics: DRM over IPC
 

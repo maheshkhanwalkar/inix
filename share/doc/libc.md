@@ -334,7 +334,10 @@ there has job control.
 **Graphics.**  The ioctls of Linux's DRM interface (type `'d'`) go to
 the file's server as `FILE_IOCTL`, with the struct and the arrays it
 points at as bulk data, as `drm.c`'s table says for each request
-(Chapter 17, Section 17.9).
+(Chapter 17, Section 17.9).  Input devices' (evdev's, type `'E'`,
+`<linux/input.h>`) go the same way, as the struct or bytes their number
+says; `EVIOCGRAB` and `EVIOCREVOKE`, whose int is the argument itself,
+as on Linux, are sent it so (Chapter 18, Section 18.3).
 
 **Sockets** (`socket.c`) become `SOCK_*` requests to inet, or for
 `AF_UNIX` to local, each found once in `/srv` (Chapter 16).  The

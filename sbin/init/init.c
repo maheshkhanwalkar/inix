@@ -26,6 +26,8 @@
  *   e1000     Ethernet controllers, registered as nic/...
  *   virtio-gpu  the virtual machine's graphics card, mounted at /dev/dri:
  *             the console draws its terminals on it
+ *   evdev     the input devices as Linux has them, mounted at /dev/input
+ *             (a monitor session of the seat: it sees every event)
  *   switch    a virtual switch on each, its port for us registered as
  *             net/... (others are jails', jail(8))
  *   inet      the Internet server (TCP/IP over those), registered as inet
@@ -473,6 +475,19 @@ static void start_input(void)
 	watch("sbin/i8042", NULL, start_driver("sbin/i8042", 0, dev, nitems(dev), NULL));
 }
 
+/* /dev/input: the seat's events, for Linux's programs (libinput). */
+static void start_evdev(void)
+{
+	int proc, fs;
+	if (seat < 0 || !have("sbin/evdev"))
+		return;
+	struct spawn_handle h = { "seat", get_handle(seat, SEAT_SESSION, 0, 0) };
+	if ((proc = start_driver("sbin/evdev", 0, &h, 1, &fs)) >= 0) {
+		watch("sbin/evdev", NULL, proc);
+		mount_fs("/dev/input\0evdev", 16, fs, 0);
+	}
+}
+
 static void boot(void *arg)
 {
 	int console = -1, root, disks, proc;
@@ -593,6 +608,7 @@ static void boot(void *arg)
 			console_display(console);
 		}
 	}
+	start_evdev();
 	console_session(console);
 	serve("switch");
 	serve("inet");

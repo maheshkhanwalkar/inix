@@ -1,5 +1,5 @@
 # System servers, installed in /sbin.
-PROGS += servers/console servers/seat servers/vfs servers/tarfs servers/devfs servers/procfs servers/pci
+PROGS += servers/console servers/seat servers/evdev servers/vfs servers/tarfs servers/devfs servers/procfs servers/pci
 PROGS-$(CONFIG_SRV_PIPE) += servers/pipe
 PROGS-$(CONFIG_SRV_LOCAL) += servers/local
 PROGS-$(CONFIG_SRV_PTY) += servers/pty
@@ -14,6 +14,10 @@ servers/console_LIBS := libkbd libtty
 servers/seat_SRCS := servers/seat/seat.c
 servers/seat_DEST := sbin/seat
 servers/seat_LIBS := libkbd
+
+servers/evdev_SRCS := servers/evdev/evdev.c servers/evdev/seat.c
+servers/evdev_DEST := sbin/evdev
+servers/evdev_LIBS := libfs
 
 servers/pty_SRCS := servers/pty/pty.c
 servers/pty_DEST := sbin/pty

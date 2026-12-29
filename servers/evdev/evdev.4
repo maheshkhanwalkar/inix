@@ -1,0 +1,27 @@
+.brief the input devices as Linux has them
+.usage /dev/input/event0 /dev/input/event1
+/dev/input is served by evdev, which init mounts there at boot.  Its
+files are input devices with Linux's interface (evdev,
+<linux/input.h>), so that the programs written for it, libinput and
+the Wayland compositors on it, work unchanged.
+	event0    the keyboards, as one: every key, and key repeat
+	event1    the mice, as one: x and y, the wheel, five buttons
+Each read gives whole struct input_event, waiting for one unless the
+file is non-blocking; poll and epoll say when one is there.  The keys
+and buttons are Linux's codes (KEY_A, BTN_LEFT), whatever the device
+sent.  The requests (EVIOC*) say what a device is (EVIOCGNAME,
+EVIOCGID), what it has (EVIOCGBIT, EVIOCGPROP) and which keys are
+down (EVIOCGKEY); EVIOCSCLOCKID chooses the clock of the events' times
+(CLOCK_REALTIME until then, as on Linux).  EVIOCGRAB has a device's
+events sent to that file alone, and EVIOCREVOKE ends a file: it reads
+ENODEV, and polls as a device gone.
+A file that is not read for a while loses its events, and then reads
+SYN_DROPPED: the program asks for the state again.
+Every file sees every event, whichever terminal is on the screen, as
+on Linux: giving a session's input to it alone, and revoking its files
+when its terminal goes from the screen, is for the program that opened
+them for it.  So the files are root's alone.
+The seat does not say which device an event came from: there is one
+file for all the keyboards and one for all the mice, and none for
+devices that give absolute positions (touchscreens, tablets).
+.see init(8) keymap(8) devfs(4)

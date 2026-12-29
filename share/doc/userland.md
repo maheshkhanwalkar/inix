@@ -57,6 +57,7 @@ it waits.  Each gets exactly the handles it needs:
 | 12 | pipe, local, pty | | `pipe`, `local`, `pty` |
 | 13 | e1000, iwm | `pci`; driver rights | `nic/en0`, `nic/wl0`, `wlan/wl0` |
 | | virtio-gpu | `pci`; driver rights; mounted at `/dev/dri` | |
+| | evdev | `seat` (a monitor session); mounted at `/dev/input` | |
 | 14 | switch | | `switch`, `net/en0`, ... |
 | 15 | inet | | `inet` |
 | 16 | authd | | `auth` |
@@ -152,6 +153,7 @@ program asks for one with `startup_handle("name")`.
 | devfs, procfs | `servers/devfs`, `servers/procfs` | `/dev` and `/proc` | 15 |
 | console | `servers/console` | the terminals on the framebuffer and the serial line | 18 |
 | seat | `servers/seat` | the input devices, and which session has them | 18 |
+| evdev | `servers/evdev` | the input devices as Linux has them (`/dev/input`) | 18 |
 | pty | `servers/pty` | pseudo-terminals | 18 |
 | pipe | `servers/pipe` | pipes | this chapter |
 | local | `servers/local` | local sockets (`AF_UNIX`) | 16 |

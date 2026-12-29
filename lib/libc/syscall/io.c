@@ -19,6 +19,7 @@
 #include <asm/ioctl.h>
 #include <drm/drm.h>
 #include <linux/dma-buf.h>
+#include <linux/input.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -740,9 +741,14 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		of_change_flags(of, O_NONBLOCK, *(const int *)arg ? O_NONBLOCK : 0);
 		r = 0;
 		break;
+	case EVIOCGRAB:
+	case EVIOCREVOKE:
+		/* (Their int is the argument itself, as on Linux: sent as an _IO's.) */
+		r = drm_ioctl(of, _IO('E', _IOC_NR(req)), (void *)arg);
+		break;
 	default:
-		r = _IOC_TYPE(req) == DRM_IOCTL_BASE || _IOC_TYPE(req) == DMA_BUF_BASE ?
-		    drm_ioctl(of, req, (void *)arg) : -ENOTTY;
+		r = _IOC_TYPE(req) == DRM_IOCTL_BASE || _IOC_TYPE(req) == DMA_BUF_BASE ||
+		    _IOC_TYPE(req) == 'E' ? drm_ioctl(of, req, (void *)arg) : -ENOTTY;
 	}
 	of_put(of);
 	return r;

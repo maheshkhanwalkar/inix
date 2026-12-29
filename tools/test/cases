@@ -50,6 +50,31 @@ $ sleep 1; cat /tmp/input; rm /tmp/input
 ^wheel -?[1-9]
 ^left button down 1 up 1$
 
+== the input devices as Linux has them, /dev/input (evdevtest)
+$ ls /dev/input
+^event0 +event1$
+$ /tests/evdevtest
+^evdevtest: 0 failed$
+
+== typing and the mouse (i8042), read from /dev/input (evdevtest watch) [amd64]
+# Keys by Linux's codes: e c h o, space, a b c, Enter (which ends it).
+$ /tests/evdevtest watch > /tmp/ev & until grep -q watching /tmp/ev; do sleep 0.1; done
+% echo abc
+^abc$
+$ sleep 1; cat /tmp/ev
+^typed 18 46 35 24 57 30 48 46 28$
+^packets ended, times monotonic$
+$ /tests/evdevtest watch > /tmp/ev & until grep -q watching /tmp/ev; do sleep 0.1; done
+! mouse_move 30 20
+! mouse_move 0 0 -1
+! mouse_button 1
+! mouse_button 0
+$ sleep 1; cat /tmp/ev; rm /tmp/ev
+^moved [1-9][0-9]* [1-9][0-9]*$
+^wheel -?[1-9]
+^left button down 1 up 1$
+^packets ended, times monotonic$
+
 == pseudo-terminals (ptytest)
 $ /tests/ptytest
 ^ptytest: 0 failed$
@@ -86,7 +111,7 @@ $ rm /tmp/killed
 
 == /dev (devfs)
 $ ls /dev | wc -l
-^ *7 *$
+^ *8 *$
 $ echo hello > /dev/null && cat /dev/null | wc -c
 ^ *0 *$
 
@@ -252,9 +277,13 @@ $ mount -t msdosfs blk/usb0p1 /mnt && cat /mnt/hello.txt && echo on usb > /mnt/n
 ^the USB disk$
 ^on usb$
 ! device_add usb-kbd,bus=xhci.0,port=2,id=usbkbd
-$ sleep 2
+$ sleep 2; /tests/evdevtest watch > /tmp/ev & until grep -q watching /tmp/ev; do sleep 0.1; done
 % echo typed on the USB keyboard
 ^typed on the USB keyboard$
+# What it typed, as /dev/input has it: "echo ty", ..., Enter.
+$ sleep 1; cat /tmp/ev; rm /tmp/ev
+^typed 18 46 35 24 57 20 21 .* 28$
+^packets ended, times monotonic$
 ! device_del usbkbd
 ! device_add usb-mouse,bus=xhci.0,port=1.2,id=usbmouse
 $ sleep 2; /tests/inputtest > /tmp/input & until grep -q watching /tmp/input; do sleep 0.1; done

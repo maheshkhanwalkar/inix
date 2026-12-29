@@ -33,7 +33,7 @@ looks like this, with arrows meaning "sends requests to":
    |   ----------->  devfs (/dev), procfs (/proc)
    |
   pipe   local (AF_UNIX)   pty   inet (TCP/IP) --> switch --> e1000, iwm  (nic/...)
-  console <-- seat <-- i8042, usb  (keyboards, mice)
+  console, evdev (/dev/input) <-- seat <-- i8042, usb  (keyboards, mice)
   authd (logins, sudo)   timed (the clock)   syslogd   cron   pci (for drivers)
  --------------------------------------------------------------------------
   kernel: address spaces, threads, IPC, interrupts, handles

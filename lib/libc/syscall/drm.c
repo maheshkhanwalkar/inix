@@ -150,7 +150,8 @@ static void *pointer(const struct drm_ipc_ioctl *d, unsigned i, const void *arg)
 
 /*
  * A request to a graphics driver: the struct at arg, and its arrays as
- * the table says, there and back.  Requests without an argument (_IO)
+ * the table says, there and back.  (An input device's, evdev's, is
+ * taken the same way: a struct, or bytes, of _IOC_SIZE, without arrays.)  Requests without an argument (_IO)
  * send arg itself, in w1.  PRIME's carry a file: a buffer's dma-buf, a
  * file of the driver's, made (HANDLE_TO_FD: a new descriptor of the
  * handle the reply moves) or given back (FD_TO_HANDLE: its handle goes
