@@ -28,6 +28,10 @@ sbin/jail_SRCS := sbin/jail/jail.c
 
 PROGS += sbin/keymap
 sbin/keymap_SRCS := sbin/keymap/keymap.c
+
+PROGS += sbin/pciconf
+sbin/pciconf_SRCS := sbin/pciconf/pciconf.c
+sbin/pciconf_LIBS := libpci
 sbin/keymap_LIBS := libkbd
 
 PROGS += sbin/tzset

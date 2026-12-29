@@ -33,7 +33,9 @@
  * so that root may run a driver by hand (or a test aim a device), but
  * through that handle only root of the machine may take a function,
  * and only one whose DMA an IOMMU confines: any other device could be
- * made to write anywhere in memory, which root may not do.
+ * made to write anywhere in memory, which root may not do.  Anyone may
+ * list the functions there are (PCI_LIST: pciconf -l), bridges too,
+ * which are never given out.
  */
 #include <errno.h>
 #include <syslog.h>
@@ -53,7 +55,7 @@ static int memory, io_space, msi, devices;     /* our resources (above) */
 #define CONFIG_ADDRESS 0xcf8
 #define CONFIG_DATA    0xcfc
 
-#define MAX_FUNCS   64
+#define MAX_FUNCS   256
 #define BADGE_FUNC  2                   /* + index, + generation << 16 */
 #define BADGE_SRV   (1ull << 63)        /* /srv/pci's */
 
@@ -61,6 +63,7 @@ struct func {
 	uint8_t bus, dev, fn;
 	uint16_t vendor, device;
 	uint8_t class, subclass, progif;
+	uint8_t header;                 /* its type: 0, or a bridge's (never given out) */
 	bool claimed;
 	uint32_t gen;                   /* counts the times it was given out */
 };
@@ -169,7 +172,7 @@ static bool config_init(void)
 #endif
 }
 
-/* Note every function there is (header type 0 only: no bridges). */
+/* Note every function there is. */
 static void scan(void)
 {
 	for (unsigned bus = 0; bus < nbuses; bus++) {
@@ -189,8 +192,8 @@ static void scan(void)
 				f.class = cls >> 24;
 				f.subclass = cls >> 16;
 				f.progif = cls >> 8;
-				if ((hdr & 0x7f) == 0)
-					funcs[nfuncs++] = f;
+				f.header = hdr & 0x7f;
+				funcs[nfuncs++] = f;
 				/* Single-function devices answer for every function. */
 				if (fn == 0 && !(hdr & 0x80))
 					break;
@@ -226,7 +229,7 @@ static long find(int ep, const struct ipc_msg *req, struct ipc_msg *reply, bool 
 {
 	for (uint64_t i = req->w[3]; i < (uint64_t)nfuncs; i++) {
 		struct func *f = &funcs[i];
-		if (f->claimed || !matches(f, req->w[0], req->w[1], req->w[2]))
+		if (f->claimed || f->header != 0 || !matches(f, req->w[0], req->w[1], req->w[2]))
 			continue;
 		if (confined_only && !confined(f))
 			continue;
@@ -242,6 +245,26 @@ static long find(int ep, const struct ipc_msg *req, struct ipc_msg *reply, bool 
 		return 0;
 	}
 	return -ENOENT;
+}
+
+/* Every function, as struct pci_info (<inix/pci.h>). */
+static long list(struct ipc_msg *reply)
+{
+	static struct pci_info out[MAX_FUNCS];
+	for (int i = 0; i < nfuncs; i++) {
+		const struct func *f = &funcs[i];
+		uint32_t sub = f->header == 0 ? cfg_read(f, 0x2c, 4) : 0;
+		out[i] = (struct pci_info){
+			.bus = f->bus, .dev = f->dev, .fn = f->fn, .header = f->header,
+			.vendor = f->vendor, .device = f->device,
+			.subvendor = sub & 0xffff, .subdevice = sub >> 16,
+			.class = f->class, .subclass = f->subclass, .progif = f->progif,
+			.revision = cfg_read(f, 0x08, 1), .claimed = f->claimed,
+		};
+	}
+	reply->sbuf = out;
+	reply->slen = nfuncs * sizeof(out[0]);
+	return nfuncs;
 }
 
 static bool valid_reg(uint64_t reg, uint64_t width)
@@ -405,6 +428,9 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	(void)buf;
 	uint64_t i = (req->badge & 0xffff) - BADGE_FUNC;
 
+	if ((req->badge == BADGE_SERVICE || req->badge == BADGE_SRV) &&
+	    IPC_LABEL(req->tag) == PCI_LIST)
+		return list(reply);
 	if (req->badge == BADGE_SERVICE)
 		return IPC_LABEL(req->tag) == PCI_FIND ? find(endpoint, req, reply, false) : -ENOSYS;
 	if (req->badge == BADGE_SRV) {

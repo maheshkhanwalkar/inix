@@ -70,6 +70,20 @@ volatile void *pci_map_bar(const struct pci_dev *d, int i, int cache, uint64_t *
  */
 int pci_enable_msi(const struct pci_dev *d, int ep, uint64_t bits);
 
+/* A function, as PCI_LIST tells of it. */
+struct pci_info {
+	uint8_t bus, dev, fn;
+	uint8_t header;                 /* its header's type: 0, 1 a bridge, 2 a CardBus one */
+	uint16_t vendor, device;
+	uint16_t subvendor, subdevice;  /* (0 for a bridge) */
+	uint8_t class, subclass, progif, revision;
+	uint8_t claimed;                /* a driver has it */
+	uint8_t pad[3];
+};
+
+/* Every function there is, at most max into list: how many, or -errno. */
+int pci_list(struct pci_info *list, int max);
+
 /*
  * DMA memory for the function to reach: zeroed and physically
  * contiguous; returns its address, and its physical address (the one to

@@ -463,6 +463,8 @@ struct io_dirent {
 #define PCI_RELEASE     0x0a05  /* give the function back */
 #define PCI_DEVICE      0x0a06  /* -> w3: a device resource naming the function
 				   (DEVRES_PCI), for vm_alloc_dma */
+#define PCI_LIST        0x0a07  /* -> bulk: every function, bridges too, as struct
+				   pci_info (<inix/pci.h>); the result: how many */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */

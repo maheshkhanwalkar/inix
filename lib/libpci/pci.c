@@ -31,6 +31,13 @@ bool pci_find_class(int class, int subclass, int progif, struct pci_dev *d)
 	return true;
 }
 
+int pci_list(struct pci_info *list, int max)
+{
+	struct ipc_msg m = { .tag = PCI_LIST, .rbuf = list, .rmax = max * sizeof(*list) };
+	long n = ipc_rpc(server(), &m);
+	return n < 0 ? (int)n : (int)(m.rlen / sizeof(*list));
+}
+
 static uint32_t read_reg(const struct pci_dev *d, unsigned reg, unsigned width)
 {
 	struct ipc_msg m = { .tag = PCI_READ, .w = { reg, width } };

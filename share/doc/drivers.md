@@ -77,6 +77,7 @@ functions (Chapter 13), and hands each function to one driver:
 | `PCI_MSI` | route its MSI (or MSI-X's first vector) to an endpoint, as a notification |
 | `PCI_DEVICE` | a `DEVRES_PCI` resource naming the function, for its DMA memory |
 | `PCI_RELEASE` | give it back |
+| `PCI_LIST` | every function there is, bridges too (which are never given out), and whether a driver has it: anyone's, through `/srv/pci` (`pciconf -l`) |
 
 A driver may only touch the functions it found.  Each found function is
 a new badge with a generation, so a handle from before a release does
