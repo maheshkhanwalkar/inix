@@ -14,3 +14,7 @@ depends=archivers/zlib
 configure_args="--sysconfdir=/local/etc/ssh --with-privsep-user=nobody \
 	--with-zlib --without-pam --without-pie --disable-pkcs11 \
 	--disable-security-key --disable-strip --with-mantype=man"
+# (Not "install": it makes host keys and checks sshd_config by running
+# what was built, which is Inix's, not the build machine's.  ssh-keygen -A
+# makes the keys on the machine.)
+install_target=install-nokeys
