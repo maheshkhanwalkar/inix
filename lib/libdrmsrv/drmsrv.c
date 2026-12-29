@@ -455,6 +455,7 @@ struct crtc_state {
 	uint64_t period;                /* ... and one every period ns */
 	struct vwait *waits;
 	bool flip_pending;
+	struct vwait *later;            /* a flip the driver shows later (DRM_FLIP_LATER) */
 	struct drm_bo *cursor_bo;       /* the cursor shown (a reference), or NULL */
 	int32_t cursor_x, cursor_y;
 };
@@ -617,6 +618,36 @@ void drm_vblank(struct drm_crtc *c, uint64_t ns)
 	vblank_run(c, false);
 }
 
+/*
+ * The flip the driver put off (DRM_FLIP_LATER) is shown: it is done
+ * at the next blank, as any (an async one at once).
+ */
+void drm_flip_shown(struct drm_crtc *c)
+{
+	struct crtc_state *s = state(c);
+	struct vwait *w = s->later;
+	if (!w)
+		return;                 /* (its client went, or it was cancelled) */
+	s->later = NULL;
+	if (w->seq) {
+		vblank_update(c);
+		w->seq = s->seq + 1;
+	}
+	w->next = s->waits;
+	s->waits = w;
+	vblank_run(c, false);
+}
+
+/* The flip the driver put off is not to be shown (it shows another): as good as done. */
+static void flip_cancel(struct drm_crtc *c)
+{
+	struct vwait *w = state(c)->later;
+	if (w) {
+		state(c)->later = NULL;
+		wait_done(c, w);
+	}
+}
+
 /* All the CRTCs' (notify: the clock's thread woke us). */
 static void vblank_run_all(void)
 {
@@ -629,6 +660,11 @@ static void vblank_run_all(void)
 static void vblank_forget(struct drm_file *f)
 {
 	for (unsigned i = 0; i < ncrtcs; i++) {
+		if (cstate[i].later && cstate[i].later->file == f) {
+			free(cstate[i].later);
+			cstate[i].later = NULL;
+			cstate[i].flip_pending = false;
+		}
 		for (struct vwait **p = &cstate[i].waits; *p; ) {
 			struct vwait *w = *p;
 			if (w->file != f) {
@@ -677,6 +713,7 @@ static void cursors_off(void)
 /* Show nothing on crtc. */
 static void crtc_off(struct drm_crtc *c)
 {
+	flip_cancel(c);
 	vblank_run(c, true);            /* (what waits for blanks is done: there are none) */
 	cursor_show(c, NULL, 0, 0, 0, 0);
 	if (!c->active && !c->primary.fb)
@@ -980,6 +1017,7 @@ static long set_crtc(struct drm_req *io)
 	int err = drv->set_crtc(c, fb, r->x, r->y, m, conn);
 	if (err)
 		return err;
+	flip_cancel(c);
 	bool restart = !c->active || memcmp(&c->mode, m, sizeof(*m)) != 0;
 	c->active = true;
 	c->mode = *m;
@@ -1403,16 +1441,28 @@ static long page_flip(struct drm_req *io)
 		vblank_update(c);
 		w.seq = state(c)->seq + 1;
 	}
+	struct vwait *later = malloc(sizeof(*later));
+	if (!later)
+		return -ENOMEM;
 	int err = drv->page_flip(c, fb);
-	if (err)
+	if (err < 0) {
+		free(later);
 		return err;
+	}
 	c->primary.fb = fb;
+	state(c)->flip_pending = true;
+	if (err == DRM_FLIP_LATER) {
+		/* (Its blank is counted once the driver shows it: drm_flip_shown.) */
+		*later = w;
+		state(c)->later = later;
+		return 0;
+	}
+	free(later);
 	/*
 	 * Shown from the next blank (the device takes it then; a virtual
 	 * one shows it now, which is as good), and done then; an async one
 	 * is done now, its event with the last blank's time.
 	 */
-	state(c)->flip_pending = true;
 	if (vblank_wait(c, &w) < 0) {
 		state(c)->flip_pending = false;
 		if (w.event)

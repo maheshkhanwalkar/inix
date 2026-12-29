@@ -89,6 +89,7 @@ struct pipe {
 	uint32_t cursor_base;           /* the one shown (0: none) */
 	uint64_t blank_at;              /* its last vertical blank's time (sys_clock) */
 	unsigned blanks;                /* not yet told to libdrmsrv */
+	struct drm_fb *flip;            /* to show once the GPU has drawn it (page_flip) */
 };
 
 static struct pipe pipes[NPIPES];
@@ -504,6 +505,7 @@ static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t 
 {
 	struct pipe *p = c->priv;
 	(void)connector;
+	p->flip = NULL;                 /* (a flip put off is not shown) */
 	if (!fb) {
 		if (p->panel)
 			plane_firmware();
@@ -543,10 +545,40 @@ static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t 
 	return 0;
 }
 
+/* The GPU is still drawing in fb: a request that uses its buffer is not done. */
+static bool drawing(const struct drm_fb *fb)
+{
+	const struct gem *g = fb->bo->priv;
+	return g->seqno && !engine_done(g->seqno);
+}
+
+/*
+ * A flip waits for what the GPU draws in the buffer (as Linux's waits
+ * for its fences): shown from notify once the engine is done with it
+ * (flips_due).
+ */
 static int page_flip(struct drm_crtc *c, struct drm_fb *fb)
 {
-	plane_show(c->priv, fb, c->x, c->y);
+	struct pipe *p = c->priv;
+	if (drawing(fb)) {
+		p->flip = fb;
+		return DRM_FLIP_LATER;
+	}
+	p->flip = NULL;
+	plane_show(p, fb, c->x, c->y);
 	return 0;
+}
+
+static void flips_due(void)
+{
+	for (unsigned i = 0; i < npipes; i++) {
+		struct pipe *p = &pipes[i];
+		if (!p->flip || drawing(p->flip))
+			continue;
+		plane_show(p, p->flip, p->crtc->x, p->crtc->y);
+		p->flip = NULL;
+		drm_flip_shown(p->crtc);
+	}
 }
 
 /*
@@ -688,6 +720,7 @@ static void notify(void)
 		while (n-- > 0)
 			drm_vblank(pipes[i].crtc, at);
 	}
+	flips_due();                    /* (after the blanks that came before) */
 	if (replug) {
 		replug = false;
 		detect();

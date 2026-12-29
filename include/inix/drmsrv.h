@@ -164,7 +164,12 @@ struct drm_driver {
 			const struct drm_mode_modeinfo *mode, struct drm_connector *connector);
 	/* What is drawn in fb changed, in the clips (n 0: anywhere): show it. */
 	int (*dirty)(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned n);
-	/* Show fb on crtc instead of what is there (as big, the same format). */
+	/*
+	 * Show fb on crtc instead of what is there (as big, the same
+	 * format).  0, -errno, or DRM_FLIP_LATER: it is shown once what
+	 * draws it is done (a GPU's work), and the driver calls
+	 * drm_flip_shown then; or not at all, if set_crtc comes first.
+	 */
 	int (*page_flip)(struct drm_crtc *crtc, struct drm_fb *fb);
 	/*
 	 * The device interrupts at each vertical blank, and the driver
@@ -278,6 +283,11 @@ void drm_mode_make(struct drm_mode_modeinfo *m, uint32_t w, uint32_t h, uint32_t
 
 /* The connectors changed (connected, modes): tell the console's clients. */
 void drm_hotplug(void);
+
+#define DRM_FLIP_LATER  1               /* (page_flip's) */
+
+/* The flip page_flip put off (DRM_FLIP_LATER) is shown now: from notify (or a request). */
+void drm_flip_shown(struct drm_crtc *crtc);
 
 /* Have the driver's notify called (above): from any thread. */
 void drm_notify(void);
