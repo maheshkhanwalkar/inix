@@ -43,6 +43,11 @@
  * And the card's PCI function (DRM_IOCTL_INIX_PCIINFO, as OpenBSD's
  * DRM_IOCTL_GET_PCIINFO), which libdrm's drmGetDevice2 asks for where
  * Linux's reads /sys: on the render node too.
+ *
+ * A built-in panel's backlight (DRM_IOCTL_INIX_BACKLIGHT, which Linux
+ * has in /sys/class/backlight): its brightness, 0 to max (the driver's
+ * steps), of a connector's display.  Anyone may ask; root and the
+ * master may set it (set 1).  ENODEV: the connector has none.
  */
 #ifndef _INIX_DRM_H_
 #define _INIX_DRM_H_
@@ -53,6 +58,14 @@
 
 #define DRM_IOCTL_INIX_CONSOLE  DRM_IO(DRM_COMMAND_END - 1)
 #define DRM_IOCTL_INIX_PCIINFO  DRM_IOR(DRM_COMMAND_END - 2, struct drm_inix_pciinfo)
+#define DRM_IOCTL_INIX_BACKLIGHT DRM_IOWR(DRM_COMMAND_END - 3, struct drm_inix_backlight)
+
+struct drm_inix_backlight {
+	__u32 connector_id;
+	__u32 set;              /* 1: make it 'level' (then as it is, back) */
+	__u32 level;            /* 0 (the dimmest it goes) to max */
+	__u32 max;
+};
 
 struct drm_inix_pciinfo {
 	__u16 domain;

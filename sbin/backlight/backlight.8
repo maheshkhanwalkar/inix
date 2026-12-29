@@ -1,0 +1,10 @@
+.brief a built-in panel's brightness
+.usage backlight [N[%] | +N | -N]
+Says how bright the built-in panel's backlight is, as a percentage,
+or sets it:
+	N         make it N percent (0 to 100)
+	+N, -N    N percent brighter, or dimmer
+0% is the dimmest the backlight goes, not off.  Anyone may ask; root
+may set it.  It is the first output of /dev/dri/card0 that has a
+backlight; a virtual display has none.
+.see display(8)

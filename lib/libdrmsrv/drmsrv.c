@@ -211,6 +211,42 @@ static const struct drm_mode_property_enum dpms_enums[] = {
 static struct prop prop_type = { 0, DRM_MODE_PROP_ENUM | DRM_MODE_PROP_IMMUTABLE, "type",
 				 type_enums, 3 };
 static struct prop prop_dpms = { 0, DRM_MODE_PROP_ENUM, "DPMS", dpms_enums, 4 };
+static struct prop prop_edid = { 0, DRM_MODE_PROP_BLOB | DRM_MODE_PROP_IMMUTABLE, "EDID",
+				 NULL, 0 };
+
+/* A blob property's value: bytes, by an id. */
+struct blob {
+	size_t len;
+	uint8_t data[];
+};
+
+int drm_connector_edid(struct drm_connector *c, const void *edid, size_t len)
+{
+	struct drm_edid e;
+	if (edid && drm_edid_parse(edid, len, &e) < 0)
+		return -EINVAL;
+	struct blob *b = edid ? malloc(sizeof(*b) + len) : NULL;
+	if (edid && !b)
+		return -ENOMEM;
+	if (c->edid_blob) {
+		free(obj_find(c->edid_blob, DRM_MODE_OBJECT_BLOB));
+		obj_remove(c->edid_blob);
+		c->edid_blob = 0;
+	}
+	if (!edid)
+		return 0;
+	b->len = len;
+	memcpy(b->data, edid, len);
+	if (!(c->edid_blob = obj_add(DRM_MODE_OBJECT_BLOB, b))) {
+		free(b);
+		return -ENOMEM;
+	}
+	memcpy(c->modes, e.modes, e.nmodes * sizeof(e.modes[0]));
+	c->nmodes = e.nmodes;
+	c->mm_width = e.mm_width;
+	c->mm_height = e.mm_height;
+	return 0;
+}
 
 /* An object's properties and their values: how many (at most 4). */
 static unsigned obj_props(uint32_t type, void *p, uint32_t ids[4], uint64_t values[4])
@@ -221,9 +257,14 @@ static unsigned obj_props(uint32_t type, void *p, uint32_t ids[4], uint64_t valu
 		return 1;
 	}
 	if (type == DRM_MODE_OBJECT_CONNECTOR) {
+		struct drm_connector *c = p;
 		ids[0] = prop_dpms.id;
-		values[0] = ((struct drm_connector *)p)->dpms;
-		return 1;
+		values[0] = c->dpms;
+		if (!c->edid_blob)
+			return 1;
+		ids[1] = prop_edid.id;
+		values[1] = c->edid_blob;
+		return 2;
 	}
 	return 0;
 }
@@ -838,6 +879,22 @@ static long inix_pciinfo(struct drm_req *io)
 	return 0;
 }
 
+/* (Root and the master may set it: a user's session's is its master, its desktop.) */
+static long inix_backlight(struct drm_req *io)
+{
+	struct drm_inix_backlight *r = io->arg;
+	struct drm_connector *c = obj_find(r->connector_id, DRM_MODE_OBJECT_CONNECTOR);
+	if (!c)
+		return -ENOENT;
+	if (!drv->backlight)
+		return -ENODEV;
+	if (r->set > 1)
+		return -EINVAL;
+	if (r->set && !io->file->root && io->file != master)
+		return -EACCES;
+	return drv->backlight(c, r->set, &r->level, &r->max);
+}
+
 static long gem_close(struct drm_req *io)
 {
 	uint32_t handle = ((struct drm_gem_close *)io->arg)->handle;
@@ -997,6 +1054,16 @@ static long get_property(struct drm_req *io)
 		values[i] = p->enums[i].value;
 	drm_req_put(io, 0, values, p->nenums);
 	drm_req_put(io, 1, p->enums, p->nenums);
+	return 0;
+}
+
+static long get_blob(struct drm_req *io)
+{
+	struct drm_mode_get_blob *r = io->arg;
+	struct blob *b = obj_find(r->blob_id, DRM_MODE_OBJECT_BLOB);
+	if (!b)
+		return -ENOENT;
+	drm_req_put(io, 0, b->data, b->len);
 	return 0;
 }
 
@@ -1477,6 +1544,7 @@ static const struct {
 	{ DRM_IOCTL_MODE_GETENCODER, get_encoder, 0 },
 	{ DRM_IOCTL_MODE_GETCONNECTOR, get_connector, 0 },
 	{ DRM_IOCTL_MODE_GETPROPERTY, get_property, 0 },
+	{ DRM_IOCTL_MODE_GETPROPBLOB, get_blob, 0 },
 	{ DRM_IOCTL_MODE_SETPROPERTY, set_property, DRM_REQ_MASTER },
 	{ DRM_IOCTL_MODE_OBJ_GETPROPERTIES, obj_get_properties, 0 },
 	{ DRM_IOCTL_MODE_OBJ_SETPROPERTY, obj_set_property, DRM_REQ_MASTER },
@@ -1500,6 +1568,7 @@ static const struct {
 	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, DRM_REQ_MASTER },
 	{ DRM_IOCTL_INIX_CONSOLE, inix_console, 0 },
 	{ DRM_IOCTL_INIX_PCIINFO, inix_pciinfo, DRM_REQ_RENDER },
+	{ DRM_IOCTL_INIX_BACKLIGHT, inix_backlight, 0 },
 };
 
 /*
@@ -1708,8 +1777,9 @@ static int d_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 	}
 	f->next = files;
 	files = f;
-	if (!master && !f->render)
-		master_is(f);           /* (the first to open, as on Linux) */
+	/* (The first to open, as on Linux; for reading only, it only looks: display(8).) */
+	if (!master && !f->render && (flags & O_ACCMODE) != O_RDONLY)
+		master_is(f);
 	*state = f;
 	return 0;
 }
@@ -1801,5 +1871,6 @@ void drm_serve(const struct drm_driver *d)
 	}
 	prop_type.id = obj_add(DRM_MODE_OBJECT_PROPERTY, &prop_type);
 	prop_dpms.id = obj_add(DRM_MODE_OBJECT_PROPERTY, &prop_dpms);
+	prop_edid.id = obj_add(DRM_MODE_OBJECT_PROPERTY, &prop_edid);
 	fs_serve(&ops);
 }

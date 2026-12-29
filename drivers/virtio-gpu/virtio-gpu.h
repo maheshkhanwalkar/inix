@@ -21,6 +21,7 @@
 #define GPU_CONFIG_NUM_CAPSETS  0x0c
 
 #define GPU_F_VIRGL             (1ull << 0)     /* 3D: virgl's contexts and commands */
+#define GPU_F_EDID              (1ull << 1)     /* each scanout's EDID (GET_EDID) */
 #define GPU_FLAG_FENCE          0x1
 
 enum {
@@ -34,6 +35,7 @@ enum {
 	GPU_CMD_RESOURCE_DETACH_BACKING,
 	GPU_CMD_GET_CAPSET_INFO,
 	GPU_CMD_GET_CAPSET,
+	GPU_CMD_GET_EDID,
 
 	GPU_CMD_CTX_CREATE = 0x0200,
 	GPU_CMD_CTX_DESTROY,
@@ -51,6 +53,7 @@ enum {
 	GPU_RESP_OK_DISPLAY_INFO,
 	GPU_RESP_OK_CAPSET_INFO,
 	GPU_RESP_OK_CAPSET,
+	GPU_RESP_OK_EDID,
 	GPU_RESP_ERR_UNSPEC = 0x1200,
 };
 
@@ -64,6 +67,19 @@ struct gpu_hdr {
 	uint32_t ctx_id;
 	uint8_t ring_idx;
 	uint8_t padding[3];
+};
+
+struct gpu_get_edid {
+	struct gpu_hdr hdr;
+	uint32_t scanout;
+	uint32_t padding;
+};
+
+struct gpu_resp_edid {
+	struct gpu_hdr hdr;
+	uint32_t size;
+	uint32_t padding;
+	uint8_t edid[1024];
 };
 
 struct gpu_rect {

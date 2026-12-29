@@ -625,6 +625,16 @@ $ /tests/drmtest stop
 ^drmtest: 0 failed$
 # It has gone: the console draws it all again.
 @ gpu 4,4=aaaaaa 1000,700=000000
+# The outputs (display, for anyone, which takes nothing from the console):
+# QEMU's EDID names its display; the console shows the preferred mode.
+$ sudo -u user display
+^Virtual-1: connected, RHT 1234 QEMU Monitor, \d+ by \d+ mm$
+^  1024x768 +60 Hz \*\+$
+^  800x600 +60 Hz  $
+@ gpu 4,4=aaaaaa 1000,700=000000
+$ backlight; echo $?
+^backlight: no display here has one$
+^1$
 # The window is made smaller, and bigger again: the console takes the
 # size, and so do its terminals (8 by 16 pixel characters), soon after.
 $ /tests/drmtest size

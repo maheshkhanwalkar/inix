@@ -1,0 +1,11 @@
+.brief list the displays and their modes
+.usage display
+Lists the outputs of the graphics card (/dev/dri/card0): each
+connector, whether a display is connected to it, the name its EDID
+gives (maker and product) and its size, then the modes it offers, the
+one shown marked * and the one it prefers +:
+	eDP-1: connected, AUO 109d, 381 by 214 mm
+	  1920x1080    60 Hz *+
+Anyone may list them: display opens the card for reading only, so it
+does not take the screen from the console.
+.see backlight(8)

@@ -142,6 +142,24 @@ static int set_scanout(unsigned scanout, uint32_t res, struct gpu_rect r)
 
 /* ----------------------------------------------------------- displays */
 
+/*
+ * The scanout's EDID, which the host makes (GPU_F_EDID): its size, and
+ * its "EDID" property.  Its modes stay ours (drm_connector_modes, after):
+ * the host's display takes any size.
+ */
+static void edid(unsigned scanout)
+{
+	if (!(dev.features & GPU_F_EDID))
+		return;
+	*(struct gpu_get_edid *)cmd_buf = (struct gpu_get_edid){
+		.hdr.type = GPU_CMD_GET_EDID, .scanout = scanout };
+	if (command(sizeof(struct gpu_get_edid), sizeof(struct gpu_resp_edid)) < 0)
+		return;
+	const struct gpu_resp_edid *r = (const void *)resp_buf;
+	if (r->hdr.type == GPU_RESP_OK_EDID && r->size <= sizeof(r->edid))
+		drm_connector_edid(conns[scanout], r->edid, r->size);
+}
+
 /* What the host shows: which scanouts are enabled, and how big. */
 static void detect(void)
 {
@@ -153,6 +171,7 @@ static void detect(void)
 		const struct gpu_display_one *d = &info->pmodes[i];
 		uint32_t w = d->r.width ? d->r.width : 1024, h = d->r.height ? d->r.height : 768;
 		conns[i]->connected = d->enabled;
+		edid(i);
 		drm_connector_modes(conns[i], w, h);
 	}
 }
@@ -765,7 +784,7 @@ int main(void)
 	openlog(NULL, 0, LOG_KERN);
 	if (!virtio_find(VIRTIO_ID_GPU, &dev))
 		return 0;               /* (nothing to drive) */
-	int err = virtio_init(&dev, GPU_F_VIRGL);
+	int err = virtio_init(&dev, GPU_F_VIRGL | GPU_F_EDID);
 	if (err == 0)
 		err = virtio_queue(&dev, GPU_CONTROLQ, 64, &ctrlq);
 	if (err == 0)

@@ -12,8 +12,8 @@
  * (GEM handles), framebuffers, and the events it reads (page flips);
  * and /dev/dri/renderD128, the render node, whose clients may make and
  * use buffers and the driver's own requests, but not set modes;
- * the master, the one client that may set modes (the first to open, or
- * SET_MASTER when there is none), and the console's clients, which may
+ * the master, the one client that may set modes (the first to open for
+ * writing, or SET_MASTER when there is none), and the console's clients, which may
  * while there is none (<inix/drm.h>); the properties; and mmap of
  * buffers (FILE_MAP).  Requests are served one at a time.
  *
@@ -42,7 +42,7 @@
 #include <drm/drm_mode.h>
 #include <inix/drm.h>
 
-#define DRM_MAX_MODES   16              /* a connector's */
+#define DRM_MAX_MODES   64              /* a connector's */
 
 /* A plane's "type" property (Linux's values, which are not in its interface headers). */
 #define DRM_PLANE_TYPE_OVERLAY  0
@@ -102,6 +102,7 @@ struct drm_connector {
 	struct drm_mode_modeinfo modes[DRM_MAX_MODES];  /* the preferred first */
 	unsigned nmodes;
 	uint64_t dpms;                  /* DRM_MODE_DPMS_* */
+	uint32_t edid_blob;             /* its "EDID" property (0: none; drm_connector_edid) */
 	void *priv;             /* the driver's */
 };
 
@@ -183,6 +184,12 @@ struct drm_driver {
 	int (*cursor_set)(struct drm_crtc *crtc, struct drm_bo *bo, uint32_t w, uint32_t h,
 			  int32_t hot_x, int32_t hot_y);
 	int (*cursor_move)(struct drm_crtc *crtc, int32_t x, int32_t y);
+	/*
+	 * Optional: connector's backlight: its brightness, *level of *max;
+	 * with set, made *level first (at most *max).  0, or -ENODEV if it
+	 * has none (DRM_IOCTL_INIX_BACKLIGHT).
+	 */
+	int (*backlight)(struct drm_connector *c, bool set, uint32_t *level, uint32_t *max);
 	/* Optional: look at the connectors again (connected, modes). */
 	void (*detect)(void);
 	/*
@@ -240,6 +247,30 @@ struct drm_connector *drm_add_connector(uint32_t type, struct drm_encoder *encod
  * virtual machine's does.)
  */
 void drm_connector_modes(struct drm_connector *c, uint32_t w, uint32_t h);
+
+/*
+ * What a display says of itself (its EDID: edid.c): who made it, its
+ * name, its size, and its modes, the preferred first (the display's
+ * own), then the biggest and the fastest.  0, or -EINVAL if it is not
+ * an EDID (or says no mode).
+ */
+struct drm_edid {
+	char maker[4];                  /* three letters (PNP's), as "DEL" */
+	uint16_t product;
+	char name[14];                  /* ("" if it has none) */
+	uint32_t mm_width, mm_height;
+	unsigned nmodes;
+	struct drm_mode_modeinfo modes[DRM_MAX_MODES];
+};
+int drm_edid_parse(const void *edid, size_t len, struct drm_edid *e);
+
+/*
+ * The connector's display said this of itself: its modes and size are
+ * the EDID's, which is its "EDID" property (as Linux's: desktops tell
+ * monitors apart by it).  0, or -EINVAL (nothing changed).  NULL: none
+ * (the display went).
+ */
+int drm_connector_edid(struct drm_connector *c, const void *edid, size_t len);
 
 /* A mode of w by h at refresh Hz, with the timings of VESA's CVT, reduced blanking. */
 void drm_mode_make(struct drm_mode_modeinfo *m, uint32_t w, uint32_t h, uint32_t refresh);
