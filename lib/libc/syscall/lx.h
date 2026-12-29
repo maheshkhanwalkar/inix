@@ -53,6 +53,7 @@ long lx_pwritev(int fd, const struct iovec *iov, int cnt, off_t off);
 long lx_lseek(int fd, off_t off, int whence);
 long lx_fstat(int fd, struct stat *st);
 long lx_ftruncate(int fd, off_t len);
+long lx_fallocate(int fd, int mode, off_t off, off_t len);
 long lx_fsync(int fd);
 long lx_getdents64(int fd, void *buf, size_t n);
 long lx_ioctl(int fd, unsigned long req, long arg);

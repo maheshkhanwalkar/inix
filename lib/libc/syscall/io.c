@@ -117,6 +117,10 @@ static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *
 	case OF_TIMER:
 	case OF_SIGNAL:
 		return fdobj_read(of, buf, n);
+	case OF_MEMOBJ:
+		if (pos)
+			*pos = -1;
+		return memfd_rw(of, buf, n, &off, false);
 	case OF_FILE:
 		break;
 	default:
@@ -226,6 +230,12 @@ static long of_write_at(struct ofile *of, const void *buf, size_t n, off_t off, 
 		return klog_write(of, buf, n);
 	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
 		return fdobj_write(of, buf, n);
+	if (of->type == OF_MEMOBJ) {
+		long r = memfd_rw(of, (void *)buf, n, &off, true);
+		if (pos)
+			*pos = r >= 0 ? off + r : -1;   /* (O_APPEND's: past the end) */
+		return r;
+	}
 	if (of->type != OF_FILE)
 		return -EINVAL;
 	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
@@ -426,6 +436,43 @@ long lx_ftruncate(int fd, off_t len)
 		struct ipc_msg m = { .tag = FILE_TRUNCATE, .w = { len } };
 		r = ipc_rpc(of->handle, &m);
 	}
+	of_put(of);
+	return r;
+}
+
+/*
+ * fallocate (posix_fallocate): only making a file longer (mode 0), with
+ * no space set aside for it on the disk.  FALLOC_FL_KEEP_SIZE has
+ * nothing to do; punching holes and the like are not done.
+ */
+long lx_fallocate(int fd, int mode, off_t off, off_t len)
+{
+	struct ofile *of = fd_get(fd);
+	struct stat st;
+	long r;
+
+	if (!of)
+		return -EBADF;
+	if (off < 0 || len <= 0 || off > INT64_MAX - len)
+		r = -EINVAL;
+	else if (mode & ~FALLOC_FL_KEEP_SIZE)
+		r = -EOPNOTSUPP;
+	else if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
+		r = -EBADF;
+	else if (of->type == OF_MEMOBJ)
+		r = memfd_allocate(of, mode, off, len);
+	else if (of->type != OF_FILE)
+		r = -ENODEV;
+	else if ((r = of_stat(of, &st)) < 0)
+		;
+	else if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))
+		r = -ESPIPE;
+	else if (!S_ISREG(st.st_mode))
+		r = -ENODEV;
+	else if (mode || off + len <= st.st_size)
+		r = 0;
+	else
+		r = ipc_rpc(of->handle, &(struct ipc_msg){ .tag = FILE_TRUNCATE, .w = { off + len } });
 	of_put(of);
 	return r;
 }

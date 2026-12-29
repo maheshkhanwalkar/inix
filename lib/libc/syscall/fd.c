@@ -370,6 +370,10 @@ long lx_fcntl(int fd, int cmd, long arg)
 	case F_OFD_SETLKW:
 		r = lx_fcntl_lock(fd, cmd, (struct flock *)arg);   /* (io.c) */
 		break;
+	case F_ADD_SEALS:
+	case F_GET_SEALS:
+		r = memfd_seals(of, cmd, arg);                      /* (mem.c) */
+		break;
 	default:
 		r = -EINVAL;
 	}

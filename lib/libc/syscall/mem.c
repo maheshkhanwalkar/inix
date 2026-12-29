@@ -1,7 +1,8 @@
 /*
  * Memory: mmap, munmap, mprotect, brk, mremap, madvise, memfd_create.
  *
- * Anonymous memory and memfds (memory objects, shared) map directly; a
+ * Anonymous memory and memfds (memory objects, shared) map directly,
+ * and a private mapping of a memfd is the kernel's copy on write; a
  * private mapping of another file is a copy of its contents, which is
  * what it would be once written to anyway.  Where the file's server
  * gives its contents as a memory object (FILE_MAP_COPY: a disk file's),
@@ -21,6 +22,13 @@
 #include "lx.h"
 
 #define PAGE 4096ul
+
+/* 'at' with what was mapped there gone (MAP_FIXED: replacing it). */
+static void *alloc_free(void *at, size_t len)
+{
+	sys_vm_free(at, len);
+	return at;
+}
 
 /* Anonymous memory, at 'at' if not NULL (MAP_FIXED: replacing what is there). */
 static long alloc_at(void *at, size_t len, int prot)
@@ -93,10 +101,14 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 	    (r = file_map(of, off, len, prot)) != -ENOSYS) {
 		/* (memory the file's server keeps: a device's) */
 	} else if (of->type == OF_MEMOBJ) {
-		if (type == MAP_PRIVATE || at)
-			r = -EINVAL;    /* no copy on write, no fixed address */
-		else if (!of->handle)
+		if (!of->handle)
 			r = -ENXIO;     /* empty: no ftruncate yet */
+		else if (type == MAP_PRIVATE)
+			r = sys_vm_map_copy(of->handle, off, len, prot, at ? alloc_free(at, len) : NULL);
+		else if (at)
+			r = -EINVAL;    /* (shared, no fixed address) */
+		else if ((prot & PROT_WRITE) && (of_flags(of) & O_ACCMODE) == O_RDONLY)
+			r = -EACCES;
 		else
 			r = sys_vm_map_obj(of->handle, off, len, prot & (PROT_READ | PROT_WRITE));
 	} else if (of->type == OF_FILE && (type == MAP_PRIVATE || !(prot & PROT_WRITE)) &&
@@ -152,27 +164,123 @@ long lx_madvise(void *addr, size_t len, int advice)
 	return 0;       /* advice taken, and ignored */
 }
 
+/*
+ * A memfd is a memory object, made at its first ftruncate (or write),
+ * whose size is a whole number of pages.  It grows, never shrinks: so
+ * F_SEAL_SHRINK is always in force, and F_GET_SEALS says so.  The other
+ * seals are the open file's, which dup and fork share but which do not
+ * go with the object when it is passed on: F_SEAL_GROW and F_SEAL_SEAL
+ * hold here.  F_SEAL_WRITE and F_SEAL_FUTURE_WRITE cannot: the kernel
+ * cannot take back writable mappings (EINVAL).  Passing a read-only
+ * handle (an O_RDONLY open file's) is how to give one out that cannot
+ * write.
+ */
 long lx_memfd_create(const char *name, unsigned flags)
 {
 	if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING))
 		return -EINVAL;
-	return fd_install(of_new(OF_MEMOBJ, 0, O_RDWR), 0, flags & MFD_CLOEXEC);
+	struct ofile *of = of_new(OF_MEMOBJ, 0, O_RDWR);
+	if (of && !(flags & MFD_ALLOW_SEALING))
+		of->seals = F_SEAL_SEAL;        /* (none may be added) */
+	return fd_install(of, 0, flags & MFD_CLOEXEC);
+}
+
+/* The memfd's size (0: empty, no object yet), or -errno. */
+static long memfd_size(struct ofile *of)
+{
+	return of->handle ? sys_memobj_size(of->handle) : 0;
+}
+
+/* Make the memfd hold len bytes at least, its object made if need be. */
+static long memfd_grow(struct ofile *of, off_t len)
+{
+	long size = memfd_size(of);
+	if (size < 0 || len <= size)
+		return size < 0 ? size : 0;
+	if (__atomic_load_n(&of->seals, __ATOMIC_RELAXED) & F_SEAL_GROW)
+		return -EPERM;
+	if (of->handle)
+		return sys_memobj_resize(of->handle, len);
+	long h = sys_memobj_create(len, 0);
+	if (h < 0)
+		return h;
+	/* (Two threads at once: one object kept, the other's dropped.) */
+	if (!__atomic_compare_exchange_n(&of->handle, &(int){ 0 }, (int)h, false,
+					 __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+		sys_handle_close(h);
+		return memfd_grow(of, len);
+	}
+	return 0;
 }
 
 /* ftruncate of a memfd: make the object, or make it longer. */
 long memfd_truncate(struct ofile *of, off_t len)
 {
-	if (!of->handle) {
-		if (len == 0)
-			return 0;
-		long h = sys_memobj_create(len, 0);
-		if (h < 0)
-			return h;
-		of->handle = h;
-		return 0;
-	}
-	long size = sys_memobj_size(of->handle);
+	long size = memfd_size(of);
 	if (size >= 0 && (len + PAGE - 1) / PAGE * PAGE < (unsigned long)size)
 		return -EINVAL;         /* (it never shrinks) */
-	return sys_memobj_resize(of->handle, len);
+	return memfd_grow(of, len);
+}
+
+/* fallocate of a memfd: as ftruncate to make it longer, else nothing. */
+long memfd_allocate(struct ofile *of, int mode, off_t off, off_t len)
+{
+	if (mode & FALLOC_FL_KEEP_SIZE)
+		return 0;       /* (its memory is all there anyway) */
+	return memfd_grow(of, off + len);
+}
+
+/*
+ * read or write (and pread, pwrite) of a memfd, at *off; a write with
+ * *off < 0 at the end (O_APPEND), which *off becomes.  Writing past the
+ * end makes it longer.
+ */
+long memfd_rw(struct ofile *of, void *buf, size_t n, off_t *offp, bool writing)
+{
+	long r, size = memfd_size(of);
+	off_t off = *offp;
+	if (size < 0)
+		return size;
+	if (writing) {
+		if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
+			return -EBADF;
+		if (off < 0)
+			*offp = off = size;
+		if (!n)
+			return 0;
+		if ((r = memfd_grow(of, off + n)) < 0 ||
+		    (r = sys_memobj_write(of->handle, off, buf, n, 0)) < 0)
+			return r;
+		return n;
+	}
+	if ((of_flags(of) & O_ACCMODE) == O_WRONLY)
+		return -EBADF;
+	if (size <= off)
+		return 0;       /* (at the end) */
+	if (n > (size_t)(size - off))
+		n = size - off;
+	if (!n)
+		return 0;
+	r = sys_memobj_read(of->handle, off, buf, n);
+	return r < 0 ? r : (long)n;
+}
+
+/* fcntl's F_ADD_SEALS and F_GET_SEALS: -EINVAL if not a memfd. */
+long memfd_seals(struct ofile *of, int cmd, unsigned seals)
+{
+	if (of->type != OF_MEMOBJ)
+		return -EINVAL;
+	unsigned have = __atomic_load_n(&of->seals, __ATOMIC_RELAXED);
+	if (cmd == F_GET_SEALS)
+		return have | F_SEAL_SHRINK;
+	if (seals & ~(F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW))
+		return -EINVAL;         /* (F_SEAL_WRITE: see above) */
+	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)
+		return -EPERM;
+	while (!(have & F_SEAL_SEAL)) {
+		if (__atomic_compare_exchange_n(&of->seals, &have, have | seals, false,
+						__ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+			return 0;
+	}
+	return -EPERM;
 }

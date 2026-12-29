@@ -30,7 +30,8 @@ enum of_type {
 	OF_KLOG = 1,            /* write only: the kernel log; handle: a log handle */
 	OF_FILE = 2,            /* served over IPC (files, pipes, terminals, sockets) */
 	OF_EPOLL = 3,           /* an epoll instance (epoll.c); handle: its endpoint */
-	OF_MEMOBJ = 4,          /* memfd_create (mem.c); handle: the object, 0: none yet */
+	OF_MEMOBJ = 4,          /* memfd_create (mem.c); handle: the object, 0: none yet
+				   (changed atomically: it is made at the first use) */
 	OF_PROC = 5,            /* a process (proc.c); handle: the process */
 	OF_EVENT = 6,           /* eventfd (fdobj.c); handle: 0; obj: its counter */
 	OF_TIMER = 7,           /* timerfd (fdobj.c); handle: 0; obj: its kernel timer */
@@ -50,6 +51,7 @@ struct ofile {
 	char *path;             /* what it was opened as (absolute), or NULL */
 	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
 	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */
+	unsigned seals;         /* OF_MEMOBJ: F_SEAL_* (mem.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
 	struct fdobj *obj;      /* OF_EVENT, OF_TIMER, OF_SIGNAL */
 	int pri;                /* OF_KLOG: the lines' LOG_* facility and level */
@@ -127,7 +129,12 @@ long fdobj_read(struct ofile *of, void *buf, size_t n);
 long fdobj_write(struct ofile *of, const void *buf, size_t n);
 unsigned fdobj_poll(struct ofile *of, unsigned events, uint64_t bits, int ep);
 void fdobj_free(struct ofile *of);
+
+/* mem.c: memfds */
 long memfd_truncate(struct ofile *of, off_t len);
+long memfd_allocate(struct ofile *of, int mode, off_t off, off_t len);
+long memfd_rw(struct ofile *of, void *buf, size_t n, off_t *off, bool writing);
+long memfd_seals(struct ofile *of, int cmd, unsigned seals);
 long drm_ioctl(struct ofile *of, unsigned long req, void *arg);   /* drm.c */
 
 #endif

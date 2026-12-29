@@ -173,6 +173,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_lseek:         return lx_lseek(a, b, c);
 	case SYS_fstat:         return lx_fstat(a, P(b));
 	case SYS_ftruncate:     return lx_ftruncate(a, b);
+	case SYS_fallocate:     return lx_fallocate(a, b, c, d);
 	case SYS_fsync:
 	case SYS_fdatasync:
 	case SYS_syncfs:        return lx_fsync(a);

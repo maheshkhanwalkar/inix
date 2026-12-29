@@ -16,7 +16,9 @@
  * object left alone, in a forked child too.  And files mapped privately,
  * whose server gives their contents as an object to copy (a disk file's):
  * mapped twice for the cost of once, written privately, and a write to
- * the file seen by the next mapping but not by those before.  Prints
+ * the file seen by the next mapping but not by those before.  And
+ * memfds as Wayland uses them: written like files, sealed, passed over
+ * a socket and mapped there, shared and privately.  Prints
  * "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
@@ -26,6 +28,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -244,8 +247,6 @@ static void growing(void)
 				    st.st_size == 2 * PAGE);
 	char *p = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	check("it maps", p != MAP_FAILED);
-	check("not copy on write",
-	      mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED && errno == EINVAL);
 	check("and grows", ftruncate(fd, 4 * PAGE) == 0 && ftruncate(fd, PAGE) < 0);
 	char *q = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 2 * PAGE);
 	check("its new part maps", q != MAP_FAILED);
@@ -255,11 +256,126 @@ static void growing(void)
 		      strcmp((char *)sys_vm_map_obj(fd_handle(fd), 0, PAGE, PROT_READ), "pool") == 0);
 		check("unmapped", munmap(p, 2 * PAGE) == 0 && munmap(q, 2 * PAGE) == 0);
 	}
-	check("a memfd is not written like a file", write(fd, "x", 1) < 0);
 	close(fd);
 	char *anon = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	check("anonymous memory", anon != MAP_FAILED && anon[2 * PAGE] == 0 &&
 				  munmap(anon, 3 * PAGE) == 0);
+}
+
+/* Send fd over a local socket (SCM_RIGHTS), with a byte. */
+static bool send_fd(int sock, int fd)
+{
+	char byte = 'f', buf[CMSG_SPACE(sizeof(int))] = { 0 };
+	struct iovec iov = { &byte, 1 };
+	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1,
+			     .msg_control = buf, .msg_controllen = sizeof(buf) };
+	struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+	c->cmsg_level = SOL_SOCKET;
+	c->cmsg_type = SCM_RIGHTS;
+	c->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(c), &fd, sizeof(int));
+	return sendmsg(sock, &mh, 0) == 1;
+}
+
+static int recv_fd(int sock)
+{
+	char byte, buf[CMSG_SPACE(sizeof(int))];
+	struct iovec iov = { &byte, 1 };
+	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1,
+			     .msg_control = buf, .msg_controllen = sizeof(buf) };
+	int fd = -1;
+	if (recvmsg(sock, &mh, 0) == 1 && CMSG_FIRSTHDR(&mh))
+		memcpy(&fd, CMSG_DATA(CMSG_FIRSTHDR(&mh)), sizeof(int));
+	return fd;
+}
+
+/*
+ * memfds as Wayland uses them: written like files, sealed, passed over
+ * a socket and mapped there (shared: a client's buffers; private: a
+ * keyboard map).
+ */
+static void memfds(void)
+{
+	int fd = memfd_create("wl_shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	char buf[16];
+	struct stat st;
+
+	check("memfd: written like a file", write(fd, "hello", 5) == 5 &&
+	      fstat(fd, &st) == 0 && st.st_size == PAGE);
+	check("memfd: and read", lseek(fd, 0, SEEK_SET) == 0 && read(fd, buf, sizeof(buf)) == 16 &&
+	      memcmp(buf, "hello\0", 6) == 0);
+	check("memfd: pwrite, pread", pwrite(fd, "xyz", 3, PAGE + 10) == 3 &&
+	      fstat(fd, &st) == 0 && st.st_size == 2 * PAGE &&
+	      pread(fd, buf, 3, PAGE + 10) == 3 && memcmp(buf, "xyz", 3) == 0);
+	check("memfd: read at the end", lseek(fd, 0, SEEK_END) == 2 * PAGE &&
+	      read(fd, buf, 1) == 0);
+	check("memfd: posix_fallocate grows it",
+	      posix_fallocate(fd, 0, 3 * PAGE) == 0 && fstat(fd, &st) == 0 &&
+	      st.st_size == 3 * PAGE);
+	check("memfd: and keeps it", posix_fallocate(fd, 0, PAGE) == 0 &&
+	      fstat(fd, &st) == 0 && st.st_size == 3 * PAGE);
+
+	check("memfd: never shrinks, sealed so",
+	      (fcntl(fd, F_GET_SEALS) & (F_SEAL_SHRINK | F_SEAL_GROW)) == F_SEAL_SHRINK);
+	check("memfd: F_SEAL_WRITE is not had",
+	      fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE) < 0 && errno == EINVAL);
+	check("memfd: sealed against growing", fcntl(fd, F_ADD_SEALS, F_SEAL_GROW) == 0 &&
+	      ftruncate(fd, 4 * PAGE) < 0 && errno == EPERM &&
+	      pwrite(fd, "x", 1, 3 * PAGE) < 0 && errno == EPERM);
+	check("memfd: but written within", pwrite(fd, "x", 1, 3 * PAGE - 1) == 1);
+	check("memfd: the seals sealed", fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL) == 0 &&
+	      fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK) < 0 && errno == EPERM);
+	int plain = memfd_create("plain", 0);
+	check("memfd: without MFD_ALLOW_SEALING, no seals", (fcntl(plain, F_GET_SEALS) & F_SEAL_SEAL) &&
+	      fcntl(plain, F_ADD_SEALS, F_SEAL_GROW) < 0 && errno == EPERM);
+	close(plain);
+
+	/* Private mappings: copies, written without changing the memfd. */
+	char *priv = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	check("memfd: a private mapping", priv != MAP_FAILED && memcmp(priv, "hello", 5) == 0);
+	if (priv != MAP_FAILED) {
+		priv[0] = 'J';
+		check("memfd: copy on write", pread(fd, buf, 1, 0) == 1 && buf[0] == 'h');
+		munmap(priv, PAGE);
+	}
+
+	/* Passed to a child over a socket: what each writes the other sees. */
+	int sv[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0) {
+		check("memfd: a socket pair", false);
+		close(fd);
+		return;
+	}
+	char *p = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	pid_t pid = fork();
+	if (pid == 0) {
+		close(sv[0]);
+		int got = recv_fd(sv[1]);
+		char *q = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, got, 0);
+		char *k = mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE, got, 0);   /* (a keymap's way) */
+		int ok = got >= 0 && q != MAP_FAILED && k != MAP_FAILED &&
+			 strcmp(q, "from the parent") == 0 && strcmp(k, "from the parent") == 0 &&
+			 q[3 * PAGE - 1] == 'x' && (fcntl(got, F_GET_SEALS) & F_SEAL_SHRINK);
+		if (ok)
+			strcpy(q + 100, "from the child");
+		write(sv[1], ok ? "y" : "n", 1);
+		_exit(0);
+	}
+	close(sv[1]);
+	strcpy(p, "from the parent");
+	char answer = 0;
+	check("memfd: sent over a socket", send_fd(sv[0], fd));
+	check("memfd: the child mapped it, shared and private",
+	      read(sv[0], &answer, 1) == 1 && answer == 'y');
+	check("memfd: and we see what it wrote", strcmp(p + 100, "from the child") == 0);
+	waitpid(pid, NULL, 0);
+	close(sv[0]);
+	munmap(p, PAGE);
+	close(fd);
+
+	int ro = open("/tmp", O_RDONLY);        /* (not a memfd) */
+	check("seals are a memfd's", fcntl(ro, F_GET_SEALS) < 0 && errno == EINVAL);
+	close(ro);
 }
 
 /* Many objects made, mapped and dropped (in both orders): no memory lost. */
@@ -651,6 +767,7 @@ int main(int argc, char **argv)
 	calls();
 	sharing(argv[0]);
 	growing();
+	memfds();
 	lifetime();
 	demand_zero(argv[0]);
 	copies();

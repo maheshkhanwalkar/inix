@@ -102,7 +102,8 @@ and every process holding the file shares it.  With a server that keeps
 none (a pipe), there is nothing to share.
 
 `O_NONBLOCK` passes `IO_NOWAIT`, and the server answers `EAGAIN` rather
-than waiting.  A write to a pipe or socket with no reader raises
+than waiting.  `fallocate` (and `posix_fallocate`) only makes a file
+longer, as `ftruncate` does: no space is set aside on the disk.  A write to a pipe or socket with no reader raises
 `SIGPIPE`.
 
 ## 19.4. Paths
@@ -348,7 +349,14 @@ is no frequency to discipline.
 
 **Memory** (`mem.c`):
 
-- anonymous mappings and memfds map directly;
+- anonymous mappings and memfds map directly, and a private mapping of
+  a memfd is the kernel's copy on write;
+- a memfd is read and written like a file too, and grows by `ftruncate`,
+  `fallocate` or writing past its end.  It never shrinks, so
+  `F_SEAL_SHRINK` is always in force; `F_SEAL_GROW` and `F_SEAL_SEAL`
+  hold on the open file (they do not go with the descriptor when it is
+  passed on), and `F_SEAL_WRITE` is refused (`EINVAL`), since the
+  kernel cannot take back a writable mapping;
 - a shared mapping of a served file is first asked of its server
   (`FILE_MAP`), which may give the memory object the file is: a
   graphics driver's buffer, for one (Chapter 17, Section 17.9);
