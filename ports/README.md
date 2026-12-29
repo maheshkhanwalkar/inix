@@ -138,14 +138,8 @@ package removes the one of its name installed before.
 
 ## Things to know when porting
 
-- There is no `fork` in the kernel: processes are started with
-  `posix_spawn`.  The C library's `fork` and `vfork` are for a child that
-  sets itself up (descriptors, directory, signals) and execs, or exits:
-  it runs in its parent, whose state is put back when it is done
-  (`lib/libc/syscall/vfork.c`).  A program whose child goes on beside
-  its parent (a server's worker, privilege separation) must be changed
-  to spawn it (`devel/bmake`'s `patches/spawn.patch`).  `exec` without
-  `fork` runs the program as a new process and ends as it does.
+- `fork`, `vfork` and `exec` are as on Unix, but an epoll set is each
+  process's own after a fork, rather than one instance shared.
 - Programs are position independent and linked against libc.so, which
   is the dynamic linker too (`/lib/ld-musl-<arch>.so.1`); `-static`
   links one statically (`devel/llvm` is).  The ports' libraries are
