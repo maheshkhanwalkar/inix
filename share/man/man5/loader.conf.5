@@ -2,13 +2,20 @@
 .usage /boot/inix/loader.conf
 The loader reads \inix\loader.conf from the EFI system partition
 (mounted at /boot), if there is one: a setting a line, as
-name=value, with # for comments.  The one there is:
-	root=device
+name=value, with # for comments.  The settings are:
+.opt root=device
 The root file system's device, which init checks and mounts at /: a
 block device (blk/sd0p2), LABEL=label or UUID=id, as lsblk -f shows
 them.  Without it, the root is the second partition of the disk the
 loader came from (blk/bootp2).  If init cannot find it, it starts a
 root shell on the console from the initrd, to look into why.
-For example:
+.opt kernel=file
+The kernel to boot, a file in \inix: inix without it.
+.opt initrd=file
+The initrd, a file in \inix: initrd.tar without it.
+For example, the root by its label, and the kernel and initrd that
+sysupgrade(8) kept, when the new ones do not boot:
 	root=LABEL=inix-root
-.see fstab(5) lsblk(1) mount(8)
+	kernel=inix.old
+	initrd=initrd.tar.old
+.see fstab(5) lsblk(1) mount(8) sysupgrade(8)
