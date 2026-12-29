@@ -178,3 +178,8 @@ raises it, and `port sync` refuses the tree on an older system.
   fails (`ENODEV`).
 - Man pages are installed in `/local/share/man`, but Inix's `man` does
   not read troff.
+- Take a release's tarball where there is one.  GitHub and GitLab make a
+  commit's archive when it is asked for, and have changed how (its top
+  directory, its compression): its checksum changes with the same files
+  in it.  When one no longer matches, compare what is in the old and new
+  ones before taking the new one's checksum (`port.sh makesum`).

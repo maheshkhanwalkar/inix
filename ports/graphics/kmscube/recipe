@@ -1,6 +1,8 @@
 # kmscube: a spinning cube drawn with OpenGL ES on EGL and GBM, shown
 # with DRM's mode setting: Mesa's test of the whole way to the screen.
-# (No releases: a commit of its repository.)
+# (No releases: a commit of its repository, as GitLab archives it.  It
+# makes the archive when asked, and has changed how: the same files under
+# kmscube-<commit>/, before 2026-12-28 kmscube-master-<commit>/.)
 name=kmscube
 commit=f60e50e887d3c49e91ac9b06d8199b36152632fa
 version=0.0.1.20251024
@@ -8,7 +10,7 @@ comment="A spinning cube with OpenGL ES, EGL, GBM and KMS"
 license=MIT
 www=https://gitlab.freedesktop.org/mesa/kmscube
 distfiles="https://gitlab.freedesktop.org/mesa/kmscube/-/archive/$commit/kmscube-$commit.tar.gz"
-wrksrc=kmscube-master-$commit
+wrksrc=kmscube-$commit
 style=meson
 depends="graphics/libdrm graphics/mesa"
 run_depends="graphics/mesa"
