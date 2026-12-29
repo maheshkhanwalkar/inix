@@ -1,8 +1,13 @@
 /*
  * i915's requests that have the GPU work, as Mesa's iris makes them
- * (Linux's i915 uAPI, <drm/i915_drm.h>): address spaces (VMs) and
- * contexts, batches run (EXECBUFFER2), and the waits for them: on a
- * buffer (GEM_WAIT, GEM_BUSY) and on a sync object (DRM's syncobjs).
+ * (Linux's i915 uAPI, <drm/i915_drm.h>): what the GPU is and can do
+ * (GETPARAM, REG_READ), address spaces (VMs) and contexts, batches run
+ * (EXECBUFFER2), and the waits for them: on a buffer (GEM_WAIT,
+ * GEM_BUSY) and on a sync object (DRM's syncobjs).
+ *
+ * QUERY is not answered (its items point at more of the client's
+ * memory, which our requests do not carry): Mesa learns the same of a
+ * Gen 9 GPU by GETPARAM instead, and uses the render engine alone.
  *
  * Each client has its own: a VM made when it comes (number 1, which
  * context 0 and the contexts it makes use, unless told otherwise), and
@@ -26,9 +31,11 @@
 #include <string.h>
 #include <drm/i915_drm.h>
 #include <inix/drmsrv.h>
+#include <inix/pci.h>
 #include <inix/server.h>
 #include <inix/sys.h>
 #include "i915.h"
+#include "i915reg.h"
 
 #define ADDR_MASK       ((1ull << 48) - 1)      /* (from iris's canonical addresses) */
 
@@ -163,6 +170,88 @@ void exec_close(struct drm_file *f)
 void exec_bo_close(struct drm_file *f, struct drm_bo *bo)
 {
 	vm_close(f, bo);
+}
+
+/* ----------------------------------------------- what the GPU is */
+
+/*
+ * Its slices, their subslices and execution units (EUs), as the fuses
+ * say (Linux's gen9_sseu_info_init): a Gen 9 GPU has up to 3 slices of
+ * 4 subslices of 8 EUs.  The subslices: slice 0's (Linux's, for
+ * SUBSLICE_MASK).
+ */
+static void sseu(uint32_t *slices, uint32_t *subslices, uint32_t *eus)
+{
+	uint32_t fuse2 = rd(FUSE2);
+	*slices = (fuse2 & F2_S_ENA_MASK) >> F2_S_ENA_SHIFT;
+	*subslices = ~((fuse2 & F2_SS_DIS_MASK) >> F2_SS_DIS_SHIFT) & 0xf;
+	*eus = 0;
+	for (int s = 0; s < 3; s++) {
+		if (!(*slices & 1u << s))
+			continue;
+		uint32_t dis = rd(EU_DISABLE(s));
+		for (int ss = 0; ss < 4; ss++)
+			if (*subslices & 1u << ss)
+				*eus += 8 - __builtin_popcount((dis >> (ss * 8)) & 0xff);
+	}
+}
+
+static long getparam(struct drm_req *r)
+{
+	struct drm_i915_getparam *g = r->arg;
+	int *value = r->out[0];
+	uint32_t slices, subslices, eus;
+	switch (g->param) {
+	case I915_PARAM_CHIPSET_ID:
+		*value = i915_dev.device;
+		return 0;
+	case I915_PARAM_REVISION:
+		*value = pci_read8(&i915_dev, 0x08);
+		return 0;
+	case I915_PARAM_CS_TIMESTAMP_FREQUENCY:
+		*value = 12000000;      /* (12 MHz: Gen 9's Core GPUs'; not the Atoms') */
+		return 0;
+	case I915_PARAM_SLICE_MASK:
+	case I915_PARAM_SUBSLICE_MASK:
+	case I915_PARAM_EU_TOTAL:
+		sseu(&slices, &subslices, &eus);
+		*value = g->param == I915_PARAM_SLICE_MASK ? slices :
+			 g->param == I915_PARAM_SUBSLICE_MASK ? subslices : eus;
+		return 0;
+	case I915_PARAM_MMAP_GTT_VERSION:
+		*value = 4;             /* (MMAP_OFFSET) */
+		return 0;
+	case I915_PARAM_HAS_EXEC_SOFTPIN:
+	case I915_PARAM_HAS_EXEC_NO_RELOC:
+	case I915_PARAM_HAS_EXEC_HANDLE_LUT:
+	case I915_PARAM_HAS_EXEC_BATCH_FIRST:
+	case I915_PARAM_HAS_EXEC_FENCE_ARRAY:
+	case I915_PARAM_HAS_CONTEXT_ISOLATION:
+	case I915_PARAM_HAS_WAIT_TIMEOUT:
+		*value = 1;
+		return 0;
+	case I915_PARAM_HUC_STATUS:
+	case I915_PARAM_PXP_STATUS:
+		return -ENODEV;         /* (no HuC firmware loaded; no protected content) */
+	default:
+		return -EINVAL;
+	}
+}
+
+/* A register the client may read: the render engine's timestamp alone, as Linux's list. */
+static long reg_read(struct drm_req *r)
+{
+	struct drm_i915_reg_read *g = r->arg;
+	if ((g->offset & ~(uint64_t)I915_REG_READ_8B_WA) != RING_TIMESTAMP(RCS_BASE))
+		return -EINVAL;
+	uint32_t hi, lo, again = rd(RING_TIMESTAMP_UDW(RCS_BASE));
+	do {                            /* (the upper half again, until it did not move) */
+		hi = again;
+		lo = rd(RING_TIMESTAMP(RCS_BASE));
+		again = rd(RING_TIMESTAMP_UDW(RCS_BASE));
+	} while (again != hi);
+	g->val = (uint64_t)hi << 32 | lo;
+	return 0;
 }
 
 /* ---------------------------------------------- VMs and contexts */
@@ -620,6 +709,8 @@ static long syncobj_signal(struct drm_req *r)
 }
 
 const struct drm_driver_ioctl i915_exec_ioctls[] = {
+	{ DRM_IOCTL_I915_GETPARAM, getparam, DRM_REQ_RENDER },
+	{ DRM_IOCTL_I915_REG_READ, reg_read, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_VM_CREATE, vm_create, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_VM_DESTROY, vm_destroy, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_CONTEXT_CREATE, context_create, DRM_REQ_RENDER },

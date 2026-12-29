@@ -94,6 +94,8 @@ static const struct drm_ipc_ioctl table[] = {
 	 * i915's (drivers/i915).  EXECBUFFER2's fence array is in the
 	 * cliprects' fields (with I915_EXEC_FENCE_ARRAY: else none).
 	 */
+	{ DRM_IOCTL_I915_GETPARAM, 1, {
+		ONE(struct drm_i915_getparam, value, 4, DRM_IPC_OUT) } },
 	{ DRM_IOCTL_I915_GEM_EXECBUFFER2, 2, {
 		ARRAY(struct drm_i915_gem_execbuffer2, buffers_ptr, buffer_count,
 		      sizeof(struct drm_i915_gem_exec_object2), DRM_IPC_IN),

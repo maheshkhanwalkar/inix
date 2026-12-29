@@ -37,6 +37,7 @@
 #include <string.h>
 #include <syslog.h>
 #include <unistd.h>
+#include <drm/i915_drm.h>
 #include <inix/drmsrv.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -246,10 +247,25 @@ static void bo_free(struct drm_bo *bo)
 	free(g);
 }
 
-/* What the plane can show: from the buffer's start, rows of 64 bytes' multiples. */
+/*
+ * A framebuffer's tiling: its buffer's (GEM_SET_TILING, as iris says
+ * of a buffer it lays out for the display), as Linux's has it without
+ * modifiers; and the unit of its stride, a tile's width.
+ */
+static uint32_t fb_tiling(const struct drm_fb *fb, uint32_t *unit)
+{
+	const struct gem *g = fb->bo->priv;
+	*unit = g->tiling == I915_TILING_X ? 512 : g->tiling == I915_TILING_Y ? 128 : 64;
+	return g->tiling == I915_TILING_X ? PLANE_CTL_TILED_X :
+	       g->tiling == I915_TILING_Y ? PLANE_CTL_TILED_Y : 0;
+}
+
+/* What the plane can show: from the buffer's start, rows of whole tiles (or 64 bytes). */
 static int fb_create(struct drm_fb *fb)
 {
-	if (fb->offset || fb->pitch % 64 || fb->pitch > 32768)
+	uint32_t unit;
+	fb_tiling(fb, &unit);
+	if (fb->offset || fb->pitch % unit || fb->pitch > 32768)
 		return -EINVAL;
 	/* (A buffer the GPU draws, gem.c's, has a GTT address once it may be shown.) */
 	return gem_gtt(fb->bo) ? 0 : -ENOSPC;
@@ -362,8 +378,9 @@ static void plane_show(struct pipe *p, const struct drm_fb *fb, uint32_t x, uint
 	const struct drm_mode_modeinfo *m = &p->crtc->mode;
 	uint32_t ctl = p->panel ? fw.ctl & ~(PLANE_CTL_FORMAT_MASK | PLANE_CTL_RGBX |
 					     PLANE_CTL_TILING_MASK | PLANE_CTL_ALPHA_MASK) : 0;
-	wr(PLANE_CTL(p->n, 1), ctl | PLANE_CTL_ENABLE | PLANE_CTL_FORMAT_8888);
-	wr(PLANE_STRIDE(p->n, 1), fb->pitch / 64);
+	uint32_t unit, tiling = fb_tiling(fb, &unit);
+	wr(PLANE_CTL(p->n, 1), ctl | PLANE_CTL_ENABLE | PLANE_CTL_FORMAT_8888 | tiling);
+	wr(PLANE_STRIDE(p->n, 1), fb->pitch / unit);
 	wr(PLANE_POS(p->n, 1), 0);
 	wr(PLANE_OFFSET(p->n, 1), y << 16 | x);
 	wr(PLANE_SIZE(p->n, 1), (uint32_t)(m->vdisplay - 1) << 16 | (m->hdisplay - 1));

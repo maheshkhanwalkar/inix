@@ -126,6 +126,8 @@
 #define  PLANE_CTL_RGBX         (1u << 20)              /* R first (else B: XRGB8888) */
 #define  PLANE_CTL_TILING(v)    (((v) >> 10) & 0x7)     /* 0 linear, 1 X, 4 Y, 5 Yf */
 #define  PLANE_CTL_TILING_MASK  (0x7u << 10)
+#define  PLANE_CTL_TILED_X      (1u << 10)
+#define  PLANE_CTL_TILED_Y      (4u << 10)
 #define  PLANE_CTL_ALPHA_MASK   (0x3u << 4)             /* 0: alpha ignored */
 #define PLANE_STRIDE(p, n)      (0x70188 + (p) * PIPE_STRIDE + ((n) - 1) * 0x100)
 #define PLANE_POS(p, n)         (0x7018c + (p) * PIPE_STRIDE + ((n) - 1) * 0x100)
@@ -257,6 +259,13 @@
 #define  L3_UC                  (1u << 4)
 #define  L3_WB                  (3u << 4)
 
+#define FUSE2                   0x9120          /* what is fused off: slices, subslices */
+#define  F2_S_ENA_SHIFT         25
+#define  F2_S_ENA_MASK          (7u << 25)
+#define  F2_SS_DIS_SHIFT        20
+#define  F2_SS_DIS_MASK         (0xfu << 20)
+#define EU_DISABLE(s)           (0x9134 + (s) * 4)      /* a slice's: 8 bits a subslice */
+
 /* Kaby Lake's workarounds' registers (Linux's gt/intel_workarounds.c). */
 #define GAM_ECOCHK              0x4090
 #define  ECOCHK_DIS_TLB         (1u << 8)
@@ -331,6 +340,8 @@
 #define  MODE_IDLE              (1u << 9)
 #define  STOP_RING              (1u << 8)
 #define RING_IMR(b)             ((b) + 0xa8)
+#define RING_TIMESTAMP(b)       ((b) + 0x358)   /* (its clock: CS_TIMESTAMP_FREQUENCY) */
+#define RING_TIMESTAMP_UDW(b)   ((b) + 0x35c)
 #define RING_EIR(b)             ((b) + 0xb0)
 #define RING_ESR(b)             ((b) + 0xb8)
 #define RING_ELSP(b)            ((b) + 0x230)   /* the execlist's port */
