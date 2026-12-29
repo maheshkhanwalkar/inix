@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <drm/drm.h>
+#include <drm/i915_drm.h>
 #include <drm/virtgpu_drm.h>
 #include <inix/drm.h>
 #include <inix/ipc.h>
@@ -80,6 +81,24 @@ static const struct drm_ipc_ioctl table[] = {
 		{ offsetof(struct drm_mode_atomic, props_ptr), 1, 4, DRM_IPC_IN | DRM_IPC_SUM },
 		{ offsetof(struct drm_mode_atomic, prop_values_ptr), 1, 8,
 		  DRM_IPC_IN | DRM_IPC_SUM } } },
+
+	/* Sync objects: their handles. */
+	{ DRM_IOCTL_SYNCOBJ_WAIT, 1, {
+		ARRAY(struct drm_syncobj_wait, handles, count_handles, 4, DRM_IPC_IN) } },
+	{ DRM_IOCTL_SYNCOBJ_RESET, 1, {
+		ARRAY(struct drm_syncobj_array, handles, count_handles, 4, DRM_IPC_IN) } },
+	{ DRM_IOCTL_SYNCOBJ_SIGNAL, 1, {
+		ARRAY(struct drm_syncobj_array, handles, count_handles, 4, DRM_IPC_IN) } },
+
+	/*
+	 * i915's (drivers/i915).  EXECBUFFER2's fence array is in the
+	 * cliprects' fields (with I915_EXEC_FENCE_ARRAY: else none).
+	 */
+	{ DRM_IOCTL_I915_GEM_EXECBUFFER2, 2, {
+		ARRAY(struct drm_i915_gem_execbuffer2, buffers_ptr, buffer_count,
+		      sizeof(struct drm_i915_gem_exec_object2), DRM_IPC_IN),
+		ARRAY(struct drm_i915_gem_execbuffer2, cliprects_ptr, num_cliprects,
+		      sizeof(struct drm_i915_gem_exec_fence), DRM_IPC_IN) } },
 
 	/* virtio-gpu's (drivers/virtio-gpu).  GETPARAM's value points at an int. */
 	{ DRM_IOCTL_VIRTGPU_GETPARAM, 1, {

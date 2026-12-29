@@ -9,10 +9,13 @@
 #include <stdint.h>
 #include <inix/pci.h>
 #include <drm/drm_mode.h>
+#include <inix/drmsrv.h>
 
 extern struct pci_dev i915_dev;
 extern volatile uint8_t *i915_regs;     /* BAR 0: the registers, then the global GTT */
 extern uint64_t i915_regs_size;
+extern int i915_dma_res;                /* the function's device resource (DMA objects) */
+extern uint64_t i915_gtt_size;          /* what the global GTT reaches, in bytes */
 
 static inline uint32_t rd(uint32_t reg)
 {
@@ -121,6 +124,84 @@ int dp_on(int pipe, int ddi, int pll, int lanes, uint32_t link_khz, bool enhance
 	  const struct drm_mode_modeinfo *m);
 void dp_off(int pipe, int ddi, int pll);
 int dp_caps(int ddi, int *lanes, uint32_t *link_khz, bool *enhanced);
+
+/*
+ * Memory object h (size bytes, its pages the device's) at an address of
+ * the global GTT: the address, or 0 if there is no room; and taken out
+ * again (i915.c).
+ */
+uint32_t gtt_map(int h, uint64_t size);
+void gtt_unmap(uint32_t addr, uint64_t size);
+
+/*
+ * A buffer (struct drm_bo's priv): a dumb one (i915.c), or one the GPU
+ * uses (gem.c), and Linux's i915 requests for those (gem.c's table).
+ */
+struct gem {
+	uint32_t gtt;                   /* its address in the global GTT (0: none yet) */
+	bool wc;                        /* write-combining: a dumb buffer */
+	void *map;                      /* (not wc) ours, to write its lines back */
+	uint32_t tiling, stride;        /* as the client said (GEM_SET_TILING) */
+	uint32_t caching;               /* likewise (GEM_SET_CACHING) */
+	uint32_t seqno;                 /* the last request that used it (0: none) */
+	struct vma *vmas;               /* where it is in clients' VMs (vm.c) */
+};
+
+extern const struct drm_driver_ioctl i915_gem_ioctls[];
+extern const unsigned i915_gem_nioctls;
+uint32_t gem_gtt(struct drm_bo *bo);    /* its GTT address, given one if need be (0: no room) */
+void gem_flush(struct drm_bo *bo);      /* written back to memory, for the display to read */
+void gem_free(struct drm_bo *bo);       /* (the buffer goes: what gem.c had of it) */
+
+/*
+ * A client's GPU address space (vm.c), its owner the client's file: a
+ * new one (a reference); its top table's address, for a context; the
+ * buffer put at addr in it (0 or -errno), and out of all of owner's
+ * again (the client closed its handle).
+ */
+struct vm;
+struct vma;
+struct vm *vm_new(void *owner);
+void vm_get(struct vm *vm);
+void vm_put(struct vm *vm);
+uint64_t vm_pml4(struct vm *vm);
+int vm_bind(struct vm *vm, struct drm_bo *bo, uint64_t addr);
+void vm_close(void *owner, struct drm_bo *bo);
+
+/*
+ * The render engine (engine.c).  engine_init wakes the GT, sets it up,
+ * and runs a first request: 0, or -errno having said why (the display
+ * works without it); engine_stop idles it, for good.
+ *
+ * A context of the engine's, in vm (a reference: NULL if no memory, or
+ * the engine is not running); a batch at batch in its VM run there,
+ * holding bos until done: the request's number, or -errno; whether
+ * request s is done.  engine_retire sees to what the engine has done
+ * (notify calls it), as engine_irqs says interrupts come or not; and
+ * engine_timer has it called by the time at.
+ */
+struct engine_ctx;
+int engine_init(void);
+void engine_stop(void);
+struct engine_ctx *ctx_create(struct vm *vm);
+void ctx_put(struct engine_ctx *c);
+long engine_exec(struct engine_ctx *c, uint64_t batch, struct drm_bo **bos, unsigned nbos);
+bool engine_done(uint32_t s);
+void engine_retire(void);
+void engine_irqs(bool on);
+void engine_timer(uint64_t at);
+
+/*
+ * Clients' contexts, batches and waits (exec.c): a client came, went,
+ * or closed its handle of a buffer; requests were done (the waits for
+ * them answered); and its requests.
+ */
+int exec_open(struct drm_file *f);
+void exec_close(struct drm_file *f);
+void exec_bo_close(struct drm_file *f, struct drm_bo *bo);
+void exec_retired(void);
+extern const struct drm_driver_ioctl i915_exec_ioctls[];
+extern const unsigned i915_exec_nioctls;
 
 /* What the GPU is and what the firmware left on the display (i915 -i). */
 int i915_info(void);

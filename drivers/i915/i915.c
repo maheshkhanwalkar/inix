@@ -50,7 +50,8 @@ struct pci_dev i915_dev;
 volatile uint8_t *i915_regs;
 uint64_t i915_regs_size;
 
-static int dma_res;                     /* our PCI function's device resource */
+int i915_dma_res;                       /* our PCI function's device resource */
+uint64_t i915_gtt_size;                 /* what the global GTT reaches, in bytes */
 static struct vbt vbt;                  /* the board's wiring */
 
 /*
@@ -152,7 +153,7 @@ static void gtt_init(void)
  * Give memory object h (size bytes, its pages the device's) an address
  * in the GTT: the address, or 0 if there is no room (or no pages).
  */
-static uint32_t gtt_map(int h, uint64_t size)
+uint32_t gtt_map(int h, uint64_t size)
 {
 	uint32_t n = (size + GTT_PIECE - 1) / GTT_PIECE, first;
 	for (first = 0; first + n <= gtt_pieces; first++)
@@ -162,7 +163,7 @@ static uint32_t gtt_map(int h, uint64_t size)
 		return 0;
 	size_t npages = size / 4096;
 	uint64_t *pages = malloc(npages * sizeof(*pages));
-	if (!pages || sys_memobj_pages(h, 0, pages, npages, dma_res) != (long)npages) {
+	if (!pages || sys_memobj_pages(h, 0, pages, npages, i915_dma_res) != (long)npages) {
 		free(pages);
 		return 0;
 	}
@@ -181,7 +182,7 @@ static uint32_t gtt_map(int h, uint64_t size)
  * Take memory's pages from [addr, addr + size) of the GTT: the entries
  * point at the scratch page again (gtt_init).
  */
-static void gtt_unmap(uint32_t addr, uint64_t size)
+void gtt_unmap(uint32_t addr, uint64_t size)
 {
 	volatile uint64_t *e = i915_gtt() + addr / 4096;
 	for (size_t i = 0; i < size / 4096; i++)
@@ -192,17 +193,13 @@ static void gtt_unmap(uint32_t addr, uint64_t size)
 
 /* ------------------------------------------------------ the buffers */
 
-struct gem {
-	uint32_t gtt;                   /* its address in the GTT */
-};
-
 static int dumb_create(struct drm_bo *bo)
 {
 	/* (A linear plane's stride is in 64 bytes.) */
 	bo->pitch = (bo->width * 4 + 63) & ~63u;
 	bo->size = ((uint64_t)bo->pitch * bo->height + 4095) & ~4095ull;
 	struct gem *g = calloc(1, sizeof(*g));
-	long h = g ? sys_memobj_create_wc(bo->size, dma_res) : -ENOMEM;
+	long h = g ? sys_memobj_create_wc(bo->size, i915_dma_res) : -ENOMEM;
 	if (h < 0) {
 		free(g);
 		return h;
@@ -212,6 +209,7 @@ static int dumb_create(struct drm_bo *bo)
 		free(g);
 		return -ENOMEM;
 	}
+	g->wc = true;
 	bo->memobj = h;
 	bo->priv = g;
 	return 0;
@@ -239,8 +237,11 @@ static void plane_leave(uint32_t addr, uint64_t size)
 static void bo_free(struct drm_bo *bo)
 {
 	struct gem *g = bo->priv;
-	plane_leave(g->gtt, bo->size);
-	gtt_unmap(g->gtt, bo->size);
+	if (g->gtt) {
+		plane_leave(g->gtt, bo->size);
+		gtt_unmap(g->gtt, bo->size);
+	}
+	gem_free(bo);
 	sys_handle_close(bo->memobj);
 	free(g);
 }
@@ -250,7 +251,8 @@ static int fb_create(struct drm_fb *fb)
 {
 	if (fb->offset || fb->pitch % 64 || fb->pitch > 32768)
 		return -EINVAL;
-	return 0;
+	/* (A buffer the GPU draws, gem.c's, has a GTT address once it may be shown.) */
+	return gem_gtt(fb->bo) ? 0 : -ENOSPC;
 }
 
 /* -------------------------------------------------- the panel's pipe */
@@ -365,6 +367,7 @@ static void plane_show(struct pipe *p, const struct drm_fb *fb, uint32_t x, uint
 	wr(PLANE_POS(p->n, 1), 0);
 	wr(PLANE_OFFSET(p->n, 1), y << 16 | x);
 	wr(PLANE_SIZE(p->n, 1), (uint32_t)(m->vdisplay - 1) << 16 | (m->hdisplay - 1));
+	gem_flush(fb->bo);
 	wr(PLANE_SURF(p->n, 1), ((struct gem *)fb->bo->priv)->gtt);      /* (last: it counts) */
 }
 
@@ -529,12 +532,15 @@ static int page_flip(struct drm_crtc *c, struct drm_fb *fb)
 	return 0;
 }
 
-/* (What is drawn is in memory at once: the buffers are write-combining.) */
+/*
+ * What is drawn is in memory at once in a dumb buffer (write-combining);
+ * a buffer the GPU draws (gem.c) has its lines written back.
+ */
 static int dirty(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned n)
 {
-	(void)fb;
 	(void)clips;
 	(void)n;
+	gem_flush(fb->bo);
 	return 0;
 }
 
@@ -611,6 +617,11 @@ static void interrupts(void *arg)
 				any = true;
 			}
 		}
+		uint32_t gt = rd(GT_IIR(0));
+		if (gt) {
+			wr(GT_IIR(0), gt);
+			any = true;
+		}
 		wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
 		if (any)
 			drm_notify();
@@ -653,6 +664,7 @@ static void detect(void);
 
 static void notify(void)
 {
+	engine_retire();
 	for (unsigned i = 0; i < npipes; i++) {
 		unsigned n = __atomic_exchange_n(&pipes[i].blanks, 0, __ATOMIC_ACQUIRE);
 		uint64_t at = __atomic_load_n(&pipes[i].blank_at, __ATOMIC_RELAXED);
@@ -878,6 +890,7 @@ static void ended(int sig)
 {
 	(void)sig;
 	blanks_off();
+	engine_stop();
 	for (unsigned i = 0; i < npipes; i++) {
 		pipes[i].cursor_base = 0;
 		if (pipes[i].panel)
@@ -896,7 +909,7 @@ static struct drm_inix_pciinfo pciinfo;     /* (serve) */
 
 static struct drm_driver driver = {
 	.name = "i915", .desc = "Intel Graphics", .date = "0",
-	.major = 0, .minor = 0, .patchlevel = 0,
+	.major = 1, .minor = 6, .patchlevel = 0,        /* (Linux's: Mesa looks for i915) */
 	.pci = &pciinfo,
 	.max_width = 8192, .max_height = 4096,  /* (a plane's most) */
 	.dumb_create = dumb_create,
@@ -912,7 +925,20 @@ static struct drm_driver driver = {
 	.backlight = backlight,
 	.detect = detect,
 	.notify = notify,
+	.open = exec_open,
+	.close = exec_close,
+	.bo_close = exec_bo_close,
 };
+
+/* Linux's i915 requests, as each part serves them, as one table (serve). */
+static struct drm_driver_ioctl ioctls[64];
+
+static void add_ioctls(const struct drm_driver_ioctl *t, unsigned n)
+{
+	for (unsigned i = 0; i < n && driver.nioctls < sizeof(ioctls) / sizeof(ioctls[0]); i++)
+		ioctls[driver.nioctls++] = t[i];
+	driver.ioctls = ioctls;
+}
 
 int i915_attach(bool loud)
 {
@@ -956,7 +982,7 @@ static struct pipe *pipe_add(int n, uint32_t encoder, uint32_t connector)
 	struct drm_crtc *c = drm_add_crtc();
 	struct drm_encoder *e = c ? drm_add_encoder(encoder, c) : NULL;
 	struct drm_connector *conn = e ? drm_add_connector(connector, e) : NULL;
-	long h = conn && dma_res >= 0 ? sys_memobj_create_wc(2 * CURSOR_BYTES, dma_res) : -ENOMEM;
+	long h = conn && i915_dma_res >= 0 ? sys_memobj_create_wc(2 * CURSOR_BYTES, i915_dma_res) : -ENOMEM;
 	long va = h >= 0 ? sys_vm_map_obj(h, 0, 2 * CURSOR_BYTES, PROT_READ | PROT_WRITE) : h;
 	if (va < 0 || !(p->cursor_gtt = gtt_map(h, 2 * CURSOR_BYTES))) {
 		syslog(LOG_ERR, "card0: cannot set the device up: %s",
@@ -1000,6 +1026,7 @@ static int serve(void)
 	uint32_t stolen_base;
 	i915_stolen(&stolen_base, &stolen, &gtt_size);
 	uint64_t space = gtt_size / 8 * 4096;   /* (what the GTT's entries reach) */
+	i915_gtt_size = space;
 	if (space > GTT_MAX_PIECES * GTT_PIECE)
 		space = GTT_MAX_PIECES * GTT_PIECE;
 	gtt_pieces = space > GTT_START ? (space - GTT_START) / GTT_PIECE : 0;
@@ -1015,16 +1042,17 @@ static int serve(void)
 	}
 	pci_write16(&i915_dev, PCI_COMMAND,
 		    pci_read16(&i915_dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
-	dma_res = pci_dma_resource(&i915_dev);
+	i915_dma_res = pci_dma_resource(&i915_dev);
 
 	/* The scratch page. */
-	long s = dma_res >= 0 ? sys_memobj_create_wc(4096, dma_res) : -ENOMEM;
-	if (s < 0 || sys_memobj_pages(s, 0, &scratch, 1, dma_res) != 1) {
+	long s = i915_dma_res >= 0 ? sys_memobj_create_wc(4096, i915_dma_res) : -ENOMEM;
+	if (s < 0 || sys_memobj_pages(s, 0, &scratch, 1, i915_dma_res) != 1) {
 		syslog(LOG_ERR, "card0: cannot set the device up: %s",
 		       strerror(s < 0 ? (int)-s : ENOMEM));
 		return 1;
 	}
 	gtt_init();
+	engine_init();
 
 	/* The panel, on the firmware's pipe. */
 	if (!(panel = pipe_add(pn, DRM_MODE_ENCODER_TMDS, DRM_MODE_CONNECTOR_eDP)))
@@ -1105,6 +1133,9 @@ static int serve(void)
 	       i915_name(i915_dev.device), i915_platform(i915_dev.device), native.hdisplay,
 	       native.vdisplay, native.vrefresh, 'A' + pn,
 	       vblank_irqs ? "" : " (no vertical blank interrupts)");
+	engine_irqs(vblank_irqs);
+	add_ioctls(i915_gem_ioctls, i915_gem_nioctls);
+	add_ioctls(i915_exec_ioctls, i915_exec_nioctls);
 	drm_serve(&driver);
 }
 

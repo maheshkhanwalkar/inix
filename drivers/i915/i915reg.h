@@ -216,6 +216,136 @@
 #define  BLC_PWM_PCH_ENABLE     (1u << 31)
 #define BLC_PWM_PCH_CTL2        0xc8254         /* the backlight: period <<16 | duty */
 
+/*
+ * The GT: the GPU's engines and what they share, from Linux's i915
+ * (gt/intel_gt_regs.h, gt/intel_engine_regs.h: MIT), which names them as
+ * Intel's manuals do.  A masked register's upper 16 bits say which of
+ * the lower 16 a write changes.
+ */
+#define MASKED_ON(b)            ((uint32_t)(b) << 16 | (b))
+#define MASKED_OFF(b)           ((uint32_t)(b) << 16)
+#define MASKED_FIELD(m, v)      ((uint32_t)(m) << 16 | (v))
+
+#define GT_IMR(n)               (0x44304 + (n) * 0x10)  /* the GT's interrupts, by bank */
+#define GT_IIR(n)               (0x44308 + (n) * 0x10)
+#define GT_IER(n)               (0x4430c + (n) * 0x10)
+#define  GT_RENDER_USER         (1u << 0)       /* (bank 0) MI_USER_INTERRUPT */
+
+#define FORCEWAKE_RENDER        0xa278          /* keep the render domain awake (masked) */
+#define FORCEWAKE_ACK_RENDER    0x0d84
+#define FORCEWAKE_GT            0xa188          /* ... the GT's common one ("blitter") */
+#define FORCEWAKE_ACK_GT        0x130044
+#define  FORCEWAKE_KERNEL       (1u << 0)
+
+#define PRIVATE_PAT_LO          0x40e0          /* the PPGTT entries' caching (PPAT) */
+#define PRIVATE_PAT_HI          0x40e4
+#define  PPAT_UC                0u
+#define  PPAT_WC                1u
+#define  PPAT_WT                2u
+#define  PPAT_WB                3u
+#define  PPAT_LLC               (1u << 2)
+#define  PPAT_LLCELLC           (2u << 2)
+#define  PPAT_AGE(x)            ((uint32_t)(x) << 4)
+
+#define RCS_MOCS(i)             (0xc800 + (i) * 4)      /* the render engine's MOCS */
+#define  LE_UC                  1u              /* (e)LLC: uncached, write-back, ... */
+#define  LE_WB                  3u
+#define  LE_TC_LLC              (1u << 2)
+#define  LE_TC_LLC_ELLC         (2u << 2)
+#define  LE_LRUM(x)             ((uint32_t)(x) << 4)
+#define LNCFCMOCS(i)            (0xb020 + (i) * 4)      /* L3's, two entries a register */
+#define  L3_UC                  (1u << 4)
+#define  L3_WB                  (3u << 4)
+
+/* Kaby Lake's workarounds' registers (Linux's gt/intel_workarounds.c). */
+#define GAM_ECOCHK              0x4090
+#define  ECOCHK_DIS_TLB         (1u << 8)
+#define  HDC_INVALIDATION_OFF   (1u << 25)
+#define MMCD_MISC_CTRL          0x4ddc
+#define  MMCD_PCLA              (1u << 31)
+#define  MMCD_HOTSPOT_EN        (1u << 27)
+#define UCGCTL4                 0x940c
+#define  EU_GAUNIT_CG_OFF       (1u << 14)
+#define GAMT_ECO_REG_RW_IA      0x4ab0
+#define  IN_PLACE_DECOMPRESS    (1u << 18)
+#define FF_SLICE_CS_CHICKEN1    0x20e0
+#define  FFSC_PERCTX_PREEMPT    (1u << 14)
+#define GARBCNTL                0xb004
+#define  GAPS_TSV_CREDIT_OFF    (1u << 7)
+#define CSFE_CHICKEN1_RCS       0x20d4
+#define  PREEMPT_GPGPU_SYNC_OFF (1u << 2)
+#define SCRATCH1                0xb11c
+#define  LBS_SLA_RETRY_DEC      (1u << 2)
+#define  EVICTION_PERF_FIX      (1u << 8)
+#define L3SQCREG4               0xb118
+#define  LQSC_FLUSH_COHERENT    (1u << 21)
+#define  LQSQ_NONIA_ATOMICS     (1u << 22)
+#define SCRATCH_LNCF1           0xb008
+#define  LNCF_NONIA_ATOMICS     (1u << 0)
+#define COMMON_SLICE_CHICKEN2   0x7014          /* (these in each context: masked) */
+#define  PBE_COMPRESSED_HASH    (1u << 13)
+#define  SBE_REPLAY_BUF_OPT_OFF (1u << 8)
+#define HALF_SLICE_CHICKEN7     0xe194
+#define  SAMPLER_HASH_COMPRESSED (1u << 8)
+#define  YV12_BUGFIX            (1u << 4)
+#define  GPGPU_PREEMPTION       (1u << 2)
+#define ROW_CHICKEN             0xe4f0
+#define  FLOW_CONTROL_ENABLE    (1u << 15)
+#define  PARTIAL_SHOOTDOWN_OFF  (1u << 8)
+#define CACHE_MODE_1            0x7004
+#define  STC_4X4_OPT_OFF        (1u << 6)
+#define  PARTIAL_RESOLVE_VC_OFF (1u << 1)
+#define HALF_SLICE_CHICKEN5     0xe188
+#define  CCS_TLB_PREFETCH       (1u << 3)
+#define HDC_CHICKEN0            0x7300
+#define  HDC_CSR_NON_COHERENT   (1u << 5)
+#define  HDC_CSR_NC_OVR_OFF     (1u << 15)
+#define  HDC_FORCE_NON_COHERENT (1u << 4)
+#define HALF_SLICE_CHICKEN3     0xe184
+#define  SAMPLER_POWER_BYPASS_OFF (1u << 1)
+#define HALF_SLICE_CHICKEN2     0xe180
+#define  ST_PO_OFF              (1u << 13)
+#define HALF_SLICE_CHICKEN1     0xe100
+#define  SBE_SS_PORT_SHARING_OFF (1u << 4)
+#define CS_CHICKEN1             0x2580
+#define  PREEMPT_3D_OBJECT      (1u << 0)
+#define  PREEMPT_GPGPU_MASK     (3u << 1)
+#define  PREEMPT_GPGPU_COMMAND  (1u << 1)
+#define CTX_PREEMPT_REG         0x2248
+#define HDC_CHICKEN1            0x7304
+
+/* An engine's registers, from its base (the render engine's: RCS_BASE). */
+#define RCS_BASE                0x2000
+#define RING_TAIL(b)            ((b) + 0x30)
+#define RING_HEAD(b)            ((b) + 0x34)
+#define RING_START(b)           ((b) + 0x38)
+#define RING_CTL(b)             ((b) + 0x3c)
+#define  RING_CTL_SIZE(n)       ((uint32_t)(n) - 4096)
+#define  RING_VALID             (1u << 0)
+#define RING_IPEHR(b)           ((b) + 0x68)    /* the command it is at */
+#define RING_ACTHD(b)           ((b) + 0x74)
+#define RING_HWS_PGA(b)         ((b) + 0x80)    /* its status page, in the GTT */
+#define RING_NOPID(b)           ((b) + 0x94)
+#define RING_HWSTAM(b)          ((b) + 0x98)
+#define RING_MI_MODE(b)         ((b) + 0x9c)
+#define  MODE_IDLE              (1u << 9)
+#define  STOP_RING              (1u << 8)
+#define RING_IMR(b)             ((b) + 0xa8)
+#define RING_EIR(b)             ((b) + 0xb0)
+#define RING_ESR(b)             ((b) + 0xb8)
+#define RING_ELSP(b)            ((b) + 0x230)   /* the execlist's port */
+#define RING_EXECLIST_STATUS(b) ((b) + 0x234)
+#define RING_CTX_CONTROL(b)     ((b) + 0x244)
+#define  CTX_RESTORE_INHIBIT    (1u << 0)
+#define  CTX_RS_ENABLE          (1u << 1)
+#define  CTX_SAVE_INHIBIT       (1u << 2)
+#define  CTX_SYN_SWITCH_INHIBIT (1u << 3)
+#define RING_MODE(b)            ((b) + 0x29c)
+#define  RUN_LIST_ENABLE        (1u << 15)
+#define RING_CSB_PTR(b)         ((b) + 0x3a0)   /* the context status buffer's read and write */
+#define RING_NONPRIV(b, i)      ((b) + 0x4d0 + (i) * 4)  /* registers batches may write */
+#define  NONPRIV_SLOTS          12
+
 /* A global GTT entry (8 bytes): the page's address, and present. */
 #define GTT_PRESENT             (1ull << 0)
 #define GTT_ADDR(e)             ((e) & 0x7ffffff000ull)
