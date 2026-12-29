@@ -41,6 +41,11 @@ printf 'abc\n' | gzip -c >> two.gz
 check 'members' "$(cat orig; printf 'abc\n')" "$(zcat two.gz)"
 echo plain > plain
 check 'not gzip' 1 "$(status gzip -d -c plain)"
+# 15 literals, then zeros matched 258 bytes at a time from offset 16: one
+# match ends just as the 256 KiB read so far does, which once ended the
+# stream there, the rest of the input unread.
+{ printf 'ABCDEFGHIJKLMNO'; dd if=/dev/zero bs=1000 count=300 2>/dev/null; } > edge
+check 'gzip: a match at the end of what was read' 300015 "$(gzip -c edge | gzip -dc | wc -c | tr -d ' ')"
 
 # tar, plain and with gzip
 mkdir -p src/a/b

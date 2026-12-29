@@ -508,11 +508,16 @@ int deflate_stream(FILE *in, FILE *out, int level, struct flate_sum *sum)
 	s->max_chain = chains[level];
 	bool lazy = level >= 4;
 
-	fill(s);
-	while (s->start < s->end) {
-		/* MAX_MATCH bytes ahead, so that a match can be found in full. */
+	for (;;) {
+		/*
+		 * MAX_MATCH bytes ahead, so that a match can be found in full.
+		 * (Asked before the end is tested: a match may take the last
+		 * byte read, which is not the end of the input.)
+		 */
 		if (s->end - s->start < MAX_MATCH && !s->in_eof)
 			fill(s);
+		if (s->start >= s->end)
+			break;
 		if (s->nsyms >= BLOCK_SYMS - 2)
 			flush_block(s, s->start, false);
 		uint32_t pos = s->start;
