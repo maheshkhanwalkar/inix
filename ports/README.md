@@ -63,6 +63,9 @@ big enough, and make the image.  Then, on Inix:
 
     port lang/lua               fetch, build, package and install it
     port list                   the ports, and which are installed
+    port sync                   bring /src/ports up to date
+    port outdated               what installed is older than its port
+    port upgrade                build and install those
 
 `port` (port(1)) is `Mk/port.sh` with bmake, run on the source tree's
 copy of the ports, `/src/ports` (or `$PORTSDIR`); it takes the same
@@ -99,7 +102,7 @@ Its variables:
 | variable | meaning |
 | --- | --- |
 | `name`, `version` | the package is `name-version.tgz` |
-| `revision` | bumped when the port changes but not the program |
+| `revision` | bumped when the port changes but not the program, so that `port outdated` sees it |
 | `comment`, `license`, `www` | for the package's `+MANIFEST` |
 | `distfiles` | URLs, kept in `$DISTDIR` once fetched |
 | `wrksrc` | the directory they unpack to, if not `name-version` |
@@ -135,6 +138,14 @@ A package is a gzipped tar of what the port installs, relative to
 
 Installed, these are kept in `/local/var/db/pkg/<name>/`.  Installing a
 package removes the one of its name installed before.
+
+## The tree and the system
+
+The ports follow the source tree's branch: `port sync` on Inix takes
+the branch's `ports/` (port(1)).  `Mk/base-version` is the oldest
+release of Inix the tree's ports build and run on (`uname -r`, from
+`sys/sys/version.h`); a port that needs something new in the base
+raises it, and `port sync` refuses the tree on an older system.
 
 ## Things to know when porting
 

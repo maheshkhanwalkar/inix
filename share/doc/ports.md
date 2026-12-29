@@ -13,6 +13,7 @@ After reading this chapter, you will know:
 - which ports exist;
 - how to put ports on the disk image, built on the host;
 - how to build and install ports on Inix itself, as root or as a user;
+- how to bring the ports tree up to date and upgrade what is installed;
 - what to watch for when porting a program, and where the reference
   for writing ports is.
 
@@ -190,3 +191,37 @@ scripts work with `--host`.  What to watch for:
 The tree's [ports/README.md](../../ports/README.md) is the reference
 for writing ports: the recipe's variables and hooks, `port.sh`'s
 targets, the package format, and how the ports are tested.
+
+## 9.7. Keeping ports up to date
+
+The ports tree on Inix, `/src/ports`, is the one the disk image was
+made with.  `port sync` brings it up to date from Inix's source
+repository, as `/etc/port.conf` says, and shows what is outdated:
+
+    # port sync
+    ===> fetching https://github.com/maheshkhanwalkar/inix.git (main)
+    ===> the ports tree is now from https://github.com/maheshkhanwalkar/inix.git 3f2c1a9
+    curl           8.11.1       -> 8.12.0
+    libdrm         2.4.124      -> 2.4.124_1
+    # port upgrade
+
+With `devel/git` installed, the tree comes from a shallow clone of the
+repository's `ports/`, kept in `/var/db/port/git` and fetched again
+each time.  Without it, it comes from a tarball of the source tree
+(`tarball=` in `/etc/port.conf`, by HTTPS), or from one named:
+`port sync /tmp/inix.tar.gz`.  Either way the new tree replaces the old
+whole; root's distfiles, work and packages stay.
+
+The ports follow the branch, which may need a newer system than the
+one running: the tree says which release it needs at least
+(`ports/Mk/base-version`), and `port sync` refuses one newer than
+`uname -r`.  Upgrade the system first (`sysupgrade`, Section 5.12), or
+take it anyway with `port -f sync`.
+
+`port outdated` lists the installed packages whose ports have another
+version or revision (`2.4.124_1`: a port changed, not its program), and
+those no longer in the tree.  `port upgrade` builds and installs them,
+each from a clean start, the ports they need first; or `port upgrade
+curl`, the ones named.  One that fails to build leaves the old package
+installed, and the rest go on.  See port(1).
+

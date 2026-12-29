@@ -24,7 +24,8 @@
 #   deinstall   remove the package installed in $DESTBASE
 #   clean       remove the work directory
 #   makesum     write distinfo from the distfiles fetched
-#   installed   exit 0 if the port's version is installed in $DESTBASE
+#   installed   exit 0 if the port's version (and revision) is installed
+#               in $DESTBASE
 #   pkgname     print <name>-<version>
 #
 # and two that read no recipe, for packages made already:
@@ -85,7 +86,9 @@ if [ -n "${SDK:-}" ]; then
 else
 	MODE=native
 	[ "$(uname -s)" = Inix ] || die "set SDK to build on another system (make sdk)"
-	TRIPLE=$(cc -dumpmachine)
+	# (Without a compiler there is no building, but pkgname, add and
+	# delete still go: port outdated uses pkgname.)
+	TRIPLE=$(cc -dumpmachine 2>/dev/null) || TRIPLE=none-inix-linux-musl
 	BUILD_TRIPLE=$TRIPLE
 	LOCALBASE=${LOCALBASE:-$PREFIX}
 	CC=cc CXX=c++ CPP="cc -E" LD=ld AR=ar RANLIB=ranlib NM=nm STRIP=strip HOST_CC=cc HOST_CXX=c++
@@ -449,6 +452,7 @@ phase_package() {
 phase_installed() {
 	m=$DESTBASE/var/db/pkg/$name/+MANIFEST
 	[ -f "$m" ] && grep -q "^version $version\$" "$m" &&
+		grep -q "^revision $revision\$" "$m" &&
 		[ -z "$(find "$pkgfile" -newer "$m" 2>/dev/null)" ]
 }
 

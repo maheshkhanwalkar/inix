@@ -375,3 +375,22 @@ $ port -f archivers/xz > /tmp/xz.log 2>&1; echo $?; tail -n 3 /tmp/xz.log
 $ echo squeezed | xz | unxz; readlink /local/bin/unxz
 ^squeezed$
 ^xz$
+
+# The ports tree brought up to date from a git repository (here, one
+# made on the spot, with lua's revision bumped), and what it changed
+# built and installed.
+== the ports tree: port sync from git, outdated, upgrade (1800 s)
+$ mkdir -p /tmp/pr/ports && cd /src/ports && for f in *; do case $f in distfiles|work|packages) ;; *) cp -R $f /tmp/pr/ports/ ;; esac; done; cd /tmp/pr && git init -q -b main && git config user.name Inix && git config user.email inix@example.org && git config uploadpack.allowFilter true && git add -A && git commit -q -m tree && echo revision=1 >> ports/lang/lua/recipe && git commit -q -am 'lua: revision 1' && git log --format=%s | cat
+^lua: revision 1$
+^tree$
+$ cp /etc/port.conf /tmp/port.conf; printf 'git=file:///tmp/pr\nbranch=main\n' > /etc/port.conf; cd; port sync 2>&1
+^===> cloning file:///tmp/pr \(main\)$
+^===> the ports tree is now from file:///tmp/pr [0-9a-f]+$
+^lua +5\.4\.7 +-> 5\.4\.7_1$
+$ export MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/; port upgrade > /tmp/up.log 2>&1; echo $?; tail -n 1 /tmp/up.log; port installed | grep lua; port outdated
+^0$
+^===> upgraded: lua$
+^lua +5\.4\.7_1$
+^The installed packages are up to date\.$
+$ port sync 2>&1 | head -n 1; cp /tmp/port.conf /etc/port.conf; rm -rf /tmp/pr /tmp/port.conf
+^===> fetching file:///tmp/pr \(main\)$

@@ -1,6 +1,8 @@
 .brief build ports and install them in /local
 .usage port [-f] [target] origin...
-.usage port list | installed
+.usage port list | installed | outdated
+.usage port [-f] sync [source]
+.usage port upgrade [name...]
 .args origin
 port builds the ports named, as category/name (lang/lua), on Inix:
 it fetches their distfiles from their sites (by HTTP or HTTPS), checks
@@ -22,11 +24,37 @@ a user's port runs the one step that puts a package there with sudo(1)
 build itself never runs as root.
 .sh LIST
 port list shows the ports, with a star by those installed; port
-installed shows the packages installed, with their versions.
+installed shows the packages installed, with their versions (and
+revisions: 2.5.6_1).
+.sh UPDATING
+port sync brings the ports tree up to date, from where /etc/port.conf
+says (root's).  With git (devel/git) installed, that is a git
+repository's branch: a shallow clone of its ports, kept in
+/var/db/port/git, is fetched again.  Else it is a gzipped tarball of
+the source tree, by HTTP(S), or source, a tarball on the disk; its
+ports/ is taken.  The tree is swapped in whole; root's distfiles, work
+and packages stay.  A tree whose ports need a newer system than this
+one (its Mk/base-version, against uname -r) is refused: upgrade the
+system first (sysupgrade(8)), or force it with -f.  Then it shows what
+is outdated.
+
+port outdated shows the installed packages whose ports have another
+version or revision, and those no longer in the tree:
+	$ port outdated
+	curl           8.11.1       -> 8.12.0
+	libdrm         2.4.124      -> 2.4.124_1
+port upgrade builds and installs them, or those of them named, the
+ports they need first; each from a clean start.  One that fails leaves
+the old package installed, and the others go on.
+	# port sync && port upgrade
 .sh SETUP
 Building wants clang (devel/llvm), bmake (devel/bmake) and, for
 configure scripts, awk (lang/onetrue-awk) in /local: the disk image has
 them with CONFIG_IMAGE_PORTS_BUILD, set on the host
 (make menuconfig, Disk image).  The tree's ports/README.md tells how to
 write a port.
-.see fetch(1) nproc(1) sudo(1)
+.sh FILES
+	/etc/port.conf          where port sync gets the tree
+	/var/db/port/synced     when, and from what, it last did
+	/local/var/db/pkg       the packages installed
+.see fetch(1) nproc(1) sudo(1) sysupgrade(8)

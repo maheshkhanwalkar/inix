@@ -13,6 +13,9 @@ style=none
 wrksrc=.
 
 do_install() {
+	# (On Inix, $LOCALBASE/sysroot is this package installed: it is
+	# made from the SDK's, on the host, with the system.)
+	[ "$MODE" = cross ] || die "$origin: made on the host, with the SDK (make sdk)"
 	cp -R "$LOCALBASE/sysroot" "$stagedir$PREFIX/"
 	for d in "$LOCALBASE"/lib/clang/*/lib/"$TRIPLE"; do
 		r=${d#"$LOCALBASE"/}

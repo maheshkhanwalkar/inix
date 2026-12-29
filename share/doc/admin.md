@@ -44,6 +44,7 @@ files with `vi`; changes survive reboots.
 | `/etc/timed.conf` | the NTP servers the clock is kept by | timed.conf(5) |
 | `/etc/localtime` | the time zone | localtime(5) |
 | `/etc/motd` | the message shown at login | |
+| `/etc/port.conf` | where `port sync` gets the ports tree | port(1), Section 9.7 |
 | `/etc/resolv.conf`, `/etc/hosts` | name resolution (optional) | Chapter 7 |
 | `/etc/wpa_supplicant.conf` | Wi-Fi networks (with the port) | Chapter 7 |
 

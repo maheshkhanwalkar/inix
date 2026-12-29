@@ -730,6 +730,35 @@ $ port lang/lua; echo status $?
 ^port: building ports needs devel/llvm, devel/bmake and lang/onetrue-awk in /local:
 ^status 1$
 
+== the ports tree: port sync from a tarball, outdated
+# (a source tree's tarball, as GitHub's: its ports/ under one directory;
+# and a package installed of an older lua, and one of a port gone)
+$ mkdir -p /tmp/t/inix-main && cp -R /src/ports /tmp/t/inix-main/ && cd /tmp/t && tar cf - inix-main | gzip > /tmp/tree.tgz; cd
+$ mkdir -p /local/var/db/pkg/lua /local/var/db/pkg/gone; printf 'name lua\nversion 5.0\nrevision 0\norigin lang/lua\n' > /local/var/db/pkg/lua/+MANIFEST; printf 'name gone\nversion 1\nrevision 0\norigin misc/gone\n' > /local/var/db/pkg/gone/+MANIFEST
+$ port sync /tmp/tree.tgz
+^===> the ports tree is now from /tmp/tree\.tgz [0-9a-f]{12}$
+^gone +1 +\(misc/gone is no longer a port\)$
+^lua +5\.0 +-> 5\.4\.7$
+$ cat /var/db/port/synced; port list | grep -c /
+^[0-9-]+ [0-9:]+ /tmp/tree\.tgz [0-9a-f]{12}$
+^[1-9][0-9]*$
+# (a tree for a newer system is refused, but for -f)
+$ echo 99.0 > /tmp/t/inix-main/ports/Mk/base-version; cd /tmp/t && tar cf - inix-main | gzip > /tmp/new.tgz; cd; port sync /tmp/new.tgz; echo status $?
+^port: sync: these ports need Inix 99\.0 or later, and this is [0-9.]+: upgrade the system first
+^status 1$
+$ port -f sync /tmp/new.tgz 2>&1 | head -n 2; cat /src/ports/Mk/base-version
+^port: warning: these ports need Inix 99\.0 or later
+^===> the ports tree is now from /tmp/new\.tgz
+^99\.0$
+$ su user
+$ port outdated; port sync /tmp/tree.tgz
+^gone +1 +\(misc/gone is no longer a port\)$
+^lua +5\.0 +-> 5\.4\.7$
+^port: sync: only root may change /src/ports$
+$ exit
+$ port sync /tmp/tree.tgz > /dev/null 2>&1; rm -rf /tmp/t /tmp/tree.tgz /tmp/new.tgz /local/var/db/pkg/lua /local/var/db/pkg/gone; port outdated
+^The installed packages are up to date\.$
+
 == more (not to a terminal: a copy)
 $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2 | grep -c '^/tmp/m'
 ^one$
