@@ -1128,7 +1128,7 @@ $ svc stop cron
 ^svc: only root may do that$
 $ exit
 
-== jobs at times: cron, crontab (/etc/crontab, users' crontabs)
+== jobs at times: cron, crontab (/etc/crontab, users' crontabs) (60 s)
 $ crontab -l
 ^crontab: no crontab for root$
 $ echo nonsense | crontab -
