@@ -1,5 +1,18 @@
 .brief show user and group ids
-.usage id
+.usage id [user]
+.usage id -G | -g | -u [-n] [user]
+.args user
 id prints the user id, group id and groups of this process, with their
-names.
+names; or, given a user (by name or id), theirs, as login would set
+them from /etc/passwd and /etc/group.
+.opt -u
+The user id alone.
+.opt -g
+The group id alone.
+.opt -G
+All the groups, the group id first, a space between them.
+.opt -n
+Names, with -u, -g or -G, in place of the numbers.
+For example, in a script:
+	[ "$(id -u)" = 0 ] || { echo "only root may" >&2; exit 1; }
 .see whoami(1) passwd(5) group(5)

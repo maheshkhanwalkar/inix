@@ -310,6 +310,14 @@ $ ps | grep -c sleep
 $ su user
 $ id
 ^uid=1000\(user\)
+$ id -u; id -un; id -g; id -Gn; id -u root; id -Gn root; id nobody-here
+^1000$
+^user$
+^1000$
+^user wheel$
+^0$
+^wheel$
+^id: nobody-here: no such user$
 $ ls /root
 Permission denied
 $ kill 1
