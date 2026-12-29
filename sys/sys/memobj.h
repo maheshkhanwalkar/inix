@@ -41,6 +41,10 @@
  * memobj_pages to tell the device.  When the object goes, its pages are
  * taken from the device before they are freed.  The driver must keep a
  * handle for as long as the device may use them.  They do not grow.
+ * With MEMOBJ_WC too, every mapping of them is write-combining, and
+ * their pages are in no CPU cache when made (nor after memobj_read and
+ * memobj_write): for a device that reads them without looking in the
+ * CPUs' caches, as a display does its framebuffers.
  */
 #ifndef _SYS_MEMOBJ_H_
 #define _SYS_MEMOBJ_H_
@@ -54,6 +58,7 @@
 /* memobj_create flags. */
 #define MEMOBJ_DISCARDABLE 0x1          /* a cache the kernel may take pages of */
 #define MEMOBJ_DMA      0x2             /* a PCI function reaches its pages too */
+#define MEMOBJ_WC       0x4             /* (with MEMOBJ_DMA) mapped write-combining */
 
 /* memobj_write flags. */
 #define MEMOBJ_FILL     0x1             /* give back pages taken back, zeroed, first */
@@ -72,6 +77,7 @@ struct memobj {
 	struct domain *mo_domain;       /* where it was made: charged for it */
 	bool mo_discardable;
 	bool mo_dma;                    /* mapped for device mo_dev (MEMOBJ_DMA) */
+	bool mo_wc;                     /* mapped write-combining (MEMOBJ_WC) */
 	bool mo_busy;                   /* being copied: no page is taken back */
 	uint32_t mo_dev;
 	size_t mo_hand;                 /* where the clock stopped in it */

@@ -253,6 +253,12 @@ int vm_map_dma(struct vmspace *vs, vaddr_t *addr, size_t size, uint32_t dev, pad
 	return 0;
 }
 
+/* How a region's pages are mapped: a shared write-combining object's so (MEMOBJ_WC). */
+static int region_cache(const struct vm_region *r)
+{
+	return r->r_type == VMR_SHARED && r->r_obj->mo_wc ? PMAP_WRITE_COMBINE : 0;
+}
+
 int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first,
 	       size_t size, int prot, int maxprot)
 {
@@ -269,7 +275,7 @@ int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first
 	vs->vs_size += size;
 	for (size_t off = 0; off < size; off += PAGE_SIZE) {
 		paddr_t pa = m->mo_pages[first + off / PAGE_SIZE];
-		if (pmap_enter(vs->vs_pmap, r->r_start + off, pa, prot, 0)) {
+		if (pmap_enter(vs->vs_pmap, r->r_start + off, pa, prot, region_cache(r))) {
 			region_release(vs, r);
 			return -ENOMEM;
 		}
@@ -463,7 +469,7 @@ static int fork_region(struct vmspace *child, struct vmspace *parent, struct vm_
 				pa = copy;
 			}
 		}
-		if (pmap_enter(child->vs_pmap, va, pa, prot, 0)) {
+		if (pmap_enter(child->vs_pmap, va, pa, prot, region_cache(r))) {
 			if (owned(r, va, pa))
 				vm_page_release(pa);
 			return -ENOMEM;

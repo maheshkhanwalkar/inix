@@ -74,6 +74,9 @@ static inline long sys_memobj_create(size_t size, unsigned flags)
 /* An object the PCI function (a DEVRES_PCI resource) reaches too: MEMOBJ_DMA. */
 static inline long sys_memobj_create_dma(size_t size, int device)
 { return __inix_syscall3(SYS_memobj_create, size, MEMOBJ_DMA, device); }
+/* ... mapped write-combining, in no CPU cache: what a display reads (MEMOBJ_WC). */
+static inline long sys_memobj_create_wc(size_t size, int device)
+{ return __inix_syscall3(SYS_memobj_create, size, MEMOBJ_DMA | MEMOBJ_WC, device); }
 
 /* The physical addresses of pages first.. of a DMA object, for its device. */
 static inline long sys_memobj_pages(int h, size_t first, uint64_t *out, size_t n, int device)

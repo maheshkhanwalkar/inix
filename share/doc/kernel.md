@@ -186,7 +186,11 @@ the function's resource, gets their physical addresses with
 `vm_alloc_dma`'s: the resource where an IOMMU confines the device,
 driver rights too where none does.  When the object goes, its pages
 are unmapped for the device, and the unit's caches flushed, before
-they are freed.  A DMA object does not grow.
+they are freed.  A DMA object does not grow.  With `MEMOBJ_WC` too
+(`memobj_create_wc`), every mapping of it is write-combining, and its
+pages are in no CPU cache when made, nor after `memobj_read` and
+`memobj_write`: for a device that reads memory without looking in the
+CPUs' caches, as a display does its framebuffers.
 
 A *discardable* object (`MEMOBJ_DISCARDABLE`) holds a cache: memory
 the kernel may take back rather than fail an allocation.  It starts

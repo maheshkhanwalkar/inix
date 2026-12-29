@@ -124,6 +124,24 @@ static void dma_objects(struct pci_dev *d, uint8_t *a, uint64_t pa)
 	sys_handle_close(h);
 	check("once it goes, the device is stopped reading it",
 	      dma(pages[1], EDU_BUF, 64, false) && reports(d) > before);
+
+	/* Write-combining (MEMOBJ_WC): what is written through the mapping, read. */
+	h = sys_memobj_create_wc(PAGE, res);
+	obj = h < 0 ? MAP_FAILED : (void *)sys_vm_map_obj(h, 0, PAGE, PROT_READ | PROT_WRITE);
+	check("a write-combining one, mapped", h >= 0 && (long)obj > 0 &&
+	      sys_memobj_pages(h, 0, pages, 1, res) == 1);
+	if (h >= 0 && (long)obj > 0) {
+		obj[0] = 0x3c;
+		obj[1] = 0xc3;
+		memset(a, 0, PAGE);
+		done = dma(pages[0], EDU_BUF, 64, false) && dma(EDU_BUF, pa, 64, true);
+		check("the device reads what was written to it", done && a[0] == 0x3c &&
+		      a[1] == 0xc3);
+		sys_vm_free(obj, PAGE);
+	}
+	if (h >= 0)
+		sys_handle_close(h);
+	check("not without DMA", sys_memobj_create(PAGE, MEMOBJ_WC) == -EINVAL);
 }
 
 /* edu, from /srv/pci; false if there is none (for us). */

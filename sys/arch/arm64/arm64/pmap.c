@@ -364,6 +364,16 @@ void pmap_init_cpu(void)
 	__asm__ volatile("tlbi vmalle1; dsb nsh; isb" ::: "memory");
 }
 
+/* Cleaned and invalidated to the point of coherency, where devices read. */
+void pmap_flush_phys(paddr_t pa, size_t len)
+{
+	uintptr_t va = (uintptr_t)phys_to_virt(pa), end = va + len;
+	dsb_ish();
+	for (va &= ~(uintptr_t)(dcache_line - 1); va < end; va += dcache_line)
+		__asm__ volatile("dc civac, %0" : : "r"(va) : "memory");
+	__asm__ volatile("dsb sy" ::: "memory");
+}
+
 /* The TLB instructions have done it all (see the top). */
 void pmap_update(struct pmap *pm)
 {

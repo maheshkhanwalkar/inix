@@ -240,6 +240,16 @@ void pmap_update(struct pmap *pm)
 			cpu_relax();
 }
 
+/* (clflush's line is 64 bytes on every amd64 CPU: CPUID 1's EBX 15:8.) */
+void pmap_flush_phys(paddr_t pa, size_t len)
+{
+	uintptr_t va = (uintptr_t)phys_to_virt(pa), end = va + len;
+	__asm__ volatile("mfence" ::: "memory");
+	for (va &= ~(uintptr_t)63; va < end; va += 64)
+		__asm__ volatile("clflush (%0)" : : "r"(va) : "memory");
+	__asm__ volatile("mfence" ::: "memory");
+}
+
 void pmap_tlb_poll(void)
 {
 	unsigned id = this_cpu()->id;

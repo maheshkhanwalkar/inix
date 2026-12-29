@@ -37,6 +37,13 @@ void pmap_destroy(struct pmap *pm);    /* all user pages must be removed */
 int pmap_enter(struct pmap *pm, vaddr_t va, paddr_t pa, int prot, int flags);
 
 /*
+ * Write [pa, pa + len) back from the data caches and drop it from them:
+ * for memory a device reads (or a write-combining mapping reaches)
+ * without looking in the caches, written through the direct map.
+ */
+void pmap_flush_phys(paddr_t pa, size_t len);
+
+/*
  * Unmap one page; returns its physical address, or 0 if none was mapped.
  * Only this CPU's TLB is updated: call pmap_update() after a batch of
  * removals and before reusing the freed pages.

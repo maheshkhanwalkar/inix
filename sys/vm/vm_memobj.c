@@ -111,17 +111,19 @@ static int memobj_map_dma(struct memobj *m, uint32_t dev)
 /*
  * (size, flags, device) -> handle to a new object of that many bytes
  * (rounded up to pages); flags: MEMOBJ_DISCARDABLE, or MEMOBJ_DMA with
- * the PCI function's device resource.
+ * the PCI function's device resource (and MEMOBJ_WC).
  */
 long sys_memobj_create(struct trap_frame *f)
 {
 	size_t size = frame_arg(f, 0);
 	unsigned flags = frame_arg(f, 1);
 	bool discardable = flags & MEMOBJ_DISCARDABLE, dma = flags & MEMOBJ_DMA;
+	bool wc = flags & MEMOBJ_WC;
 	uint32_t dev = 0;
 	int err;
 	if (size == 0 || size > (discardable ? MEMOBJ_DISCARD_MAX : MEMOBJ_MAX) ||
-	    (flags & ~(MEMOBJ_DISCARDABLE | MEMOBJ_DMA)) || (discardable && dma))
+	    (flags & ~(MEMOBJ_DISCARDABLE | MEMOBJ_DMA | MEMOBJ_WC)) || (discardable && dma) ||
+	    (wc && !dma))
 		return -EINVAL;
 	if (dma && (err = devres_pci_function(frame_arg(f, 2), &dev)))
 		return err;
@@ -131,6 +133,12 @@ long sys_memobj_create(struct trap_frame *f)
 	if (dma && (err = memobj_map_dma(m, dev))) {
 		memobj_free(&m->mo_kobj);
 		return err;
+	}
+	if (wc) {
+		/* (Zeroed through the direct map, cached: out of the caches, to memory.) */
+		m->mo_wc = true;
+		for (size_t i = 0; i < m->mo_npages; i++)
+			pmap_flush_phys(m->mo_pages[i], PAGE_SIZE);
 	}
 	int h = handle_install(curproc, &m->mo_kobj, 0);
 	if (h < 0)
@@ -310,6 +318,8 @@ static long memobj_copy(struct memobj *m, uint64_t off, char *buf, size_t len, b
 		} else {
 			err = copyin(buf, page + in, n);
 		}
+		if (m->mo_wc)           /* (copied through the direct map, cached) */
+			pmap_flush_phys(m->mo_pages[i] + in, n);
 		off += n;
 		buf += n;
 		len -= n;
