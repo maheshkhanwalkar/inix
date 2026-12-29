@@ -72,7 +72,7 @@ login prompt on both.  Log in as `root` with password `root`, or as
 | `make run` | boot the disk image in QEMU |
 | `make test` | boot without a window and run the integration tests (Section 2.9) |
 | `make sdk` | the SDK for building ports on the host (Chapter 9) |
-| `make dist` | a release's sets, in `build/dist`, for `sysupgrade` (Section 5.12); builds the SDK, for the sysroot |
+| `make dist` | a release's sets, in `build/dist`, for `sysupgrade` (Section 5.13); builds the SDK, for the sysroot |
 | `make port P=category/name` | build one port's package (Chapter 9) |
 | `make clean` | remove the build directory |
 

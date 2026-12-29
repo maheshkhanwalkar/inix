@@ -5,6 +5,10 @@
 # The keyboard: what its keys type (keymap(8); keymap -l lists them).
 keymap us
 
+# The displays' modes, as display -s saved them in /etc/display.conf
+# (display(8)); else each display's own, the one it prefers.
+[ -f /etc/display.conf ] && [ -e /dev/dri/card0 ] && display -r
+
 # Check the file systems /etc/fstab lists (fsck(8), fstab(5)): those
 # that say they need it (not cleanly unmounted, or damaged), repairing
 # what is safe to, and replaying journals.  One left with errors is

@@ -1,11 +1,33 @@
-.brief list the displays and their modes
+.brief list the displays, and choose their modes
 .usage display
+.usage display [-s] -m WxH[@Hz] [output]
+.usage display [-s] -d [output]
+.usage display -r
 Lists the outputs of the graphics card (/dev/dri/card0): each
 connector, whether a display is connected to it, the name its EDID
 gives (maker and product) and its size, then the modes it offers, the
-one shown marked * and the one it prefers +:
+one shown marked *, the one it prefers + and the one chosen u:
 	eDP-1: connected, AUO 109d, 381 by 214 mm
 	  1920x1080    60 Hz *+
+	  1280x720     60 Hz
 Anyone may list them: display opens the card for reading only, so it
 does not take the screen from the console.
+
+Root may choose an output's mode (the first connected output's, if
+none is named), which the console then shows; as Linux's video= option
+does, the mode is marked as the user's (DRM_MODE_TYPE_USERDEF):
+	-m WxH[@Hz]  choose the mode of that size (at that rate, else the
+	             highest it has)
+	-d           forget it: the display's own again
+	-s           keep it (or forget it) in /etc/display.conf too
+	-r           choose the modes /etc/display.conf says (/etc/rc
+	             does, at boot)
+A mode chosen lasts until the graphics driver restarts, unless kept.
+/etc/display.conf has a line for each output, its name and its mode:
+	eDP-1 1280x720
+	HDMI-A-1 1920x1080@60
+A built-in panel's smaller modes are shown scaled up to the panel,
+with black bars if its shape is not the panel's.  The console shows
+itself on each connected display, in the first's size: on the others
+in a mode of that size if they have one.
 .see backlight(8)

@@ -239,12 +239,25 @@ static void serial_input(void)
 
 /* -------------------------------------------------------------- display */
 
-/* The graphics card, when init has given us one, and our buffer on it. */
+/*
+ * The graphics card, when init has given us one, and our buffer on it,
+ * shown on each display connected: the first's mode is the buffer's
+ * size, and the others show it in a mode of that size if they have one
+ * (else the largest that fits in it, from the top left).
+ */
+#define MAX_OUTPUTS     4
+
+struct output {
+	uint32_t crtc, connector;
+	struct drm_mode_modeinfo mode;
+};
+
 static struct {
 	int fd;                         /* card0, -1: none (the firmware's framebuffer) */
 	bool paused;                    /* a program is the master: the screen is its */
-	uint32_t crtc, connector;       /* where we show it */
-	struct drm_mode_modeinfo mode;  /* (hdisplay by vdisplay: as big as the buffer) */
+	struct output out[MAX_OUTPUTS]; /* where we show it: the first's mode is the size */
+	unsigned nout;
+	struct drm_mode_modeinfo mode;  /* (out[0]'s: hdisplay by vdisplay, the buffer's size) */
 	uint32_t fb, handle;            /* our framebuffer, and its buffer */
 	void *base;                     /* mapped */
 	size_t size;
@@ -272,23 +285,79 @@ static void screen_restore(void)
 {
 	vt_show(shown >= 0 ? terms[shown].vt : NULL);
 	vt_damage(&(int){ 0 }, &(int){ 0 });            /* (all shown below) */
-	struct drm_mode_crtc c = { .set_connectors_ptr = (uintptr_t)&card.connector,
-				   .count_connectors = 1, .crtc_id = card.crtc, .fb_id = card.fb,
-				   .mode_valid = 1, .mode = card.mode };
-	if (ioctl(card.fd, DRM_IOCTL_MODE_SETCRTC, &c) < 0 && errno != EACCES)
-		card_ioctl_failed("setting the mode");  /* (EACCES: a master came first) */
+	for (unsigned i = 0; i < card.nout; i++) {
+		struct drm_mode_crtc c = { .set_connectors_ptr = (uintptr_t)&card.out[i].connector,
+					   .count_connectors = 1, .crtc_id = card.out[i].crtc,
+					   .fb_id = card.fb, .mode_valid = 1, .mode = card.out[i].mode };
+		if (ioctl(card.fd, DRM_IOCTL_MODE_SETCRTC, &c) < 0 && errno != EACCES)
+			card_ioctl_failed("setting the mode");  /* (EACCES: a master came first) */
+	}
 }
 
-/* The first connected display, its CRTC, and the mode it likes: false if none is. */
-static bool pick_display(uint32_t *crtc, uint32_t *connector, struct drm_mode_modeinfo *mode)
+/*
+ * Of a display's modes, the one to show: the one its user chose
+ * (USERDEF: display -m), else the one it prefers, at the highest rate
+ * it has of that size (else the first).
+ */
+static uint32_t mode_pick(const struct drm_mode_modeinfo *modes, uint32_t n)
+{
+	uint32_t m = 0;
+	for (uint32_t k = 0; k < n; k++)
+		if (modes[k].type & DRM_MODE_TYPE_USERDEF)
+			return k;
+	for (uint32_t k = 0; k < n; k++)
+		if (modes[k].type & DRM_MODE_TYPE_PREFERRED) {
+			m = k;
+			break;
+		}
+	for (uint32_t k = 0; k < n; k++)
+		if (modes[k].hdisplay == modes[m].hdisplay && modes[k].vdisplay == modes[m].vdisplay &&
+		    modes[k].vrefresh > modes[m].vrefresh)
+			m = k;
+	return m;
+}
+
+/*
+ * Of modes, the one for a display that shows a buffer of w by h: the
+ * one its user chose if it fits, else one of that size (the highest
+ * rate), else the largest that fits (-1: none).
+ */
+static int mode_fit(const struct drm_mode_modeinfo *modes, uint32_t n, uint32_t w, uint32_t h)
+{
+	int best = -1;
+	for (uint32_t k = 0; k < n; k++)
+		if ((modes[k].type & DRM_MODE_TYPE_USERDEF) && modes[k].hdisplay <= w &&
+		    modes[k].vdisplay <= h)
+			return k;
+	for (uint32_t k = 0; k < n; k++) {
+		const struct drm_mode_modeinfo *m = &modes[k];
+		if (m->hdisplay > w || m->vdisplay > h)
+			continue;
+		if (best < 0)
+			best = k;
+		const struct drm_mode_modeinfo *b = &modes[best];
+		uint64_t area = (uint64_t)m->hdisplay * m->vdisplay;
+		uint64_t barea = (uint64_t)b->hdisplay * b->vdisplay;
+		if (area > barea || (area == barea && m->vrefresh > b->vrefresh))
+			best = k;
+	}
+	return best;
+}
+
+/*
+ * The connected displays, each with its CRTC and the mode to show: the
+ * first's its own (mode_pick), the others' to fit it.  How many.
+ */
+static unsigned pick_displays(struct output *out)
 {
 	uint32_t crtcs[8], conns[8], encoder;
-	struct drm_mode_modeinfo modes[32];
+	unsigned n = 0;
+	static struct drm_mode_modeinfo modes[32];
 	struct drm_mode_card_res res = { .crtc_id_ptr = (uintptr_t)crtcs, .count_crtcs = 8,
 					 .connector_id_ptr = (uintptr_t)conns, .count_connectors = 8 };
 	if (ioctl(card.fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0)
-		return false;
-	for (uint32_t i = 0; i < res.count_connectors && i < 8; i++) {
+		return 0;
+	for (uint32_t i = 0; i < res.count_connectors && i < 8 && n < MAX_OUTPUTS; i++) {
 		struct drm_mode_get_connector c = {
 			.connector_id = conns[i],
 			.modes_ptr = (uintptr_t)modes, .count_modes = 32,
@@ -303,19 +372,28 @@ static bool pick_display(uint32_t *crtc, uint32_t *connector, struct drm_mode_mo
 		for (uint32_t j = 0; j < res.count_crtcs && j < 8; j++) {
 			if (!(e.possible_crtcs & (1u << j)))
 				continue;
-			uint32_t m = 0;
-			for (uint32_t k = 0; k < c.count_modes && k < 32; k++)
-				if (modes[k].type & DRM_MODE_TYPE_PREFERRED) {
-					m = k;
-					break;
-				}
-			*crtc = crtcs[j];
-			*connector = conns[i];
-			*mode = modes[m];
-			return true;
+			uint32_t nm = c.count_modes < 32 ? c.count_modes : 32;
+			int m = n == 0 ? (int)mode_pick(modes, nm) :
+				mode_fit(modes, nm, out[0].mode.hdisplay, out[0].mode.vdisplay);
+			if (m >= 0)
+				out[n++] = (struct output){ crtcs[j], conns[i], modes[m] };
+			break;
 		}
 	}
-	return false;
+	return n;
+}
+
+/* Turn off the CRTCs we showed on that we do not now (their displays went). */
+static void outputs_off(const struct output *now, unsigned n)
+{
+	for (unsigned i = 0; i < card.nout; i++) {
+		bool kept = false;
+		for (unsigned j = 0; j < n; j++)
+			kept |= now[j].crtc == card.out[i].crtc;
+		struct drm_mode_crtc c = { .crtc_id = card.out[i].crtc };
+		if (!kept && !card.paused)
+			ioctl(card.fd, DRM_IOCTL_MODE_SETCRTC, &c);
+	}
 }
 
 /* Let a buffer of ours go: its mapping, framebuffer and buffer (those it has). */
@@ -335,12 +413,16 @@ static void buffer_free(uint32_t fb, uint32_t handle, void *base, size_t size)
  */
 static void display_setup(void)
 {
-	uint32_t crtc, connector;
-	struct drm_mode_modeinfo mode;
-	if (!pick_display(&crtc, &connector, &mode))
+	struct output out[MAX_OUTPUTS];
+	unsigned nout = pick_displays(out);
+	if (!nout)
 		return;                 /* (none connected: the screen stays as it is) */
+	struct drm_mode_modeinfo mode = out[0].mode;
 	if (card.fb && mode.hdisplay == card.mode.hdisplay && mode.vdisplay == card.mode.vdisplay) {
-		card.crtc = crtc, card.connector = connector, card.mode = mode;
+		outputs_off(out, nout);
+		memcpy(card.out, out, sizeof(out));
+		card.nout = nout;
+		card.mode = mode;
 		if (!card.paused)
 			screen_restore();
 		return;
@@ -373,7 +455,10 @@ static void display_setup(void)
 	uint32_t old_fb = card.fb, old_handle = card.handle;
 	void *old_base = card.base;
 	size_t old_size = card.size;
-	card.crtc = crtc, card.connector = connector, card.mode = mode;
+	outputs_off(out, nout);
+	memcpy(card.out, out, sizeof(out));
+	card.nout = nout;
+	card.mode = mode;
 	card.fb = f.fb_id, card.handle = d.handle, card.base = base, card.size = d.size;
 
 	/* (Serial only until now: the terminals are made now.) */

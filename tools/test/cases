@@ -635,6 +635,22 @@ $ sudo -u user display
 $ backlight; echo $?
 ^backlight: no display here has one$
 ^1$
+# A mode chosen (display -m, Linux's video=): the console takes it; -s
+# keeps it in /etc/display.conf, which display -r (at boot) chooses
+# again; -d forgets it, and the display's own is shown again.
+$ display -m 800x600; sleep 1; display | grep '[*]'
+^  800x600 +60 Hz \*u$
+@ gpu 4,4=aaaaaa 799,599=000000
+$ display -s -m 640x480 && display -d && display -r; sleep 1; display | grep '[*]'; grep -v '^#' /etc/display.conf
+^  640x480 +60 Hz \*u$
+^Virtual-1 640x480$
+$ display -s -d; sleep 1; display | grep '[*]'; grep -c Virtual /etc/display.conf
+^  1024x768 +60 Hz \*\+$
+^0$
+@ gpu 4,4=aaaaaa 1000,700=000000
+$ display -m 1234x567; echo $?
+^display: Virtual-1 has no mode 1234x567$
+^1$
 # The window is made smaller, and bigger again: the console takes the
 # size, and so do its terminals (8 by 16 pixel characters), soon after.
 $ /tests/drmtest size

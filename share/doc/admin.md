@@ -5,7 +5,7 @@
 This chapter covers the everyday administration of a running system:
 where configuration lives, how the system starts its services, and
 how to manage users, privileges, logs, scheduled jobs, the clock,
-keyboards and resource limits.
+keyboards, displays and resource limits.
 
 After reading this chapter, you will know:
 
@@ -17,7 +17,8 @@ After reading this chapter, you will know:
 - how the system log works, and where to find it;
 - how to schedule jobs with `cron`;
 - how the clock is kept, and how to set the time zone;
-- how to change the keymap and resource limits;
+- how to change the keymap, the displays' modes and the backlight, and
+  resource limits;
 - how to get a core file of a program that crashes, for a debugger;
 - how to upgrade the system to a new release in place.
 
@@ -44,6 +45,7 @@ files with `vi`; changes survive reboots.
 | `/etc/crontab` | the system's scheduled jobs | crontab(5) |
 | `/etc/timed.conf` | the NTP servers the clock is kept by | timed.conf(5) |
 | `/etc/localtime` | the time zone | localtime(5) |
+| `/etc/display.conf` | the displays' modes, if not their own (optional) | display(8), Section 5.10 |
 | `/etc/motd` | the message shown at login | |
 | `/etc/port.conf` | where `port sync` gets the ports tree | port(1), Section 9.7 |
 | `/etc/resolv.conf`, `/etc/hosts` | name resolution (optional) | Chapter 7 |
@@ -72,7 +74,8 @@ terminal.
 
 The default `/etc/rc`:
 
-1. sets the keymap (`keymap us`);
+1. sets the keymap (`keymap us`), and the displays' modes that
+   `/etc/display.conf` keeps (`display -r`), if it is there;
 2. checks the file systems `/etc/fstab` lists (`fsck -p`: Section
    6.8), but the root, which init checked;
 3. makes the root writable (`mount -u /`), unless errors are noted on
@@ -278,7 +281,31 @@ seat server for every terminal at once, and set with `keymap`:
 another.  Keymaps are text files in `/share/keymaps`, in the format of
 keymap(5).
 
-## 5.10. Resource limits
+## 5.10. Displays
+
+The console shows itself on each display connected to the graphics
+card: the built-in panel, or else the first, in the mode it prefers,
+and the others in a mode of the same size if they have one.  A
+display plugged in later is shown on too.  `display` lists the
+outputs, the displays on them and their modes; root chooses another:
+
+    $ display                       # * the one shown, + preferred, u chosen
+    # display -m 1280x720           # the first display's (the panel's)
+    # display -m 1920x1080@60 HDMI-A-1
+    # display -s -m 1280x720        # and keep it, for the next boot
+    # display -s -d                 # the display's own again, and keep that
+
+A built-in panel's smaller modes are scaled up to the whole panel
+(with black bars if the shape differs).  Modes kept are in
+`/etc/display.conf`, one line for each output, which `/etc/rc` chooses
+at boot (`display -r`).  The panel's backlight is set with
+`backlight`:
+
+    $ backlight                     # how bright, in percent
+    # backlight 40
+    # backlight +10                 # or -10
+
+## 5.11. Resource limits
 
 Each process has POSIX resource limits, inherited by its children.
 `ulimit` in the shell shows and changes them (raising a hard limit
@@ -301,7 +328,7 @@ limits `/etc/limits` gives its user or group:
 Limits on a group of processes together, rather than on each, are a
 jail's (Chapter 8).
 
-## 5.11. Core dumps
+## 5.12. Core dumps
 
 A program that dies of a signal that dumps core (a segmentation
 fault, `abort()`, ...) leaves a core file if its core limit allows
@@ -327,7 +354,7 @@ How it works: the kernel freezes the dying process instead of ending
 it and tells `coredumpd`, which reads its memory and registers, writes
 the file, and then lets it die (coredumpd(8)).
 
-## 5.12. Upgrading the system
+## 5.13. Upgrading the system
 
 A release of Inix is a directory of sets, which `make dist` makes on
 the host (in `build/dist`): `base.tgz` (the commands, libraries,
@@ -364,7 +391,7 @@ the homes and `/var` are left alone.  The ports are
 upgraded with `port` (Section 9.7): `port sync`, then `port upgrade`.
 See sysupgrade(8).
 
-## 5.13. Shutting down
+## 5.14. Shutting down
 
 `shutdown -p` (or `poweroff`) powers the machine off, `shutdown -r`
 (or `reboot`) restarts it, and `shutdown -h` halts it.  Each asks

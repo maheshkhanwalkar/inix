@@ -48,6 +48,14 @@
  * has in /sys/class/backlight): its brightness, 0 to max (the driver's
  * steps), of a connector's display.  Anyone may ask; root and the
  * master may set it (set 1).  ENODEV: the connector has none.
+ *
+ * The mode a user chose for an output (DRM_IOCTL_INIX_USER_MODE, as
+ * Linux's video= option, root's alone): of the connector's modes, the
+ * one of that size and rate (0: the highest it has) is marked
+ * DRM_MODE_TYPE_USERDEF, which the console takes before the preferred,
+ * as Linux's fbcon does; a width of 0 forgets it.  It is kept while the
+ * output is not connected, for when it is (EINVAL: it is, and has no
+ * such mode).
  */
 #ifndef _INIX_DRM_H_
 #define _INIX_DRM_H_
@@ -59,6 +67,14 @@
 #define DRM_IOCTL_INIX_CONSOLE  DRM_IO(DRM_COMMAND_END - 1)
 #define DRM_IOCTL_INIX_PCIINFO  DRM_IOR(DRM_COMMAND_END - 2, struct drm_inix_pciinfo)
 #define DRM_IOCTL_INIX_BACKLIGHT DRM_IOWR(DRM_COMMAND_END - 3, struct drm_inix_backlight)
+
+#define DRM_IOCTL_INIX_USER_MODE DRM_IOW(DRM_COMMAND_END - 4, struct drm_inix_user_mode)
+
+struct drm_inix_user_mode {
+	__u32 connector_id;
+	__u32 width, height;    /* 0: none */
+	__u32 refresh;          /* in Hz (0: the highest) */
+};
 
 struct drm_inix_backlight {
 	__u32 connector_id;

@@ -1008,6 +1008,41 @@ static long get_encoder(struct drm_req *io)
 	return 0;
 }
 
+/* Of c's modes, the one its user chose (the highest rate, if not said): -1 if none. */
+static int user_mode(const struct drm_connector *c)
+{
+	int best = -1;
+	for (unsigned i = 0; c->user_w && i < c->nmodes; i++) {
+		const struct drm_mode_modeinfo *m = &c->modes[i];
+		if (m->hdisplay != c->user_w || m->vdisplay != c->user_h ||
+		    (c->user_hz && m->vrefresh != c->user_hz))
+			continue;
+		if (best < 0 || m->vrefresh > c->modes[best].vrefresh)
+			best = i;
+	}
+	return best;
+}
+
+static long inix_user_mode(struct drm_req *io)
+{
+	const struct drm_inix_user_mode *r = io->arg;
+	struct drm_connector *c = obj_find(r->connector_id, DRM_MODE_OBJECT_CONNECTOR);
+	if (!c)
+		return -ENOENT;
+	if (!io->file->root)
+		return -EACCES;
+	uint32_t w = c->user_w, h = c->user_h, hz = c->user_hz;
+	c->user_w = r->width;
+	c->user_h = r->width ? r->height : 0;
+	c->user_hz = r->width ? r->refresh : 0;
+	if (c->user_w && c->connected && user_mode(c) < 0) {
+		c->user_w = w, c->user_h = h, c->user_hz = hz;
+		return -EINVAL;
+	}
+	drm_hotplug();                  /* (the console takes it) */
+	return 0;
+}
+
 static long get_connector(struct drm_req *io)
 {
 	struct drm_mode_get_connector *r = io->arg;
@@ -1021,7 +1056,13 @@ static long get_connector(struct drm_req *io)
 		drv->detect();          /* (asking how many modes: look again, as Linux does) */
 	uint32_t enc = c->encoder ? c->encoder->id : 0;
 	drm_req_put(io, 0, &enc, enc ? 1 : 0);
-	drm_req_put(io, 1, c->modes, c->connected ? c->nmodes : 0);
+	static struct drm_mode_modeinfo modes[DRM_MAX_MODES];
+	memcpy(modes, c->modes, c->nmodes * sizeof(modes[0]));
+	int u = user_mode(c);
+	for (unsigned i = 0; i < c->nmodes; i++)
+		modes[i].type = (modes[i].type & ~DRM_MODE_TYPE_USERDEF) |
+				((int)i == u ? DRM_MODE_TYPE_USERDEF : 0);
+	drm_req_put(io, 1, modes, c->connected ? c->nmodes : 0);
 	unsigned n = obj_props(DRM_MODE_OBJECT_CONNECTOR, c, ids, values);
 	drm_req_put(io, 2, ids, n);
 	drm_req_put(io, 3, values, n);
@@ -1569,6 +1610,7 @@ static const struct {
 	{ DRM_IOCTL_INIX_CONSOLE, inix_console, 0 },
 	{ DRM_IOCTL_INIX_PCIINFO, inix_pciinfo, DRM_REQ_RENDER },
 	{ DRM_IOCTL_INIX_BACKLIGHT, inix_backlight, 0 },
+	{ DRM_IOCTL_INIX_USER_MODE, inix_user_mode, 0 },
 };
 
 /*

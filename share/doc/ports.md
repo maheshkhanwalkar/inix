@@ -215,7 +215,7 @@ whole; root's distfiles, work and packages stay.
 The ports follow the branch, which may need a newer system than the
 one running: the tree says which release it needs at least
 (`ports/Mk/base-version`), and `port sync` refuses one newer than
-`uname -r`.  Upgrade the system first (`sysupgrade`, Section 5.12), or
+`uname -r`.  Upgrade the system first (`sysupgrade`, Section 5.13), or
 take it anyway with `port -f sync`.
 
 `port outdated` lists the installed packages whose ports have another

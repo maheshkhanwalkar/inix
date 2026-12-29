@@ -103,6 +103,7 @@ struct drm_connector {
 	unsigned nmodes;
 	uint64_t dpms;                  /* DRM_MODE_DPMS_* */
 	uint32_t edid_blob;             /* its "EDID" property (0: none; drm_connector_edid) */
+	uint32_t user_w, user_h, user_hz;       /* the mode a user chose (0: none; USERDEF) */
 	void *priv;             /* the driver's */
 };
 
