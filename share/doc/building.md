@@ -72,6 +72,7 @@ login prompt on both.  Log in as `root` with password `root`, or as
 | `make run` | boot the disk image in QEMU |
 | `make test` | boot without a window and run the integration tests (Section 2.9) |
 | `make sdk` | the SDK for building ports on the host (Chapter 9) |
+| `make dist` | a release's sets, in `build/dist`, for `sysupgrade` (Section 5.12); builds the SDK, for the sysroot |
 | `make port P=category/name` | build one port's package (Chapter 9) |
 | `make clean` | remove the build directory |
 
@@ -147,10 +148,11 @@ The disk image has a GPT with two partitions:
 1. **The EFI system partition** (FAT32, 64 MiB by default) holds the
    loader as `EFI/BOOT/BOOTX64.EFI`, the kernel as `inix/inix`, and the
    initrd as `inix/initrd.tar`.  It is mounted at `/boot`.
-2. **The root partition** (ext4 by default, 128 MiB) is the root file
+2. **The root partition** (ext4 by default, 256 MiB) is the root file
    system: all of `build/destdir`, a home directory for each user
    from uid 1000 up, `var`, `local` (the ports' packages), and a copy
-   of the source tree in `src`.
+   of the source tree in `src`.  `var/db/sysupgrade` records the
+   release installed, for `sysupgrade` to upgrade from.
 
 The initrd holds only what reaches the root: the console, the VFS,
 the PCI server, the disk drivers, ext2fs and fsck.ext2, and a shell

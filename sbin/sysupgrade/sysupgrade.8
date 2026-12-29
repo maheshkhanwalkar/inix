@@ -1,0 +1,55 @@
+.brief upgrades the system in place
+.usage sysupgrade [-n] source
+.args source
+sysupgrade installs a release of Inix over the running one: source is
+a directory, or an http(s) URL of one, with the sets the host's make
+dist makes: base.tgz (the system's commands, libraries, manuals and
+tests, and its /etc), boot.tgz (the loader, the kernel and the initrd),
+sysroot.tgz (the C library and headers that building on Inix uses),
+SHA256 and VERSION.
+	# sysupgrade https://example.org/inix/0.2.0
+	===> upgrading from 0.1.0 to 0.2.0
+	===> 214 files of the system changed
+	===> 3 files no longer in the system removed
+	  updated /etc/motd
+	  /boot/inix/inix (the old one: /boot/inix/inix.old)
+	  /boot/inix/initrd.tar (the old one: /boot/inix/initrd.tar.old)
+	===> the system is 0.2.0: reboot to run it
+It unpacks the sets in /var/sysupgrade, once they match SHA256, and
+then:
+.opt /bin, /lib, /sbin, /share, /tests
+Each file that changed is copied in beside the old one and renamed
+over it, so that what runs keeps the old one until it exits.  What the
+last release had and this one does not is removed.
+.opt /etc
+Merged: a file not changed since the last release (its copy in
+/var/db/sysupgrade/etc) is replaced; one changed here but not in the
+release stays; one changed in both stays too, with the release's
+beside it as file.new, to merge by hand (sysupgrade names each).
+.opt /local/sysroot
+Where the sysroot is installed (devel/llvm's, for building on Inix,
+as port(1) does), the release's: the package inix-sysroot, which
+replaces the one there as port installs a package.  Elsewhere it is
+not fetched.
+.opt /boot
+The new loader, kernel and initrd, each old one kept as .old.  If the
+new kernel does not boot, boot the old one: in loader.conf(5),
+kernel=inix.old and initrd=initrd.tar.old.
+.opt -n
+Say what would change, and change nothing.
+
+The rest of /local, /src, the homes and /var are not touched: port(1)
+upgrades the ports (port sync, then port upgrade).  The release's version, file
+list and /etc are kept in /var/db/sysupgrade for the next upgrade.
+Unpacking needs room on the root for the sets (about 40 MiB); it says
+so if there is not.  Stopped part way, by an error, it says so: run it
+again, and it finishes, installing only what still differs.  Root's.
+
+SHA256 shows that the sets came whole, not who made them (it comes from
+the same place): fetch a release by https, from a site you trust, or
+copy it from your own build.
+.sh FILES
+	/var/sysupgrade             the sets, while upgrading
+	/var/db/sysupgrade/version  the release installed
+	/var/db/sysupgrade/etc      its /etc, as it came
+.see loader.conf(5) port(1) uname(1)

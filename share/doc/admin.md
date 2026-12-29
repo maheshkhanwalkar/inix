@@ -18,7 +18,8 @@ After reading this chapter, you will know:
 - how to schedule jobs with `cron`;
 - how the clock is kept, and how to set the time zone;
 - how to change the keymap and resource limits;
-- how to get a core file of a program that crashes, for a debugger.
+- how to get a core file of a program that crashes, for a debugger;
+- how to upgrade the system to a new release in place.
 
 Before reading this chapter, you should know how to log in and use the
 shell (Chapter 4).  Most commands here need root, so run them as root
@@ -34,7 +35,7 @@ files with `vi`; changes survive reboots.
 | `/etc/rc` | what runs at boot, after the system servers | Section 5.3 |
 | `/etc/fstab` | the file systems checked and mounted at boot | fstab(5), Section 6.6 |
 | `/etc/svc.conf` | the daemons started at boot and kept running | svc.conf(5), Section 5.3.1 |
-| `/boot/inix/loader.conf` | the root file system's device, if not the boot disk's second partition | loader.conf(5) |
+| `/boot/inix/loader.conf` | the root file system's device, if not the boot disk's second partition; the kernel to boot | loader.conf(5) |
 | `/etc/passwd`, `/etc/group` | users and groups | passwd(5), group(5) |
 | `/etc/shadow` | password hashes (root only, mode 600) | passwd(5) |
 | `/etc/sudoers` | who may run what with `sudo` | sudoers(5) |
@@ -326,7 +327,44 @@ How it works: the kernel freezes the dying process instead of ending
 it and tells `coredumpd`, which reads its memory and registers, writes
 the file, and then lets it die (coredumpd(8)).
 
-## 5.12. Shutting down
+## 5.12. Upgrading the system
+
+A release of Inix is a directory of sets, which `make dist` makes on
+the host (in `build/dist`): `base.tgz` (the commands, libraries,
+manuals and tests, and `/etc`), `boot.tgz` (the loader, kernel and
+initrd), `sysroot.tgz` (the C library and headers that compiling on
+Inix uses), `VERSION` and `SHA256`.  `sysupgrade` installs one over the
+running system, from a directory or an http(s) URL, and a reboot
+finishes it:
+
+    # sysupgrade -n https://example.org/inix/0.2.0     (what would change)
+    # sysupgrade https://example.org/inix/0.2.0
+    ===> upgrading from 0.1.0 to 0.2.0
+    ===> 214 files of the system changed
+    ...
+    sysupgrade: /etc/motd was changed here and in the release: merge /etc/motd.new into it by hand
+    ===> the system is 0.2.0: reboot to run it
+    # reboot
+
+Each changed file is renamed over the old one, so programs running
+keep theirs until they exit.  `/etc` is merged against the last
+release's copy of it (in `/var/db/sysupgrade`): files you have not
+changed are replaced, files you changed are kept, and where the release
+changed one you changed too, its version is left beside yours as
+`file.new`.  The old kernel and initrd stay in `/boot/inix` as
+`inix.old` and `initrd.tar.old`; if the new kernel does not boot, put
+`kernel=inix.old` and `initrd=initrd.tar.old` in
+`/boot/inix/loader.conf` (from another system, or the firmware's
+shell) and boot the old one.  `uname -r` shows the release running.
+
+Where the compiler is installed (Section 9.5), the sysroot in
+`/local/sysroot` is replaced with the release's, so that programs
+built on Inix see the new C library.  The rest of `/local`, `/src`,
+the homes and `/var` are left alone.  The ports are
+upgraded with `port` (Section 9.7): `port sync`, then `port upgrade`.
+See sysupgrade(8).
+
+## 5.13. Shutting down
 
 `shutdown -p` (or `poweroff`) powers the machine off, `shutdown -r`
 (or `reboot`) restarts it, and `shutdown -h` halts it.  Each asks

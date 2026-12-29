@@ -197,17 +197,17 @@ $ fsck -p; echo status $?
 
 == the boot disk on SATA (ahci), the test disk on NVMe (nvme) [amd64]
 $ lsblk
-^boot +194 .* QEMU HARDDISK
+^boot +322 .* QEMU HARDDISK
 ^nvme0n1 +35 .* QEMU NVMe Ctrl
-^sd0 +194 .* QEMU HARDDISK
+^sd0 +322 .* QEMU HARDDISK
 $ mount -t msdosfs blk/nvme0n1p1 /mnt && cat /mnt/hello.txt && echo on nvme > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
 ^on nvme$
 
 == the boot disk on NVMe (nvme), the test disk on SATA (ahci) [arm64]
 $ lsblk
-^boot +194 .* QEMU NVMe Ctrl
-^nvme0n1 +194 .* QEMU NVMe Ctrl
+^boot +322 .* QEMU NVMe Ctrl
+^nvme0n1 +322 .* QEMU NVMe Ctrl
 ^sd0 +35 .* QEMU HARDDISK
 $ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
@@ -758,6 +758,56 @@ $ port outdated; port sync /tmp/tree.tgz
 $ exit
 $ port sync /tmp/tree.tgz > /dev/null 2>&1; rm -rf /tmp/t /tmp/tree.tgz /tmp/new.tgz /local/var/db/pkg/lua /local/var/db/pkg/gone; port outdated
 ^The installed packages are up to date\.$
+
+== sysupgrade: a release's sets installed in place, /etc merged (90 s)
+# (a release made of the system's own files, as make dist makes one:
+# with a test file added and one dropped, /etc/motd and /etc/timed.conf
+# changed, and the initrd grown; here, crontab and timed.conf were
+# changed by hand)
+$ cd / && mkdir -p /tmp/rel/b /tmp/rel/k/inix /tmp/rel/k/EFI/BOOT && tar cf - $(cat /var/db/sysupgrade/base.list) etc | (cd /tmp/rel/b && tar xf -); cd
+$ cd /tmp/rel && echo added > b/tests/added && echo '# new' >> b/etc/motd && echo '# new' >> b/etc/timed.conf && echo 'new=1' > b/etc/new.conf && cp /boot/inix/inix /boot/inix/initrd.tar k/inix/ && cp /boot/EFI/BOOT/* k/EFI/BOOT/ && dd if=/dev/zero bs=512 count=2 >> k/inix/initrd.tar 2>/dev/null && (cd b && tar cf - *) | gzip > base.tgz && (cd k && tar cf - *) | gzip > boot.tgz && cksum -a sha256 base.tgz boot.tgz > SHA256 && echo 9.9.9 > VERSION && mkdir rel && mv base.tgz boot.tgz SHA256 VERSION rel/; cd
+$ echo dropped > /tests/dropped && echo tests/dropped >> /var/db/sysupgrade/base.list && echo '# mine' >> /etc/crontab && echo '# mine' >> /etc/timed.conf
+$ sysupgrade -n /tmp/rel/rel | grep -v '^would: install_file'; cat /var/db/sysupgrade/version; ls /tests/added /etc/new.conf
+^===> upgrading from [0-9.]+ to 9\.9\.9$
+^===> 1 files of the system changed$
+^would: rm -f /tests/dropped$
+^===> 1 files no longer in the system removed$
+^  updated /etc/motd$
+^  added /etc/new\.conf$
+^would: cp /boot/inix/initrd\.tar /boot/inix/initrd\.tar\.old$
+^===> nothing was changed \(-n\)$
+^[0-9.]+$
+No such file
+$ sysupgrade /tmp/rel/rel; echo status $?
+^===> upgrading from [0-9.]+ to 9\.9\.9$
+^===> 1 files of the system changed$
+^===> 1 files no longer in the system removed$
+^  updated /etc/motd$
+^  added /etc/new\.conf$
+^  /boot/inix/initrd\.tar \(the old one: /boot/inix/initrd\.tar\.old\)$
+^sysupgrade: /etc/timed\.conf was changed here and in the release: merge /etc/timed\.conf\.new into it by hand$
+^===> the system is 9\.9\.9: reboot to run it$
+^status 0$
+$ cat /tests/added; ls /tests/dropped; for f in /etc/motd /etc/crontab /etc/timed.conf /etc/timed.conf.new; do tail -n 1 $f; done; cat /var/db/sysupgrade/version; ls /var/sysupgrade
+^added$
+No such file
+^# new$
+^# mine$
+^# mine$
+^# new$
+^9\.9\.9$
+No such file
+# (the same again changes nothing; a damaged set, or a user, nothing at all)
+$ sysupgrade /tmp/rel/rel | grep changed
+^===> 0 files of the system changed$
+$ echo x >> /tmp/rel/rel/boot.tgz; sysupgrade /tmp/rel/rel; echo status $?
+^sysupgrade: boot\.tgz is damaged: its digest is not SHA256's$
+^status 1$
+$ su user
+$ sysupgrade /tmp/rel/rel
+^sysupgrade: only root may upgrade the system$
+$ exit
+$ mv /etc/timed.conf.new /etc/timed.conf; rm -rf /tmp/rel /etc/new.conf /tests/added; rm -f /boot/inix/*.old
 
 == more (not to a terminal: a copy)
 $ echo one >/tmp/m1; echo two >/tmp/m2; more /tmp/m1 | cat; more /tmp/m1 /tmp/m2 | grep -c '^/tmp/m'

@@ -11,12 +11,13 @@ config IMAGE_ESP_MB
 config IMAGE_ROOT_MB
 	int "root partition size (MiB)"
 	range 64 65536
-	default 128
+	default 256
 	help
 	  The second partition: the root file system, with the system
 	  (all but what the initrd starts it with), its configuration,
 	  the users' homes, the ports in /local and a copy of the
-	  system's source code in /src.
+	  system's source code in /src.  sysupgrade(8) wants room for
+	  a release unpacked beside the system (about 40 MiB).
 
 config IMAGE_ROOT_FS
 	string "root partition file system (ext2, ext3 or ext4)"

@@ -64,3 +64,13 @@ sbin/coredumpd_SRCS := sbin/coredumpd/coredumpd.c
 PROGS += sbin/svcd sbin/svc
 sbin/svcd_SRCS := sbin/svcd/svcd.c
 sbin/svc_SRCS := sbin/svc/svc.c
+
+# Commands that are shell scripts (sbin/NAME/NAME.sh), installed as they
+# are: sysupgrade upgrades the system from make dist's sets.
+SBIN_SCRIPTS := sysupgrade
+define sbin-script
+$(DESTDIR)/sbin/$(1): sbin/$(1)/$(1).sh
+	@mkdir -p $$(dir $$@)
+	$(Q)cp $$< $$@ && chmod 755 $$@
+endef
+$(foreach s,$(SBIN_SCRIPTS),$(eval $(call sbin-script,$(s))))

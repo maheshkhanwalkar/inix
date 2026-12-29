@@ -114,7 +114,8 @@ $(DESTDIR)/$$($(1)_DEST): $(O)/user/$(1)/$(notdir $(1))
 INSTALLED += $(DESTDIR)/$$($(1)_DEST)
 endef
 INSTALLED := $(addprefix $(DESTDIR)/tests/,$(TEST_SCRIPTS) $(TEST_DATA) $(TEST_DYN)) \
-	     $(addprefix $(DESTDIR)/bin/,$(BIN_SCRIPTS))
+	     $(addprefix $(DESTDIR)/bin/,$(BIN_SCRIPTS)) \
+	     $(addprefix $(DESTDIR)/sbin/,$(SBIN_SCRIPTS))
 $(foreach p,$(PROGS),$(eval $(call user-prog,$(p))))
 
 # The shared C library, which is the dynamic linker as well: programs

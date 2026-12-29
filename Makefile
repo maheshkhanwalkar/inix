@@ -6,6 +6,7 @@
 #   make                build everything
 #   make run            boot the disk image in QEMU
 #   make sdk            the SDK, to build other programs for Inix
+#   make dist           a release's sets, for sysupgrade(8), in O/dist
 #   make port P=lang/lua    a port's package (ports/README.md)
 #   make clean          remove the build directory
 #

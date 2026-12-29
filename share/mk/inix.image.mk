@@ -5,7 +5,7 @@ ESP_DIR  := $(O)/esp
 ROOT_DIR := $(O)/root
 IMAGE    := $(O)/disk.img
 ESP_MIB  := $(or $(CONFIG_IMAGE_ESP_MB),64)
-ROOT_MIB := $(or $(CONFIG_IMAGE_ROOT_MB),128)
+ROOT_MIB := $(or $(CONFIG_IMAGE_ROOT_MB),256)
 # (Building ports on Inix wants room: LLVM, and the builds in /tmp.)
 ifeq ($(CONFIG_IMAGE_PORTS_BUILD),y)
 ROOT_MIB := $(shell [ $(ROOT_MIB) -lt 1024 ] && echo 1024 || echo $(ROOT_MIB))
@@ -19,8 +19,14 @@ endif
 # syslogd, var/cron for cron, var/crash for cores (coredumpd), var/run
 # for programs' sockets
 # (wpa_supplicant's), and in /local the packages of CONFIG_IMAGE_PORTS.
-# Everything on it is root's except the homes.
+# Everything on it is root's except the homes.  var/db/sysupgrade has
+# what sysupgrade(8) wants of the release installed: its version, its
+# files and its /etc, as they came.
 SRC_DIRS := Kconfig Makefile bin common drivers etc include lib ports sbin servers share sys tools
+INIX_VERSION := $(shell sed -n 's/^\#define INIX_VERSION "\(.*\)"/\1/p' sys/sys/version.h)
+# The directories of DESTDIR that are the system's, which sysupgrade
+# replaces (and etc, which it merges).
+BASE_DIRS := bin lib sbin share tests
 
 $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 		$(foreach p,$(IMAGE_PORTS),$(call port-stamp,$(p)))
@@ -34,6 +40,11 @@ $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 	$(Q)mkdir -p $(ROOT_DIR)/src $(ROOT_DIR)/var/log $(ROOT_DIR)/var/cron/tabs \
 		$(ROOT_DIR)/var/run $(ROOT_DIR)/var/crash
 	$(Q)cp -r $(SRC_DIRS) $(ROOT_DIR)/src/
+	$(Q)mkdir -p $(ROOT_DIR)/var/db/sysupgrade
+	$(Q)cp -a $(DESTDIR)/etc $(ROOT_DIR)/var/db/sysupgrade/etc
+	$(Q)(cd $(DESTDIR) && find $(BASE_DIRS) ! -type d | LC_ALL=C sort) \
+		> $(ROOT_DIR)/var/db/sysupgrade/base.list
+	$(Q)echo $(INIX_VERSION) > $(ROOT_DIR)/var/db/sysupgrade/version
 	$(Q)chmod 700 $(ROOT_DIR)/root
 	$(Q)chmod 1777 $(ROOT_DIR)/tmp
 	$(Q)chmod 700 $(ROOT_DIR)/var/cron/tabs
@@ -79,6 +90,27 @@ QEMU_GPU_TEST_DEVICES = -device virtio-gpu$(if $(QEMU_GL_RENDERNODE),-gl)-pci,id
 comma := ,
 QEMU_TEST_DISPLAY = $(if $(QEMU_GL_RENDERNODE),-display egl-headless$(comma)rendernode=$(QEMU_GL_RENDERNODE),-display none)
 TEST_FEATURES = $(if $(QEMU_GL_RENDERNODE),gl)
+
+# A release's sets, for sysupgrade(8): base.tgz (the system's files
+# and /etc), boot.tgz (the ESP's), sysroot.tgz (devel/sysroot's
+# package: the C library and headers that building on Inix uses, made
+# with the SDK), VERSION, and SHA256 of the sets.  (The sysroot is
+# packaged again each time: its name has the version in it, which the
+# port's stamp does not follow.)
+DIST_DIR := $(O)/dist
+DIST_TAR := tar --owner=0 --group=0 --numeric-owner --format=pax --sort=name
+DIST_SETS := base.tgz boot.tgz sysroot.tgz
+.PHONY: dist
+dist: $(IMAGE) $(SDK_FILES)
+	$(Q)$(PORT_SH) -f package devel/sysroot
+	@echo "  DIST    $(DIST_DIR)"
+	$(Q)rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR)
+	$(Q)(cd $(DESTDIR) && $(DIST_TAR) -cf - $(BASE_DIRS) etc) | gzip -9n > $(DIST_DIR)/base.tgz
+	$(Q)(cd $(ESP_DIR) && $(DIST_TAR) -cf - EFI inix) | gzip -9n > $(DIST_DIR)/boot.tgz
+	$(Q)cp $(PORTS_PKGDIR)/inix-sysroot-$(INIX_VERSION).tgz $(DIST_DIR)/sysroot.tgz
+	$(Q)echo $(INIX_VERSION) > $(DIST_DIR)/VERSION
+	$(Q)cd $(DIST_DIR) && for f in $(DIST_SETS); do \
+		echo "SHA256 ($$f) = $$(sha256sum $$f | cut -d ' ' -f 1)"; done > SHA256
 
 .PHONY: image run test
 image: $(IMAGE)

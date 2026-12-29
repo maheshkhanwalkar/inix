@@ -394,3 +394,20 @@ $ export MASTER_SITE_OVERRIDE=http://10.0.2.2:8800/; port upgrade > /tmp/up.log 
 ^The installed packages are up to date\.$
 $ port sync 2>&1 | head -n 1; cp /tmp/port.conf /etc/port.conf; rm -rf /tmp/pr /tmp/port.conf
 ^===> fetching file:///tmp/pr \(main\)$
+
+# sysupgrade puts a release's sysroot in place of the one installed
+# (the C library that clang on Inix builds with): here a release made
+# of the system's own files, with a header added to its sysroot.
+== sysupgrade: the sysroot, where it is installed (300 s)
+$ cd / && mkdir -p /tmp/rel/b /tmp/rel/k/inix /tmp/rel/k/EFI/BOOT /tmp/rel/s && tar cf - $(cat /var/db/sysupgrade/base.list) etc | (cd /tmp/rel/b && tar xf -); cp /boot/inix/inix /boot/inix/initrd.tar /tmp/rel/k/inix/; cp /boot/EFI/BOOT/* /tmp/rel/k/EFI/BOOT/; cd
+$ db=/local/var/db/pkg/inix-sysroot; cd /local && tar cf - $(sed 's/^[a-z]* [^ ]* //' $db/+CONTENTS) | (cd /tmp/rel/s && tar xf -); cd; echo '#define SYSROOT_ADDED 42' > /tmp/rel/s/sysroot/usr/include/sysroot_added.h; sed 's/^version .*/version 9.9.9/' $db/+MANIFEST > /tmp/rel/s/+MANIFEST; (cat $db/+CONTENTS; echo 'file 0 sysroot/usr/include/sysroot_added.h') > /tmp/rel/s/+CONTENTS
+$ cd /tmp/rel && (cd s && tar cf - +MANIFEST +CONTENTS $(ls | grep -v '^+')) | gzip > sysroot.tgz && (cd b && tar cf - *) | gzip > base.tgz && (cd k && tar cf - *) | gzip > boot.tgz && cksum -a sha256 base.tgz boot.tgz sysroot.tgz > SHA256 && echo 9.9.9 > VERSION && mkdir rel && mv base.tgz boot.tgz sysroot.tgz SHA256 VERSION rel/; cd
+$ sysupgrade /tmp/rel/rel | grep -e sysroot -e 'the system is'
+^  /local/sysroot, the C library for building on Inix \([0-9.]+ to 9\.9\.9\)$
+^===> the system is 9\.9\.9: reboot to run it$
+$ port installed | grep sysroot; echo '#include <sysroot_added.h>' > /tmp/a.c; echo 'int main(void) { return SYSROOT_ADDED; }' >> /tmp/a.c; cc -o /tmp/a /tmp/a.c && /tmp/a; echo status $?
+^inix-sysroot +9\.9\.9$
+^status 42$
+$ sysupgrade /tmp/rel/rel | grep -c sysroot; rm -rf /tmp/rel /tmp/a /tmp/a.c
+^0$
+
