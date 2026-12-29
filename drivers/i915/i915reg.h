@@ -89,6 +89,19 @@
 #define  WM_BLOCKS(n)           ((uint32_t)(n))
 /* (A *_BUF_CFG: its last block <<16 | its first, of the display's buffer.) */
 
+/* DisplayPort's AUX channel, each DDI's (aux.c). */
+#define DP_AUX_CH_CTL(port)     (0x64010 + (port) * 0x100)
+#define  AUX_SEND_BUSY          (1u << 31)      /* set: send; clear: done */
+#define  AUX_DONE               (1u << 30)      /* (written 1 to clear, as the errors) */
+#define  AUX_TIME_OUT_ERROR     (1u << 28)
+#define  AUX_TIME_OUT_MAX       (3u << 26)      /* 1.6 ms */
+#define  AUX_RECEIVE_ERROR      (1u << 25)
+#define  AUX_MESSAGE_SIZE(n)    ((uint32_t)(n) << 20)
+#define  AUX_MESSAGE_SIZE_GOT(v) (((v) >> 20) & 0x1f)
+#define  AUX_FW_SYNC_PULSE(n)   ((uint32_t)((n) - 1) << 5)
+#define  AUX_SYNC_PULSE(n)      ((uint32_t)((n) - 1))
+#define DP_AUX_CH_DATA(port, i) (0x64014 + (port) * 0x100 + (i) * 4)
+
 /* Interrupts: the master switch, and each pipe's (the vertical blank). */
 #define MASTER_IRQ              0x44200
 #define  MASTER_IRQ_ENABLE      (1u << 31)
@@ -107,6 +120,8 @@
 #define  DDI_BUF_ENABLE         (1u << 31)
 #define PP_STATUS               0xc7200         /* the panel's power (in the PCH) */
 #define  PP_ON                  (1u << 31)
+#define BLC_PWM_PCH_CTL1        0xc8250         /* the backlight's PWM (in the PCH) */
+#define  BLC_PWM_PCH_ENABLE     (1u << 31)
 #define BLC_PWM_PCH_CTL2        0xc8254         /* the backlight: period <<16 | duty */
 
 /* A global GTT entry (8 bytes): the page's address, and present. */

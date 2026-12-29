@@ -32,7 +32,7 @@ drivers/iwm_SRCS := drivers/iwm/iwm.c drivers/iwm/trans.c drivers/iwm/fw.c drive
 drivers/iwm_DEST := sbin/iwm
 drivers/iwm_LIBS := libpci
 
-drivers/i915_SRCS := drivers/i915/i915.c drivers/i915/info.c
+drivers/i915_SRCS := drivers/i915/i915.c drivers/i915/info.c drivers/i915/aux.c drivers/i915/vbt.c
 drivers/i915_DEST := sbin/i915
 drivers/i915_LIBS := libdrmsrv libfs libpci
 

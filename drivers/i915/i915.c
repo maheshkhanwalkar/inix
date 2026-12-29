@@ -49,6 +49,7 @@ volatile uint8_t *i915_regs;
 uint64_t i915_regs_size;
 
 static int dma_res;                     /* our PCI function's device resource */
+static struct vbt vbt;                  /* the board's wiring */
 static int panel = -1;                  /* the pipe feeding the panel */
 static struct drm_crtc *crtc;
 
@@ -446,6 +447,57 @@ static void edp_mode(struct drm_mode_modeinfo *m)
 	snprintf(m->name, sizeof(m->name), "%ux%u", m->hdisplay, m->vdisplay);
 }
 
+/*
+ * The panel's EDID, over its port's AUX channel: its size, and its
+ * "EDID" property.  Of its modes, the one the panel is in, as the EDID
+ * has it (the clock to 10 kHz, which the link's M/N gives roughly), as
+ * modes are not set yet; if it has none like it, the firmware's.
+ */
+static void panel_edid(struct drm_connector *c, int port)
+{
+	uint8_t edid[256];
+	struct drm_mode_modeinfo fwmode = c->modes[0];
+	int n = dp_edid(port, edid, sizeof(edid));
+	if (n < 128 || drm_connector_edid(c, edid, n) < 0) {
+		syslog(LOG_WARNING, "card0: the panel's EDID: %s", n < 0 ? strerror(-n) :
+		       "not one");
+		return;
+	}
+	for (unsigned i = 0; i < c->nmodes; i++) {
+		const struct drm_mode_modeinfo *m = &c->modes[i];
+		if (m->hdisplay == fwmode.hdisplay && m->vdisplay == fwmode.vdisplay &&
+		    m->htotal == fwmode.htotal && m->vtotal == fwmode.vtotal &&
+		    m->clock * 200 / fwmode.clock >= 199 && m->clock * 200 / fwmode.clock <= 201) {
+			fwmode = *m;
+			break;
+		}
+	}
+	fwmode.type |= DRM_MODE_TYPE_PREFERRED;
+	c->modes[0] = fwmode;
+	c->nmodes = 1;
+}
+
+/*
+ * The panel's backlight: the PCH's PWM, as the firmware set it up (its
+ * period, in the PCH's clock's ticks), its duty the brightness.  The
+ * dimmest is a tick on, not off: a panel's backlight off is black.
+ */
+static int backlight(struct drm_connector *c, bool set, uint32_t *level, uint32_t *max)
+{
+	(void)c;
+	uint32_t ctl2 = rd(BLC_PWM_PCH_CTL2), period = ctl2 >> 16;
+	if (!(rd(BLC_PWM_PCH_CTL1) & BLC_PWM_PCH_ENABLE) || period < 2)
+		return -ENODEV;
+	if (set) {
+		uint32_t duty = *level > period - 1 ? period : *level + 1;
+		wr(BLC_PWM_PCH_CTL2, period << 16 | duty);
+		ctl2 = rd(BLC_PWM_PCH_CTL2);
+	}
+	*max = period - 1;
+	*level = (ctl2 & 0xffff) ? (ctl2 & 0xffff) - 1 : 0;
+	return 0;
+}
+
 /* ------------------------------------------------------------- serving */
 
 /* Told to end: the firmware's framebuffer shown again (the console's), and out. */
@@ -479,6 +531,7 @@ static struct drm_driver driver = {
 	.cursor_width = CURSOR_SIZE, .cursor_height = CURSOR_SIZE,
 	.cursor_set = cursor_set,
 	.cursor_move = cursor_move,
+	.backlight = backlight,
 	.notify = notify,
 };
 
@@ -536,6 +589,16 @@ static int serve(void)
 	if (space > GTT_MAX_PIECES * GTT_PIECE)
 		space = GTT_MAX_PIECES * GTT_PIECE;
 	gtt_pieces = space > GTT_START ? (space - GTT_START) / GTT_PIECE : 0;
+	static uint8_t vbt_buf[60 * 1024];
+	long vlen = pci_vbt(&i915_dev, vbt_buf, sizeof(vbt_buf));
+	if (vlen < 0 || vbt_parse(vbt_buf, vlen, &vbt) < 0)
+		syslog(LOG_WARNING, "card0: no VBT (the board's wiring): %s; only the panel",
+		       vlen < 0 ? strerror(-vlen) : "not one");
+	for (unsigned i = 0; i < vbt.nports; i++) {
+		char s[96];
+		vbt_port_string(&vbt.ports[i], s, sizeof(s));
+		syslog(LOG_INFO, "card0: %s", s);
+	}
 	pci_write16(&i915_dev, PCI_COMMAND,
 		    pci_read16(&i915_dev, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
 	dma_res = pci_dma_resource(&i915_dev);
@@ -573,6 +636,7 @@ static int serve(void)
 	conn->connected = true;
 	edp_mode(&conn->modes[0]);
 	conn->nmodes = 1;
+	panel_edid(conn, DDI_FUNC_PORT(rd(TRANS_DDI_FUNC_CTL_EDP)));
 
 	struct sigaction sa = { .sa_handler = ended };
 	sigaction(SIGTERM, &sa, NULL);

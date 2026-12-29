@@ -5,6 +5,7 @@
 #define _I915_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <inix/pci.h>
 
@@ -41,6 +42,55 @@ void i915_stolen(uint32_t *base, uint64_t *size, uint64_t *gtt_size);
 
 /* The pipe that feeds the eDP transcoder, -1 if it is off. */
 int i915_edp_pipe(void);
+
+/*
+ * DisplayPort's AUX channel (aux.c), of DDI port (0: A): a request,
+ * DP_AUX_NATIVE (the DPCD's) or not (I2C's, DP_AUX_I2C_MOT to keep the
+ * bus), DP_AUX_READ or not; at most 16 bytes.  The bytes done, or
+ * -errno (-ENXIO: refused, -ETIMEDOUT: nobody answers).
+ */
+#define DP_AUX_NATIVE   0x8
+#define DP_AUX_I2C_MOT  0x4
+#define DP_AUX_READ     0x1
+int dp_aux(int port, unsigned cmd, uint32_t addr, void *buf, size_t len);
+int dp_dpcd_read(int port, uint32_t addr, void *buf, size_t len);
+int dp_dpcd_write(int port, uint32_t addr, const void *buf, size_t len);
+/* The display's EDID (at most max bytes, of 256): its length, or -errno. */
+int dp_edid(int port, uint8_t *edid, size_t max);
+
+/* The board's wiring, from the VBT (vbt.c). */
+#define VBT_MAX_PORTS   8
+
+struct vbt_port {
+	int ddi;                        /* 0: DDI A */
+	bool edp, dp, hdmi;             /* what it carries */
+	bool typec, lspcon;             /* a USB-C port's; HDMI 2.0 by a DP converter */
+	bool lane_reversal;
+	uint8_t aux;                    /* its AUX channel: 0x40 A, 0x10 B, 0x20 C, 0x30 D */
+	uint8_t ddc_pin;                /* HDMI's I2C (GMBUS) pins */
+	uint8_t hdmi_level_shift;       /* its signal's level, an entry of the DDI's table */
+};
+
+struct vbt_power {                      /* the panel's power sequence, in 100 us */
+	uint16_t t1_t3, t8, t9, t10, t11_t12;
+};
+
+struct vbt {
+	int version;
+	unsigned nports;
+	struct vbt_port ports[VBT_MAX_PORTS];
+	int panel_type;                 /* -1: not said */
+	bool have_edp_power;
+	struct vbt_power edp_power;
+	uint16_t pwm_hz;                /* the backlight's (0: not said) */
+	uint8_t min_brightness;         /* of 255 */
+	bool pwm_active_low;
+};
+
+/* The VBT pci_vbt gave: 0, or -EINVAL if it is not one. */
+int vbt_parse(const void *buf, size_t len, struct vbt *v);
+/* A port's description, for messages: "DDI B: DP, HDMI (AUX B, USB-C)". */
+void vbt_port_string(const struct vbt_port *p, char *buf, size_t len);
 
 /* What the GPU is and what the firmware left on the display (i915 -i). */
 int i915_info(void);

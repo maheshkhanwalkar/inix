@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <inix/drmsrv.h>
 #include <inix/pci.h>
 #include <inix/sys.h>
 #include "i915.h"
@@ -110,6 +112,34 @@ static void timings(const char *what, uint32_t h, uint32_t v)
 	       ((h >> 16) & 0x1fff) + 1, ((v >> 16) & 0x1fff) + 1);
 }
 
+/* The panel: what its DPCD says it can do, and its EDID (over AUX: reads only). */
+static void panel(int port)
+{
+	static const char *const rates[] = { [0x06] = "1.62", [0x0a] = "2.7", [0x14] = "5.4",
+					     [0x1e] = "8.1" };
+	uint8_t dpcd[16], edid[256];
+	struct drm_edid e;
+	int n = dp_dpcd_read(port, 0, dpcd, sizeof(dpcd));
+	if (n < 0) {
+		printf("eDP AUX: %s\n", strerror(-n));
+		return;
+	}
+	printf("eDP DPCD: %u.%u, %u lanes at %s Gb/s at most%s\n", dpcd[0] >> 4, dpcd[0] & 0xf,
+	       dpcd[2] & 0x1f, dpcd[1] < sizeof(rates) / sizeof(rates[0]) && rates[dpcd[1]] ?
+	       rates[dpcd[1]] : "?", dpcd[0x0d] & 0x08 ? ", its own display controls (AUX)" : "");
+	if ((n = dp_edid(port, edid, sizeof(edid))) < 0 || drm_edid_parse(edid, n, &e) < 0) {
+		printf("EDID: %s\n", n < 0 ? strerror(-n) : "not one");
+		return;
+	}
+	printf("EDID: %s %04x%s%s, %ux%u mm, %u modes:", e.maker, e.product,
+	       e.name[0] ? " " : "", e.name, e.mm_width, e.mm_height, e.nmodes);
+	for (unsigned i = 0; i < e.nmodes; i++)
+		printf(" %ux%u@%u (%u kHz)%s", e.modes[i].hdisplay, e.modes[i].vdisplay,
+		       e.modes[i].vrefresh, e.modes[i].clock,
+		       e.modes[i].type & DRM_MODE_TYPE_PREFERRED ? "*" : "");
+	printf("\n");
+}
+
 static void display(void)
 {
 	/* The built-in panel: the eDP transcoder, and the pipe feeding it. */
@@ -150,6 +180,33 @@ static void display(void)
 	       rd(PP_STATUS) & PP_ON ? "on" : "off", rd(BLC_PWM_PCH_CTL2) & 0xffff,
 	       rd(BLC_PWM_PCH_CTL2) >> 16);
 	printf("power wells: 0x%08x\n", rd(PWR_WELL_CTL2));
+	if (edp_pipe >= 0)
+		panel(DDI_FUNC_PORT(edp));
+}
+
+/* The board's wiring, as the VBT says. */
+static void board(void)
+{
+	static uint8_t buf[60 * 1024];
+	struct vbt v;
+	long n = pci_vbt(&i915_dev, buf, sizeof(buf));
+	if (n < 0 || vbt_parse(buf, n, &v) < 0) {
+		printf("VBT: %s\n", n < 0 ? strerror(-n) : "not one");
+		return;
+	}
+	printf("VBT: version %d, %ld bytes, panel type %d\n", v.version, n, v.panel_type);
+	for (unsigned i = 0; i < v.nports; i++) {
+		char s[96];
+		vbt_port_string(&v.ports[i], s, sizeof(s));
+		printf("  %s\n", s);
+	}
+	if (v.have_edp_power)
+		printf("  panel power: T1+T3 %u us, T8 %u, T9 %u, T10 %u, T11+T12 %u\n",
+		       v.edp_power.t1_t3 * 100, v.edp_power.t8 * 100, v.edp_power.t9 * 100,
+		       v.edp_power.t10 * 100, v.edp_power.t11_t12 * 100);
+	if (v.pwm_hz)
+		printf("  backlight: PWM at %u Hz%s, at least %u of 255\n", v.pwm_hz,
+		       v.pwm_active_low ? ", active low" : "", v.min_brightness);
 }
 
 int i915_edp_pipe(void)
@@ -186,5 +243,6 @@ int i915_info(void)
 	printf("stolen memory: %llu MiB at 0x%x; GTT: %llu MiB of entries\n",
 	       (unsigned long long)stolen >> 20, base, (unsigned long long)gtt >> 20);
 	display();
+	board();
 	return 0;
 }

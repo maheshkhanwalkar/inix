@@ -78,6 +78,7 @@ functions (Chapter 13), and hands each function to one driver:
 | `PCI_DEVICE` | a `DEVRES_PCI` resource naming the function, for its DMA memory |
 | `PCI_RELEASE` | give it back |
 | `PCI_LIST` | every function there is, bridges too (which are never given out), and whether a driver has it: anyone's, through `/srv/pci` (`pciconf -l`) |
+| `PCI_VBT` | an Intel GPU's Video BIOS Table, which the firmware leaves in the GPU's OpRegion (at the address in its configuration register 0xfc): firmware's memory, which only the pci server may map |
 
 A driver may only touch the functions it found.  Each found function is
 a new badge with a generation, so a handle from before a release does
@@ -365,8 +366,20 @@ does the rest: the object ids, the clients and their GEM handles, the
 framebuffers (which go with the client that made them, turning off
 whatever shows them), the properties, the events a client reads (a
 page flip's), and the master, the one client that may set modes.  The
-first to open the card is the master, as on Linux, until it closes it
-or drops it; another may take it then (`SET_MASTER`).
+first to open the card for writing is the master, as on Linux, until
+it closes it or drops it; another may take it then (`SET_MASTER`).  A
+program opening it for reading only, to look (`display`), never is.
+
+**Outputs**: a driver that can read a display's EDID (its maker, name,
+size and modes) gives it to `drm_connector_edid`, which parses it
+(`drm_edid_parse`: the detailed timings, the established and standard
+ones, those of a CTA-861 extension, by VESA's DMT and CTA's tables or
+else CVT), sets the connector's modes, preferred first, and its size,
+and keeps it as the connector's `EDID` property (a blob: `GETPROPBLOB`).
+`display` lists the outputs so.  A built-in panel's backlight is Inix's
+own request, as Linux has it in `/sys` (`DRM_IOCTL_INIX_BACKLIGHT`:
+anyone may ask, root and the master may set it), through the driver's
+`backlight`; `backlight` sets it.
 
 **Vertical blanks**: each CRTC counts them while it is on.  A driver
 whose device interrupts at each says so (`drm_driver`'s `vblank_irq`)
@@ -427,7 +440,8 @@ machines (QEMU's `virtio-gpu-pci` and `virtio-vga`), its 2D part,
 through libvirtio (`lib/libvirtio`, `<inix/virtio.h>`: virtio's modern
 PCI transport and split virtqueues).  Each of the device's scanouts is
 a CRTC with a virtual encoder and connector, whose modes are the size
-of the host's window, then the usual smaller ones.  A buffer is also a
+of the host's window, then the usual smaller ones; its name and size
+are those of the EDID the host makes for it (`GET_EDID`).  A buffer is also a
 resource on the host, of the same size, whose memory ("backing") is
 the buffer's object.  The host does not see what is drawn there until
 it is told: showing a framebuffer is a copy of what changed into the
@@ -496,7 +510,16 @@ card.  It does not set modes yet: it offers the built-in panel in the
 mode the firmware lit it in (through a pipe, the eDP transcoder and
 DDI A), the timings read from the transcoder and the pixel clock from
 the link's rate and M/N, and shows buffers through the pipe's primary
-plane:
+plane.  It reads the panel's EDID over the DisplayPort AUX channel
+(`aux.c`: native and I2C-over-AUX transactions, the DPCD), for its name
+and size, and of the panel's modes offers the one the firmware set.
+The backlight is the PCH's PWM, as the firmware set it up: its period
+the most, its duty the brightness.  How the board is wired, which
+DDIs it has and what each carries (eDP, DisplayPort, HDMI) with its
+AUX channel and HDMI pins, the panel's power sequence and the
+backlight's frequency, are the VBT's (`vbt.c`, after Linux's
+`intel_vbt_defs.h`, MIT), which the pci server copies from the
+firmware's OpRegion (`PCI_VBT`):
 
 - buffers are DMA memory objects mapped write-combining
   (`memobj_create_wc`: the display does not look in the CPUs'
@@ -517,14 +540,15 @@ plane:
 
 `i915 -i` says what the GPU is and what is on the display (the stolen
 memory, the pipes, the plane's format, tiling, stride and surface, the
-display buffer's parts, the panel's power and backlight), writing
-nothing; `i915 -m dir` starts the driver by hand and mounts it.  What
-differs between generations (registers, the GTT's entries, the planes)
-is to be a row of its table of platforms, not code apart; QEMU has no
-Intel GPU, so each generation needs a machine to be tried on (Gen 9.5:
-a Kaby Lake laptop's UHD Graphics 620).  Not yet: setting modes, other
-outputs, the panel's size (EDID, over the DisplayPort AUX channel), the
-backlight, and the GPU's engines (3D, Mesa's iris).
+display buffer's parts, the panel's power and backlight, its DPCD and
+EDID, and the VBT's ports), writing nothing; `i915 -m dir` starts the
+driver by hand and mounts it.  What differs between generations
+(registers, the GTT's entries, the planes) is to be a row of its table
+of platforms, not code apart; QEMU has no Intel GPU, so each
+generation needs a machine to be tried on (Gen 9.5: a Kaby Lake
+laptop's UHD Graphics 620).  Not yet: setting modes, the other outputs
+(DisplayPort and HDMI, hotplug), and the GPU's engines (3D, Mesa's
+iris).
 
 ## 17.10. Writing a driver
 
