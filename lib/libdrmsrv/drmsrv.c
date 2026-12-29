@@ -41,6 +41,7 @@
 #include <inix/proto.h>
 #include <inix/server.h>
 #include <inix/sys.h>
+#include <inix/thread.h>
 #include <inix/sys/memobj.h>
 #include <inix/sys/ucred.h>
 
@@ -117,6 +118,7 @@ struct drm_crtc *drm_add_crtc(void)
 	c->index = ncrtcs;
 	c->primary.id = obj_add(DRM_MODE_OBJECT_PLANE, &c->primary);
 	c->primary.type = DRM_PLANE_TYPE_PRIMARY;
+	c->primary.home = c;
 	return crtcs[ncrtcs++] = c;
 }
 
@@ -343,6 +345,8 @@ static void event_add(struct drm_file *f, const void *ev, size_t len)
 	server_wake(&f->watchers, f->nevents ? EPOLLIN | EPOLLOUT : EPOLLOUT);
 }
 
+static void cursors_off(void);
+
 /* An event for each of the console's clients. */
 static void console_event(const void *ev, size_t len)
 {
@@ -355,6 +359,8 @@ static void console_event(const void *ev, size_t len)
 static void master_is(struct drm_file *m)
 {
 	bool was = master != NULL;
+	if (m != master)
+		cursors_off();          /* (the next master shows its own) */
 	master = m;
 	if (was != (m != NULL)) {
 		struct drm_inix_event_master ev = { { DRM_INIX_EVENT_MASTER, sizeof(ev) }, m != NULL, 0 };
@@ -368,11 +374,270 @@ void drm_hotplug(void)
 	console_event(&ev, sizeof(ev));
 }
 
+/* ------------------------------------------------------ vertical blanks */
+
+/*
+ * Each CRTC counts its vertical blanks while it is on.  A driver whose
+ * device interrupts at each calls drm_vblank; for the others they are
+ * the mode's, kept by the clock: the first when the mode is set, then
+ * one every frame (the mode's pixels, blanking too, at its clock).
+ *
+ * What waits for one is done at the first blank at or after the
+ * sequence it waits for: a page flip's completion (and its event),
+ * WAIT_VBLANK's and QUEUE_SEQUENCE's events, and a blocking WAIT_VBLANK
+ * (put aside, SERVER_DEFER, and answered then).  For blanks kept by the
+ * clock, a thread sleeps until the next one anything waits for, and has
+ * notify (d_notify) see to it, with the requests.
+ */
+enum wait_kind {
+	WAIT_FLIP,              /* a page flip, done (an event if it asked) */
+	WAIT_EVENT,             /* WAIT_VBLANK with _DRM_VBLANK_EVENT */
+	WAIT_SEQUENCE,          /* CRTC_QUEUE_SEQUENCE */
+	WAIT_BLOCK,             /* WAIT_VBLANK without: the request put aside */
+};
+
+struct vwait {
+	struct vwait *next;
+	enum wait_kind kind;
+	struct drm_file *file;
+	uint64_t seq;                   /* done at this blank */
+	uint64_t user_data;             /* (an event's) */
+	bool event;                     /* WAIT_FLIP: the client asked for one */
+	uint64_t token;                 /* WAIT_BLOCK: the request's */
+	uint32_t type;                  /* ... its type, for the answer */
+};
+
+/* A CRTC's own state, beside the driver's view of it (struct drm_crtc). */
+struct crtc_state {
+	uint64_t seq, ns;               /* the last blank: its number and time */
+	uint64_t base_seq, epoch;       /* by the clock: blank base_seq came at epoch, */
+	uint64_t period;                /* ... and one every period ns */
+	struct vwait *waits;
+	bool flip_pending;
+	struct drm_bo *cursor_bo;       /* the cursor shown (a reference), or NULL */
+	int32_t cursor_x, cursor_y;
+};
+
+static struct crtc_state cstate[MAX_OUTPUTS];
+
+static struct crtc_state *state(struct drm_crtc *c)
+{
+	return &cstate[c->index];
+}
+
+/* The blanks kept by the clock: where they are now. */
+static void vblank_update(struct drm_crtc *c)
+{
+	struct crtc_state *s = state(c);
+	if (drv->vblank_irq || !c->active)
+		return;
+	uint64_t n = (sys_clock() - s->epoch) / s->period;
+	s->seq = s->base_seq + n;
+	s->ns = s->epoch + n * s->period;
+}
+
+/* The mode was set: blanks from now, at its rate (the count goes on). */
+static void vblank_start(struct drm_crtc *c)
+{
+	struct crtc_state *s = state(c);
+	const struct drm_mode_modeinfo *m = &c->mode;
+	uint64_t frame = (uint64_t)m->htotal * m->vtotal;
+	s->period = m->clock && frame ? frame * 1000000 / m->clock : 16666667;
+	if (drv->vblank_irq)
+		return;
+	vblank_update(c);               /* (if it was on: where its count is) */
+	s->base_seq = s->seq + 1;
+	s->epoch = sys_clock();
+	s->seq = s->base_seq;
+	s->ns = s->epoch;
+}
+
+/* The thread that sleeps until the next blank something waits for. */
+static int tick_ep = -1;
+static uint64_t tick_at;                /* when it is to call notify (0: never; atomic) */
+
+static void ticker(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		uint64_t at = __atomic_load_n(&tick_at, __ATOMIC_ACQUIRE);
+		struct ipc_msg m = { 0 };
+		long r = at ? ipc_recv_until(tick_ep, at, &m) : ipc_recv(tick_ep, &m);
+		if (r == -ETIMEDOUT &&
+		    __atomic_compare_exchange_n(&tick_at, &at, 0, false, __ATOMIC_ACQ_REL,
+						__ATOMIC_ACQUIRE))
+			drm_notify();
+		/* (Notified: tick_at changed, look again.) */
+	}
+}
+
+/* Have notify called at ns, or before. */
+static void tick_arm(uint64_t ns)
+{
+	if (tick_ep < 0) {
+		if ((tick_ep = sys_endpoint_create()) < 0 || thread_create(ticker, NULL, 16384) < 0) {
+			syslog(LOG_ERR, "%s: no thread for vertical blanks", drv->name);
+			exit(1);
+		}
+	}
+	uint64_t at = __atomic_load_n(&tick_at, __ATOMIC_ACQUIRE);
+	if (at && at <= ns)
+		return;
+	__atomic_store_n(&tick_at, ns, __ATOMIC_RELEASE);
+	ipc_notify(tick_ep, 1);
+}
+
+static void vblank_event(struct drm_file *f, uint32_t type, uint64_t user_data,
+			 struct drm_crtc *c)
+{
+	struct crtc_state *s = state(c);
+	struct drm_event_vblank ev = {
+		.base = { type, sizeof(ev) },
+		.user_data = user_data,
+		.tv_sec = s->ns / 1000000000, .tv_usec = s->ns % 1000000000 / 1000,
+		.sequence = (uint32_t)s->seq,
+		.crtc_id = c->id,
+	};
+	event_add(f, &ev, sizeof(ev));
+}
+
+/* What w waited for has come (or the CRTC went off: as good as). */
+static void wait_done(struct drm_crtc *c, struct vwait *w)
+{
+	struct crtc_state *s = state(c);
+	switch (w->kind) {
+	case WAIT_FLIP:
+		s->flip_pending = false;
+		if (w->event)
+			vblank_event(w->file, DRM_EVENT_FLIP_COMPLETE, w->user_data, c);
+		break;
+	case WAIT_EVENT:
+		vblank_event(w->file, DRM_EVENT_VBLANK, w->user_data, c);
+		break;
+	case WAIT_SEQUENCE: {
+		struct drm_event_crtc_sequence ev = {
+			.base = { DRM_EVENT_CRTC_SEQUENCE, sizeof(ev) },
+			.user_data = w->user_data, .time_ns = s->ns, .sequence = s->seq,
+		};
+		event_add(w->file, &ev, sizeof(ev));
+		break;
+	}
+	case WAIT_BLOCK: {
+		union drm_wait_vblank r = { .reply = {
+			.type = w->type, .sequence = (uint32_t)s->seq,
+			.tval_sec = s->ns / 1000000000, .tval_usec = s->ns % 1000000000 / 1000,
+		} };
+		server_reply(w->token, 0, &r, sizeof(r));   /* (a caller gone: dropped) */
+		break;
+	}
+	}
+	free(w);
+}
+
+/* Do what waited for blanks that came; have the clock's next one seen to. */
+static void vblank_run(struct drm_crtc *c, bool all)
+{
+	struct crtc_state *s = state(c);
+	vblank_update(c);
+	uint64_t next = UINT64_MAX;
+	for (struct vwait **p = &s->waits; *p; ) {
+		struct vwait *w = *p;
+		if (all || w->seq <= s->seq) {
+			*p = w->next;
+			wait_done(c, w);
+			continue;
+		}
+		if (w->seq < next)
+			next = w->seq;
+		p = &w->next;
+	}
+	if (next != UINT64_MAX && !drv->vblank_irq)
+		tick_arm(s->epoch + (next - s->base_seq) * s->period);
+}
+
+/* Wait for blank seq on c (seen to at once if it has come). */
+static int vblank_wait(struct drm_crtc *c, struct vwait *tmpl)
+{
+	struct vwait *w = malloc(sizeof(*w));
+	if (!w)
+		return -ENOMEM;
+	*w = *tmpl;
+	w->next = state(c)->waits;
+	state(c)->waits = w;
+	vblank_run(c, false);
+	return 0;
+}
+
+void drm_vblank(struct drm_crtc *c, uint64_t ns)
+{
+	struct crtc_state *s = state(c);
+	s->seq++;
+	s->ns = ns;
+	vblank_run(c, false);
+}
+
+/* All the CRTCs' (notify: the clock's thread woke us). */
+static void vblank_run_all(void)
+{
+	for (unsigned i = 0; i < ncrtcs; i++)
+		if (cstate[i].waits)
+			vblank_run(crtcs[i], false);
+}
+
+/* f went: what it waited for is dropped (no events; a waiter is told). */
+static void vblank_forget(struct drm_file *f)
+{
+	for (unsigned i = 0; i < ncrtcs; i++) {
+		for (struct vwait **p = &cstate[i].waits; *p; ) {
+			struct vwait *w = *p;
+			if (w->file != f) {
+				p = &w->next;
+				continue;
+			}
+			if (w->kind == WAIT_FLIP)
+				cstate[i].flip_pending = false;
+			if (w->kind == WAIT_BLOCK)
+				server_reply(w->token, -EBADF, NULL, 0);
+			*p = w->next;
+			free(w);
+		}
+	}
+}
+
+/* ------------------------------------------------------------- cursors */
+
+/* Show bo (NULL: nothing) as c's cursor, keeping a reference to it. */
+static int cursor_show(struct drm_crtc *c, struct drm_bo *bo, uint32_t w, uint32_t h,
+		       int32_t hot_x, int32_t hot_y)
+{
+	struct crtc_state *s = state(c);
+	if (!bo && !s->cursor_bo)
+		return 0;
+	int err = drv->cursor_set(c, bo, w, h, hot_x, hot_y);
+	if (err)
+		return err;
+	if (bo)
+		bo->refs++;
+	if (s->cursor_bo)
+		drm_bo_put(s->cursor_bo);
+	s->cursor_bo = bo;
+	c->cursor.crtc = bo ? c : NULL;
+	return 0;
+}
+
+static void cursors_off(void)
+{
+	for (unsigned i = 0; i < ncrtcs; i++)
+		cursor_show(crtcs[i], NULL, 0, 0, 0, 0);
+}
+
 /* ------------------------------------------------------- framebuffers */
 
 /* Show nothing on crtc. */
 static void crtc_off(struct drm_crtc *c)
 {
+	vblank_run(c, true);            /* (what waits for blanks is done: there are none) */
+	cursor_show(c, NULL, 0, 0, 0, 0);
 	if (!c->active && !c->primary.fb)
 		return;
 	drv->set_crtc(c, NULL, 0, 0, NULL, NULL);
@@ -492,6 +757,14 @@ static long get_cap(struct drm_req *io)
 		c->value = DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT;
 		return 0;
 	case DRM_CAP_VBLANK_HIGH_CRTC:
+		c->value = 1;
+		return 0;
+	case DRM_CAP_CURSOR_WIDTH:
+		c->value = drv->cursor_width ? drv->cursor_width : 64;  /* (Linux's default) */
+		return 0;
+	case DRM_CAP_CURSOR_HEIGHT:
+		c->value = drv->cursor_height ? drv->cursor_height : 64;
+		return 0;
 	case DRM_CAP_DUMB_PREFER_SHADOW:
 	case DRM_CAP_ASYNC_PAGE_FLIP:
 	case DRM_CAP_ADDFB2_MODIFIERS:
@@ -650,8 +923,13 @@ static long set_crtc(struct drm_req *io)
 	int err = drv->set_crtc(c, fb, r->x, r->y, m, conn);
 	if (err)
 		return err;
+	bool restart = !c->active || memcmp(&c->mode, m, sizeof(*m)) != 0;
 	c->active = true;
 	c->mode = *m;
+	if (restart) {
+		vblank_start(c);
+		vblank_run(c, false);
+	}
 	c->x = r->x;
 	c->y = r->y;
 	c->connector = conn;
@@ -762,27 +1040,31 @@ static long obj_get_properties(struct drm_req *io)
 
 static long get_plane_resources(struct drm_req *io)
 {
-	uint32_t ids[MAX_OUTPUTS];
+	uint32_t ids[2 * MAX_OUTPUTS];
 	unsigned n = 0;
-	for (unsigned i = 0; i < ncrtcs && io->file->universal_planes; i++)
-		ids[n++] = crtcs[i]->primary.id;        /* (without: only overlays, of which none) */
+	/* (Without universal planes: only overlays, of which there are none.) */
+	for (unsigned i = 0; i < ncrtcs && io->file->universal_planes; i++) {
+		ids[n++] = crtcs[i]->primary.id;
+		if (crtcs[i]->cursor.id)
+			ids[n++] = crtcs[i]->cursor.id;
+	}
 	drm_req_put(io, 0, ids, n);
 	return 0;
 }
 
 static long get_plane(struct drm_req *io)
 {
-	static const uint32_t formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+	static const uint32_t formats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
 	struct drm_mode_get_plane *r = io->arg;
 	struct drm_plane *p = obj_find(r->plane_id, DRM_MODE_OBJECT_PLANE);
 	if (!p)
 		return -ENOENT;
-	struct drm_crtc *c = (struct drm_crtc *)((char *)p - offsetof(struct drm_crtc, primary));
 	r->crtc_id = p->crtc ? p->crtc->id : 0;
 	r->fb_id = p->fb ? p->fb->id : 0;
-	r->possible_crtcs = 1u << c->index;
+	r->possible_crtcs = 1u << p->home->index;
 	r->gamma_size = 0;
-	drm_req_put(io, 0, formats, 2);
+	/* (A cursor is ARGB8888 only.) */
+	drm_req_put(io, 0, formats, p->type == DRM_PLANE_TYPE_CURSOR ? 1 : 2);
 	return 0;
 }
 
@@ -1004,28 +1286,166 @@ static long page_flip(struct drm_req *io)
 	if (fb->width != c->primary.fb->width || fb->height != c->primary.fb->height ||
 	    fb->format != c->primary.fb->format)
 		return -EINVAL;
+	if (state(c)->flip_pending)
+		return -EBUSY;          /* (one at a time, as on Linux) */
+	struct vwait w = { .kind = WAIT_FLIP, .file = io->file, .user_data = r->user_data,
+			   .event = r->flags & DRM_MODE_PAGE_FLIP_EVENT };
+	if (!(r->flags & DRM_MODE_PAGE_FLIP_ASYNC)) {
+		/* (Room for the wait first: a flip done must be told.) */
+		vblank_update(c);
+		w.seq = state(c)->seq + 1;
+	}
 	int err = drv->page_flip(c, fb);
 	if (err)
 		return err;
 	c->primary.fb = fb;
-
-	/* Done now: so its event comes now. */
-	if (r->flags & DRM_MODE_PAGE_FLIP_EVENT) {
-		uint64_t ns = sys_clock();
-		struct drm_event_vblank ev = {
-			.base = { DRM_EVENT_FLIP_COMPLETE, sizeof(ev) },
-			.user_data = r->user_data,
-			.tv_sec = ns / 1000000000, .tv_usec = ns % 1000000000 / 1000,
-			.crtc_id = c->id,
-		};
-		event_add(io->file, &ev, sizeof(ev));
+	/*
+	 * Shown from the next blank (the device takes it then; a virtual
+	 * one shows it now, which is as good), and done then; an async one
+	 * is done now, its event with the last blank's time.
+	 */
+	state(c)->flip_pending = true;
+	if (vblank_wait(c, &w) < 0) {
+		state(c)->flip_pending = false;
+		if (w.event)
+			vblank_event(io->file, DRM_EVENT_FLIP_COMPLETE, w.user_data, c);
 	}
 	return 0;
 }
 
-static long no_cursor(struct drm_req *io)
+/* The CRTC of WAIT_VBLANK's type: its index in the type's bits, or the second. */
+static struct drm_crtc *wait_crtc(uint32_t type)
 {
-	return -ENXIO;                  /* (programs draw one themselves) */
+	unsigned i = type & _DRM_VBLANK_SECONDARY ? 1 :
+		     (type & _DRM_VBLANK_HIGH_CRTC_MASK) >> _DRM_VBLANK_HIGH_CRTC_SHIFT;
+	return i < ncrtcs && crtcs[i]->active ? crtcs[i] : NULL;
+}
+
+/* A 32-bit sequence as the count's: the nearest (behind it by 2^31 at most). */
+static uint64_t widen(uint32_t seq, uint64_t now)
+{
+	int64_t d = (int32_t)(seq - (uint32_t)now);
+	return d < 0 && (uint64_t)-d > now ? 0 : now + d;     /* (0: before the first) */
+}
+
+/*
+ * WAIT_VBLANK: the blank now (a sequence already come), an event at one
+ * (_DRM_VBLANK_EVENT), or wait for it (put aside, answered then).
+ */
+static long wait_vblank(struct drm_req *io)
+{
+	union drm_wait_vblank *u = io->arg;
+	uint32_t type = u->request.type;
+	struct drm_crtc *c = wait_crtc(type);
+	if (!c || (type & (_DRM_VBLANK_SIGNAL | _DRM_VBLANK_FLIP)))
+		return -EINVAL;
+	struct crtc_state *s = state(c);
+	vblank_update(c);
+	uint64_t seq = type & _DRM_VBLANK_RELATIVE ? s->seq + u->request.sequence :
+			widen(u->request.sequence, s->seq);
+	if ((type & _DRM_VBLANK_NEXTONMISS) && seq <= s->seq)
+		seq = s->seq + 1;
+	if (type & _DRM_VBLANK_EVENT) {
+		struct vwait w = { .kind = WAIT_EVENT, .file = io->file, .seq = seq,
+				   .user_data = u->request.signal };
+		int err = vblank_wait(c, &w);
+		if (err)
+			return err;
+		u->reply = (struct drm_wait_vblank_reply){ .type = type, .sequence = (uint32_t)seq };
+		return 0;
+	}
+	if (seq > s->seq) {
+		struct vwait w = { .kind = WAIT_BLOCK, .file = io->file, .seq = seq,
+				   .token = io->token, .type = type };
+		int err = vblank_wait(c, &w);
+		return err ? err : SERVER_DEFER;
+	}
+	u->reply = (struct drm_wait_vblank_reply){
+		.type = type, .sequence = (uint32_t)s->seq,
+		.tval_sec = s->ns / 1000000000, .tval_usec = s->ns % 1000000000 / 1000,
+	};
+	return 0;
+}
+
+static long get_sequence(struct drm_req *io)
+{
+	struct drm_crtc_get_sequence *r = io->arg;
+	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
+	if (!c)
+		return -ENOENT;
+	vblank_update(c);
+	r->active = c->active;
+	r->sequence = state(c)->seq;
+	r->sequence_ns = state(c)->ns;
+	return 0;
+}
+
+static long queue_sequence(struct drm_req *io)
+{
+	struct drm_crtc_queue_sequence *r = io->arg;
+	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
+	if (!c)
+		return -ENOENT;
+	if (!c->active || (r->flags & ~(DRM_CRTC_SEQUENCE_RELATIVE | DRM_CRTC_SEQUENCE_NEXT_ON_MISS)))
+		return -EINVAL;
+	vblank_update(c);
+	uint64_t now = state(c)->seq;
+	uint64_t seq = r->flags & DRM_CRTC_SEQUENCE_RELATIVE ? now + r->sequence : r->sequence;
+	if ((r->flags & DRM_CRTC_SEQUENCE_NEXT_ON_MISS) && seq <= now)
+		seq = now + 1;
+	struct vwait w = { .kind = WAIT_SEQUENCE, .file = io->file, .seq = seq,
+			   .user_data = r->user_data };
+	r->sequence = seq;
+	return vblank_wait(c, &w);
+}
+
+/* CURSOR and CURSOR2 (with a hotspot): a buffer for the cursor, or none; where it is. */
+static long set_cursor(struct drm_req *io, const struct drm_mode_cursor *r, int32_t hot_x,
+		       int32_t hot_y)
+{
+	struct drm_crtc *c = obj_find(r->crtc_id, DRM_MODE_OBJECT_CRTC);
+	if (!c)
+		return -ENOENT;
+	if (!drv->cursor_set)
+		return -ENXIO;          /* (programs draw one themselves) */
+	if (!r->flags || (r->flags & ~(DRM_MODE_CURSOR_BO | DRM_MODE_CURSOR_MOVE)))
+		return -EINVAL;
+	struct crtc_state *s = state(c);
+	if (r->flags & DRM_MODE_CURSOR_MOVE) {
+		/* (First: a buffer shown below is shown where it is to be.) */
+		int err = drv->cursor_move(c, r->x, r->y);
+		if (err)
+			return err;
+		s->cursor_x = r->x;
+		s->cursor_y = r->y;
+	}
+	if (r->flags & DRM_MODE_CURSOR_BO) {
+		struct drm_bo *bo = NULL;
+		if (r->handle) {
+			bo = drm_bo_lookup(io->file, r->handle);
+			if (!bo)
+				return -ENOENT;
+			if (!r->width || !r->height || r->width > drv->cursor_width ||
+			    r->height > drv->cursor_height || bo->bpp != 32 ||
+			    r->width > bo->width || r->height > bo->height)
+				return -EINVAL;
+		}
+		return cursor_show(c, bo, r->width, r->height, hot_x, hot_y);
+	}
+	return 0;
+}
+
+static long cursor(struct drm_req *io)
+{
+	return set_cursor(io, io->arg, 0, 0);
+}
+
+static long cursor2(struct drm_req *io)
+{
+	const struct drm_mode_cursor2 *r2 = io->arg;
+	struct drm_mode_cursor r = { r2->flags, r2->crtc_id, r2->x, r2->y, r2->width,
+				     r2->height, r2->handle };
+	return set_cursor(io, &r, r2->hot_x, r2->hot_y);
 }
 
 static long no_gamma(struct drm_req *io)
@@ -1071,8 +1491,11 @@ static const struct {
 	{ DRM_IOCTL_MODE_GETFB, get_fb, 0 },
 	{ DRM_IOCTL_MODE_DIRTYFB, dirty_fb, 0 },
 	{ DRM_IOCTL_MODE_PAGE_FLIP, page_flip, DRM_REQ_MASTER },
-	{ DRM_IOCTL_MODE_CURSOR, no_cursor, DRM_REQ_MASTER },
-	{ DRM_IOCTL_MODE_CURSOR2, no_cursor, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_CURSOR, cursor, DRM_REQ_MASTER },
+	{ DRM_IOCTL_MODE_CURSOR2, cursor2, DRM_REQ_MASTER },
+	{ DRM_IOCTL_WAIT_VBLANK, wait_vblank, 0 },
+	{ DRM_IOCTL_CRTC_GET_SEQUENCE, get_sequence, 0 },
+	{ DRM_IOCTL_CRTC_QUEUE_SEQUENCE, queue_sequence, 0 },
 	{ DRM_IOCTL_MODE_GETGAMMA, no_gamma, 0 },
 	{ DRM_IOCTL_MODE_SETGAMMA, no_gamma, DRM_REQ_MASTER },
 	{ DRM_IOCTL_INIX_CONSOLE, inix_console, 0 },
@@ -1114,7 +1537,8 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 	if (f->render && !(flags & DRM_REQ_RENDER))
 		return -EACCES;
 
-	struct drm_req io = { .file = f, .arg = arg, .d = drm_ipc_find(request),
+	struct drm_req io = { .file = f, .token = req->token, .arg = arg,
+			      .d = drm_ipc_find(request),
 			      .handle = req->tag & IPC_TAG_HANDLE ? (int)req->w[3] : -1,
 			      .reply_handle = -1 };
 	size_t head = io.d ? DRM_IPC_ALIGN(size) : size, at = head, out_at = head;
@@ -1143,6 +1567,8 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 		}
 	}
 	long r = fn(&io);
+	if (r == SERVER_DEFER)
+		return r;               /* (answered later, by the request itself) */
 	if (r >= 0 && io.reply_handle >= 0) {
 		reply->tag = IPC_TAG_HANDLE;
 		reply->w[3] = io.reply_handle;
@@ -1317,6 +1743,7 @@ static void d_release(void *state)
 		free(state);
 		return;
 	}
+	vblank_forget(f);               /* (first: a CRTC turned off below would tell it) */
 	for (uint32_t i = 0; i < nobjs; i++) {
 		struct drm_fb *fb = objs[i].p;
 		if (objs[i].type == DRM_MODE_OBJECT_FB && fb->owner == f)
@@ -1341,6 +1768,8 @@ static void d_release(void *state)
 
 static void d_notify(void)
 {
+	if (!drv->vblank_irq)
+		vblank_run_all();       /* (the clock's thread, perhaps) */
 	if (drv->notify)
 		drv->notify();
 }
@@ -1364,6 +1793,12 @@ static const struct fs_ops ops = {
 void drm_serve(const struct drm_driver *d)
 {
 	drv = d;
+	for (unsigned i = 0; i < ncrtcs && drv->cursor_set; i++) {
+		struct drm_plane *p = &crtcs[i]->cursor;
+		p->id = obj_add(DRM_MODE_OBJECT_PLANE, p);
+		p->type = DRM_PLANE_TYPE_CURSOR;
+		p->home = crtcs[i];
+	}
 	prop_type.id = obj_add(DRM_MODE_OBJECT_PROPERTY, &prop_type);
 	prop_dpms.id = obj_add(DRM_MODE_OBJECT_PROPERTY, &prop_dpms);
 	fs_serve(&ops);

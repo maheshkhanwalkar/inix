@@ -19,13 +19,19 @@
  *
  * What is done: dumb buffers, framebuffers of one plane (XRGB8888 and
  * ARGB8888), legacy mode setting (SETCRTC, PAGE_FLIP, DIRTYFB),
- * universal planes (a primary plane for each CRTC, and its "type"), and
- * DPMS; PRIME (a buffer as a file, a dma-buf, which other clients, of
- * this process or another, take a handle of); and the driver's own
- * requests (Linux's, for its driver), which the driver serves with the
- * helpers below.  Not yet: atomic mode setting, cursors, gamma, overlay
- * planes, vblank events paced to the display (a flip's event comes when
- * the flip is done), buffers shared between devices.
+ * universal planes (a primary plane for each CRTC, a cursor plane if
+ * the driver has cursors, and their "type"), and DPMS; vertical blanks
+ * (each CRTC counts them): page flips' events come at the next, and
+ * WAIT_VBLANK, CRTC_GET_SEQUENCE and CRTC_QUEUE_SEQUENCE; cursors
+ * (CURSOR, CURSOR2); PRIME (a buffer as a file, a dma-buf, which other
+ * clients, of this process or another, take a handle of); and the
+ * driver's own requests (Linux's, for its driver), which the driver
+ * serves with the helpers below.  Not yet: atomic mode setting, gamma,
+ * overlay planes, buffers shared between devices.
+ *
+ * Vertical blanks are the device's, for a driver that is interrupted at
+ * each (vblank_irq: it calls drm_vblank); for the others, a virtual
+ * GPU's, they are the mode's, kept by the clock from when it was set.
  */
 #ifndef _INIX_DRMSRV_H_
 #define _INIX_DRMSRV_H_
@@ -64,8 +70,9 @@ struct drm_fb {
 };
 
 struct drm_plane {
-	uint32_t id;
+	uint32_t id;                    /* (0: there is none: a cursor the driver has not) */
 	uint32_t type;                  /* DRM_PLANE_TYPE_* */
+	struct drm_crtc *home;          /* the CRTC it belongs to */
 	struct drm_crtc *crtc;          /* where it is shown, and what: */
 	struct drm_fb *fb;
 };
@@ -74,6 +81,7 @@ struct drm_crtc {
 	uint32_t id;
 	unsigned index;
 	struct drm_plane primary;
+	struct drm_plane cursor;        /* (shown: crtc set; fb is always NULL) */
 	uint32_t x, y;                  /* of the framebuffer, at the top left */
 	bool active;
 	struct drm_mode_modeinfo mode;
@@ -105,6 +113,7 @@ struct drm_connector {
  */
 struct drm_req {
 	struct drm_file *file;
+	uint64_t token;                 /* the request's, for one put aside (SERVER_DEFER) */
 	void *arg;
 	int handle;                     /* the handle the request carried (-1: none) */
 	int reply_handle;               /* one for the reply to move to the client (-1) */
@@ -155,6 +164,25 @@ struct drm_driver {
 	int (*dirty)(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned n);
 	/* Show fb on crtc instead of what is there (as big, the same format). */
 	int (*page_flip)(struct drm_crtc *crtc, struct drm_fb *fb);
+	/*
+	 * The device interrupts at each vertical blank, and the driver
+	 * calls drm_vblank then.  If not, libdrmsrv keeps them by the
+	 * mode's timings.
+	 */
+	bool vblank_irq;
+	/*
+	 * Optional: the cursor, at most cursor_width by cursor_height.
+	 * Show bo's top left w by h (ARGB8888, bo->pitch apart) on crtc,
+	 * with its hotspot at (hot_x, hot_y) of it (bo NULL: none); the
+	 * buffer is kept (a reference) as long as it is shown.  Move its
+	 * top left to (x, y) of the CRTC's display (as Linux's CURSOR has
+	 * it; either may be off it).  set is called again for the same
+	 * buffer when what is drawn in it changed.
+	 */
+	uint32_t cursor_width, cursor_height;
+	int (*cursor_set)(struct drm_crtc *crtc, struct drm_bo *bo, uint32_t w, uint32_t h,
+			  int32_t hot_x, int32_t hot_y);
+	int (*cursor_move)(struct drm_crtc *crtc, int32_t x, int32_t y);
 	/* Optional: look at the connectors again (connected, modes). */
 	void (*detect)(void);
 	/*
@@ -221,6 +249,12 @@ void drm_hotplug(void);
 
 /* Have the driver's notify called (above): from any thread. */
 void drm_notify(void);
+
+/*
+ * A vertical blank on crtc, at ns (sys_clock): for a driver with
+ * vblank_irq, from notify (or a request), once for each.
+ */
+void drm_vblank(struct drm_crtc *crtc, uint64_t ns);
 
 /*
  * Serve /dev/dri, the directory with card0 and renderD128 in it, as a

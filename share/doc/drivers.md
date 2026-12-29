@@ -362,6 +362,28 @@ page flip's), and the master, the one client that may set modes.  The
 first to open the card is the master, as on Linux, until it closes it
 or drops it; another may take it then (`SET_MASTER`).
 
+**Vertical blanks**: each CRTC counts them while it is on.  A driver
+whose device interrupts at each says so (`drm_driver`'s `vblank_irq`)
+and calls `drm_vblank`; for the others, a virtual GPU's, libdrmsrv
+keeps them by the clock, at the mode's rate (its pixels, blanking too,
+at its pixel clock: 60 Hz for the modes it makes), the first when the
+mode is set.  A page flip is done at the next blank, and its event
+comes then, with that blank's time and number; a second flip before it
+is `EBUSY`, as on Linux, so a program drawing as fast as it can is held
+to the display's rate.  (An async flip, `DRM_MODE_PAGE_FLIP_ASYNC`, is
+done at once.)  `WAIT_VBLANK` tells where the count is, sends an event
+at a blank (`_DRM_VBLANK_EVENT`), or waits for one: the request is put
+aside (`SERVER_DEFER`) and answered then, so other clients are served
+meanwhile.  `CRTC_GET_SEQUENCE` and `CRTC_QUEUE_SEQUENCE` do the same
+with 64-bit counts.  A thread sleeps until the next blank anything
+waits for, and wakes the requests' thread (`drm_notify`) to see to it.
+
+**Cursors**: a driver with a cursor gives its largest size and two
+operations, show a buffer (or none) with its hotspot, and move it; each
+CRTC then has a cursor plane too.  `CURSOR` and `CURSOR2` (the master's)
+show, move and hide it.  The buffer shown is kept while it is, even if
+its handle goes, and the cursor is hidden when the master changes.
+
 **The console** draws its terminals on the card, as Linux's does
 (fbcon), when init gives it an open `card0` (`CON_DISPLAY`).  Its file
 is the card's console client (`DRM_IOCTL_INIX_CONSOLE`, Inix's own:
@@ -389,8 +411,9 @@ finds the render node of the card it is given by it.
 | dumb buffers, mapped; PRIME, between clients and processes | buffers shared between devices; fences (sync_file) |
 | framebuffers of one plane, XRGB8888 and ARGB8888 | other formats, modifiers |
 | legacy mode setting: `SETCRTC`, `PAGE_FLIP`, `DIRTYFB` | atomic mode setting |
-| universal planes (a primary for each CRTC), DPMS | overlay and cursor planes, gamma |
-| a page flip's event, when the flip is done | events paced to the display's refresh |
+| universal planes (a primary and a cursor for each CRTC), DPMS | overlay planes, gamma |
+| vertical blanks: flips done at them, `WAIT_VBLANK`, `CRTC_*_SEQUENCE` | |
+| cursors (`CURSOR`, `CURSOR2`) | |
 | the render node; the driver's own requests | render nodes of more than one card |
 
 **virtio-gpu** (`drivers/virtio-gpu`) drives the virtio GPU of virtual
@@ -409,6 +432,12 @@ control queue, each waited for.  A thread takes the device's interrupt:
 it wakes the command waiting, and when the host's displays change (its
 window resized) has the driver look at them again, and tell the
 console.
+
+The host draws the cursor (in its window, where its pointer is: so
+QEMU's screendumps do not show it).  Each scanout has a 64 by 64
+ARGB8888 resource of the driver's own, which the client's buffer is
+copied into, then to the host; `UPDATE_CURSOR` shows it (or none),
+with its hotspot, and `MOVE_CURSOR` moves it, on the cursor queue.
 
 Its 3D part is virgl: when the host offers it (QEMU's
 `virtio-gpu-gl-pci`, drawing with the host's GPU through virglrenderer),
@@ -435,7 +464,10 @@ When the host has a render node (`QEMU_GL_RENDERNODE`, by default
 egl-headless`), and the cases needing it (tagged `gl`) run.
 The console moves to it.  `drmtest` draws, sets a mode, flips and says
 what changed, then leaves its picture up, and the test case checks
-pixels of it (`@ gpu x,y=rrggbb` in a cases file: Chapter 21); then
+pixels of it (`@ gpu x,y=rrggbb` in a cases file: Chapter 21).  It
+checks the vertical blanks (flips a frame apart, `WAIT_VBLANK`'s ways,
+the sequences) and shows a cursor, whose shape the case checks in what
+the VNC server has (`@ cursor 64x64 1,2 x,y=rrggbb`); then
 that the console's screen is back when it has gone, and that the
 console follows the display's size when the VNC client asks for
 another (`~ 800x600`).  `drmtest prime` shares a buffer as a dma-buf

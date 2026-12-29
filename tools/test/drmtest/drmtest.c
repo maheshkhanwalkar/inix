@@ -12,6 +12,11 @@
  * checks in a screendump.  A second open of the card is not the master
  * and may not set modes.
  *
+ * Vertical blanks: flips are done at the next (one at a time, their
+ * events a frame apart), and WAIT_VBLANK (a query, an event, waiting),
+ * CRTC_GET_SEQUENCE and CRTC_QUEUE_SEQUENCE count them.  The cursor: a
+ * 64 by 64 buffer shown, moved and hidden, and its plane.
+ *
  * Then a child keeps the card open, and so the picture shown, until
  * "drmtest stop" (or a minute).  Prints "drmtest: N failed".
  *
@@ -40,6 +45,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/dma-buf.h>
 #include <drm/drm.h>
@@ -151,6 +157,159 @@ static uint32_t *map_dumb(int fd, uint32_t handle, size_t size)
 		return NULL;
 	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, m.offset);
 	return p == MAP_FAILED ? NULL : p;
+}
+
+/* The next event, of size len, waiting up to a second for it. */
+static bool next_event(int fd, void *ev, size_t len)
+{
+	struct pollfd pfd = { fd, POLLIN, 0 };
+	return poll(&pfd, 1, 1000) == 1 && read(fd, ev, len) == (ssize_t)len;
+}
+
+static uint64_t now_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000000000ull + ts.tv_nsec;
+}
+
+static uint64_t ev_ns(const struct drm_event_vblank *ev)
+{
+	return ev->tv_sec * 1000000000ull + ev->tv_usec * 1000ull;
+}
+
+/* Flips a vertical blank apart, and the count of them, with crtc showing a and b. */
+static void vblanks(int fd, uint32_t crtc, uint32_t a, uint32_t b)
+{
+	struct drm_get_cap cap = { .capability = DRM_CAP_VBLANK_HIGH_CRTC };
+	check("vertical blanks of any CRTC may be asked for",
+	      ioctl(fd, DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value == 1);
+
+	/* Two flips: their events a frame (16.7 ms at 60 Hz) apart. */
+	struct drm_mode_crtc_page_flip pf = { .crtc_id = crtc, .fb_id = b,
+					      .flags = DRM_MODE_PAGE_FLIP_EVENT, .user_data = 1 };
+	struct drm_event_vblank e1, e2;
+	bool ok = ioctl(fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0;
+	pf.fb_id = a;
+	check("one flip at a time", ok && ioctl(fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) < 0 &&
+	      errno == EBUSY);
+	ok = ok && next_event(fd, &e1, sizeof(e1)) && ioctl(fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0 &&
+	     next_event(fd, &e2, sizeof(e2));
+	uint64_t gap = ok ? ev_ns(&e2) - ev_ns(&e1) : 0;
+	printf("drmtest: flips %llu us apart, blanks %u and %u\n", (unsigned long long)gap / 1000,
+	       ok ? e1.sequence : 0, ok ? e2.sequence : 0);
+	check("the next done at the next blank, a frame later", ok &&
+	      e2.sequence == e1.sequence + 1 && gap > 15000000 && gap < 18500000);
+	check("as the clock has it", ok && ev_ns(&e2) <= now_ns() &&
+	      now_ns() - ev_ns(&e2) < 1000000000);
+
+	/* WAIT_VBLANK: where the count is; two blanks on, waited for. */
+	union drm_wait_vblank wv = { .request = { .type = _DRM_VBLANK_RELATIVE } };
+	ok = ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &wv) == 0;
+	uint32_t seq = wv.reply.sequence;
+	check("WAIT_VBLANK says where the count is", ok && seq >= e2.sequence &&
+	      seq - e2.sequence < 100);
+	uint64_t t0 = now_ns();
+	wv = (union drm_wait_vblank){ .request = { .type = _DRM_VBLANK_RELATIVE, .sequence = 2 } };
+	ok = ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &wv) == 0;
+	uint64_t waited = now_ns() - t0;
+	check("and waits for blanks to come", ok && wv.reply.sequence - seq >= 2 &&
+	      wv.reply.sequence - seq <= 3 && waited > 15000000 && waited < 60000000);
+	seq = wv.reply.sequence;
+	wv = (union drm_wait_vblank){ .request = { .type = _DRM_VBLANK_ABSOLUTE |
+							   _DRM_VBLANK_NEXTONMISS,
+						   .sequence = seq } };
+	check("the next, if the one asked for has come",
+	      ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &wv) == 0 && wv.reply.sequence > seq);
+	wv = (union drm_wait_vblank){ .request = { .type = _DRM_VBLANK_RELATIVE | 1 <<
+						   _DRM_VBLANK_HIGH_CRTC_SHIFT } };
+	check("and none of a CRTC there is not", ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &wv) < 0 &&
+	      errno == EINVAL);
+
+	/* An event at the next. */
+	wv = (union drm_wait_vblank){ .request = { .type = _DRM_VBLANK_RELATIVE | _DRM_VBLANK_EVENT,
+						   .sequence = 1, .signal = 0x99 } };
+	ok = ioctl(fd, DRM_IOCTL_WAIT_VBLANK, &wv) == 0;
+	seq = wv.reply.sequence;
+	check("an event at a blank", ok && next_event(fd, &e1, sizeof(e1)) &&
+	      e1.base.type == DRM_EVENT_VBLANK && e1.user_data == 0x99 && e1.sequence == seq &&
+	      e1.crtc_id == crtc);
+
+	/* The 64-bit count, and an event at one of it. */
+	struct drm_crtc_get_sequence gs = { .crtc_id = crtc };
+	ok = ioctl(fd, DRM_IOCTL_CRTC_GET_SEQUENCE, &gs) == 0;
+	check("CRTC_GET_SEQUENCE: on, and where", ok && gs.active && (uint32_t)gs.sequence >= seq);
+	struct drm_crtc_queue_sequence qs = { .crtc_id = crtc, .flags = DRM_CRTC_SEQUENCE_RELATIVE,
+					      .sequence = 1, .user_data = 0x77 };
+	struct drm_event_crtc_sequence es;
+	ok = ioctl(fd, DRM_IOCTL_CRTC_QUEUE_SEQUENCE, &qs) == 0;
+	check("CRTC_QUEUE_SEQUENCE: an event then", ok && qs.sequence > gs.sequence &&
+	      next_event(fd, &es, sizeof(es)) && es.base.type == DRM_EVENT_CRTC_SEQUENCE &&
+	      es.user_data == 0x77 && es.sequence == qs.sequence);
+}
+
+/* The cursor: its size, plane, and a buffer shown, moved and hidden. */
+static void cursor(int fd, uint32_t crtc)
+{
+	struct drm_get_cap cw = { .capability = DRM_CAP_CURSOR_WIDTH };
+	struct drm_get_cap ch = { .capability = DRM_CAP_CURSOR_HEIGHT };
+	check("a cursor, 64 by 64", ioctl(fd, DRM_IOCTL_GET_CAP, &cw) == 0 && cw.value == 64 &&
+	      ioctl(fd, DRM_IOCTL_GET_CAP, &ch) == 0 && ch.value == 64);
+
+	/* Its plane, listed only to who takes universal planes. */
+	uint32_t planes[4];
+	struct drm_mode_get_plane_res pr = { .plane_id_ptr = (uintptr_t)planes, .count_planes = 4 };
+	bool ok = ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) == 0 && pr.count_planes == 0;
+	struct drm_set_client_cap cc = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+	pr.count_planes = 4;
+	ok = ok && ioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &cc) == 0 &&
+	     ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) == 0 && pr.count_planes == 2;
+	struct drm_mode_get_plane gp = { .plane_id = ok ? planes[1] : 0 };
+	uint32_t format = 0;
+	gp.format_type_ptr = (uintptr_t)&format;
+	gp.count_format_types = 1;
+	check("a plane for it", ok && ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) == 0 &&
+	      gp.crtc_id == 0 && gp.count_format_types == 1 && format == DRM_FORMAT_ARGB8888);
+
+	/* A white arrowhead on clear, its hotspot just in it. */
+	struct drm_mode_create_dumb cd = { .width = 64, .height = 64, .bpp = 32 };
+	ok = ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd) == 0;
+	uint32_t *p = ok ? map_dumb(fd, cd.handle, cd.size) : NULL;
+	if (p) {
+		memset(p, 0, cd.size);
+		for (uint32_t y = 0; y < 16; y++)
+			for (uint32_t x = 0; x <= y; x++)
+				p[y * (cd.pitch / 4) + x] = 0xffffffff;
+	}
+	struct drm_mode_cursor2 c2 = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = crtc,
+				       .width = 64, .height = 64, .handle = cd.handle,
+				       .hot_x = 1, .hot_y = 2 };
+	check("shown", p && ioctl(fd, DRM_IOCTL_MODE_CURSOR2, &c2) == 0);
+	gp.count_format_types = 0;
+	check("on its plane", ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) == 0 && gp.crtc_id == crtc);
+	struct drm_mode_cursor c = { .flags = DRM_MODE_CURSOR_MOVE, .crtc_id = crtc,
+				     .x = 512, .y = 384 };
+	check("moved", ioctl(fd, DRM_IOCTL_MODE_CURSOR, &c) == 0);
+	c.x = -8;
+	check("partly off the screen", ioctl(fd, DRM_IOCTL_MODE_CURSOR, &c) == 0);
+	c = (struct drm_mode_cursor){ .flags = DRM_MODE_CURSOR_BO, .crtc_id = crtc, .width = 65,
+				      .height = 64, .handle = cd.handle };
+	check("no bigger than it may be", ioctl(fd, DRM_IOCTL_MODE_CURSOR, &c) < 0 &&
+	      errno == EINVAL);
+	int other = open(CARD, O_RDWR | O_CLOEXEC);
+	c.width = 64;
+	check("and only the master's", other >= 0 && ioctl(other, DRM_IOCTL_MODE_CURSOR, &c) < 0 &&
+	      errno == EACCES);
+	close(other);
+	struct drm_gem_close gcl = { .handle = cd.handle };
+	check("its handle gone, still shown", ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gcl) == 0 &&
+	      ioctl(fd, DRM_IOCTL_MODE_CURSOR, &c) < 0 && errno == ENOENT &&
+	      ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) == 0 && gp.crtc_id == crtc);
+	c.handle = 0;
+	check("hidden", ioctl(fd, DRM_IOCTL_MODE_CURSOR, &c) == 0 &&
+	      ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) == 0 && gp.crtc_id == 0);
+	if (p)
+		munmap(p, cd.size);
 }
 
 static int prime(void)
@@ -478,6 +637,8 @@ int main(int argc, char **argv)
 	      sizeof(ev) && ev.base.type == DRM_EVENT_FLIP_COMPLETE && ev.user_data == 0x1234 &&
 	      ev.crtc_id == crtc);
 	check("and no more", poll(&pfd, 1, 0) == 0);
+	vblanks(fd, crtc, a.fb, b.fb);
+	cursor(fd, crtc);
 
 	/* A square said to have changed, and one not. */
 	fill(&a, 100, 100, 32, 32, 0xff00ff);

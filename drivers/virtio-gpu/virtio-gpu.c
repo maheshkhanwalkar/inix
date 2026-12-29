@@ -331,6 +331,115 @@ static int dirty(struct drm_fb *fb, const struct drm_clip_rect *clips, unsigned 
 	return 0;
 }
 
+/* ------------------------------------------------------------ cursors */
+
+/*
+ * The host draws the cursor, where its pointer is, from a 64 by 64 ARGB
+ * resource of each scanout's, which the client's buffer is copied into
+ * (so that its format and size need not be the host's).  Its commands
+ * go on the cursor queue: a new image or none (UPDATE_CURSOR), or only
+ * where it is (MOVE_CURSOR).  The host is told where the hotspot is.
+ */
+struct cursor {
+	struct drm_bo bo;               /* the resource's backing (no client's) */
+	struct resource res;
+	uint32_t pixels[GPU_CURSOR_SIZE * GPU_CURSOR_SIZE];     /* what is copied to it */
+	uint32_t hot_x, hot_y;
+	int32_t x, y;                   /* its top left, on the scanout */
+	bool made, shown;
+};
+
+static struct cursor cursors[GPU_MAX_SCANOUTS];
+static struct virtq cursorq;
+static uint8_t *cursor_buf;             /* DMA memory, for its commands */
+static uint64_t cursor_pa;
+
+/* Send the command in cursor_buf on the cursor queue, and wait until it is taken. */
+static int cursor_command(void)
+{
+	struct virtq_buf buf = { cursor_pa, sizeof(struct gpu_update_cursor) };
+	uint64_t deadline = sys_clock() + TIMEOUT_NS;
+
+	if (virtq_add(&cursorq, &buf, 1, 0, cursor_buf) < 0)
+		return -EIO;
+	virtq_kick(&cursorq);
+	while (!virtq_used(&cursorq, NULL)) {
+		struct ipc_msg m = { 0 };
+		long r = done >= 0 ? ipc_recv_until(done, deadline, &m) : virtio_wait(&dev, deadline);
+		if (r == -ETIMEDOUT) {
+			syslog(LOG_ERR, "card0: the device does not take the cursor");
+			return -ETIMEDOUT;
+		}
+	}
+	return 0;
+}
+
+/* Show scanout i's cursor resource (res 0: none) where it is, or move it there. */
+static int cursor_send(unsigned i, uint32_t type, uint32_t res)
+{
+	struct cursor *cur = &cursors[i];
+	int32_t x = cur->x + (int32_t)cur->hot_x, y = cur->y + (int32_t)cur->hot_y;
+	*(struct gpu_update_cursor *)cursor_buf = (struct gpu_update_cursor){
+		.hdr.type = type,
+		.pos = { .scanout_id = i, .x = x > 0 ? x : 0, .y = y > 0 ? y : 0 },
+		.resource_id = res, .hot_x = cur->hot_x, .hot_y = cur->hot_y,
+	};
+	return cursor_command();
+}
+
+/* The scanout's cursor resource, made the first time. */
+static int cursor_make(struct cursor *cur)
+{
+	cur->res.id = next_resource++;
+	cur->bo.size = sizeof(cur->pixels);
+	int err = SIMPLE(struct gpu_resource_create_2d, .hdr.type = GPU_CMD_RESOURCE_CREATE_2D,
+			 .resource_id = cur->res.id, .format = GPU_FORMAT_B8G8R8A8_UNORM,
+			 .width = GPU_CURSOR_SIZE, .height = GPU_CURSOR_SIZE);
+	if (!err)
+		err = attach_backing(&cur->bo, &cur->res);
+	cur->made = !err;
+	return err;
+}
+
+static int cursor_set(struct drm_crtc *c, struct drm_bo *bo, uint32_t w, uint32_t h,
+		      int32_t hot_x, int32_t hot_y)
+{
+	struct cursor *cur = &cursors[c->index];
+	int err;
+
+	if (!bo) {
+		cur->shown = false;
+		return cursor_send(c->index, GPU_CMD_UPDATE_CURSOR, 0);
+	}
+	if (((struct resource *)bo->priv)->is3d || hot_x < 0 || hot_y < 0 ||
+	    (uint32_t)hot_x >= w || (uint32_t)hot_y >= h)
+		return -EINVAL;         /* (a 3D buffer's contents are the host's) */
+	if (!cur->made && (err = cursor_make(cur)) < 0)
+		return err;
+	/* The buffer's top left w by h, clear around it. */
+	memset(cur->pixels, 0, sizeof(cur->pixels));
+	for (uint32_t y = 0; y < h; y++)
+		if ((err = sys_memobj_read(bo->memobj, (uint64_t)y * bo->pitch,
+					   cur->pixels + y * GPU_CURSOR_SIZE, w * 4)) < 0)
+			return err;
+	if ((err = sys_memobj_write(cur->bo.memobj, 0, cur->pixels, sizeof(cur->pixels), 0)) < 0 ||
+	    (err = transfer(cur->res.id, (struct gpu_rect){ 0, 0, GPU_CURSOR_SIZE, GPU_CURSOR_SIZE },
+			    GPU_CURSOR_SIZE * 4)) < 0)
+		return err;
+	cur->hot_x = hot_x;
+	cur->hot_y = hot_y;
+	cur->shown = true;
+	return cursor_send(c->index, GPU_CMD_UPDATE_CURSOR, cur->res.id);
+}
+
+static int cursor_move(struct drm_crtc *c, int32_t x, int32_t y)
+{
+	struct cursor *cur = &cursors[c->index];
+	cur->x = x;
+	cur->y = y;
+	return cur->shown ? cursor_send(c->index, GPU_CMD_MOVE_CURSOR, cur->res.id) : 0;
+}
+
 /* ---------------------------------------------------------------- 3D */
 
 /* What the host's 3D does: its capability sets' ids and sizes. */
@@ -638,6 +747,9 @@ static const struct drm_driver driver = {
 	.set_crtc = set_crtc,
 	.dirty = dirty,
 	.page_flip = page_flip,
+	.cursor_width = GPU_CURSOR_SIZE, .cursor_height = GPU_CURSOR_SIZE,
+	.cursor_set = cursor_set,
+	.cursor_move = cursor_move,
 	.detect = detect,
 	.notify = notify,
 	.ioctls = ioctls,
@@ -656,10 +768,13 @@ int main(void)
 	int err = virtio_init(&dev, GPU_F_VIRGL);
 	if (err == 0)
 		err = virtio_queue(&dev, GPU_CONTROLQ, 64, &ctrlq);
+	if (err == 0)
+		err = virtio_queue(&dev, GPU_CURSORQ, 16, &cursorq);
 	dma_res = pci_dma_resource(&dev.pci);
 	cmd_buf = pci_dma_alloc(&dev.pci, CMD_SIZE, &cmd_pa);
 	resp_buf = pci_dma_alloc(&dev.pci, RESP_SIZE, &resp_pa);
-	if (err || dma_res < 0 || !cmd_buf || !resp_buf) {
+	cursor_buf = pci_dma_alloc(&dev.pci, sizeof(struct gpu_update_cursor), &cursor_pa);
+	if (err || dma_res < 0 || !cmd_buf || !resp_buf || !cursor_buf) {
 		syslog(LOG_ERR, "card0: cannot set the device up: %s",
 		       strerror(err ? -err : ENOMEM));
 		virtio_fail(&dev);

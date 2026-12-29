@@ -9,6 +9,8 @@
 #include <stdint.h>
 
 #define GPU_CONTROLQ            0
+#define GPU_CURSORQ             1
+#define GPU_CURSOR_SIZE         64      /* a cursor's resource: 64 by 64, always */
 #define GPU_MAX_SCANOUTS        16
 
 /* The device's configuration. */
@@ -42,6 +44,9 @@ enum {
 	GPU_CMD_TRANSFER_FROM_HOST_3D,
 	GPU_CMD_SUBMIT_3D,
 
+	GPU_CMD_UPDATE_CURSOR = 0x0300, /* (the cursor queue's) */
+	GPU_CMD_MOVE_CURSOR,
+
 	GPU_RESP_OK_NODATA = 0x1100,
 	GPU_RESP_OK_DISPLAY_INFO,
 	GPU_RESP_OK_CAPSET_INFO,
@@ -49,6 +54,7 @@ enum {
 	GPU_RESP_ERR_UNSPEC = 0x1200,
 };
 
+#define GPU_FORMAT_B8G8R8A8_UNORM 1     /* (ARGB8888, little endian) */
 #define GPU_FORMAT_B8G8R8X8_UNORM 2
 
 struct gpu_hdr {
@@ -107,6 +113,21 @@ struct gpu_transfer_to_host_2d {
 	struct gpu_rect r;
 	uint64_t offset;                /* in the backing, of the rectangle's first pixel */
 	uint32_t resource_id;
+	uint32_t padding;
+};
+
+/* The cursor: shown on a scanout at (x, y) (UPDATE), or moved there (MOVE). */
+struct gpu_cursor_pos {
+	uint32_t scanout_id;
+	uint32_t x, y;
+	uint32_t padding;
+};
+
+struct gpu_update_cursor {
+	struct gpu_hdr hdr;
+	struct gpu_cursor_pos pos;
+	uint32_t resource_id;           /* 0: none */
+	uint32_t hot_x, hot_y;
 	uint32_t padding;
 };
 

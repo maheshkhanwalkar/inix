@@ -564,12 +564,16 @@ $ ls -1 /dev/dri
 # The console draws on it: a grey block at the top left of a cleared terminal.
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
-# A program is the master: the screen is its.
-$ /tests/drmtest
+# A program is the master: the screen is its.  (Only what is not "ok"
+# is shown, so that the console's terminal does not scroll.)
+$ /tests/drmtest > /tmp/drmtest.out; grep -v '^ok' /tmp/drmtest.out
 ^drmtest: 1024x768, \d+ modes$
 ^drmtest: 0 failed$
 # The four quarters, the square said to have changed, not the other (still red).
 @ gpu 10,10=ff0000 1000,10=00ff00 10,700=0000ff 1000,700=ffffff 110,110=ff00ff 310,110=ff0000
+# The cursor it showed came to the host (which keeps it, hidden): a white
+# arrowhead on clear, the hotspot as it said.
+@ cursor 64x64 1,2 0,0=ffffff 15,15=ffffff 0,15=ffffff 1,0=none 16,16=none 63,63=none
 $ /tests/drmtest stop
 ^drmtest: 0 failed$
 # It has gone: the console draws it all again.
