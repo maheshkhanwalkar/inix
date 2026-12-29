@@ -25,6 +25,9 @@ A cases file is a list of cases:
     ! command               a QEMU monitor command (mouse_move 10 5, ...)
     @ device x,y=rrggbb ... what QEMU's display device (its id) shows:
                             those pixels of a screendump of it
+    @ cursor WxH hx,hy x,y=rrggbb ...
+                            the cursor the VNC server has (--vnc): its
+                            size, hotspot and pixels (none: clear)
     ~ WxH                   the size a VNC client asks the display --vnc
                             shows to be (as a window resized)
 
@@ -341,6 +344,52 @@ class Console:
             return (w, h, bytes(rgb))
         return self.vnc_session(session)
 
+    def vnc_cursor(self):
+        """The VNC server's cursor (RFB's Cursor pseudo-encoding, which it
+        sends when asked for, if there is one): (width, height, hot_x,
+        hot_y, {(x, y): 'rrggbb' or 'none'}), or what is wrong."""
+        def session(sock, recv, *_):
+            sock.sendall(struct.pack('>BxHii', 2, 2, 0, -239))     # raw, Cursor
+            sock.sendall(struct.pack('>BBHHHH', 3, 1, 0, 0, 1, 1))  # (so something comes)
+            while True:
+                if recv(1)[0] != 0:
+                    return 'VNC: not an update'
+                for _ in range(struct.unpack('>xH', recv(3))[0]):
+                    x, y, w, h, enc = struct.unpack('>HHHHi', recv(12))
+                    if enc == 0:
+                        recv(4 * w * h)
+                        continue
+                    if enc != -239:
+                        return 'VNC: encoding %d' % enc
+                    data = recv(4 * w * h)
+                    stride = (w + 7) // 8
+                    mask = recv(stride * h)
+                    pixels = {}
+                    for py in range(h):
+                        for px in range(w):
+                            shown = mask[py * stride + px // 8] & (0x80 >> (px % 8))
+                            b = data[4 * (py * w + px):4 * (py * w + px) + 3]
+                            pixels[px, py] = bytes(b[::-1]).hex() if shown else 'none'
+                    return (w, h, x, y, pixels)
+                sock.sendall(struct.pack('>BBHHHH', 3, 1, 0, 0, 1, 1))
+        return self.vnc_session(session)
+
+    def cursor(self, spec):
+        """Check the cursor ("WxH hx,hy x,y=rrggbb ..."): None, or what is wrong."""
+        size, hot, *pixels = spec.split()
+        cur = self.vnc_cursor()
+        if isinstance(cur, str):
+            return cur
+        w, h, hx, hy, got = cur
+        if size != '%dx%d' % (w, h) or hot != '%d,%d' % (hx, hy):
+            return 'the cursor is %dx%d, its hotspot %d,%d' % (w, h, hx, hy)
+        for p in pixels:
+            xy, want = p.split('=')
+            x, y = map(int, xy.split(','))
+            if got.get((x, y)) != want.lower():
+                return "the cursor's pixel %d,%d is %s, not %s" % (x, y, got.get((x, y)), want)
+        return None
+
     def image(self, device):
         """A picture of a display: (width, height, RGB bytes), or what is wrong.
         A screendump; or, of a display QEMU draws with GL (virtio-gpu-gl),
@@ -362,6 +411,8 @@ class Console:
         """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong.
         (Tried for a while: a picture read back from GL comes a little later.)"""
         device, *pixels = spec.split()
+        if device == 'cursor':
+            return self.cursor(' '.join(pixels))
         for _ in range(10):
             wrong = self.screen_once(device, pixels)
             if not wrong:
