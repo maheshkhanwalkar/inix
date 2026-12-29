@@ -403,7 +403,14 @@ says the clock is synchronized, and at reboot if it was ever set.
 `sys/kern/kern_clock.c` runs the timed events: sleeping threads, IPC
 receive deadlines, each process's interval timer (`setitimer`), and
 POSIX timers (`timer_create`), which signal the process or one of its
-threads.
+threads, or for libc's `timerfd` count their expirations
+(`SIGEV_COUNT`, Inix's own): `timer_take` takes the count, and
+`timer_watch` has an endpoint notified at the next expiration.  The
+same kind of one-shot notification, kept in a `struct notify_set`
+(`sys/kern/subr_notify.c`), serves `sig_watch`: an endpoint notified
+when one of a set of signals is made pending, for `signalfd`.  Firing
+one only notifies, as is safe in the clock interrupt; the references
+to the endpoints are dropped later, from system calls.
 
 ## 11.8. Handles
 
@@ -437,7 +444,7 @@ smaller device resources.  Chapter 12 shows how servers use badges.
 
 ## 11.9. System calls
 
-There are 89 system calls (`sys/sys/syscall.h`).  Each handler lives
+There are 92 system calls (`sys/sys/syscall.h`).  Each handler lives
 with what it works on, and `sys/sys/sysproto.h` says where.  Handlers
 get the trap frame, fetch their arguments with `frame_arg`, and copy
 user memory with `copyin` and `copyout`.  The return value is a result
@@ -452,8 +459,8 @@ or a negative errno.
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |
 | credentials and limits | `getcred`, `setcred`, `rlimit`, `domain_info`, `cputime` |
-| signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sigaltstack`, `core` (core dumps) |
-| time | `clock`, `realtime`, `clock_adjust`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete` |
+| signals | `kill`, `tkill`, `sigaction`, `sigprocmask`, `sigreturn`, `sigpending`, `sigsuspend`, `sigtimedwait`, `sig_watch`, `sigaltstack`, `core` (core dumps) |
+| time | `clock`, `realtime`, `clock_adjust`, `getitimer`, `setitimer`, `timer_create`, `timer_settime`, `timer_gettime`, `timer_getoverrun`, `timer_delete`, `timer_take`, `timer_watch` |
 | the log | `klog_write`, `klog_read`, `klog_watch`, `klog_level` |
 | other | `futex`, `getrandom`, `sysinfo`, `reboot` |
 

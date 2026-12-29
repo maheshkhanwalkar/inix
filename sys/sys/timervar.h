@@ -2,6 +2,7 @@
 #ifndef _SYS_TIMERVAR_H_
 #define _SYS_TIMERVAR_H_
 
+#include <sys/notifyvar.h>
 #include <sys/queue.h>
 #include <sys/types.h>
 
@@ -26,6 +27,8 @@ struct ktimer {
 	int t_tid;                      /* SIGEV_THREAD_ID: the thread */
 	uint64_t t_value;               /* for the signal's si_value */
 	int t_overrun;                  /* the overruns of its last signal taken */
+	uint64_t t_fired;               /* SIGEV_COUNT: expirations not yet taken */
+	struct notify_set t_watch;      /* ... and who to tell of the next */
 };
 
 /* A process going away (or exec'ing): no more timers, the alarm too if 'alarm'. */

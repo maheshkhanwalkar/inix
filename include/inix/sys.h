@@ -100,6 +100,14 @@ static inline long sys_vm_map_copy(int h, uint64_t offset, size_t size, int prot
 static inline long sys_core(int op, int h, void *p, size_t n, uint64_t addr)
 { return __inix_syscall6(SYS_core, op, h, (long)p, n, addr, 0); }
 
+/* timerfd and signalfd (libc): a counting timer's expirations, and polling. */
+static inline long sys_timer_take(int id)
+{ return __inix_syscall1(SYS_timer_take, id); }
+static inline long sys_timer_watch(int id, int ep, uint64_t bits)
+{ return __inix_syscall3(SYS_timer_watch, id, ep, bits); }
+static inline long sys_sig_watch(const void *set, size_t setsize, int ep, uint64_t bits)
+{ return __inix_syscall4(SYS_sig_watch, (long)set, setsize, ep, bits); }
+
 /* Copy out of, or into, the object (a discardable one's way in: -ENOENT if a page was taken back). */
 static inline long sys_memobj_read(int h, uint64_t offset, void *buf, size_t len)
 { return __inix_syscall4(SYS_memobj_read, h, offset, (long)buf, len); }

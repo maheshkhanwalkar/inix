@@ -2,6 +2,7 @@
 # terminal programs, tmux's among them.
 name=libevent
 version=2.1.13
+revision=1              # (built with timerfd and eventfd, now libc's)
 comment="Event notification library"
 license=BSD-3-Clause
 www=https://libevent.org/

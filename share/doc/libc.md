@@ -69,7 +69,7 @@ layer for unmodified binaries.
 The descriptor table lives in the process, in the C library (`fd.c`,
 `fd.h`), as in Unix it lives in the kernel.  A descriptor points to an
 open file object, which `dup` shares and which holds the status flags.
-An open file is one of five kinds:
+An open file is one of eight kinds:
 
 | Kind | What it is |
 |---|---|
@@ -78,6 +78,9 @@ An open file is one of five kinds:
 | `OF_EPOLL` | an epoll instance; its handle is the instance's endpoint |
 | `OF_MEMOBJ` | a `memfd_create` file: a memory object, made at the first `ftruncate` |
 | `OF_PROC` | a process descriptor (`proc_fd`): readable once the process exits |
+| `OF_EVENT` | an `eventfd`: a counter in the process's memory (Section 19.7.1) |
+| `OF_TIMER` | a `timerfd`: a kernel timer that counts its expirations |
+| `OF_SIGNAL` | a `signalfd`: a set of signals, taken with `sigtimedwait` |
 
 Threads may use and close descriptors at once.  A caller takes an open
 file with a reference (`fd_get`) and gives it back (`of_put`), so a file
@@ -291,6 +294,32 @@ The cost of this design is a message per file per change, against
 Linux's in-kernel wait queues; the benefit is that any server can make
 its files pollable with three calls (Chapter 12, Section 12.9.2).
 
+### 19.7.1. eventfd, timerfd and signalfd
+
+These have no server; `fdobj.c` answers for them, in the same way:
+asked whether one is ready, it says, and leaves the endpoint and bits
+to notify once when that changes.
+
+- An **eventfd** is a counter in our memory.  `write` adds to it,
+  `read` takes it (or one, with `EFD_SEMAPHORE`); a blocked one waits
+  on a futex that each change wakes, and each change notifies the
+  endpoints left with it.
+- A **timerfd** is a kernel timer (Chapter 11, Section 11.7.3) whose expirations are
+  counted rather than signalled (`SIGEV_COUNT`).  `read` takes the
+  count (`timer_take`); polling has the kernel notify an endpoint at
+  the next expiration (`timer_watch`), as does a blocking `read`, on
+  the thread's endpoint.  `TFD_TIMER_ABSTIME` works;
+  `TFD_TIMER_CANCEL_ON_SET` fails (`EINVAL`).
+- A **signalfd** is a set of signals, which the process is to block.
+  `read` takes those pending with `sigtimedwait`; polling has the
+  kernel notify an endpoint when one of them is made pending
+  (`sig_watch`).
+
+Each is the process's own, where Linux's is shared: a forked child has
+a copy of an eventfd's count, not the counter, and its copy of a
+timerfd fails (`EINVAL`), since timers are not inherited.  None is
+passed to a spawned program or over a socket.
+
 ## 19.8. Sockets, time and memory
 
 **Terminals.**  There is no controlling terminal in the kernel.
@@ -344,6 +373,6 @@ is no frequency to discipline.
 - set-user-id programs: authd and cron do what they are for;
 - passing credentials over local sockets (`SCM_CREDENTIALS`;
   `SO_PEERCRED` gives them);
-- `eventfd`, `signalfd`, `timerfd` and `inotify`;
+- `inotify`;
 - `mount(2)`, `chroot(2)` and Linux namespaces: use `vfs_mount`, and
   Inix's own namespaces (`ns_new` does more than `chroot`).

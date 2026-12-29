@@ -78,6 +78,9 @@ struct ksigevent {
 #define SIGEV_SIGNAL    0
 #define SIGEV_NONE      1
 #define SIGEV_THREAD_ID 4
+/* Inix's: no signal, but the expirations counted, for libc's timerfd
+ * (SYS_timer_take, SYS_timer_watch). */
+#define SIGEV_COUNT     0x100
 
 #define SIG_DFL   ((void (*)(int))0)
 #define SIG_IGN   ((void (*)(int))1)

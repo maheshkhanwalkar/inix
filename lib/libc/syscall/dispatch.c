@@ -327,6 +327,19 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_select:        return lx_select(a, P(b), P(c), P(d), P(e));
 	case SYS_pselect6:      return lx_pselect6(a, P(b), P(c), P(d), P(e), P(f));
 
+	/* Descriptors no server serves (fdobj.c). */
+#ifdef SYS_eventfd
+	case SYS_eventfd:       return lx_eventfd(a);
+#endif
+	case SYS_eventfd2:      return lx_eventfd2(a, b);
+	case SYS_timerfd_create: return lx_timerfd_create(a, b);
+	case SYS_timerfd_settime: return lx_timerfd_settime(a, b, P(c), P(d));
+	case SYS_timerfd_gettime: return lx_timerfd_gettime(a, P(b));
+#ifdef SYS_signalfd
+	case SYS_signalfd:      return lx_signalfd(a, P(b), c);
+#endif
+	case SYS_signalfd4:     return lx_signalfd4(a, P(b), c, d);
+
 	/* Sockets (socket.c). */
 	case SYS_socket:        return lx_socket(a, b, c);
 	case SYS_socketpair:    return lx_socketpair(a, b, c, P(d));

@@ -93,6 +93,8 @@ static unsigned ask(struct ofile *of, unsigned events, uint64_t bits, uint64_t i
 			sys_proc_watch(of->handle, ep, bits);   /* (at once, if it has since) */
 		return 0;
 	}
+	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
+		return fdobj_poll(of, events, bits, ep);
 	if (of->type != OF_FILE)
 		return events & WANT;           /* the kernel log, a memfd */
 	struct ipc_msg m = { .tag = FILE_POLL, .w = { events, bits, id, ep } };
@@ -400,6 +402,12 @@ static struct poller *poller(void)
 		pthread_setspecific(poll_key, p);
 	}
 	return p;
+}
+
+int poll_endpoint(void)
+{
+	struct poller *p = poller();
+	return p ? p->ep : -ENOMEM;
 }
 
 /* Is a descriptor in fds more than once? */

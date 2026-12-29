@@ -173,6 +173,11 @@ static void timer_fire(struct ktimer *t)
 	}
 	if (t->t_notify == SIGEV_NONE)
 		return;
+	if (t->t_notify == SIGEV_COUNT) {
+		t->t_fired++;
+		notify_fire(&t->t_watch, ~0ull);
+		return;
+	}
 	if (t->t_notify == SIGEV_THREAD_ID) {
 		td = thread_lookup(t->t_tid);
 		if (td && (td->td_proc != p || td->td_state == TDS_ZOMBIE))
@@ -197,6 +202,7 @@ void proc_timers_clear(struct proc *p, bool alarm)
 	for (int i = 0; i < TIMER_MAX; i++) {
 		if (p->p_timers[i]) {
 			timer_off(p->p_timers[i]);
+			notify_clear(&p->p_timers[i]->t_watch);
 			kmem_free(p->p_timers[i], sizeof(struct ktimer));
 			p->p_timers[i] = NULL;
 		}
@@ -435,6 +441,7 @@ long sys_timer_create(struct trap_frame *f)
 			return -EINVAL;
 		break;
 	case SIGEV_NONE:
+	case SIGEV_COUNT:
 		break;
 	default:
 		return -EINVAL;
@@ -481,6 +488,7 @@ long sys_timer_settime(struct trap_frame *f)
 	old = timer_spec(t);
 	if (frame_arg(f, 3) && copyout(&old, (void *)frame_arg(f, 3), sizeof(old)))
 		return -EFAULT;
+	t->t_fired = 0;         /* (SIGEV_COUNT: set anew, the old ones are gone) */
 	uint64_t value = ts_ns(&new.it_value), now = nanouptime(), when;
 	if (!value) {
 		timer_off(t);
@@ -524,7 +532,44 @@ long sys_timer_delete(struct trap_frame *f)
 	if (!t)
 		return -EINVAL;
 	timer_off(t);
+	notify_clear(&t->t_watch);
 	kmem_free(t, sizeof(*t));
 	curproc->p_timers[id] = NULL;
 	return 0;
+}
+
+/*
+ * (id) -> the expirations of a SIGEV_COUNT timer since they were last
+ * taken (0: none), which are now taken: a timerfd's read.
+ */
+long sys_timer_take(struct trap_frame *f)
+{
+	struct ktimer *t = timer_of(frame_arg(f, 0));
+	if (!t || t->t_notify != SIGEV_COUNT)
+		return -EINVAL;
+	uint64_t n = t->t_fired;
+	t->t_fired = 0;
+	return n > INT64_MAX ? INT64_MAX : (long)n;
+}
+
+/*
+ * (id, endpoint, bits) -> the expirations not yet taken, as timer_take
+ * but leaving them; and with bits, the endpoint is notified with them
+ * at the next expiration (once): a timerfd's poll.  (Watched even when
+ * some are there: an edge-triggered epoll wants to hear of the next.)
+ */
+long sys_timer_watch(struct trap_frame *f)
+{
+	struct ktimer *t = timer_of(frame_arg(f, 0));
+	uint64_t bits = frame_arg(f, 2);
+
+	if (!t || t->t_notify != SIGEV_COUNT)
+		return -EINVAL;
+	if (bits) {
+		struct kobj *ep = handle_get(curproc, frame_arg(f, 1), KOBJ_ENDPOINT, NULL);
+		if (!ep)
+			return -EBADF;
+		notify_add(&t->t_watch, ep, bits, ~0ull);
+	}
+	return t->t_fired > INT64_MAX ? INT64_MAX : (long)t->t_fired;
 }

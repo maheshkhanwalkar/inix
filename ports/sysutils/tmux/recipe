@@ -3,6 +3,7 @@
 # local socket (SCM_RIGHTS).
 name=tmux
 version=3.8a
+revision=1              # (with libevent's revision 1)
 comment="Terminal multiplexer"
 license=ISC
 www=https://github.com/tmux/tmux

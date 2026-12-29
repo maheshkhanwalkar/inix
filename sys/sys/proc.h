@@ -10,6 +10,7 @@
 
 #include <sys/cpu.h>
 #include <sys/kobj.h>
+#include <sys/notifyvar.h>
 #include <sys/signalvar.h>
 #include <sys/time.h>
 #include <sys/timervar.h>
@@ -180,6 +181,7 @@ struct proc {
 	sigset_t p_sigpending;          /* sent, not yet taken by a thread */
 	struct ksiginfo p_siginfo[NSIG]; /* about each signal in p_sigpending */
 	struct proc_watch *p_watches;   /* endpoints to notify when we exit */
+	struct notify_set p_sigwatch;   /* ... when a signal is made pending (sig_watch) */
 	LIST_HEAD(, endpoint) p_endpoints; /* endpoints we own (receive from) */
 	LIST_ENTRY(proc) p_list;        /* all processes */
 	struct md_proc p_md;            /* machine dependent state */

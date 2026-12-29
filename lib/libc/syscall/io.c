@@ -113,6 +113,10 @@ static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *
 		return 0;       /* the kernel log has no input */
 	case OF_PROC:
 		return proc_read(of, buf, n);
+	case OF_EVENT:
+	case OF_TIMER:
+	case OF_SIGNAL:
+		return fdobj_read(of, buf, n);
 	case OF_FILE:
 		break;
 	default:
@@ -220,6 +224,8 @@ static long of_write_at(struct ofile *of, const void *buf, size_t n, off_t off, 
 
 	if (of->type == OF_KLOG)
 		return klog_write(of, buf, n);
+	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
+		return fdobj_write(of, buf, n);
 	if (of->type != OF_FILE)
 		return -EINVAL;
 	if ((of_flags(of) & O_ACCMODE) == O_RDONLY)

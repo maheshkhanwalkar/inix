@@ -155,6 +155,16 @@ long lx_clock_nanosleep(clockid_t clock, int flags, const struct timespec *req,
 long lx_nanosleep(const struct timespec *req, struct timespec *rem);
 long lx_sched_yield(void);
 
+/* fdobj.c */
+long lx_eventfd(unsigned value);
+long lx_eventfd2(unsigned value, int flags);
+long lx_timerfd_create(int clock, int flags);
+long lx_timerfd_settime(int fd, int flags, const struct itimerspec *value,
+			struct itimerspec *old);
+long lx_timerfd_gettime(int fd, struct itimerspec *value);
+long lx_signalfd(int fd, const sigset_t *mask, size_t size);
+long lx_signalfd4(int fd, const sigset_t *mask, size_t size, int flags);
+
 /* epoll.c */
 long lx_epoll_create(int size);
 long lx_epoll_create1(int flags);

@@ -97,7 +97,10 @@
 #define SYS_handle_badge    86   /* (endpoint, handle, uint64_t *badge): a handle to it, ours */
 #define SYS_vm_map_copy     87   /* (handle, offset, size, prot, addr) -> addr: copy on write */
 #define SYS_core            88   /* (op, handle, pointer, n, address): core dumps [root] */
-#define SYS_MAXSYSCALL      89
+#define SYS_timer_take      89   /* (id): a SIGEV_COUNT timer's expirations, taken */
+#define SYS_timer_watch     90   /* (id, endpoint, bits): its expirations, or notify at the next */
+#define SYS_sig_watch       91   /* (set, setsize, endpoint, bits): pending, or notify when one is */
+#define SYS_MAXSYSCALL      92
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

@@ -73,6 +73,11 @@ static void of_release(struct ofile *of)
 		if (of->handle)
 			sys_handle_close(of->handle);
 		break;
+	case OF_EVENT:
+	case OF_TIMER:
+	case OF_SIGNAL:
+		fdobj_free(of);
+		break;
 	case OF_KLOG:
 		klog_flush(of);         /* (a last line without its newline) */
 		free(of->line);

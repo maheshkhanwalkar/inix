@@ -205,6 +205,7 @@ void proc_zombie(struct proc *p)
 		sched_wake_all(&parent->p_childq, 0);
 		psignal(parent, SIGCHLD);
 	}
+	notify_clear(&p->p_sigwatch);
 	struct proc_watch *w;
 	while ((w = p->p_watches)) {
 		p->p_watches = w->next;

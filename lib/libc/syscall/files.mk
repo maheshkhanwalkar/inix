@@ -4,6 +4,7 @@ libc-syscall-y := \
 	lib/libc/syscall/dispatch.c \
 	lib/libc/syscall/drm.c \
 	lib/libc/syscall/epoll.c \
+	lib/libc/syscall/fdobj.c \
 	lib/libc/syscall/fd.c \
 	lib/libc/syscall/fork.c \
 	lib/libc/syscall/io.c \

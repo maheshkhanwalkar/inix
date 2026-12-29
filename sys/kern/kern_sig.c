@@ -166,6 +166,7 @@ static void sendsig(struct proc *p, struct thread *target, int sig, const struct
 		p->p_sigpending |= sigbit(sig);
 		p->p_siginfo[sig] = *ki;
 	}
+	notify_fire(&p->p_sigwatch, sigbit(sig));       /* (signalfds polled) */
 	if (td)
 		thread_interrupt(td);
 }
@@ -400,6 +401,32 @@ long sys_sigprocmask(struct trap_frame *f)
 	}
 	td->td_sigmask &= ~UNCATCHABLE;
 	return 0;       /* newly unblocked signals are taken in userret() */
+}
+
+/*
+ * sig_watch(set, sizeof(sigset_t), endpoint, bits) -> 1 if a signal in
+ * set is pending for this thread (its own or the process's), else 0;
+ * and with bits, the endpoint is notified with them when one is made
+ * pending (once): a signalfd's poll, whose signals sigtimedwait takes.
+ */
+long sys_sig_watch(struct trap_frame *f)
+{
+	struct proc *p = curproc;
+	uint64_t bits = frame_arg(f, 3);
+	sigset_t set;
+
+	if (BAD_SETSIZE(f, 1))
+		return -EINVAL;
+	if (copyin((void *)frame_arg(f, 0), &set, sizeof(set)))
+		return -EFAULT;
+	set &= ~UNCATCHABLE;
+	if (bits && set) {
+		struct kobj *ep = handle_get(p, frame_arg(f, 2), KOBJ_ENDPOINT, NULL);
+		if (!ep)
+			return -EBADF;
+		notify_add(&p->p_sigwatch, ep, bits, set);
+	}
+	return (p->p_sigpending | curthread->td_sigpending) & set ? 1 : 0;
 }
 
 /* sigpending(set, sizeof(sigset_t)): what is pending for this thread. */
