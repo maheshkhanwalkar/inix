@@ -299,7 +299,13 @@ static long memobj_copy(struct memobj *m, uint64_t off, char *buf, size_t len, b
 		size_t n = MIN(len, PAGE_SIZE - in);
 		char *page = phys_to_virt(m->mo_pages[i] & ~(paddr_t)MO_REF);
 		if (out) {
-			m->mo_pages[i] |= MO_REF;
+			/*
+			 * Marked read for the clock, a discardable one's only:
+			 * the others' entries stay plain addresses, as those
+			 * mapping their pages (and DMA) take them.
+			 */
+			if (m->mo_discardable)
+				m->mo_pages[i] |= MO_REF;
 			err = copyout(page + in, buf, n);
 		} else {
 			err = copyin(buf, page + in, n);
