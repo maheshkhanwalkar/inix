@@ -465,6 +465,9 @@ struct io_dirent {
 				   (DEVRES_PCI), for vm_alloc_dma */
 #define PCI_LIST        0x0a07  /* -> bulk: every function, bridges too, as struct
 				   pci_info (<inix/pci.h>); the result: how many */
+#define PCI_VBT         0x0a08  /* -> bulk: an Intel GPU's Video BIOS Table, which
+				   the firmware left in its OpRegion; the result:
+				   its length (-ENODEV: none) */
 
 /* Block devices.  The badge selects the device (a disk or partition). */
 #define BLK_INFO        0x0400  /* -> w1: sectors, w2: sector size, bulk: description */

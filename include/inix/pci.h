@@ -85,6 +85,13 @@ struct pci_info {
 int pci_list(struct pci_info *list, int max);
 
 /*
+ * An Intel GPU's Video BIOS Table (how the board is wired: its outputs,
+ * its panel), from the firmware's OpRegion: its length (at most max
+ * bytes are copied), or -errno (-ENODEV: there is none).
+ */
+long pci_vbt(const struct pci_dev *d, void *buf, size_t max);
+
+/*
  * DMA memory for the function to reach: zeroed and physically
  * contiguous; returns its address, and its physical address (the one to
  * give the device) in *pa, or NULL.  Where an IOMMU confines the device,

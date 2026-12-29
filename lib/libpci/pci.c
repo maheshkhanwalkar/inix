@@ -38,6 +38,12 @@ int pci_list(struct pci_info *list, int max)
 	return n < 0 ? (int)n : (int)(m.rlen / sizeof(*list));
 }
 
+long pci_vbt(const struct pci_dev *d, void *buf, size_t max)
+{
+	struct ipc_msg m = { .tag = PCI_VBT, .rbuf = buf, .rmax = max };
+	return ipc_rpc(d->handle, &m);
+}
+
 static uint32_t read_reg(const struct pci_dev *d, unsigned reg, unsigned width)
 {
 	struct ipc_msg m = { .tag = PCI_READ, .w = { reg, width } };

@@ -40,6 +40,7 @@
  * which are never given out.
  */
 #include <errno.h>
+#include <string.h>
 #include <syslog.h>
 #include <inix/ipc.h>
 #include <inix/pci.h>
@@ -269,6 +270,65 @@ static long list(struct ipc_msg *reply)
 	return nfuncs;
 }
 
+/*
+ * An Intel GPU's VBT (Video BIOS Table): the firmware leaves its
+ * OpRegion (Intel's "IGD OpRegion" spec) at the address in config
+ * register 0xfc (ASLS), 8 KiB: a header, then mailboxes; the fourth
+ * (at 0x400, 6 KiB) has the VBT, or, from version 2.0, the third says
+ * where a bigger one is (RVDA, RVDS: an address, relative to the
+ * OpRegion from 2.1).  The table begins "$VBT".  Firmware's memory, not
+ * RAM (nor page aligned): mapped for the copy, and unmapped.
+ */
+#define OPREGION_SIZE   8192
+#define VBT_MAX         (60 * 1024)     /* (what a reply carries, with room) */
+
+/* Copy len bytes of firmware's memory at physical address pa (any alignment). */
+static long copy_phys(uint64_t pa, void *out, size_t len)
+{
+	uint64_t page = pa & ~0xfffull, in = pa - page, size = (in + len + 4095) & ~0xfffull;
+	long va = sys_vm_map_phys(memory, page, size, MAP_CACHED);
+	if (va < 0)
+		return va;
+	memcpy(out, (const uint8_t *)va + in, len);
+	sys_vm_free((void *)va, size);
+	return 0;
+}
+
+static long vbt(const struct func *f, struct ipc_msg *reply)
+{
+	static uint8_t out[VBT_MAX], op[OPREGION_SIZE];
+	uint32_t asls = cfg_read(f, 0xfc, 4);
+	long err;
+	if (f->vendor != 0x8086 || f->class != 0x03 || !asls)
+		return -ENODEV;
+	if ((err = copy_phys(asls, op, sizeof(op))) < 0)
+		return err;
+	uint64_t at = 0, len = 0;
+	if (memcmp(op, "IntelGraphicsMem", 16) == 0) {
+		uint8_t major = op[0x17], minor = op[0x16];
+		uint64_t rvda;
+		uint32_t rvds;
+		memcpy(&rvda, op + 0x3ba, 8);
+		memcpy(&rvds, op + 0x3c2, 4);
+		if (major >= 2 && rvda && rvds) {
+			at = major > 2 || minor >= 1 ? asls + rvda : rvda;
+			len = rvds;
+		} else if (memcmp(op + 0x400, "$VBT", 4) == 0) {
+			at = asls + 0x400;
+			len = 0x1800;
+		}
+	}
+	if (!len || len > VBT_MAX)
+		return -ENODEV;
+	if ((err = copy_phys(at, out, len)) < 0)
+		return err;
+	if (memcmp(out, "$VBT", 4) != 0)
+		return -ENODEV;
+	reply->sbuf = out;
+	reply->slen = len;
+	return len;
+}
+
 static bool valid_reg(uint64_t reg, uint64_t width)
 {
 	return (width == 1 || width == 2 || width == 4) && reg < 256 && reg % width == 0;
@@ -495,6 +555,8 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	case PCI_RELEASE:
 		f->claimed = false;
 		return 0;
+	case PCI_VBT:
+		return vbt(f, reply);
 	default:
 		return -ENOSYS;
 	}
