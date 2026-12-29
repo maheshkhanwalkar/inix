@@ -59,6 +59,11 @@ $ pciconf -l -v
 $ sudo -u user pciconf -l | grep -c '^used@'
 ^ *[1-9][0-9]*$
 
+== i915, where there is no Intel GPU [amd64]
+$ i915; echo "exit $?"
+^i915: no Intel graphics of Gen 9 to drive
+^exit 1$
+
 == the input devices as Linux has them, /dev/input (evdevtest)
 $ ls /dev/input
 ^event0 +event1$

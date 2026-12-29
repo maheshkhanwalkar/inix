@@ -486,6 +486,24 @@ firmware driver draws only through its calls); with the virtio GPU
 alone there is none, and the console is the serial line's alone until
 the driver is up.
 
+**Intel graphics** (`drivers/i915`) is to drive the integrated GPUs of
+Gen 9 and 9.5 (Skylake to Comet Lake: HD and UHD Graphics 5xx and 6xx),
+with the registers of Intel's public manuals (`i915reg.h`).  So far it
+only looks, and root runs it by hand (`i915`; init does not start it):
+it takes the GPU through `/srv/pci` (so only with the IOMMU confining
+it), and says what it is and what the firmware left on the display:
+the pipe feeding the built-in panel (through the eDP transcoder and
+DDI A), the mode, the primary plane's format, tiling, stride and
+surface, the surface's physical page by the global GTT (the register
+BAR's second half), the stolen memory, the panel's power and
+backlight.  Nothing is written to it.  The driver is to start from
+that: keep the firmware's mode, and flip the plane to buffers of its
+own, through libdrmsrv, at the vertical blank's interrupt.  What
+differs between generations (registers, the GTT's entries, the
+planes) is to be a row of its table of platforms, not code apart;
+QEMU has no Intel GPU, so each generation needs a machine to be tried
+on.
+
 ## 17.10. Writing a driver
 
 The shape of a new PCI driver:

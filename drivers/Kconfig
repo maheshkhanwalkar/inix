@@ -68,6 +68,16 @@ config WPA_SUPPLICANT
 	  joins WPA2 networks with the keys in /etc/wpa_supplicant.conf
 	  (/etc/rc starts it): built from source with the image.
 
+config DRV_I915
+	bool "Intel graphics driver (i915: Gen 9 and 9.5, looking only)"
+	default y
+	depends on ARCH_AMD64
+	help
+	  Intel's integrated graphics of Skylake to Comet Lake (HD and UHD
+	  Graphics 5xx and 6xx).  So far a command root runs by hand,
+	  which says what the GPU is and what the firmware left on the
+	  display; init does not start it.
+
 config DRV_VIRTIO_GPU
 	bool "virtio GPU driver (virtio-gpu: virtual machines' display)"
 	default y
