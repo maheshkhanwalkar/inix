@@ -24,8 +24,8 @@
  *   nvme      NVMe disks, likewise
  *   usb       USB: disks, likewise, and keyboards and mice, for the seat
  *   e1000     Ethernet controllers, registered as nic/...
- *   virtio-gpu  the virtual machine's graphics card, mounted at /dev/dri:
- *             the console draws its terminals on it
+ *   virtio-gpu, i915  the graphics card (a virtual machine's, Intel's),
+ *             mounted at /dev/dri: the console draws its terminals on it
  *   evdev     the input devices as Linux has them, mounted at /dev/input
  *             (a monitor session of the seat: it sees every event)
  *   switch    a virtual switch on each, its port for us registered as
@@ -598,14 +598,23 @@ static void boot(void *arg)
 			sys_handle_close(nics);
 		}
 	}
-	/* The graphics driver serves its devices as a file system, at /dev/dri. */
-	if (have("sbin/virtio-gpu")) {
+	/*
+	 * The graphics driver serves its devices as a file system, at
+	 * /dev/dri: the first that finds a card (the others end at once).
+	 */
+	static const char *const gpu_drivers[] = { "sbin/virtio-gpu", "sbin/i915" };
+	for (size_t i = 0; i < nitems(gpu_drivers); i++) {
 		int gpu;
+		if (!have(gpu_drivers[i]))
+			continue;
 		to_pci.handle = sys_handle_dup(pci, 0);
-		if ((proc = start_driver("sbin/virtio-gpu", SPAWN_DRIVER, &to_pci, 1, &gpu)) >= 0) {
-			watch("sbin/virtio-gpu", NULL, proc);
-			mount_fs("/dev/dri\0virtio-gpu", 19, gpu, 0);
+		if ((proc = start_driver(gpu_drivers[i], SPAWN_DRIVER, &to_pci, 1, &gpu)) >= 0) {
+			char what[32];
+			int n = snprintf(what, sizeof(what), "/dev/dri%c%s", 0, gpu_drivers[i] + 5);
+			watch(gpu_drivers[i], NULL, proc);
+			mount_fs(what, n, gpu, 0);
 			console_display(console);
+			break;
 		}
 	}
 	start_evdev();

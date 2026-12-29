@@ -57,6 +57,7 @@ it waits.  Each gets exactly the handles it needs:
 | 12 | pipe, local, pty | | `pipe`, `local`, `pty` |
 | 13 | e1000, iwm | `pci`; driver rights | `nic/en0`, `nic/wl0`, `wlan/wl0` |
 | | virtio-gpu | `pci`; driver rights; mounted at `/dev/dri` | |
+| | i915 | `pci`; driver rights; mounted at `/dev/dri` (if virtio-gpu found no card) | |
 | | evdev | `seat` (a monitor session); mounted at `/dev/input` | |
 | 14 | switch | | `switch`, `net/en0`, ... |
 | 15 | inet | | `inet` |

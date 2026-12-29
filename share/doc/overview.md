@@ -47,7 +47,7 @@ looks like this, with arrows meaning "sends requests to":
 - **File systems** (tarfs, ext2fs, msdosfs, devfs, procfs) serve files.
   Opening one gives the program a handle to the file system itself, so
   later reads and writes do not pass through the VFS.
-- **Drivers** (ahci, nvme, usb, e1000, iwm, i8042, virtio-gpu) own
+- **Drivers** (ahci, nvme, usb, e1000, iwm, i8042, virtio-gpu, i915) own
   devices, through the device resources init or pci gave them.  The pci server owns the
   PCI configuration space and hands each function to one driver.
 - **Other servers** each own one kind of object: pipes, local sockets,
@@ -132,7 +132,7 @@ a descriptor and `close` go straight to the file's server.
    usb).  Then it checks the boot disk's root partition and mounts it
    read-only at `/`, with ext2fs, in place of the initrd.  From the
    root: procfs; pipe, local and pty; the other drivers (e1000, iwm,
-   virtio-gpu); then the switch, inet, authd and timed.
+   virtio-gpu or i915); then the switch, inet, authd and timed.
 4. **`/etc/rc`** sets the keymap, checks the disks, makes the root
    writable and mounts the rest of `/etc/fstab`.  Then init starts
    **svcd**, which starts the daemons `/etc/svc.conf` lists (syslogd,
