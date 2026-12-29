@@ -81,7 +81,9 @@ functions (Chapter 13), and hands each function to one driver:
 
 A driver may only touch the functions it found.  Each found function is
 a new badge with a generation, so a handle from before a release does
-nothing after.
+nothing after.  The badge is watched: when its last handle goes (the
+driver died, say), the function is given back, so that root may run
+another driver by hand.  The device is left as it was.
 
 MSI is the only interrupt the pci server routes: legacy INTx would
 need ACPI's routing tables (AML), which Inix does not interpret.

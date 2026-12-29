@@ -25,9 +25,11 @@
  * this server uses those ports, one request at a time, so the two steps
  * never mix.
  *
- * A driver keeps its function until it releases it (PCI_RELEASE), and
- * a driver that dies keeps it: drivers are not restarted.  Badges carry
- * a generation, so a handle from before a release is no good after.
+ * A driver keeps its function until it releases it (PCI_RELEASE), or
+ * until the last handle for it goes (its badge is watched): when the
+ * driver dies, say, so that root may run another by hand.  The device
+ * is left as it was; the next driver sets it up.  Badges carry a
+ * generation, so a handle from before a release is no good after.
  *
  * Drivers get our service handle from init.  We are also at /srv/pci,
  * so that root may run a driver by hand (or a test aim a device), but
@@ -233,7 +235,7 @@ static long find(int ep, const struct ipc_msg *req, struct ipc_msg *reply, bool 
 			continue;
 		if (confined_only && !confined(f))
 			continue;
-		long h = sys_handle_dup(ep, BADGE_FUNC + i + ((uint64_t)++f->gen << 16));
+		long h = sys_handle_dup_watched(ep, BADGE_FUNC + i + ((uint64_t)++f->gen << 16));
 		if (h < 0)
 			return h;
 		f->claimed = true;
@@ -423,10 +425,27 @@ static long enable_msi(const struct func *f, int ep, uint64_t bits)
 
 static int endpoint;
 
+/* Functions whose last handle went (their drivers died, say): given back. */
+static void released(void)
+{
+	uint64_t b;
+	while (sys_badge_released(endpoint, &b) == 0) {
+		uint64_t i = (b & 0xffff) - BADGE_FUNC;
+		if (b >= BADGE_FUNC && i < (uint64_t)nfuncs && b >> 16 == funcs[i].gen)
+			funcs[i].claimed = false;       /* (else given back already) */
+	}
+}
+
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	(void)buf;
 	uint64_t i = (req->badge & 0xffff) - BADGE_FUNC;
+
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
+		return 0;
+	}
 
 	if ((req->badge == BADGE_SERVICE || req->badge == BADGE_SRV) &&
 	    IPC_LABEL(req->tag) == PCI_LIST)

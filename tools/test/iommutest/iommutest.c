@@ -162,6 +162,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "user") == 0)
 		return find_edu(&d) ? 1 : 0;
+	if (argc > 1 && strcmp(argv[1], "die") == 0)
+		return find_edu(&d) ? 0 : 1;    /* (not given back: it goes as we do) */
 	sys_sysinfo(&si);
 	if (si.iommu == IOMMU_NONE) {
 		printf("iommutest: no IOMMU: nothing to try\n");

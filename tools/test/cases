@@ -600,6 +600,10 @@ $ /tests/iommutest
 ^iommutest: 0 failed$
 $ sudo -u user /tests/iommutest user; echo $?
 ^0$
+# A driver that dies without giving its device back gives it back (where
+# there is no IOMMU, /srv/pci never gave it).
+$ /tests/iommutest die; sleep 1; pciconf -l | grep -c '^used@.*device=0x11e8'
+^0$
 
 == graphics: the virtio GPU through DRM (drmtest; a screendump of what it shows)
 $ ls -1 /dev/dri
