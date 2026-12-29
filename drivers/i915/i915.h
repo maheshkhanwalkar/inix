@@ -167,6 +167,7 @@ void vm_put(struct vm *vm);
 uint64_t vm_pml4(struct vm *vm);
 int vm_bind(struct vm *vm, struct drm_bo *bo, uint64_t addr);
 void vm_close(void *owner, struct drm_bo *bo);
+void vm_retired(void);
 
 /*
  * The render engine (engine.c).  engine_init wakes the GT, sets it up,

@@ -422,6 +422,15 @@ static struct request *queue;           /* not done, oldest first */
 static struct request **queue_end = &queue;
 static struct request *unsubmitted;     /* the first of queue not submitted (NULL: none) */
 static unsigned csb_head;               /* the CSB's entry we read last */
+/*
+ * The context the engine ran last, which it holds (a reference) until
+ * it runs another's request: the engine keeps a context loaded after
+ * its requests are done, idle, and writes its image back only as it
+ * switches to the next.  Freed before then, the image's pages could be
+ * a new context's (the same address: the engine takes it for the one it
+ * has), or written over.
+ */
+static struct engine_ctx *loaded;
 static bool irqs;                       /* the engine's interrupts come (engine_irqs) */
 
 #define WATCHDOG_NS     5000000000ull   /* a request running this long is logged */
@@ -469,6 +478,12 @@ static void engine_state(const char *what)
 	       rd(RING_IPEHR(RCS_BASE)), rd(RING_EIR(RCS_BASE)), rd(RING_ESR(RCS_BASE)),
 	       rd(RING_EXECLIST_STATUS(RCS_BASE)), rd(RING_CSB_PTR(RCS_BASE)),
 	       rd(RING_MI_MODE(RCS_BASE)), hws_seqno(), seqno);
+	syslog(LOG_ERR, "card0: render engine: batch %#x%08x instdone %#x sc %#x sampler %#x "
+	       "row %#x fault %#x (page %#x%08x) error %#x",
+	       rd(RING_BBADDR_UDW(RCS_BASE)), rd(RING_BBADDR(RCS_BASE)),
+	       rd(RING_INSTDONE(RCS_BASE)), rd(SC_INSTDONE), rd(SAMPLER_INSTDONE),
+	       rd(ROW_INSTDONE), rd(RING_FAULT_REG), rd(FAULT_TLB_DATA1),
+	       rd(FAULT_TLB_DATA0) << 12, rd(ERROR_GEN6));
 }
 
 /*
@@ -600,6 +615,7 @@ void engine_retire(void)
 {
 	uint64_t now = sys_clock();
 	csb_read();
+	vm_retired();                   /* (before the buffers its requests held go) */
 	while (queue && engine_done(queue->seqno)) {
 		struct request *r = queue;
 		queue = r->next;
@@ -608,7 +624,14 @@ void engine_retire(void)
 		r->ctx->head = r->tail;
 		for (unsigned i = 0; i < r->nbos; i++)
 			drm_bo_put(r->bos[i]);
-		ctx_put(r->ctx);
+		if (r->ctx != loaded) {
+			/* (r's reference, now the engine's: the one before is written back.) */
+			if (loaded)
+				ctx_put(loaded);
+			loaded = r->ctx;
+		} else {
+			ctx_put(r->ctx);
+		}
 		free(r);
 	}
 	submit();

@@ -266,6 +266,15 @@
 #define  F2_SS_DIS_MASK         (0xfu << 20)
 #define EU_DISABLE(s)           (0x9134 + (s) * 4)      /* a slice's: 8 bits a subslice */
 
+/* What went wrong in the GT: a fault in an address space (its page, where). */
+#define RING_FAULT_REG          0x4094          /* bit 0: valid */
+#define FAULT_TLB_DATA0         0x4b10          /* the page's address >> 12 */
+#define FAULT_TLB_DATA1         0x4b14          /* ... its upper bits; bit 4: global GTT */
+#define ERROR_GEN6              0x40a0
+#define SC_INSTDONE             0x7100          /* the 3D pipe's units, idle */
+#define SAMPLER_INSTDONE        0xe160
+#define ROW_INSTDONE            0xe164
+
 /* Kaby Lake's workarounds' registers (Linux's gt/intel_workarounds.c). */
 #define GAM_ECOCHK              0x4090
 #define  ECOCHK_DIS_TLB         (1u << 8)
@@ -333,6 +342,9 @@
 #define  RING_VALID             (1u << 0)
 #define RING_IPEHR(b)           ((b) + 0x68)    /* the command it is at */
 #define RING_ACTHD(b)           ((b) + 0x74)
+#define RING_INSTDONE(b)        ((b) + 0x6c)    /* which of its units are idle */
+#define RING_BBADDR(b)          ((b) + 0x140)   /* the batch it is in */
+#define RING_BBADDR_UDW(b)      ((b) + 0x168)
 #define RING_HWS_PGA(b)         ((b) + 0x80)    /* its status page, in the GTT */
 #define RING_NOPID(b)           ((b) + 0x94)
 #define RING_HWSTAM(b)          ((b) + 0x98)

@@ -8,7 +8,10 @@
  * The client says where each buffer goes (softpin: iris has its own
  * allocator of addresses), and we put it there when a batch names it
  * (vm_bind); it stays until the client closes its handle (vm_close), or
- * the address space goes.  Nothing else is checked: a buffer put over
+ * the address space goes.  A buffer closed while a batch still uses it
+ * (a client that ends, its last batch running) stays until that batch
+ * is done (vm_retired), as Linux's: else the batch would read the
+ * scratch page instead (its shaders, its state), and hang the engine.  Nothing else is checked: a buffer put over
  * another hides it, in the client's own space, and the entries only
  * ever point at pages of buffers bound (held) or at the scratch page.
  *
@@ -47,9 +50,10 @@ struct pt {
 /* A buffer bound in an address space. */
 struct vma {
 	struct vm *vm;
-	struct drm_bo *bo;
+	struct drm_bo *bo;                      /* (NULL: closed, still mapped) */
 	uint64_t addr, size;
-	struct vma *bo_next;                    /* (the buffer's: struct gem's vmas) */
+	uint32_t seqno;                         /* (closed: unmapped once it is done) */
+	struct vma *bo_next;                    /* (the buffer's: struct gem's vmas; closed: closing) */
 	struct vma *next, **prev;               /* (the address space's) */
 };
 
@@ -217,10 +221,13 @@ void vm_get(struct vm *vm)
 }
 
 /* Out of the address space, and the buffer's list (its entries are the caller's). */
+/* The closed buffers' vmas, each holding its address space, until their batches are done. */
+static struct vma *closing;
+
 static void vma_free(struct vma *v)
 {
-	struct gem *g = v->bo->priv;
-	for (struct vma **p = &g->vmas; *p; p = &(*p)->bo_next)
+	struct gem *g = v->bo ? v->bo->priv : NULL;
+	for (struct vma **p = g ? &g->vmas : &closing; *p; p = &(*p)->bo_next)
 		if (*p == v) {
 			*p = v->bo_next;
 			break;
@@ -229,6 +236,22 @@ static void vma_free(struct vma *v)
 		v->next->prev = v->prev;
 	*v->prev = v->next;
 	free(v);
+}
+
+/* v's buffer is closed while request seqno uses it: v stays (closing) until that is done. */
+static void vma_close(struct vma *v, uint32_t seqno)
+{
+	struct gem *g = v->bo->priv;
+	for (struct vma **p = &g->vmas; *p; p = &(*p)->bo_next)
+		if (*p == v) {
+			*p = v->bo_next;
+			break;
+		}
+	v->bo = NULL;
+	v->seqno = seqno;
+	v->bo_next = closing;
+	closing = v;
+	vm_get(v->vm);
 }
 
 void vm_put(struct vm *vm)
@@ -293,6 +316,14 @@ int vm_bind(struct vm *vm, struct drm_bo *bo, uint64_t addr)
 			vma_free(v);
 			break;
 		}
+	/* (A closed buffer's place, taken: its entries are written over, not unmapped later.) */
+	for (struct vma *v = closing, *next; v; v = next) {
+		next = v->bo_next;
+		if (v->vm == vm && v->addr < addr + bo->size && addr < v->addr + v->size) {
+			vma_free(v);
+			vm_put(vm);
+		}
+	}
 	struct vma *v = malloc(sizeof(*v));
 	if (!v)
 		return -ENOMEM;
@@ -302,7 +333,8 @@ int vm_bind(struct vm *vm, struct drm_bo *bo, uint64_t addr)
 		free(v);
 		return err;
 	}
-	*v = (struct vma){ vm, bo, addr, bo->size, g->vmas, vm->vmas, &vm->vmas };
+	*v = (struct vma){ .vm = vm, .bo = bo, .addr = addr, .size = bo->size, .bo_next = g->vmas,
+			   .next = vm->vmas, .prev = &vm->vmas };
 	if (vm->vmas)
 		vm->vmas->prev = &v->next;
 	vm->vmas = v;
@@ -315,9 +347,26 @@ void vm_close(void *owner, struct drm_bo *bo)
 	struct gem *g = bo->priv;
 	for (struct vma *v = g->vmas, *next; v; v = next) {
 		next = v->bo_next;
-		if (v->vm->owner == owner) {
-			unmap(v->vm, v->addr, v->size);
-			vma_free(v);
+		if (v->vm->owner != owner)
+			continue;
+		if (g->seqno && !engine_done(g->seqno)) {
+			vma_close(v, g->seqno);
+			continue;
 		}
+		unmap(v->vm, v->addr, v->size);
+		vma_free(v);
+	}
+}
+
+void vm_retired(void)
+{
+	for (struct vma *v = closing, *next; v; v = next) {
+		next = v->bo_next;
+		if (!engine_done(v->seqno))
+			continue;
+		struct vm *vm = v->vm;
+		unmap(vm, v->addr, v->size);
+		vma_free(v);
+		vm_put(vm);
 	}
 }
