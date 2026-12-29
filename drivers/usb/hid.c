@@ -116,6 +116,7 @@ static void keyboard_report(struct hid *h, const uint8_t *r)
 			h->repeat_at = sys_clock() + REPEAT_DELAY;
 		}
 	memcpy(h->last, r, 8);
+	event(EV_SYN, 0, 0);            /* (the report's keys are a packet) */
 }
 
 static void mouse_report(struct hid *h, const uint8_t *r, int len)
@@ -212,6 +213,7 @@ uint64_t hid_tick(uint64_t now)
 			continue;
 		if (now >= h->repeat_at) {
 			event(EV_KEY, h->repeat, 2);
+			event(EV_SYN, 0, 0);
 			h->repeat_at = now + REPEAT_RATE;
 		}
 		if (h->repeat_at < next)

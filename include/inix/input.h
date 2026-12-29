@@ -4,8 +4,9 @@
  *
  * An event is a key or button going down or up, motion, or a turn of
  * the wheel.  Events that belong together (a mouse's motion in x and y
- * and its buttons, from one packet) are followed by an EV_SYN, which
- * says they are complete.
+ * and its buttons, from one packet; a USB keyboard's report) are
+ * followed by an EV_SYN, which says they are complete; so is a key on
+ * its own.  (Linux's programs wait for it: servers/evdev.)
  *
  * Keys are named by where they are, not by what they type: the codes
  * are the USB HID usage codes of the keyboard page (KEY_A is the key
@@ -37,11 +38,13 @@ struct input_event {
 
 /*
  * EV_SEAT: the session's terminal 'value' is on the screen now; none of
- * its are; the keymap changed (SEAT_GET_KEYMAP has it).
+ * its are; the keymap changed (SEAT_GET_KEYMAP has it); events were lost
+ * before this one (the session's queue was full).
  */
 #define SEAT_ACTIVE     0
 #define SEAT_INACTIVE   1
 #define SEAT_KEYMAP_CHANGED 2
+#define SEAT_DROPPED    3
 
 /* Keys (USB HID usage page 7). */
 #define KEY_A           0x04    /* to KEY_Z, 0x1d */

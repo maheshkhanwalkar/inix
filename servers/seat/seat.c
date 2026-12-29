@@ -17,7 +17,8 @@
  *
  * The seat never waits for a session.  Events queue for it, and it is
  * sent a notification (SEAT_ATTACH says which), on which it comes and
- * takes them (SEAT_FETCH).  When the screen changes hands, the keys
+ * takes them (SEAT_FETCH).  If its queue filled, the newest were lost,
+ * and what it takes next begins with SEAT_DROPPED.  When the screen changes hands, the keys
  * held down go up for the session that had it and down for the one
  * that has it now, so each knows which modifiers are held.
  *
@@ -185,6 +186,8 @@ static long session_request(struct session *s, struct ipc_msg *req, struct ipc_m
 		size_t max = req->rmax / sizeof(out[0]), n = 0;
 		if (max > sizeof(out) / sizeof(out[0]))
 			max = sizeof(out) / sizeof(out[0]);
+		if (s->lost && max > 0)
+			out[n++] = (struct input_event){ sys_clock(), EV_SEAT, SEAT_DROPPED, 0 };
 		while (n < max && s->tail != s->head)
 			out[n++] = s->queue[s->tail++ % QUEUE_SIZE];
 		s->lost = false;

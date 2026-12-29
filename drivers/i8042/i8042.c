@@ -140,6 +140,7 @@ static void key(uint8_t code, bool release)
 		keys_down[code / 32] |= 1u << (code % 32);
 		event(EV_KEY, code, was ? 2 : 1);
 	}
+	event(EV_SYN, 0, 0);            /* (each key is a packet of its own) */
 }
 
 static void keyboard_byte(uint8_t sc)
