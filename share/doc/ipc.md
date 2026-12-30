@@ -109,9 +109,12 @@ do something twice.  So it depends on where the call is:
   again after the handler (with `SA_RESTART`, or if no handler ran) as
   if it had never been sent.
 - **Already taken by a server thread:** the signal waits until that
-  thread answers the call or goes back to receive.  A server that puts
-  a call aside (`SERVER_DEFER`, Section 12.9) has done nothing yet, by
-  the servers' rule, and drops the call when it finds the caller gone.
+  thread answers the call or goes back to receive on the endpoint it
+  took it from.  A receive anywhere else is part of serving the call:
+  a driver waiting for its device's notification, say, is still at
+  work on it.  A server that puts a call aside (`SERVER_DEFER`,
+  Section 12.9) has done nothing yet, by the servers' rule, and drops
+  the call when it finds the caller gone.
 
 Death does not wait: a killed caller simply goes, and its server
 learns of it from a failed reply, or from a notification if it asked

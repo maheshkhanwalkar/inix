@@ -88,11 +88,12 @@ static struct thread *token_thread(uint64_t token)
 	return c && c->td_ipc_token == token ? c : NULL;
 }
 
-/* Server thread s has taken caller c's message. */
-static void taken(struct thread *c, struct thread *s)
+/* Server thread s has taken caller c's message, from ep. */
+static void taken(struct thread *c, struct thread *s, struct endpoint *ep)
 {
 	c->td_ipc_server = s->td_tid;
 	c->td_ipc_taken = s->td_ipc_recvs;
+	s->td_ipc_from = ep;
 }
 
 bool ipc_hold_interrupt(struct thread *td)
@@ -434,9 +435,16 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 	struct thread *td = curthread, *s;
 	bool got = false;
 
-	/* Calls we took before are answered or put aside by now. */
-	td->td_ipc_recvs++;
-	release_interrupts(td);
+	/*
+	 * Back where we took calls: those are answered or put aside by
+	 * now.  (A receive anywhere else, for a device's notification
+	 * say, is in the middle of serving one: its caller's interrupt
+	 * still waits, so that it does not make the call again.)
+	 */
+	if (ep == td->td_ipc_from) {
+		td->td_ipc_recvs++;
+		release_interrupts(td);
+	}
 	if (ep->ep_masked)
 		unmask_lines(ep);
 	while (!got) {
@@ -453,7 +461,7 @@ static int do_recv(struct endpoint *ep, struct trap_frame *f, struct thread *nex
 				continue;
 			}
 			sched_enqueue(&td->td_proc->p_callers, s);
-			taken(s, td);
+			taken(s, td, ep);
 			got = true;
 		} else {
 			break;
@@ -549,7 +557,7 @@ static long call(struct thread *td, struct trap_frame *f)
 		sched_dequeue(r);
 		r->td_wait_result = 0;
 		sched_enqueue(&ep->ep_owner->p_callers, td);
-		taken(td, r);
+		taken(td, r, ep);
 		return sched_block_to(r);
 	}
 

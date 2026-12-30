@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <inix/auth.h>
+#include <inix/ipc.h>
 #include <inix/spawn.h>
 #include <inix/sys.h>
 #include <inix/thread.h>
@@ -442,12 +443,63 @@ static void handlers(void)
 	      got_sig == SIGSEGV && got.si_code == SEGV_MAPERR && got.si_addr == (void *)0x10);
 }
 
-int main(void)
+/*
+ * The same with a server that, in the middle of the call, waits on
+ * another endpoint of its own, as a driver waits for its device: that
+ * is not the end of the call.  We serve; a child of ours ("call")
+ * calls, and is signalled 200 ms in.  Let go then, it would make the
+ * call again, and the answer to the first would find no one.
+ */
+static int call_child(void)
 {
+	int ep = startup_handle("server");
+	sigaction(SIGUSR1, &(struct sigaction){ .sa_handler = on_usr1, .sa_flags = SA_RESTART },
+		  NULL);
+	caught = 0;
+	after(200, NULL);
+	struct ipc_msg m = { .tag = 1 };
+	long r = ipc_rpc(ep, &m);
+	wait_done();
+	return r == 42 && caught == 1 ? 0 : 1;
+}
+
+static void waiting_server(void)
+{
+	int ep = sys_endpoint_create(), other = sys_endpoint_create();
+	struct spawn_handle give = { "server", ep };
+	int proc = spawnv("/tests/sigtest", (char *[]){ "sigtest", "call", NULL },
+			  &(struct spawn_opts){ .handles = &give, .nhandles = 1 });
+	struct ipc_msg m = { 0 };
+	bool took = proc > 0 && ipc_recv_until(ep, sys_clock() + 5000000000ull, &m) == 0;
+	uint64_t token = m.token;
+	ipc_recv_until(other, sys_clock() + 600000000ull, &m);  /* (nothing comes) */
+	m = (struct ipc_msg){ .w = { 42 } };
+	bool answered = took && ipc_reply(token, &m) == 0;
+	m = (struct ipc_msg){ 0 };
+	bool again = ipc_recv_until(ep, sys_clock() + 300000000ull, &m) == 0;
+	if (again) {
+		uint64_t t = m.token;   /* (answered too, so that the child ends) */
+		m = (struct ipc_msg){ .w = { 42 } };
+		ipc_reply(t, &m);
+	}
+	long status = proc > 0 ? sys_wait(proc, 0) : -1;
+	check("a server waiting elsewhere mid-call: its caller waits for the answer",
+	      took && answered && !again && status == 0);
+	if (proc > 0)
+		sys_handle_close(proc);
+	sys_handle_close(ep);
+	sys_handle_close(other);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1)
+		return call_child();
 	interrupted_read(true, "r");
 	interrupted_read(false, "e");
 	stale_reply();
 	interrupted_server();
+	waiting_server();
 	stop_and_continue();
 	waits();
 	handlers();

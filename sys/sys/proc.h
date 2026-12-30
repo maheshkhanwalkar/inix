@@ -83,7 +83,8 @@ struct thread {
 	uint32_t td_ipc_server;         /* IPC: the thread that took our call (tid), or 0 */
 	uint32_t td_ipc_taken;          /* IPC: its td_ipc_recvs when it took it */
 	bool td_ipc_intr_held;          /* IPC: an interrupt waits for the server */
-	uint32_t td_ipc_recvs;          /* IPC server: receives begun */
+	uint32_t td_ipc_recvs;          /* IPC server: receives begun where it takes calls */
+	struct endpoint *td_ipc_from;   /* IPC server: where it last took a call (only compared) */
 	bool td_ipc_holds;              /* IPC server: callers' interrupts may wait for us */
 
 	void (*td_kfunc)(void *);       /* kernel threads: entry point */
