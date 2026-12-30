@@ -1,26 +1,27 @@
 # Mesa: OpenGL ES and EGL, with GBM (buffers for the screen), drawn by
 # Intel's GPUs of Gen 9 and later (iris, over drivers/i915), or by the
 # host's GPU through the virtio GPU's 3D (virgl: the driver's requests,
-# share/doc/drivers.md, Section 17.9).
+# share/doc/drivers.md, Section 17.9); EGL for Wayland's clients too.
 name=mesa
 version=26.3.3
-revision=1
+revision=2
 comment="Mesa: OpenGL ES 2 and 3, EGL and GBM, with the iris and virgl drivers"
 license=MIT
 www=https://mesa3d.org/
 distfiles="https://archive.mesa3d.org/mesa-$version.tar.xz"
 style=meson
-depends="archivers/zlib devel/libcxx graphics/libdrm textproc/expat"
-run_depends="devel/libcxx"
+depends="archivers/zlib devel/libcxx graphics/libdrm graphics/wayland graphics/wayland-protocols textproc/expat"
+run_depends="devel/libcxx graphics/wayland"
 
-# iris and virgl, for EGL on GBM (no window systems, no GLX), OpenGL ES
+# iris and virgl, for EGL on GBM and Wayland (no X, no GLX), OpenGL ES
 # 2 and 3 with desktop OpenGL's state tracker beneath.  No LLVM in the
 # drivers: iris has Intel's own compiler (not ELK's, which is Gen 8's
 # and before), and the host compiles virgl's shaders.  The libraries are
 # shared, as a driver is opened (dlopen) by EGL and GBM; libdrm, expat
 # and zlib (Intel's register descriptions are kept compressed) are
-# linked in.  No shader cache, no udev.
-meson_args="-Dplatforms= -Dgallium-drivers=iris,virgl -Dvulkan-drivers= \
+# linked in.  (Wayland's code is made by the host's wayland-scanner.)
+# No shader cache, no udev.
+meson_args="-Dplatforms=wayland -Dgallium-drivers=iris,virgl -Dvulkan-drivers= \
 	-Dintel-elk=false -Dintel-rt=disabled -Dmesa-clc=system \
 	-Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
 	-Dglx=disabled -Dglvnd=disabled -Dllvm=disabled -Dshader-cache=disabled \
