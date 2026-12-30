@@ -2,6 +2,7 @@
 # under a Wayland compositor (Muffin starts it as they connect).
 name=xwayland
 version=26.1.0
+revision=1
 comment="X server running as a Wayland client"
 license=MIT
 www=https://www.x.org/
@@ -10,11 +11,10 @@ style=meson
 depends="graphics/libdrm graphics/libepoxy graphics/mesa graphics/pixman graphics/wayland graphics/wayland-protocols x11-fonts/libXfont2 x11/libX11 x11/libxcvt x11/libxkbfile x11/libxshmfence x11/xorgproto x11/xtrans"
 run_depends="graphics/libdrm graphics/libepoxy graphics/mesa graphics/pixman graphics/wayland x11-fonts/libXfont2 x11/libxcvt x11/libxshmfence x11/xkbcomp x11/xkeyboard-config"
 
-# Drawing with the GPU (glamor: GBM and EGL, Mesa's), and DRI3 for its
-# clients; no GLX (Mesa is built for Wayland alone), Xvfb, XDMCP, or
-# input emulation (libei).  Keymaps are xkeyboard-config's, compiled by
+# Drawing with the GPU (glamor: GBM and EGL, Mesa's), with GLX and DRI3
+# for its clients; no Xvfb, XDMCP, or input emulation (libei).  Keymaps are xkeyboard-config's, compiled by
 # xkbcomp into /tmp; SHA-1 (for its resource ids) is LibreSSL's.
-meson_args="-Dglamor=true -Dglx=false -Dxvfb=false -Dxdmcp=false -Dxdm-auth-1=false \
+meson_args="-Dglamor=true -Dglx=true -Dxvfb=false -Dxdmcp=false -Dxdm-auth-1=false \
 	-Dxwayland_ei=false -Dlibdecor=false -Dsha1=libcrypto -Dxselinux=false \
 	-Dsystemd_notify=false -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false \
 	-Dxkb_dir=/local/share/X11/xkb -Dxkb_bin_dir=/local/bin -Dxkb_output_dir=/tmp \

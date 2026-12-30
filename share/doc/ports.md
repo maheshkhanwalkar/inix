@@ -77,7 +77,7 @@ it never becomes part of the base tree.
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
 | `graphics/libepoxy` | OpenGL's, EGL's and GLX's functions, for GTK |
 | `graphics/librsvg` | SVG pictures drawn with cairo, for GTK's icons, and `rsvg-convert` (Rust) |
-| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL on GBM and on Wayland, drawn by the host's GPU (virgl) or Intel's (iris) |
+| `graphics/mesa` | Mesa: OpenGL, OpenGL ES 2 and 3, EGL on GBM, Wayland and X, and GLX, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
 | `graphics/wayland` | Wayland's libraries and wayland-scanner |
@@ -99,7 +99,7 @@ it never becomes part of the base tree.
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
 | `x11-fonts/libfontenc` | font encodings, for libXfont2 |
 | `x11-fonts/libXfont2` | the X server's font library |
-| `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (`Xwayland -glamor es`; drawn with OpenGL ES) |
+| `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (drawn with OpenGL: glamor), with GLX |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
@@ -123,6 +123,7 @@ it never becomes part of the base tree.
 | `x11/libXrender` | the RENDER extension |
 | `x11/libxshmfence` | shared-memory fences, for DRI3 and Present |
 | `x11/libXtst` | the XTEST and RECORD extensions |
+| `x11/libXxf86vm` | the XFree86-VidModeExtension, for Mesa's GLX |
 | `x11/weston` | Weston, a Wayland compositor, with its kiosk and desktop shells and simple clients |
 | `x11/xcb-proto` | XCB's protocol descriptions, for libxcb (Python, at build time) |
 | `x11/xdpyinfo` | `xdpyinfo`: what an X server says of itself |

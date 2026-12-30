@@ -27,7 +27,7 @@ QEMU (Chapter 2).
 |---|---|
 | Machine | x86-64 PCs with UEFI firmware (no legacy BIOS).  arm64 has run only in QEMU. |
 | CPUs | Any number up to the configured limit (64), started through ACPI's MADT |
-| Display | The framebuffer UEFI's GOP leaves set up, for the console; Intel's HD and UHD Graphics of Gen 9 and 9.5 (i915: the built-in panel, HDMI, DisplayPort, OpenGL ES through Mesa's iris; its display firmware from a port); virtual machines' virtio GPU (virgl).  The console moves to the GPU's driver. |
+| Display | The framebuffer UEFI's GOP leaves set up, for the console; Intel's HD and UHD Graphics of Gen 9 and 9.5 (i915: the built-in panel, HDMI, DisplayPort, OpenGL and OpenGL ES through Mesa's iris; its display firmware from a port); virtual machines' virtio GPU (virgl).  The console moves to the GPU's driver. |
 | Keyboards and mice | PS/2 (most laptops' built-in keyboard and touchpad, if it emulates a PS/2 mouse) and USB (HID boot protocol: no wheel, no keyboard LEDs) |
 | Storage | SATA disks on AHCI controllers, NVMe drives, USB mass storage (bulk-only) on xHCI controllers |
 | USB | xHCI controllers and hubs.  No EHCI, OHCI or UHCI: a machine whose USB ports are only USB 2 controllers is not supported |

@@ -1,0 +1,12 @@
+# libXxf86vm: Xlib's side of XFree86-VidModeExtension (the screen's
+# gamma and modes), which Mesa's GLX asks.
+name=libXxf86vm
+version=1.1.7
+comment="X XFree86-VidModeExtension library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXxf86vm-$version.tar.xz"
+depends="x11/libXext x11/xorgproto"
+run_depends="x11/libXext"
+
+libraries=shared
