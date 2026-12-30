@@ -19,10 +19,13 @@
  *
  * Every device with a file has DEVNAME, DEVPATH, SUBSYSTEM, MAJOR and
  * MINOR, as on Linux, and none says it is on a seat (ID_SEAT): all are
- * on the default one, seat0.  Inix's devices do not come and go yet, so
- * a monitor has nothing to say, and its file is never readable.  There
- * are no attributes (udev_device_get_sysattr_value says NULL), tags or
- * links.
+ * on the default one, seat0.  They have the tags udev's rules for seats
+ * give them: "seat" (the graphics cards and the input devices), and
+ * "master-of-seat" (the cards).  Inix's devices do not come and go yet,
+ * so a monitor has nothing to say, and its file is never readable.
+ * There are no attributes (udev_device_get_sysattr_value says NULL) or
+ * links: an enumeration's match on an attribute finds nothing.  Nor is
+ * there a hardware database (udev_hwdb).
  *
  * The input properties need the device open, which evdev lets root do
  * (its files are 0600): to anyone else an input device has ID_INPUT
@@ -72,6 +75,7 @@ struct udev_device {
 	char devnode[32];               /* ("" if none) */
 	dev_t devnum;
 	struct udev_list_entry *props;
+	struct udev_list_entry *tags;
 	struct udev_device *parent;     /* (made when first asked for) */
 	bool parent_made;
 };
@@ -81,7 +85,9 @@ struct udev_enumerate {
 	struct udev *udev;
 	const char *subsystems[MATCHES], *nosubsystems[MATCHES], *sysnames[MATCHES];
 	const char *props[MATCHES][2];
-	int nsub, nnosub, nsys, nprop;
+	const char *tags[MATCHES];
+	int nsub, nnosub, nsys, nprop, ntag;
+	bool none;                      /* a match nothing passes (an attribute's) */
 	struct udev_list_entry *found;
 };
 
@@ -338,6 +344,7 @@ static struct udev_device *device_new(struct udev *u, const char *subsystem,
 			snprintf(quoted, sizeof(quoted), "\"%s\"", name);  /* (as Linux's are) */
 			r = list_add(&d->props, "NAME", quoted);
 		}
+		r = r ? r : list_add(&d->tags, "seat", NULL);
 	} else if (strcmp(subsystem, "input") == 0 && (num = number_after(sysname, "event"))) {
 		char path[32];
 		snprintf(path, sizeof(path), INPUT_DIR "/%s", sysname);
@@ -349,6 +356,7 @@ static struct udev_device *device_new(struct udev *u, const char *subsystem,
 		d->devnum = st.st_rdev;
 		r = file_props(d);
 		r = r ? r : list_add(&d->props, "ID_INPUT", "1");
+		r = r ? r : list_add(&d->tags, "seat", NULL);
 		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd >= 0) {
 			input_caps(d, fd);
@@ -366,6 +374,10 @@ static struct udev_device *device_new(struct udev *u, const char *subsystem,
 		snprintf(d->devnode, sizeof(d->devnode), "%s", path);
 		d->devnum = st.st_rdev;
 		r = file_props(d);
+		if (!r && number_after(sysname, "card")) {
+			r = list_add(&d->tags, "seat", NULL);
+			r = r ? r : list_add(&d->tags, "master-of-seat", NULL);
+		}
 	} else {
 		errno = ENODEV;
 		return NULL;
@@ -390,6 +402,7 @@ struct udev_device *udev_device_unref(struct udev_device *d)
 	if (d && --d->refs == 0) {
 		udev_device_unref(d->parent);
 		list_free(d->props);
+		list_free(d->tags);
 		udev_unref(d->udev);
 		free(d);
 	}
@@ -553,7 +566,7 @@ const char *udev_device_get_property_value(struct udev_device *d, const char *ke
 		NULL;
 }
 
-/* No links, tags, attributes or drivers; no events, so no actions. */
+/* Tags; no links, attributes or drivers; no events, so no actions. */
 struct udev_list_entry *udev_device_get_devlinks_list_entry(struct udev_device *d)
 {
 	return NULL;
@@ -561,7 +574,12 @@ struct udev_list_entry *udev_device_get_devlinks_list_entry(struct udev_device *
 
 struct udev_list_entry *udev_device_get_tags_list_entry(struct udev_device *d)
 {
-	return NULL;
+	return d ? d->tags : NULL;
+}
+
+struct udev_list_entry *udev_device_get_current_tags_list_entry(struct udev_device *d)
+{
+	return d ? d->tags : NULL;
 }
 
 struct udev_list_entry *udev_device_get_sysattr_list_entry(struct udev_device *d)
@@ -575,9 +593,14 @@ const char *udev_device_get_sysattr_value(struct udev_device *d, const char *sys
 	return NULL;
 }
 
+int udev_device_set_sysattr_value(struct udev_device *d, const char *sysattr, const char *value)
+{
+	return -ENOENT;
+}
+
 int udev_device_has_tag(struct udev_device *d, const char *tag)
 {
-	return 0;
+	return d && tag && udev_list_entry_get_by_name(d->tags, tag) != NULL;
 }
 
 const char *udev_device_get_driver(struct udev_device *d)
@@ -764,6 +787,41 @@ int udev_enumerate_add_match_is_initialized(struct udev_enumerate *e)
 	return 0;
 }
 
+/* No device has attributes: none passes a match on one, all one against. */
+int udev_enumerate_add_match_sysattr(struct udev_enumerate *e, const char *sysattr,
+    const char *value)
+{
+	if (!e || !sysattr)
+		return -EINVAL;
+	e->none = true;
+	return 0;
+}
+
+int udev_enumerate_add_nomatch_sysattr(struct udev_enumerate *e, const char *sysattr,
+    const char *value)
+{
+	return e && sysattr ? 0 : -EINVAL;
+}
+
+int udev_enumerate_add_match_tag(struct udev_enumerate *e, const char *tag)
+{
+	return e && tag ? add_match(e->tags, &e->ntag, tag) : -EINVAL;
+}
+
+/* A device for the list, by its syspath, as it is (no matches asked of it). */
+int udev_enumerate_add_syspath(struct udev_enumerate *e, const char *syspath)
+{
+	struct udev_device *d;
+	int r;
+	if (!e || !syspath)
+		return -EINVAL;
+	if (!(d = udev_device_new_from_syspath(e->udev, syspath)))
+		return -ENODEV;
+	r = list_add(&e->found, d->syspath, NULL);
+	udev_device_unref(d);
+	return r;
+}
+
 /* Does a subsystem pass the matches?  (Any of those given; none of the others.) */
 static bool subsystem_ok(struct udev_enumerate *e, const char *subsystem)
 {
@@ -776,9 +834,12 @@ static bool subsystem_ok(struct udev_enumerate *e, const char *subsystem)
 	return e->nsub == 0;
 }
 
-/* Does a device pass the matches on its name and properties?  (Any of each.) */
+/* Does a device pass the matches on its name and properties (any of each), and tags (all)? */
 static bool device_ok(struct udev_enumerate *e, struct udev_device *d)
 {
+	for (int i = 0; i < e->ntag; i++)
+		if (!udev_device_has_tag(d, e->tags[i]))
+			return false;
 	bool ok = e->nsys == 0;
 	for (int i = 0; i < e->nsys && !ok; i++)
 		ok = fnmatch(e->sysnames[i], d->sysname, 0) == 0;
@@ -814,6 +875,8 @@ int udev_enumerate_scan_devices(struct udev_enumerate *e)
 
 	if (!e)
 		return -EINVAL;
+	if (e->none)
+		return 0;
 	if (subsystem_ok(e, "input") && (dir = opendir(INPUT_DIR))) {
 		while (!r && (de = readdir(dir))) {
 			const char *num = number_after(de->d_name, "event");
@@ -854,4 +917,42 @@ int udev_enumerate_scan_subsystems(struct udev_enumerate *e)
 struct udev_list_entry *udev_enumerate_get_list_entry(struct udev_enumerate *e)
 {
 	return e ? e->found : NULL;
+}
+
+/* ------------------------------------------------------------ hwdb */
+
+/*
+ * udev's hardware database (vendors' names, by their IDs): Inix has
+ * none, so it knows of nothing.
+ */
+struct udev_hwdb {
+	int refs;
+};
+
+struct udev_hwdb *udev_hwdb_new(struct udev *u)
+{
+	struct udev_hwdb *h = calloc(1, sizeof(*h));
+	if (h)
+		h->refs = 1;
+	return h;
+}
+
+struct udev_hwdb *udev_hwdb_ref(struct udev_hwdb *h)
+{
+	if (h)
+		h->refs++;
+	return h;
+}
+
+struct udev_hwdb *udev_hwdb_unref(struct udev_hwdb *h)
+{
+	if (h && --h->refs == 0)
+		free(h);
+	return NULL;
+}
+
+struct udev_list_entry *udev_hwdb_get_properties_list_entry(struct udev_hwdb *h,
+    const char *modalias, unsigned flags)
+{
+	return NULL;
 }

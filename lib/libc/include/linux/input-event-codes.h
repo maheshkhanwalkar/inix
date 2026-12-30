@@ -3,9 +3,10 @@
  * events (evdev), with Linux's numbers: what /dev/input/eventN gives
  * (servers/evdev).  The keys are those a PC or USB keyboard has, with
  * the media and desktop keys of more, and laptops' (brightness, Wi-Fi);
- * the buttons and axes are those of mice, touchpads and tablets.  The
- * programs that need every code Linux names (libevdev, libinput) bring
- * their own copy of this header.
+ * the buttons and axes are those of mice, touchpads and tablets, with
+ * the ends of the other ranges of buttons and keys.  The programs that
+ * need every code Linux names (libevdev, libinput) bring their own copy
+ * of this header.
  */
 #ifndef _LINUX_INPUT_EVENT_CODES_H
 #define _LINUX_INPUT_EVENT_CODES_H
@@ -274,12 +275,19 @@
 #define BTN_BACK                0x116
 #define BTN_TASK                0x117
 #define BTN_JOYSTICK            0x120
+#define BTN_DEAD                0x12f   /* (the last of a joystick's) */
 #define BTN_GAMEPAD             0x130
 #define BTN_DIGI                0x140
 #define BTN_TOOL_PEN            0x140
 #define BTN_TOOL_RUBBER         0x141
+#define BTN_TOOL_BRUSH          0x142
+#define BTN_TOOL_PENCIL         0x143
+#define BTN_TOOL_AIRBRUSH       0x144
 #define BTN_TOOL_FINGER         0x145
 #define BTN_TOOL_MOUSE          0x146
+#define BTN_TOOL_LENS           0x147
+#define BTN_TOOL_QUINTTAP       0x148   /* five fingers on a touchpad */
+#define BTN_STYLUS3             0x149
 #define BTN_TOUCH               0x14a
 #define BTN_STYLUS              0x14b
 #define BTN_STYLUS2             0x14c
@@ -287,6 +295,25 @@
 #define BTN_TOOL_TRIPLETAP      0x14e
 #define BTN_TOOL_QUADTAP        0x14f
 #define BTN_WHEEL               0x150
+#define BTN_GEAR_DOWN           0x150
+#define BTN_GEAR_UP             0x151   /* (the last of the first buttons) */
+
+/*
+ * The ends of the ranges of keys and buttons after those: remote
+ * controls' keys, a gamepad's D-pad, more keys, and the buttons of
+ * whatever else (the "trigger happy" ones).
+ */
+#define KEY_OK                  0x160
+#define KEY_LIGHTS_TOGGLE       0x21e
+#define BTN_DPAD_UP             0x220
+#define BTN_DPAD_DOWN           0x221
+#define BTN_DPAD_LEFT           0x222
+#define BTN_DPAD_RIGHT          0x223
+#define KEY_ALS_TOGGLE          0x230
+#define KEY_KBDINPUTASSIST_CANCEL 0x265
+#define BTN_TRIGGER_HAPPY       0x2c0
+#define BTN_TRIGGER_HAPPY1      0x2c0
+#define BTN_TRIGGER_HAPPY40     0x2e7
 
 #define KEY_MAX                 0x2ff
 #define KEY_CNT                 (KEY_MAX + 1)

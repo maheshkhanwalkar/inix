@@ -57,6 +57,7 @@ int udev_device_get_is_initialized(struct udev_device *);
 struct udev_list_entry *udev_device_get_devlinks_list_entry(struct udev_device *);
 struct udev_list_entry *udev_device_get_properties_list_entry(struct udev_device *);
 struct udev_list_entry *udev_device_get_tags_list_entry(struct udev_device *);
+struct udev_list_entry *udev_device_get_current_tags_list_entry(struct udev_device *);
 struct udev_list_entry *udev_device_get_sysattr_list_entry(struct udev_device *);
 const char *udev_device_get_property_value(struct udev_device *, const char *key);
 const char *udev_device_get_driver(struct udev_device *);
@@ -65,6 +66,7 @@ const char *udev_device_get_action(struct udev_device *);
 unsigned long long udev_device_get_seqnum(struct udev_device *);
 unsigned long long udev_device_get_usec_since_initialized(struct udev_device *);
 const char *udev_device_get_sysattr_value(struct udev_device *, const char *sysattr);
+int udev_device_set_sysattr_value(struct udev_device *, const char *sysattr, const char *value);
 int udev_device_has_tag(struct udev_device *, const char *tag);
 
 /* Devices coming and going (on Inix, none do yet). */
@@ -92,10 +94,24 @@ int udev_enumerate_add_nomatch_subsystem(struct udev_enumerate *, const char *su
 int udev_enumerate_add_match_property(struct udev_enumerate *, const char *property,
 	const char *value);
 int udev_enumerate_add_match_sysname(struct udev_enumerate *, const char *sysname);
+int udev_enumerate_add_match_sysattr(struct udev_enumerate *, const char *sysattr,
+    const char *value);
+int udev_enumerate_add_nomatch_sysattr(struct udev_enumerate *, const char *sysattr,
+    const char *value);
+int udev_enumerate_add_match_tag(struct udev_enumerate *, const char *tag);
+int udev_enumerate_add_syspath(struct udev_enumerate *, const char *syspath);
 int udev_enumerate_add_match_is_initialized(struct udev_enumerate *);
 int udev_enumerate_scan_devices(struct udev_enumerate *);
 int udev_enumerate_scan_subsystems(struct udev_enumerate *);
 struct udev_list_entry *udev_enumerate_get_list_entry(struct udev_enumerate *);
+
+/* The hardware database (there is none: it knows of nothing). */
+struct udev_hwdb;
+struct udev_hwdb *udev_hwdb_new(struct udev *);
+struct udev_hwdb *udev_hwdb_ref(struct udev_hwdb *);
+struct udev_hwdb *udev_hwdb_unref(struct udev_hwdb *);
+struct udev_list_entry *udev_hwdb_get_properties_list_entry(struct udev_hwdb *,
+    const char *modalias, unsigned flags);
 
 #ifdef __cplusplus
 }

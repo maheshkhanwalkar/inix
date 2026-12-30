@@ -1,0 +1,8 @@
+# udev's own (systemd's udev.pc): where rules and helpers go, which
+# ports ask for.  Inix has no udev daemon to read them; the place is
+# where libinput's go.
+udevdir=/local/lib/udev
+
+Name: udev
+Description: udev's directory (Inix has no udev daemon)
+Version: 258
