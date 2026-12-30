@@ -110,8 +110,15 @@ libraries of Linux's, which Inix has its own of, in the base system
   devices there are, as libinput and compositors look for them: the
   input devices in `/dev/input`, with the properties libinput reads
   (`ID_INPUT_KEYBOARD`, `ID_INPUT_MOUSE`, ...), from what each device
-  has; and the graphics cards in `/dev/dri`.  Devices do not come and
-  go yet, so its monitor never says anything.
+  has; and the graphics cards in `/dev/dri`.  They have the tags
+  udev's rules for seats give them (`seat`, and `master-of-seat` for
+  the cards), which Muffin looks for.  Devices do not come and go yet,
+  so its monitor never says anything.
+- **logind** (`sysutils/logind`, a port of Inix's own) is systemd's
+  logind for the desktops written against it (Muffin, Cinnamon): over
+  D-Bus, it makes sessions of the seat through libseat, opens their
+  devices for their compositors, and takes them away while another
+  terminal is shown, as Linux's does.
 
 ## 18.4. Keymaps
 

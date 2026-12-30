@@ -1,0 +1,64 @@
+.Dd December 30, 2026
+.Dt LOGIND 8
+.Os Inix
+.Sh NAME
+.Nm logind ,
+.Nm logind-run
+.Nd sessions, as systemd's logind keeps them
+.Sh SYNOPSIS
+.Nm logind
+.Nm logind-run
+.Op Fl t Ar type
+.Op Fl d Ar desktop
+.Ar program
+.Op Ar argument ...
+.Sh DESCRIPTION
+.Nm logind
+serves
+.Li org.freedesktop.login1
+on the system bus, for desktops written against systemd's logind
+(Muffin, Cinnamon): their sessions, the seat, and the devices of a
+graphical session, over Inix's seat.
+It is root's, and needs the system bus
+.Pq Ic dbus-daemon --system .
+.Pp
+.Nm logind-run
+runs
+.Ar program
+in a session of its own, of
+.Ar type
+.Li wayland
+(the default),
+.Li x11
+or
+.Li tty .
+A graphical session has a virtual terminal of its own, the first
+free from 5, which is shown.
+The program is given the session's environment
+.Pq Ev XDG_SESSION_ID , XDG_SESSION_TYPE , XDG_SEAT , XDG_VTNR , XDG_RUNTIME_DIR ;
+the session ends when it, and everything it started, have exited.
+.Pp
+A session's compositor takes control of it, and is given its devices:
+the graphics cards, of which it is the master, and the input devices.
+When another terminal is shown they are taken from it, and given back
+when its terminal is shown again, as Linux's logind does.
+.Pp
+What sd-login (the port's
+.Lb libsystemd )
+reads is kept in
+.Pa /var/run/systemd :
+.Pa sessions/ Ns Ar id ,
+.Pa users/ Ns Ar uid
+and
+.Pa seats/seat0 .
+The users' runtime directories are in
+.Pa /var/run/user .
+.Sh EXAMPLES
+.Bd -literal -offset indent
+# dbus-daemon --system
+# logind &
+# logind-run muffin --wayland
+.Ed
+.Sh SEE ALSO
+.Xr dbus-daemon 1 ,
+.Xr seat 8

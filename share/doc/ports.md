@@ -91,6 +91,7 @@ it never becomes part of the base tree.
 | `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
+| `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `textproc/expat` | the Expat XML parser (a library) |
 | `textproc/libxml2` | the XML library, and `xmllint` |
@@ -284,6 +285,11 @@ scripts work with `--host`.  What to watch for:
   `port.sh` wraps so that the scanner's programs run in the machine.
   `devel/glib-gir` is GLib's (its build again, once
   `devel/gobject-introspection` is there).
+- **systemd's logind.**  Desktops that ask logind for their session
+  and devices (Muffin, Cinnamon) have `sysutils/logind`, Inix's own:
+  `org.freedesktop.login1` on the system bus, over the seat, with
+  sd-login as `libsystemd`.  `logind-run` runs a program in a session
+  of its own (logind(8)).
 - **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
   `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
   tells configure scripts so.

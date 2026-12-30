@@ -1,0 +1,14 @@
+# logind: org.freedesktop.login1 over Inix's seat, for desktops written
+# against systemd's logind (Muffin, Cinnamon): sessions (logind-run
+# makes one for a program), the seat, and the devices of a graphical
+# session, which are taken away while another terminal is shown.  With
+# sd-login, as libsystemd.  Inix's own: its source is files/.
+name=logind
+version=1
+comment="Sessions and the seat, as systemd's logind keeps them"
+license=MIT
+www=https://github.com/maheshkhanwalkar/inix
+style=meson
+depends="devel/glib"
+run_depends="devel/dbus devel/glib"
+libraries=shared
