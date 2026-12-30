@@ -12,6 +12,8 @@ After reading this chapter, you will know:
 
 - how input events reach the program on the screen, and why no program
   can type into another's terminal;
+- how a graphical session (a Wayland compositor) shares the screen and
+  the input with the console;
 - how keymaps turn keys into characters;
 - how the console draws, and who may use it;
 - how the line discipline implements cooked mode, job control and
@@ -46,12 +48,16 @@ types "a" on a US keyboard and "q" on a French one.
 virtual terminal is on the screen.
 
 - **Sessions.**  A session is a program that draws the whole screen
-  while it has it: today, the console, with terminals 1 to 4.  init
-  makes sessions (`SEAT_SESSION`, root only), each owning a range of
-  terminal numbers.  A session is told when one of its terminals is
-  shown (`SEAT_ACTIVE`) and when none is (`SEAT_INACTIVE`), and draws
-  only in between.  The design leaves room for a graphical session
-  beside the console.
+  while it has it: the console, with terminals 1 to 4, and graphical
+  sessions, each with a terminal of its own.  Root makes sessions
+  (`SEAT_SESSION`), each owning a range of terminal numbers: init the
+  console's, and a compositor its own (libseat, below).  A session is
+  told when one of its terminals is shown (`SEAT_ACTIVE`) and when none
+  is (`SEAT_INACTIVE`), and draws only in between.  A *quiet* session
+  hears only that, not the input, which its program reads from evdev.
+  A session ends when the last handle to it goes (its program exiting,
+  say); if it had the screen, the terminal shown before it is shown
+  again.
 - **Switching.**  Ctrl-Alt-F1 to F12 show terminal 1 to 12, whoever has
   the input: the seat takes those keys itself, so a session that hangs
   cannot keep the screen.  A session may ask for one of its terminals
@@ -81,10 +87,31 @@ from, so there is one of each kind).  Each reads Linux's
 what the device is and has, which keys are down, the events' clock,
 grabbing it, revoking a file.  It is a monitor of the seat, so its
 files see every event, whichever terminal is shown, as on Linux; a
-graphical session will be given its files by root, which revokes them
-when its terminal leaves the screen, as Linux's logind does.  The C
-library carries the requests to it as the graphics drivers' (Chapter
-17, Section 17.9).
+graphical session's are revoked when its terminal leaves the screen
+(libseat, below), as Linux's logind does.  The C library carries the
+requests to it as the graphics drivers' (Chapter 17, Section 17.9).
+
+**Graphical sessions.**  Wayland compositors are written against two
+libraries of Linux's, which Inix has its own of, in the base system
+(and in the SDK, for ports):
+
+- **libseat** (`lib/libseat`, the seatd library's interface) makes the
+  compositor a quiet session of the seat, on `XDG_VTNR`'s terminal or
+  the first free one from 5 to 12, and shows it.  It opens the
+  compositor's devices for it, making it the graphics card's master
+  (the console then leaves the screen to it, Section 18.5).  When its
+  terminal leaves the screen, libseat gives up the master, so that the
+  console draws, and revokes the input files; when it comes back,
+  libseat takes the master again and the compositor opens its input
+  anew.  A thread turns the seat's notifications into an eventfd's, the
+  descriptor compositors poll.  It is root's, as the seat's sessions
+  are.
+- **libudev** (`lib/libudev`, systemd's library's interface) says which
+  devices there are, as libinput and compositors look for them: the
+  input devices in `/dev/input`, with the properties libinput reads
+  (`ID_INPUT_KEYBOARD`, `ID_INPUT_MOUSE`, ...), from what each device
+  has; and the graphics cards in `/dev/dri`.  Devices do not come and
+  go yet, so its monitor never says anything.
 
 ## 18.4. Keymaps
 

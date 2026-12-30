@@ -1,0 +1,11 @@
+# (Where devel/sysroot puts it on Inix; on the host pkg-config is told
+# the prefix from where the file is: ports/Mk/port.sh.)
+prefix=/local/sysroot/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: libudev
+Description: Inix's device database, as libudev asks it
+Version: 258
+Libs: -L${libdir} -ludev
+Cflags: -I${includedir}

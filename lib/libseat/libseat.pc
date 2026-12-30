@@ -1,0 +1,10 @@
+# (As lib/libudev/libudev.pc.)
+prefix=/local/sysroot/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: libseat
+Description: seatd's interface to the seat, over Inix's
+Version: 0.9.1
+Libs: -L${libdir} -lseat
+Cflags: -I${includedir}

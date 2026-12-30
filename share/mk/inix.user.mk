@@ -76,7 +76,8 @@ CRT0 := $(O)/user/lib/csu/$(MACHINE)/crt0.S.o
 # Libraries.  Each is built under a temporary name so that objects
 # dropped from its list do not linger in the archive.  (ar keeps
 # members by file name: no two sources of a library may share one.)
-LIBRARIES := libfs libpci libblk libman libkbd libtty libcrypto libssl libtls libvirtio libdrmsrv
+LIBRARIES := libfs libpci libblk libman libkbd libtty libcrypto libssl libtls libvirtio libdrmsrv \
+	libudev libseat
 define user-lib
 include lib/$(1)/files.mk
 $$(patsubst %,$(O)/user/%.o,$$($(1)-y)): USER_CFLAGS += $$($(1)_CFLAGS)

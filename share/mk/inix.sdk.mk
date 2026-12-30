@@ -86,12 +86,12 @@ $(SDK)/bin/$(SDK_TRIPLE)-%:
 # Headers: musl's (with <inix/sys/...>, the kernel's), Inix's own, the
 # machine's, which the kernel's include, lib/libc/include's: those musl
 # has not (BSD's <fstab.h>, and Linux's that programs from there look
-# for: <linux/futex.h>), DRM's (<drm/drm.h>, ...), and LibreSSL's
-# (<openssl/...>, <tls.h>).
+# for: <linux/futex.h>), DRM's (<drm/drm.h>, ...), LibreSSL's
+# (<openssl/...>, <tls.h>), and our libudev's and libseat's.
 $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 		$(wildcard include/inix/*.h sys/sys/*.h sys/arch/$(MACHINE)/include/*.h \
 		lib/libc/include/*.h lib/libc/include/*/*.h contrib/drm/drm/*.h $(LIBRESSL)/include/openssl/*.h \
-		$(LIBRESSL)/include/tls.h)
+		$(LIBRESSL)/include/tls.h lib/libudev/libudev.h lib/libseat/libseat.h)
 	@echo "  INSTALL $(SDK_SYSROOT)/usr/include"
 	$(Q)rm -rf $(dir $@) && mkdir -p $(dir $@)machine
 	$(Q)cp -RL $(LIBC_INC)/. $(dir $@)
@@ -99,19 +99,24 @@ $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 	$(Q)cp sys/arch/$(MACHINE)/include/*.h $(dir $@)machine/
 	$(Q)cp -R lib/libc/include/. contrib/drm/. $(dir $@)
 	$(Q)cp -R $(LIBRESSL)/include/openssl $(LIBRESSL)/include/tls.h $(dir $@)
+	$(Q)cp lib/libudev/libudev.h lib/libseat/libseat.h $(dir $@)
 	$(Q)touch $@
 
 # Libraries: libc, shared and static, our crt0 as crt1.o and Scrt1.o
 # (position independent programs': it is both), with empty crti.o and
 # crtn.o, as the C library runs the constructors, musl's empty archives,
 # so that -lm, -lpthread, ... link, and the base system's LibreSSL
-# (-ltls -lssl -lcrypto; static, but position independent).
+# (-ltls -lssl -lcrypto; static, but position independent), and our own
+# libudev and libseat, for the ports (the same; with their pkg-config
+# files, in usr/lib/pkgconfig, which port.sh's pkg-config searches).
 SDK_EMPTY_LIBS := m pthread rt dl util xnet crypt resolv
-SDK_BASE_LIBS := crypto ssl tls
+SDK_BASE_LIBS := crypto ssl tls udev seat
+SDK_PC := udev seat
 SDK_LIBS := $(SDK_SYSROOT)/usr/lib/libc.a $(SDK_SYSROOT)/usr/lib/libc.so \
 	$(SDK_SYSROOT)/usr/lib/crt1.o $(SDK_SYSROOT)/usr/lib/Scrt1.o \
 	$(SDK_SYSROOT)/usr/lib/crti.o $(SDK_SYSROOT)/usr/lib/crtn.o \
-	$(foreach l,$(SDK_EMPTY_LIBS) $(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a)
+	$(foreach l,$(SDK_EMPTY_LIBS) $(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a) \
+	$(foreach l,$(SDK_PC),$(SDK_SYSROOT)/usr/lib/pkgconfig/lib$(l).pc)
 $(SDK_SYSROOT)/usr/lib/libc.a: $(LIBC_A)
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
@@ -119,6 +124,11 @@ $(SDK_SYSROOT)/usr/lib/libc.so: $(LIBC_SO)
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 $(foreach l,$(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a): $(SDK_SYSROOT)/usr/lib/%.a: $(O)/lib/%.a
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+$(SDK_SYSROOT)/usr/lib/pkgconfig/libudev.pc: lib/libudev/libudev.pc
+$(SDK_SYSROOT)/usr/lib/pkgconfig/libseat.pc: lib/libseat/libseat.pc
+$(foreach l,$(SDK_PC),$(SDK_SYSROOT)/usr/lib/pkgconfig/lib$(l).pc):
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 $(SDK_SYSROOT)/usr/lib/crt1.o $(SDK_SYSROOT)/usr/lib/Scrt1.o: $(CRT0)
