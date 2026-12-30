@@ -268,7 +268,11 @@ long sys_spawn(struct trap_frame *f)
 		return -EINVAL;
 	if (a.nhandles && copyin(a.handles, handles, a.nhandles * sizeof(int)))
 		return -EFAULT;
-	if (copyinstr(a.name, name, sizeof(name)) < 0)
+	/* (A longer name is cut short, as Linux's comm is: ps, the log and cores say it.) */
+	err = copyinstr(a.name, name, sizeof(name));
+	if (err == -ENAMETOOLONG)
+		name[sizeof(name) - 1] = '\0';
+	else if (err < 0)
 		strlcpy(name, "?", sizeof(name));
 	if (a.flags & SPAWN_EXEC)
 		return exec_self(f, &a, name, handles);
