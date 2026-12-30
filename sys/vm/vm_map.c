@@ -354,6 +354,44 @@ int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size)
 	return 0;
 }
 
+/*
+ * The pages of [addr, addr + size) let go (madvise's MADV_DONTNEED): an
+ * anonymous region's are freed, to be zeroes again when touched (or a
+ * copy's, its object's page again).  A shared one's stay: they are the
+ * object's, and it is mapped whole.  All of it must be mapped (-ENOMEM),
+ * and none of it device or DMA memory (-EINVAL), which stays as it is.
+ */
+int vm_discard(struct vmspace *vs, vaddr_t addr, size_t size)
+{
+	size = ALIGN_UP(size, PAGE_SIZE);
+	if (!range_ok(addr, size))
+		return -EINVAL;
+	vaddr_t end = addr + size;
+	for (vaddr_t va = addr; va < end; ) {
+		struct vm_region *r = region_find(vs, va);
+		if (!r)
+			return -ENOMEM;
+		if (r->r_type == VMR_PHYS || r->r_type == VMR_DMA)
+			return -EINVAL;
+		va = r->r_end;
+	}
+	for (vaddr_t va = addr; va < end; ) {
+		struct vm_region *r = region_find(vs, va);
+		vaddr_t stop = MIN(end, r->r_end);
+		while (va < stop && r->r_type == VMR_ANON) {
+			paddr_t pa = pmap_remove(vs->vs_pmap, va);
+			if (pa && owned(r, va, pa))
+				vm_page_release(pa);
+			if (pa)
+				vs->vs_resident -= PAGE_SIZE;
+			va = pa ? va + PAGE_SIZE : pmap_next(vs->vs_pmap, va, stop);
+		}
+		va = stop;
+	}
+	pmap_update(vs->vs_pmap);
+	return 0;
+}
+
 int vm_remap(struct vmspace *vs, vaddr_t addr, size_t oldsize, size_t newsize, vaddr_t *out)
 {
 	oldsize = ALIGN_UP(oldsize, PAGE_SIZE);

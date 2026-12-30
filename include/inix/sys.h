@@ -104,6 +104,9 @@ static inline long sys_vm_map_copy(int h, uint64_t offset, size_t size, int prot
 /* Make a mapping longer (a memory object's: moved) or shorter -> where it is now. */
 static inline long sys_vm_remap(void *addr, size_t oldsize, size_t newsize)
 { return __inix_syscall3(SYS_vm_remap, (long)addr, oldsize, newsize); }
+/* Free a range's pages: zero again when touched (a shared mapping's stay: the object's). */
+static inline long sys_vm_discard(void *addr, size_t size)
+{ return __inix_syscall2(SYS_vm_discard, (long)addr, size); }
 static inline long sys_core(int op, int h, void *p, size_t n, uint64_t addr)
 { return __inix_syscall6(SYS_core, op, h, (long)p, n, addr, 0); }
 

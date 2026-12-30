@@ -19,7 +19,10 @@
  * the file seen by the next mapping but not by those before.  And
  * memfds as Wayland uses them: written like files, sealed, passed over
  * a socket and mapped there, shared and privately, and a mapping of one
- * made longer when it is (mremap).  Prints "memtest: N failed".
+ * made longer when it is (mremap).  And pages let go (madvise's
+ * MADV_DONTNEED, as jemalloc purges): anonymous ones zero again, a
+ * forked child's without its parent's, a memfd's kept by the memfd, a
+ * private copy's the memfd's again.  Prints "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
@@ -286,6 +289,54 @@ static void growing(void)
 	check("anonymous memory does not grow (it is copied)",
 	      mremap(anon, PAGE, 2 * PAGE, MREMAP_MAYMOVE) == MAP_FAILED && errno == ENOMEM &&
 	      munmap(anon, PAGE) == 0);
+}
+
+/* madvise(MADV_DONTNEED): the pages go, and what is read after is as on Linux. */
+static void discarding(void)
+{
+	char *anon = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (anon == MAP_FAILED) {
+		check("discarding: mapped", false);
+		return;
+	}
+	memset(anon, 'a', 3 * PAGE);
+	check("a page let go", madvise(anon + PAGE, PAGE, MADV_DONTNEED) == 0);
+	check("is zero again, and the rest kept", anon[PAGE] == 0 && anon[2 * PAGE - 1] == 0 &&
+						  anon[PAGE - 1] == 'a' && anon[2 * PAGE] == 'a');
+	anon[PAGE] = 'b';
+	check("and written again", anon[PAGE] == 'b');
+	check("MADV_FREE likewise", madvise(anon, PAGE, MADV_FREE) == 0 && anon[0] == 0);
+
+	/* A forked child's page, shared copy on write: its own let go, not ours. */
+	pid_t pid = fork();
+	if (pid == 0)
+		_exit(madvise(anon, 3 * PAGE, MADV_DONTNEED) == 0 && anon[2 * PAGE] == 0 ? 0 : 1);
+	int status = -1;
+	waitpid(pid, &status, 0);
+	check("a child's pages let go, zero to it", WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	check("but not its parent's", anon[2 * PAGE] == 'a' && anon[PAGE] == 'b');
+	check("not past the mapping", munmap(anon + 2 * PAGE, PAGE) == 0 &&
+				      madvise(anon, 3 * PAGE, MADV_DONTNEED) == -1 && errno == ENOMEM);
+	munmap(anon, 2 * PAGE);
+
+	/* A memfd's pages are the memfd's: a shared mapping's stay; a private one's are its again. */
+	int fd = memfd_create("purged", MFD_CLOEXEC);
+	ftruncate(fd, PAGE);
+	char *shared = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	char *private = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	if (shared != MAP_FAILED && private != MAP_FAILED) {
+		strcpy(shared, "kept");
+		strcpy(private, "mine");
+		check("a memfd's shared pages are kept", madvise(shared, PAGE, MADV_DONTNEED) == 0 &&
+							 strcmp(shared, "kept") == 0);
+		check("a private copy's are the memfd's again",
+		      madvise(private, PAGE, MADV_DONTNEED) == 0 && strcmp(private, "kept") == 0);
+	} else {
+		check("discarding: memfd mapped", false);
+	}
+	munmap(shared, PAGE);
+	munmap(private, PAGE);
+	close(fd);
 }
 
 /* Send fd over a local socket (SCM_RIGHTS), with a byte. */
@@ -793,6 +844,7 @@ int main(int argc, char **argv)
 	calls();
 	sharing(argv[0]);
 	growing();
+	discarding();
 	memfds();
 	lifetime();
 	demand_zero(argv[0]);

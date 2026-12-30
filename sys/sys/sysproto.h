@@ -122,6 +122,7 @@ long sys_memobj_pages(struct trap_frame *f);
 long sys_handle_badge(struct trap_frame *f);
 long sys_vm_map_copy(struct trap_frame *f);
 long sys_vm_remap(struct trap_frame *f);
+long sys_vm_discard(struct trap_frame *f);
 long sys_core(struct trap_frame *f);
 long sys_timer_take(struct trap_frame *f);
 long sys_timer_watch(struct trap_frame *f);

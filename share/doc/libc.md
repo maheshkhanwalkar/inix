@@ -367,6 +367,11 @@ is no frequency to discipline.
   memfd's, say) longer, moving it (`MREMAP_MAYMOVE`), as Wayland's
   compositors grow a client's pool; anonymous memory is not grown
   (`ENOMEM`: malloc then copies);
+- `madvise`'s `MADV_DONTNEED` (and `MADV_FREE`) frees the pages
+  (`vm_discard`), which read as zeroes when next touched, as allocators
+  that hand memory back (jemalloc) count on; a memfd's shared pages
+  stay, and a private mapping of another file reads as zeroes after,
+  where Linux would read the file again.  Other advice is ignored;
 - a memfd is read and written like a file too, and grows by `ftruncate`,
   `fallocate` or writing past its end.  It never shrinks, so
   `F_SEAL_SHRINK` is always in force; `F_SEAL_GROW` and `F_SEAL_SEAL`

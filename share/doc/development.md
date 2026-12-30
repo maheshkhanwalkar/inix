@@ -194,7 +194,7 @@ and end with `<name>: N failed`; the case expects 0:
 | `nstest` | namespaces: forking, `ns_new`, made-up directories, `/srv` |
 | `domtest`, `limtest` | process domains; resource limits |
 | `sectest` | the security model, run as `user` (Chapter 20, Section 20.10) |
-| `memtest` | memory objects and shared memory, read-only handles, memfds, `mremap` |
+| `memtest` | memory objects and shared memory, read-only handles, memfds, `mremap`, `MADV_DONTNEED` |
 | `thrtest`, `sigtest` | clone, futexes and the exit word; interrupted and restarted calls, stopping, handlers |
 | `epolltest` | epoll on pipes and TCP sockets, sets in sets, members closed |
 | `ptytest`, `kbdtest`, `inputtest` | pseudo-terminals; keymaps; input events |

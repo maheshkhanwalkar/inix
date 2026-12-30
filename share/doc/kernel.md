@@ -138,7 +138,10 @@ regions.  There are four kinds of region:
 `vm_protect` changes a region's protection within the most it was
 given, and changing part of a region splits it.  `vm_remap` makes a
 region shorter, or a memory object's longer, mapping more of the
-object elsewhere (`mremap`).
+object elsewhere (`mremap`).  `vm_discard` frees a range's anonymous
+pages, which are zero again when next touched (a copy's, its object's
+page again), as `madvise`'s `MADV_DONTNEED`; a shared mapping's pages
+stay, being the object's.
 
 A page fault on a page not present, in anonymous memory whose
 protection allows the access, maps a zeroed page and the thread goes
@@ -468,7 +471,7 @@ or a negative errno.
 |---|---|
 | processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid`, `getsid`, `setsid` |
 | threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
-| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_remap`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `vm_map_copy`, `memobj_read`, `memobj_write`, `memobj_pages` |
+| memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_remap`, `vm_discard`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `vm_map_copy`, `memobj_read`, `memobj_write`, `memobj_pages` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `handle_badge`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
 | devices | `devres_create`, `devres_info`, `ioport_enable`, `irq_bind`, `irq_bind_msi`, `bootinfo`, `console_release` |

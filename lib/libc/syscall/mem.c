@@ -173,9 +173,21 @@ long lx_brk(void *end)
 	return 0;       /* "the break is at 0, and stays there" */
 }
 
+/*
+ * MADV_DONTNEED frees the pages, which read as zeroes when next touched
+ * (a memfd's, shared, stay: they are the memfd's), as on Linux,
+ * where allocators (jemalloc's) count on it; MADV_FREE, which may do
+ * either, does the same.  The rest is advice, taken and ignored.  (A
+ * private mapping of a file that is not a memfd is a copy, and reads
+ * as zeroes after, where Linux would read the file again.)
+ */
 long lx_madvise(void *addr, size_t len, int advice)
 {
-	return 0;       /* advice taken, and ignored */
+	if ((uintptr_t)addr % PAGE)
+		return -EINVAL;
+	if (advice == MADV_DONTNEED || advice == MADV_FREE)
+		return len ? sys_vm_discard(addr, len) : 0;
+	return 0;
 }
 
 /*

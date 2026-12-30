@@ -39,6 +39,12 @@ long sys_vm_remap(struct trap_frame *f)
 	return err ? err : (long)to;
 }
 
+/* (addr, size): as madvise with MADV_DONTNEED. */
+long sys_vm_discard(struct trap_frame *f)
+{
+	return vm_discard(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1));
+}
+
 /* (addr, size, prot): as mprotect. */
 long sys_vm_protect(struct trap_frame *f)
 {

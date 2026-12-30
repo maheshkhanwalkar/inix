@@ -143,6 +143,9 @@ int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot);
  */
 int vm_remap(struct vmspace *vs, vaddr_t addr, size_t oldsize, size_t newsize, vaddr_t *out);
 
+/* Free [addr, addr + size)'s anonymous pages, to be zero again (MADV_DONTNEED); 0 or -errno. */
+int vm_discard(struct vmspace *vs, vaddr_t addr, size_t size);
+
 /*
  * The page at va is not present: if it is anonymous memory not touched
  * yet, and the region allows 'access' (VM_PROT_*), give it a zeroed page

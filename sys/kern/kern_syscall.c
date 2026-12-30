@@ -50,6 +50,7 @@ static syscall_fn const sysent[SYS_MAXSYSCALL] = {
 	[SYS_waitpid] = sys_waitpid,
 	[SYS_vm_protect] = sys_vm_protect,
 	[SYS_vm_remap] = sys_vm_remap,
+	[SYS_vm_discard] = sys_vm_discard,
 	[SYS_getitimer] = sys_getitimer,
 	[SYS_setitimer] = sys_setitimer,
 	[SYS_timer_create] = sys_timer_create,
