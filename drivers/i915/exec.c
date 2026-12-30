@@ -393,9 +393,13 @@ static long context_setparam(struct drm_req *r)
 static long get_reset_stats(struct drm_req *r)
 {
 	struct drm_i915_reset_stats *s = r->arg;
-	if (s->flags || !ctx_of(client_of(r), s->ctx_id))
+	struct context *c = ctx_of(client_of(r), s->ctx_id);
+	if (s->flags || !c)
 		return s->flags ? -EINVAL : -ENOENT;
-	s->reset_count = s->batch_active = s->batch_pending = 0;
+	/* The engine's resets, and those this context's requests caused (Linux's). */
+	s->reset_count = engine_resets();
+	s->batch_active = ctx_hangs(c->hw);
+	s->batch_pending = 0;
 	return 0;
 }
 
@@ -421,6 +425,8 @@ static long execbuffer2(struct drm_req *r)
 	struct context *c = ctx_of(cl, (uint32_t)e->rsvd1);
 	if (!c)
 		return -ENOENT;
+	if (ctx_banned(c->hw))
+		return -EIO;            /* (it hung the engine: the client makes another) */
 	struct vm *vm = vm_of(cl, c->vm_id);
 	if (!vm)
 		return -ENOENT;

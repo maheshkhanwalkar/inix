@@ -11,6 +11,11 @@
  *                      its own; many (the ring wraps); a batch held by
  *                      a semaphore (busy, waits that time out, then
  *                      done); sync objects
+ *   gputest hang       a batch that never ends (a semaphore never
+ *                      released): the engine is reset after 5 s, its
+ *                      context banned (EIO, and told in its reset
+ *                      stats), its next batch not run; another
+ *                      context's batch, queued behind it, runs
  *   gputest show       a buffer made so (cached, as the GPU's are)
  *                      drawn and shown, as drmtest's are: left half
  *                      red, right half blue (by the CPU), and a white
@@ -291,6 +296,72 @@ static int exec(int fd)
 	return done();
 }
 
+static int hang(int fd)
+{
+	uint32_t batch[3], target = create(fd, 4096);
+	uint32_t *b[3];
+	volatile uint32_t *t = target ? map(fd, target, 4096, I915_MMAP_OFFSET_WB) : NULL;
+	for (int i = 0; i < 3; i++) {
+		batch[i] = create(fd, 4096);
+		b[i] = batch[i] ? map(fd, batch[i], 4096, I915_MMAP_OFFSET_WB) : NULL;
+		check("a batch buffer, mapped", b[i] != NULL);
+		if (!b[i])
+			return done();
+	}
+	check("a target, mapped", t != NULL);
+	uint32_t hung = new_context(fd, 0), other = new_context(fd, 0);
+	check("two contexts", hung && other);
+	if (!t || !hung || !other)
+		return done();
+	t[0] = t[1] = t[2] = t[3] = 0;
+	__sync_synchronize();
+
+	/* Waits for 1 at the target's start, which no one writes. */
+	uint32_t *e = b[0];
+	*e++ = MI_SEMAPHORE_WAIT | SEMAPHORE_POLL | SEMAPHORE_SAD_EQ_SDD;
+	*e++ = 1;
+	*e++ = (uint32_t)TARGET_ADDR;
+	*e++ = (uint32_t)(TARGET_ADDR >> 32);
+	*e = MI_BATCH_BUFFER_END;
+	*store(b[1], TARGET_ADDR + 4, 1) = MI_BATCH_BUFFER_END;
+	*store(b[2], TARGET_ADDR + 8, 2) = MI_BATCH_BUFFER_END;
+	struct drm_i915_gem_exec_object2 o[3][2];
+	for (int i = 0; i < 3; i++) {
+		o[i][0] = (struct drm_i915_gem_exec_object2){ .handle = batch[i],
+							      .offset = BATCH_ADDR + i * 4096 };
+		o[i][1] = (struct drm_i915_gem_exec_object2){ .handle = target, .offset = TARGET_ADDR,
+							      .flags = EXEC_OBJECT_WRITE };
+	}
+	check("a batch that never ends", execbuf(fd, hung, o[0], 2, NULL, 0) == 0);
+	check("another of its context, behind it", execbuf(fd, hung, o[1], 2, NULL, 0) == 0);
+	check("another context's, behind them", execbuf(fd, other, o[2], 2, NULL, 0) == 0);
+	int64_t t0 = now_ns();
+	int err = gem_wait(fd, target, 20000000000ll);
+	int64_t took = now_ns() - t0;
+	printf("gputest: waited %lld ms\n", (long long)(took / 1000000));
+	check("all done, after the engine is reset (about 5 s)", err == 0 &&
+	      took > 3000000000ll && took < 10000000000ll);
+	check("the hung context's next batch: not run", t[1] == 0);
+	check("the other's: run", t[2] == 2);
+
+	struct drm_i915_reset_stats rs = { .ctx_id = hung };
+	check("the hung context's reset stats: a reset, one of its batches",
+	      ioctl(fd, DRM_IOCTL_I915_GET_RESET_STATS, &rs) == 0 && rs.reset_count >= 1 &&
+	      rs.batch_active == 1);
+	rs = (struct drm_i915_reset_stats){ .ctx_id = other };
+	check("the other's: none of its batches",
+	      ioctl(fd, DRM_IOCTL_I915_GET_RESET_STATS, &rs) == 0 && rs.batch_active == 0);
+	check("the hung context: banned (EIO)", execbuf(fd, hung, o[1], 2, NULL, 0) == -EIO);
+	*store(b[2], TARGET_ADDR + 12, 3) = MI_BATCH_BUFFER_END;
+	check("the other runs on", execbuf(fd, other, o[2], 2, NULL, 0) == 0 &&
+	      gem_wait(fd, target, 1000000000) == 0 && t[3] == 3);
+	uint32_t fresh = new_context(fd, 0);
+	*store(b[1], TARGET_ADDR + 4, 4) = MI_BATCH_BUFFER_END;
+	check("a new context runs", fresh && execbuf(fd, fresh, o[1], 2, NULL, 0) == 0 &&
+	      gem_wait(fd, target, 1000000000) == 0 && t[1] == 4);
+	return done();
+}
+
 static int bo(int fd)
 {
 	const uint64_t size = 1 << 20;
@@ -491,6 +562,8 @@ int main(int argc, char **argv)
 		return bo(fd);
 	if (argc > 1 && strcmp(argv[1], "exec") == 0)
 		return exec(fd);
-	fprintf(stderr, "usage: gputest bo | exec | show | stop\n");
+	if (argc > 1 && strcmp(argv[1], "hang") == 0)
+		return hang(fd);
+	fprintf(stderr, "usage: gputest bo | exec | hang | show | stop\n");
 	return 2;
 }

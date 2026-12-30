@@ -233,6 +233,9 @@
 #define GT_IER(n)               (0x4430c + (n) * 0x10)
 #define  GT_RENDER_USER         (1u << 0)       /* (bank 0) MI_USER_INTERRUPT */
 
+#define GDRST                   0x941c          /* reset a domain: set, until it clears */
+#define  GDRST_RENDER           (1u << 1)
+
 #define RC_CONTROL              0xa090          /* RC6: when the GT sleeps */
 #define  RC_RC6_ENABLE          (1u << 18)
 #define RC_STATE                0xa094
@@ -374,6 +377,10 @@
 #define  MODE_IDLE              (1u << 9)
 #define  STOP_RING              (1u << 8)
 #define RING_MAX_IDLE(b)        ((b) + 0x54)
+#define RING_RESET_CTL(b)       ((b) + 0xd0)    /* (masked) an engine's reset, asked for */
+#define  RESET_CTL_REQUEST      (1u << 0)
+#define  RESET_CTL_READY        (1u << 1)
+#define  RESET_CTL_CAT_ERROR    (1u << 2)
 #define RING_IMR(b)             ((b) + 0xa8)
 #define RING_TIMESTAMP(b)       ((b) + 0x358)   /* (its clock: CS_TIMESTAMP_FREQUENCY) */
 #define RING_TIMESTAMP_UDW(b)   ((b) + 0x35c)

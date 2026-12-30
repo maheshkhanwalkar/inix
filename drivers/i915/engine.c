@@ -392,6 +392,8 @@ struct engine_ctx {
 	struct gobj state, ring;
 	uint32_t tail;                  /* where we write next in the ring */
 	uint32_t head;                  /* where the engine is done reading (its last request's) */
+	bool banned;                    /* it hung the engine: no more of its requests */
+	unsigned hangs;                 /* (GET_RESET_STATS's batch_active) */
 };
 
 /*
@@ -477,7 +479,7 @@ struct request {
 	struct engine_ctx *ctx;
 	uint32_t seqno, tail;
 	uint64_t at;                    /* when submitted (0: not yet) */
-	bool told;                      /* (the watchdog said it is slow) */
+	bool skip;                      /* its context was banned: not run, done in its turn */
 	unsigned nbos;
 	struct drm_bo *bos[];
 };
@@ -498,8 +500,9 @@ static unsigned csb_head;               /* the CSB's entry we read last */
  */
 static struct engine_ctx *loaded;
 static bool irqs;                       /* the engine's interrupts come (engine_irqs) */
+static unsigned resets;                 /* (GET_RESET_STATS's reset_count) */
 
-#define WATCHDOG_NS     5000000000ull   /* a request running this long is logged */
+#define HANG_NS         5000000000ull   /* a request running this long has hung */
 
 /* ------------------------------------------------- the GT's frequency */
 
@@ -646,7 +649,7 @@ static uint32_t ring_room(struct engine_ctx *c)
  */
 static int ring_wait(struct engine_ctx *c, uint32_t n)
 {
-	uint64_t deadline = sys_clock() + WATCHDOG_NS;
+	uint64_t deadline = sys_clock() + HANG_NS;
 	while (ring_room(c) < n) {
 		engine_retire();
 		if (ring_room(c) >= n)
@@ -736,16 +739,118 @@ long engine_exec(struct engine_ctx *c, uint64_t batch, struct drm_bo **bos, unsi
 	return request_add(c, bos, nbos);
 }
 
+/*
+ * The GT's and the engine's settings, and the engine started without a
+ * context: as we start, and again after a reset.
+ */
+static void engine_setup(void)
+{
+	ppat_init();
+	mocs_init();
+	workarounds();
+	wr(RING_HWSTAM(RCS_BASE), ~0u);         /* (no interrupt writes the status page) */
+	wr(RING_MAX_IDLE(RCS_BASE), 10);        /* (RC6's: Linux's gen9_rc6_enable) */
+	wr(RING_MODE(RCS_BASE), MASKED_ON(RUN_LIST_ENABLE));
+	wr(RING_MI_MODE(RCS_BASE), MASKED_OFF(STOP_RING));
+	wr(RING_HWS_PGA(RCS_BASE), hws.gtt);
+	(void)rd(RING_HWS_PGA(RCS_BASE));
+	/* The CSB as Linux resets it: the engine writes entry 0 next. */
+	wr(RING_CSB_PTR(RCS_BASE), 0xffffu << 16 | (CSB_ENTRIES - 1) << 8 | (CSB_ENTRIES - 1));
+	csb_head = CSB_ENTRIES - 1;
+	hws.map[HWS_CSB_WRITE] = CSB_ENTRIES - 1;
+	/* Its user interrupt (MI_USER_INTERRUPT), to the GT's first bank. */
+	wr(RING_IMR(RCS_BASE), ~GT_RENDER_USER);
+	wr(GT_IMR(0), ~GT_RENDER_USER);
+	wr(GT_IER(0), GT_RENDER_USER);
+	wr(GT_IIR(0), ~0u);
+	wr(GT_IIR(0), ~0u);
+}
+
+/*
+ * The engine hung (its first request has run for HANG_NS): reset, as
+ * Linux's i915 resets one engine on Gen 8 and 9.  Stopped, and asked to
+ * be ready for it (if it will not be, it is reset anyway, as Linux does
+ * when asking again fails); its domain reset (twice, as Linux does
+ * before Gen 12.7), and set up again.  The context whose request hung
+ * is banned (its client is told, GET_RESET_STATS, and makes another, as
+ * iris does): its requests are skipped, and the others run.
+ */
+static void engine_reset(void)
+{
+	struct engine_ctx *guilty = queue->ctx;
+	engine_state("hung: reset");
+	resets++;
+	wr(RING_MI_MODE(RCS_BASE), MASKED_ON(STOP_RING));
+	wait_for(RING_MI_MODE(RCS_BASE), MODE_IDLE, MODE_IDLE, 1);
+	uint32_t ctl = rd(RING_RESET_CTL(RCS_BASE));
+	if (ctl & RESET_CTL_CAT_ERROR) {
+		wr(RING_RESET_CTL(RCS_BASE), MASKED_ON(RESET_CTL_CAT_ERROR));
+		wait_for(RING_RESET_CTL(RCS_BASE), RESET_CTL_CAT_ERROR, 0, 1);
+	} else if (!(ctl & RESET_CTL_READY)) {
+		wr(RING_RESET_CTL(RCS_BASE), MASKED_ON(RESET_CTL_REQUEST));
+		wait_for(RING_RESET_CTL(RCS_BASE), RESET_CTL_READY, RESET_CTL_READY, 1);
+	}
+	for (int i = 0; i < 2; i++) {
+		wr(GDRST, GDRST_RENDER);
+		if (!wait_for(GDRST, GDRST_RENDER, 0, 2)) {
+			syslog(LOG_ERR, "card0: render engine: its reset is not done");
+			break;
+		}
+	}
+	usleep(50);
+	wr(RING_RESET_CTL(RCS_BASE), MASKED_OFF(RESET_CTL_REQUEST));
+	engine_setup();
+
+	/*
+	 * The engine holds no context now (nothing is written back), and
+	 * runs the others' requests from the first; the banned context's
+	 * are skipped, each done (its number written, by us) when those
+	 * before it are, as numbers done must be in order.
+	 */
+	guilty->banned = true;
+	guilty->hangs++;
+	if (loaded)
+		ctx_put(loaded);
+	loaded = NULL;
+	for (struct request *r = queue; r; r = r->next) {
+		r->at = 0;
+		r->skip = r->ctx->banned;
+	}
+	unsubmitted = queue;
+}
+
+unsigned engine_resets(void)
+{
+	return resets;
+}
+
+/* (c NULL: a context that has run nothing yet.) */
+bool ctx_banned(const struct engine_ctx *c)
+{
+	return c && c->banned;
+}
+
+unsigned ctx_hangs(const struct engine_ctx *c)
+{
+	return c ? c->hangs : 0;
+}
+
 void engine_retire(void)
 {
 	uint64_t now = sys_clock();
 	csb_read();
 	vm_retired();                   /* (before the buffers its requests held go) */
-	while (queue && engine_done(queue->seqno)) {
+	while (queue && (engine_done(queue->seqno) || queue->skip)) {
 		struct request *r = queue;
 		queue = r->next;
 		if (!queue)
 			queue_end = &queue;
+		if (r->skip) {
+			/* (None after it was submitted: the engine writes no number meanwhile.) */
+			__atomic_store_n(&hws.map[HWS_SEQNO], r->seqno, __ATOMIC_RELEASE);
+			if (unsubmitted == r)
+				unsubmitted = queue;
+		}
 		r->ctx->head = r->tail;
 		for (unsigned i = 0; i < r->nbos; i++)
 			drm_bo_put(r->bos[i]);
@@ -766,12 +871,13 @@ void engine_retire(void)
 	}
 	submit();
 	rps_update(now);
-	if (queue && queue->at && !queue->told && now > queue->at + WATCHDOG_NS) {
-		engine_state("a request has run for 5 s");
-		queue->told = true;
+	if (queue && queue->at && now > queue->at + HANG_NS) {
+		engine_reset();
+		engine_retire();        /* (the skipped, and the next submitted) */
+		return;
 	}
 	if (queue)
-		engine_timer(now + (irqs ? WATCHDOG_NS / 5 : 1000000));
+		engine_timer(now + (irqs ? HANG_NS / 5 : 1000000));
 	exec_retired();
 }
 
@@ -869,29 +975,10 @@ int engine_init(void)
 		return -EIO;
 	}
 	gt_refs = 1;                    /* (ours, until it is set up) */
-	ppat_init();
-	mocs_init();
-	workarounds();
-
 	int err = gobj_new(&hws, PAGE);
 	if (err)
 		return err;
-	wr(RING_HWSTAM(RCS_BASE), ~0u);         /* (no interrupt writes the status page) */
-	wr(RING_MAX_IDLE(RCS_BASE), 10);        /* (RC6's: Linux's gen9_rc6_enable) */
-	wr(RING_MODE(RCS_BASE), MASKED_ON(RUN_LIST_ENABLE));
-	wr(RING_MI_MODE(RCS_BASE), MASKED_OFF(STOP_RING));
-	wr(RING_HWS_PGA(RCS_BASE), hws.gtt);
-	(void)rd(RING_HWS_PGA(RCS_BASE));
-	/* The CSB as Linux resets it: the engine writes entry 0 next. */
-	wr(RING_CSB_PTR(RCS_BASE), 0xffffu << 16 | (CSB_ENTRIES - 1) << 8 | (CSB_ENTRIES - 1));
-	csb_head = CSB_ENTRIES - 1;
-	hws.map[HWS_CSB_WRITE] = CSB_ENTRIES - 1;
-	/* Its user interrupt (MI_USER_INTERRUPT), to the GT's first bank. */
-	wr(RING_IMR(RCS_BASE), ~GT_RENDER_USER);
-	wr(GT_IMR(0), ~GT_RENDER_USER);
-	wr(GT_IER(0), GT_RENDER_USER);
-	wr(GT_IIR(0), ~0u);
-	wr(GT_IIR(0), ~0u);
+	engine_setup();
 
 	if ((timer_ep = sys_endpoint_create()) < 0 || thread_create(timer, NULL, 16384) < 0) {
 		syslog(LOG_ERR, "card0: render engine: no thread for its timer");

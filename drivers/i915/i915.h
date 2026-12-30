@@ -191,6 +191,9 @@ int engine_init(void);
 void engine_stop(void);
 struct engine_ctx *ctx_create(struct vm *vm);
 void ctx_put(struct engine_ctx *c);
+bool ctx_banned(const struct engine_ctx *c);     /* it hung the engine: no more of it */
+unsigned ctx_hangs(const struct engine_ctx *c);
+unsigned engine_resets(void);
 long engine_exec(struct engine_ctx *c, uint64_t batch, struct drm_bo **bos, unsigned nbos);
 bool engine_done(uint32_t s);
 void gt_get(void);                      /* the GT awake (its registers read) until gt_put */
