@@ -187,6 +187,8 @@ static void display(void)
 	       rd(PP_STATUS) & PP_ON ? "on" : "off", rd(BLC_PWM_PCH_CTL2) & 0xffff,
 	       rd(BLC_PWM_PCH_CTL2) >> 16);
 	printf("power wells: 0x%08x\n", rd(PWR_WELL_CTL2));
+	printf("GT: RC6 control 0x%08x, asleep (RC6) %llu ms in all\n", rd(RC_CONTROL),
+	       (unsigned long long)rd(GT_GFX_RC6) * 128 / 100000);
 	if (edp_pipe >= 0)
 		dp_report("eDP", DDI_FUNC_PORT(edp));
 }

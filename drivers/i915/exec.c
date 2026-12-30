@@ -182,6 +182,7 @@ void exec_bo_close(struct drm_file *f, struct drm_bo *bo)
  */
 static void sseu(uint32_t *slices, uint32_t *subslices, uint32_t *eus)
 {
+	gt_get();
 	uint32_t fuse2 = rd(FUSE2);
 	*slices = (fuse2 & F2_S_ENA_MASK) >> F2_S_ENA_SHIFT;
 	*subslices = ~((fuse2 & F2_SS_DIS_MASK) >> F2_SS_DIS_SHIFT) & 0xf;
@@ -194,6 +195,7 @@ static void sseu(uint32_t *slices, uint32_t *subslices, uint32_t *eus)
 			if (*subslices & 1u << ss)
 				*eus += 8 - __builtin_popcount((dis >> (ss * 8)) & 0xff);
 	}
+	gt_put();
 }
 
 static long getparam(struct drm_req *r)
@@ -244,12 +246,14 @@ static long reg_read(struct drm_req *r)
 	struct drm_i915_reg_read *g = r->arg;
 	if ((g->offset & ~(uint64_t)I915_REG_READ_8B_WA) != RING_TIMESTAMP(RCS_BASE))
 		return -EINVAL;
+	gt_get();
 	uint32_t hi, lo, again = rd(RING_TIMESTAMP_UDW(RCS_BASE));
 	do {                            /* (the upper half again, until it did not move) */
 		hi = again;
 		lo = rd(RING_TIMESTAMP(RCS_BASE));
 		again = rd(RING_TIMESTAMP_UDW(RCS_BASE));
 	} while (again != hi);
+	gt_put();
 	g->val = (uint64_t)hi << 32 | lo;
 	return 0;
 }

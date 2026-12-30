@@ -8,7 +8,8 @@
  *
  * The GT, the engines and what they share, sleeps when idle (RC6),
  * when its registers cannot be read: forcewake keeps it awake.  We
- * hold it for as long as we run (Linux lets it go when idle: later).
+ * hold it while the engine has requests (gt_get), and let the GT sleep
+ * when it has none, as Linux parks it.
  *
  * A context is the engine's state for one client's work: a page the
  * engine writes its own status in (the per-process HWSP), then its
@@ -138,6 +139,68 @@ static bool forcewake(uint32_t reg, uint32_t ack)
 		return false;
 	wr(reg, MASKED_ON(FORCEWAKE_KERNEL));
 	return wait_for(ack, FORCEWAKE_KERNEL, FORCEWAKE_KERNEL, 50);
+}
+
+/*
+ * The GT awake (unparked) while anything holds it: the engine while it
+ * has requests, a register read while it is idle.  As Linux has it on
+ * Gen 9 (its RC6 context may be corrupted otherwise), RC6 is off while
+ * the GT is awake, and asked for at once when it parks; the registers
+ * the engine and the GT were set with are kept through it.
+ */
+static unsigned gt_refs;
+static bool rc6;                        /* RC6 is ours to ask for (rc6_init) */
+static uint32_t rc_found;               /* RC_CONTROL as the firmware left it */
+
+void gt_get(void)
+{
+	if (gt_refs++ > 0)
+		return;
+	if (!forcewake(FORCEWAKE_RENDER, FORCEWAKE_ACK_RENDER) ||
+	    !forcewake(FORCEWAKE_GT, FORCEWAKE_ACK_GT))
+		syslog(LOG_ERR, "card0: the GT does not wake (forcewake)");
+	if (rc6)
+		wr(RC_CONTROL, 0);
+}
+
+void gt_put(void)
+{
+	if (--gt_refs > 0)
+		return;
+	if (rc6 && !rd(RC6_CTX_INFO)) {
+		syslog(LOG_ERR, "card0: RC6's context is not sound: the GT stays awake");
+		rc6 = false;
+	}
+	if (!rc6)
+		return;                 /* (awake for good: forcewake kept) */
+	wr(RC_CONTROL, RC_RC6_ENABLE);
+	wr(RC_STATE, RC_TARGET(4));
+	wr(FORCEWAKE_GT, MASKED_OFF(FORCEWAKE_KERNEL));
+	wr(FORCEWAKE_RENDER, MASKED_OFF(FORCEWAKE_KERNEL));
+}
+
+/*
+ * RC6's settings (Linux's gen9_rc6_enable, Kaby Lake's): how soon the
+ * GT may sleep and wake, and the render and media wells' power gating.
+ * The firmware may have had RC6 on with its own timers: they are off
+ * (gt_get), and RC6 is asked for as the GT parks.
+ */
+static void rc6_init(void)
+{
+	rc_found = rd(RC_CONTROL);
+	wr(RC_CONTROL, 0);
+	wr(RC6_WAKE_RATE_LIMIT, 54 << 16);
+	wr(RC_EVALUATION_INTERVAL, 125000);
+	wr(RC_IDLE_HYSTERSIS, 25);
+	wr(GUC_MAX_IDLE_COUNT, 0xa);
+	wr(RC_SLEEP, 0);
+	wr(MEDIA_PG_IDLE_HYSTERESIS, 250);
+	wr(RENDER_PG_IDLE_HYSTERESIS, 250);
+	wr(RC6_THRESHOLD, 37500);
+	wr(PG_ENABLE, PG_RENDER | PG_MEDIA);
+	rc6 = rd(RC6_CTX_INFO) != 0;
+	if (!rc6)
+		syslog(LOG_ERR, "card0: RC6's context is not sound: the GT stays awake");
 }
 
 /* ------------------------------------------------- the GT's settings */
@@ -629,8 +692,10 @@ static long request_add(struct engine_ctx *c, struct drm_bo **bos, unsigned nbos
 		bos[i]->refs++;
 	}
 	uint64_t now = sys_clock();
-	if (!queue)
+	if (!queue) {
 		busy_since = now;
+		gt_get();
+	}
 	*queue_end = r;
 	queue_end = &r->next;
 	if (!unsubmitted)
@@ -697,6 +762,7 @@ void engine_retire(void)
 	if (!queue && busy_since) {
 		busy_ns += now - busy_since;
 		busy_since = 0;
+		gt_put();               /* (the last is done: the GT may sleep) */
 	}
 	submit();
 	rps_update(now);
@@ -802,6 +868,7 @@ int engine_init(void)
 		syslog(LOG_ERR, "card0: the GT does not wake (forcewake)");
 		return -EIO;
 	}
+	gt_refs = 1;                    /* (ours, until it is set up) */
 	ppat_init();
 	mocs_init();
 	workarounds();
@@ -810,6 +877,7 @@ int engine_init(void)
 	if (err)
 		return err;
 	wr(RING_HWSTAM(RCS_BASE), ~0u);         /* (no interrupt writes the status page) */
+	wr(RING_MAX_IDLE(RCS_BASE), 10);        /* (RC6's: Linux's gen9_rc6_enable) */
 	wr(RING_MODE(RCS_BASE), MASKED_ON(RUN_LIST_ENABLE));
 	wr(RING_MI_MODE(RCS_BASE), MASKED_OFF(STOP_RING));
 	wr(RING_HWS_PGA(RCS_BASE), hws.gtt);
@@ -833,7 +901,9 @@ int engine_init(void)
 	rps_init();
 	if ((err = first_request()) < 0)
 		return err;
-	syslog(LOG_INFO, "card0: render engine: runs (execlists)");
+	rc6_init();
+	gt_put();
+	syslog(LOG_INFO, "card0: render engine: runs (execlists)%s", rc6 ? ", RC6" : "");
 	return 0;
 }
 
@@ -843,8 +913,10 @@ void engine_stop(void)
 		return;
 	wr(RING_MI_MODE(RCS_BASE), MASKED_ON(STOP_RING));
 	wait_for(RING_MI_MODE(RCS_BASE), MODE_IDLE, MODE_IDLE, 100);
+	gt_get();
 	wr(RING_HWS_PGA(RCS_BASE), 0);
 	rps_set(rps_min);
+	wr(RC_CONTROL, rc_found);       /* (the firmware's own timers again) */
 	wr(FORCEWAKE_GT, MASKED_OFF(FORCEWAKE_KERNEL));
 	wr(FORCEWAKE_RENDER, MASKED_OFF(FORCEWAKE_KERNEL));
 }

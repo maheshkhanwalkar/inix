@@ -233,6 +233,24 @@
 #define GT_IER(n)               (0x4430c + (n) * 0x10)
 #define  GT_RENDER_USER         (1u << 0)       /* (bank 0) MI_USER_INTERRUPT */
 
+#define RC_CONTROL              0xa090          /* RC6: when the GT sleeps */
+#define  RC_RC6_ENABLE          (1u << 18)
+#define RC_STATE                0xa094
+#define  RC_TARGET(s)           ((uint32_t)(s) << 16)   /* 4: RC6 */
+#define RC6_WAKE_RATE_LIMIT     0xa09c
+#define RC_EVALUATION_INTERVAL  0xa0a8          /* (in 1.28 us) */
+#define RC_IDLE_HYSTERSIS       0xa0ac
+#define RC_SLEEP                0xa0b0
+#define RC6_THRESHOLD           0xa0b8
+#define MEDIA_PG_IDLE_HYSTERESIS 0xa0c4
+#define RENDER_PG_IDLE_HYSTERESIS 0xa0c8
+#define PG_ENABLE               0xa210          /* power gating of render and media */
+#define  PG_RENDER              (1u << 0)
+#define  PG_MEDIA               (1u << 1)
+#define RC6_CTX_INFO            0x8504          /* 0: RC6's context is not sound */
+#define GUC_MAX_IDLE_COUNT      0xc3e4
+#define GT_GFX_RC6              0x138108        /* time in RC6, in 1.28 us */
+
 #define RPNSWREQ                0xa008          /* the GT's frequency we ask for */
 #define  RPNSWREQ_FREQ(f)       ((uint32_t)(f) << 23)   /* (in 50/3 MHz) */
 #define RP_STATE_CAP            0x145998        /* (MCHBAR's) RP0, RP1, RPn: bits 0, 8, 16, in 50 MHz */
@@ -355,6 +373,7 @@
 #define RING_MI_MODE(b)         ((b) + 0x9c)
 #define  MODE_IDLE              (1u << 9)
 #define  STOP_RING              (1u << 8)
+#define RING_MAX_IDLE(b)        ((b) + 0x54)
 #define RING_IMR(b)             ((b) + 0xa8)
 #define RING_TIMESTAMP(b)       ((b) + 0x358)   /* (its clock: CS_TIMESTAMP_FREQUENCY) */
 #define RING_TIMESTAMP_UDW(b)   ((b) + 0x35c)

@@ -193,6 +193,8 @@ struct engine_ctx *ctx_create(struct vm *vm);
 void ctx_put(struct engine_ctx *c);
 long engine_exec(struct engine_ctx *c, uint64_t batch, struct drm_bo **bos, unsigned nbos);
 bool engine_done(uint32_t s);
+void gt_get(void);                      /* the GT awake (its registers read) until gt_put */
+void gt_put(void);
 void engine_retire(void);
 void engine_irqs(bool on);
 void engine_timer(uint64_t at);
