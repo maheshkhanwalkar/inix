@@ -15,7 +15,10 @@
  *
  * epoll keeps its watches at the servers between waits: a wait asks only
  * the files that fired, were added or changed, or (level-triggered)
- * were reported last time.  poll and select ask all their files each
+ * were reported last time.  A file added or changed while another
+ * thread waits on the set is asked at once (and watched), and the
+ * waiter woken if it is ready: as on Linux, where one thread adds what
+ * another's wait then reports (PipeWire's loops, GLib's).  poll and select ask all their files each
  * call, then wait, with one endpoint for each thread.
  *
  * A set's members are descriptors, each with the file it was when added
@@ -185,6 +188,7 @@ struct epoll {
 	uint64_t members[WORDS];        /* descriptors in the set */
 	uint64_t recheck[WORDS];        /* to ask at the next wait */
 	uint64_t off[WORDS];            /* EPOLLONESHOT ones reported: until EPOLL_CTL_MOD */
+	int waiting;                    /* threads in a wait, not holding the lock */
 	struct epoll_event ev[FD_MAX];  /* by descriptor */
 	uint64_t file[FD_MAX];          /* ... and the file it was added as (its serial) */
 };
@@ -331,6 +335,14 @@ long lx_epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 		ADD(e->members, fd);
 		ADD(e->recheck, fd);    /* asked, and watched, at the next wait */
 		DEL(e->off, fd);
+		if (e->waiting) {
+			/* ... and now, for the wait already begun: woken if it is ready. */
+			uint32_t want = event->events;
+			unsigned edge = want & EPOLLET ? POLL_EDGE : 0;
+			if (from_server(ask(of, to_server(want) | edge, BIT(fd), watcher(e->owner, fd),
+					    e->ep), want))
+				ipc_notify(e->ep, BIT(fd));
+		}
 		break;
 	case EPOLL_CTL_DEL:
 		if (!in) {
@@ -420,9 +432,11 @@ long lx_epoll_pwait(int epfd, struct epoll_event *events, int max, int timeout,
 		n = epoll_scan(e, todo, events, max);
 		if (n || timeout == 0)
 			break;
+		e->waiting++;
 		UNLOCK(e->lock);
 		long bits = await_masked(e->ep, deadline, mask);
 		LOCK(e->lock);
+		e->waiting--;
 		if (bits <= 0) {
 			n = bits;
 			break;

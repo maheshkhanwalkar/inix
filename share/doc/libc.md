@@ -285,6 +285,10 @@ file's server knows whether it is ready.
    files that fired, changed, or (level-triggered) were reported last
    time.
 
+A file added to a set (or changed) while another thread waits on it is
+asked at once, and the waiter woken if it is ready: one thread may add
+what another's wait reports, as PipeWire's and GLib's loops do.
+
 Level-triggered, edge-triggered and one-shot all work.  `poll` and
 `select` ask all their files each call, then wait, with one endpoint
 per thread.  Files whose servers do not take `FILE_POLL`, such as disk

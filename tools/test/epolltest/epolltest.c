@@ -1,6 +1,7 @@
 /*
  * epolltest: epoll on pipes and TCP sockets, and epoll sets as files
- * (polled, and in other sets), and members closed, for make test.  One
+ * (polled, and in other sets), members closed, and members added while
+ * another thread waits, for make test.  One
  * line per check, "ok" or "FAIL", then "epolltest: N failed".
  */
 #include <errno.h>
@@ -329,12 +330,61 @@ static void closed(void)
 	close(q[1]);
 }
 
+/*
+ * A file added to a set while another thread waits on it: the wait
+ * reports it if it is ready, and if it becomes so (PipeWire's loops).
+ */
+static int added_ep, added_fd, added_writer = -1;
+static void add_later(void *arg)
+{
+	struct epoll_event e = { .events = EPOLLIN, .data.u32 = (uint32_t)(long)arg };
+	sys_sleep(100 * 1000000ull);
+	epoll_ctl(added_ep, EPOLL_CTL_ADD, added_fd, &e);
+	if (added_writer >= 0) {                        /* (ready only later) */
+		sys_sleep(200 * 1000000ull);
+		write(added_writer, "x", 1);
+	}
+	done = 1;
+}
+
+static void added(void)
+{
+	int p[2], q[2];
+	struct epoll_event ev;
+	if (pipe(p) < 0 || pipe(q) < 0 || (added_ep = epoll_create1(0)) < 0) {
+		check("added: pipes", false);
+		return;
+	}
+	write(p[1], "x", 1);
+	added_fd = p[0];
+	done = 0;
+	thread_create(add_later, (void *)1l, 0);
+	uint64_t t = sys_clock();
+	int n = epoll_wait(added_ep, &ev, 1, 2000);
+	check("a ready file added during a wait wakes it",
+	      n == 1 && ev.data.u32 == 1 && ms_since(t) < 1000);
+	join_later();
+	epoll_ctl(added_ep, EPOLL_CTL_DEL, p[0], NULL);
+
+	added_fd = q[0];
+	added_writer = q[1];
+	done = 0;
+	thread_create(add_later, (void *)2l, 0);
+	t = sys_clock();
+	n = epoll_wait(added_ep, &ev, 1, 2000);
+	check("... and one that becomes ready after", n == 1 && ev.data.u32 == 2 &&
+	      ms_since(t) < 1000);
+	join_later();
+	close(p[0]); close(p[1]); close(q[0]); close(q[1]); close(added_ep);
+}
+
 int main(void)
 {
 	pipes();
 	sockets();
 	sets();
 	closed();
+	added();
 	printf("epolltest: %d failed\n", failures);
 	return failures != 0;
 }
