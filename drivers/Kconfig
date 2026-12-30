@@ -101,4 +101,5 @@ config DRV_HDA
 	help
 	  Intel High Definition Audio controllers (QEMU's intel-hda and
 	  ich9-intel-hda) and their codecs.  So far only "hda -d", which
-	  prints the codecs and how their pins are wired.
+	  prints the codecs and how their pins are wired, and "hda -t",
+	  which plays a tone on their outputs.

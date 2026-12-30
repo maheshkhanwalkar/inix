@@ -64,6 +64,20 @@ $ i915 -i; echo "exit $?"
 ^i915: no Intel graphics of Gen 9 to drive
 ^exit 1$
 
+== HD Audio (hda): QEMU's codec, and a tone played on it [amd64] (60 s)
+# The codec's line out is reached from its DAC; the tone is what QEMU's
+# sound card plays (the run's WAV file) while it plays.  (Run by hand,
+# a driver is given only a function an IOMMU confines: arm64's machine
+# has none.)
+$ hda -d | grep -e '^hda0' -e '^codec' -e '^  output'
+^hda0: 8086:2668 at .*, codecs 0x1$
+^codec 0: QEMU
+^  output line out: 0x[0-9a-f]+ <- 0x[0-9a-f]+$
+$ hda -t 4 > /tmp/hda.out & sleep 2
+@ audio 1000
+$ wait; cat /tmp/hda.out; rm /tmp/hda.out
+^hda0: played 4 s on 1 outputs$
+
 == the input devices as Linux has them, /dev/input (evdevtest)
 $ ls /dev/input
 ^event0 +event1$

@@ -40,7 +40,7 @@ drivers/i915_SRCS := drivers/i915/i915.c drivers/i915/info.c drivers/i915/aux.c 
 drivers/i915_DEST := sbin/i915
 drivers/i915_LIBS := libdrmsrv libfs libpci
 
-drivers/hda_SRCS := drivers/hda/hda.c drivers/hda/codec.c
+drivers/hda_SRCS := drivers/hda/hda.c drivers/hda/codec.c drivers/hda/stream.c
 drivers/hda_DEST := sbin/hda
 drivers/hda_LIBS := libpci
 

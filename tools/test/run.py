@@ -3,14 +3,16 @@
 Integration tests: boot the system in QEMU, log in on the console and run
 the commands of a cases file, checking what they print.
 
-    run.py [--log FILE] [--monitor SOCK] [--vnc SOCK] [--machine NAME] [--distfiles DIR]
-           [--tls DIR] [--feature NAME ...] CASES -- QEMU ARGS...
+    run.py [--log FILE] [--monitor SOCK] [--vnc SOCK] [--wav FILE] [--machine NAME]
+           [--distfiles DIR] [--tls DIR] [--feature NAME ...] CASES -- QEMU ARGS...
 
 QEMU must have its serial line on stdio (-serial stdio); the console
 reads it as it does the keyboard.  With --monitor, QEMU's monitor is put
 on that socket so a case can also type on the PS/2 keyboard (sendkey).
 With --vnc, QEMU's VNC server is on that socket (-vnc unix:SOCK, in the
 QEMU arguments, display= the device), and a case can resize the display.
+With --wav, QEMU's sound card plays into that file (-audiodev wav), and
+a case can check what it plays.
 
 A cases file is a list of cases:
 
@@ -30,6 +32,8 @@ A cases file is a list of cases:
     @ cursor WxH hx,hy x,y=rrggbb ...
                             the cursor the VNC server has (--vnc): its
                             size, hotspot and pixels (none: clear)
+    @ audio HZ              what the sound card has played these last 0.5 s
+                            (--wav): a tone of HZ (within 2%)
     ~ WxH                   the size a VNC client asks the display --vnc
                             shows to be (as a window resized)
 
@@ -186,13 +190,14 @@ def web_server(port, tls, tls_dir):
 class Console:
     """The system's serial console, and optionally its keyboard."""
 
-    def __init__(self, argv, log, monitor, vnc=None):
+    def __init__(self, argv, log, monitor, vnc=None, wav=None):
         self.text = ''
         self.partial = ''       # an escape sequence cut short by a read
         self.lock = threading.Condition()
         self.log = open(log, 'w') if log else None
         self.monitor = monitor
         self.vnc = vnc
+        self.wav = wav
         self.qemu = subprocess.Popen(argv, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._read, daemon=True).start()
@@ -413,6 +418,8 @@ class Console:
         """Check pixels of a display ("device x,y=rrggbb ..."): None, or what is wrong.
         (Tried for a while: a picture read back from GL comes a little later.)"""
         device, *pixels = spec.split()
+        if device == 'audio':
+            return self.audio(float(pixels[0]))
         if device == 'cursor':
             return self.cursor(' '.join(pixels))
         if len(pixels) == 2 and pixels[0] == '>':
@@ -429,6 +436,35 @@ class Console:
                 return None
             time.sleep(0.3)
         return wrong
+
+    def audio(self, hz):
+        """Check that the last 0.5 s of --wav is a tone of hz: None, or what is wrong.
+        (QEMU writes 16-bit samples, at the rate the header says, as it plays them;
+        the header's lengths are written only at the end.)"""
+        if not self.wav:
+            return 'no sound card (--wav)'
+        with open(self.wav, 'rb') as f:
+            head = f.read(44)
+            if len(head) < 44 or head[:4] != b'RIFF' or head[34:36] != b'\x10\x00':
+                return '%s is not 16-bit WAV' % self.wav
+            channels, rate = struct.unpack('<HI', head[22:28])
+            frame = 2 * channels
+            n = rate // 2
+            size = os.fstat(f.fileno()).st_size
+            if size - 44 < n * frame:
+                return 'the sound card has played %.2f s, not 0.5' % ((size - 44) / frame / rate)
+            f.seek(44 + ((size - 44) // frame - n) * frame)
+            data = f.read(n * frame)
+        left = struct.unpack('<%dh' % (n * channels), data)[::channels]
+        power = sum(x * x for x in left) / n
+        if power < 100 ** 2:
+            return 'the sound card plays silence (RMS %.0f)' % power ** 0.5
+        # Its frequency: from the zero crossings, which a pure tone has 2 hz of a second.
+        crossings = sum(1 for a, b in zip(left, left[1:]) if (a < 0) != (b < 0))
+        got = crossings / 2 / (n / rate)
+        if abs(got - hz) > hz * 0.02:
+            return 'the sound card plays %.0f Hz, not %.0f' % (got, hz)
+        return None
 
     def screen_once(self, device, pixels):
         image = self.image(device)
@@ -562,7 +598,7 @@ def check(out, expected):
 
 def main():
     args = sys.argv[1:]
-    log = monitor = vnc = machine = distfiles = tls_dir = None
+    log = monitor = vnc = wav = machine = distfiles = tls_dir = None
     features = set()
     while args and args[0].startswith('--'):
         opt = args.pop(0)
@@ -572,6 +608,8 @@ def main():
             monitor = args.pop(0)
         elif opt == '--vnc':
             vnc = args.pop(0)
+        elif opt == '--wav':
+            wav = args.pop(0)
         elif opt == '--machine':
             machine = args.pop(0)
         elif opt == '--distfiles':
@@ -597,7 +635,7 @@ def main():
             threading.Thread(target=web_server, args=(port, tls, tls_dir), daemon=True).start()
     if distfiles:
         threading.Thread(target=http_server, args=(DISTFILES_PORT, distfiles), daemon=True).start()
-    con = Console(qemu, log, monitor, vnc)
+    con = Console(qemu, log, monitor, vnc, wav)
     failed = skipped = 0
     try:
         if not con.wait(r'login: ', timeout=BOOT_TIMEOUT):

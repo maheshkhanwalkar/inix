@@ -41,7 +41,10 @@
 #define RIRBCTL         0x5c            /* 8 */
 #define  RIRBCTL_INT    (1u << 0)       /* interrupt after RINTCNT responses */
 #define  RIRBCTL_DMA    (1u << 1)
-#define RIRBSTS         0x5d            /* 8 */
+#define RIRBSTS         0x5d            /* 8: cleared by writing ones */
+#define  RIRBSTS_INTFL  (1u << 0)       /* RINTCNT responses came (some, QEMU's, then
+					   stop until it is cleared) */
+#define  RIRBSTS_OIS    (1u << 2)       /* overrun */
 #define RIRBSIZE        0x5e            /* 8 */
 /*
  * CORBSIZE and RIRBSIZE: the size in bits 1:0 (0: 2 entries, 1: 16,
@@ -54,9 +57,39 @@
 /* Stream descriptors, after the controller's registers: input, output, bidirectional. */
 #define SD_BASE         0x80
 #define SD_SIZE         0x20
-#define SD_CTL          0x00            /* 24 (3 bytes), with SD_STS above them */
-#define  SDCTL_SRST     (1u << 0)
+#define SD_CTL          0x00            /* 8: the low byte of SDnCTL */
+#define  SDCTL_SRST     (1u << 0)       /* held in reset */
 #define  SDCTL_RUN      (1u << 1)
+#define  SDCTL_IOCE     (1u << 2)       /* interrupt at each BDL entry marked so */
+#define SD_CTL_TAG      0x02            /* 8: SDnCTL's 23:16; the stream's tag in 7:4 */
+#define SD_STS          0x03            /* 8 */
+#define  SDSTS_BCIS     (1u << 2)       /* a buffer (BDL entry) done */
+#define  SDSTS_FIFOE    (1u << 3)
+#define  SDSTS_DESE     (1u << 4)       /* descriptor error */
+#define SD_LPIB         0x04            /* 32: where the link is, in the buffer */
+#define SD_CBL          0x08            /* 32: the cyclic buffer's length */
+#define SD_LVI          0x0c            /* 16: the BDL's last entry */
+#define SD_FMT          0x12            /* 16: as the converter's (SDFMT_*) */
+#define SD_BDPL         0x18            /* 32 */
+#define SD_BDPU         0x1c            /* 32 */
+
+/* A BDL entry: a piece of the cyclic buffer (128-byte aligned list, 2 to 256 entries). */
+struct bdl_entry {
+	uint64_t addr;
+	uint32_t len;
+	uint32_t flags;                 /* BDL_IOC: interrupt when done */
+};
+#define BDL_IOC         1
+
+/* Stream formats, of the controller's streams and the converters. */
+#define FMT_44K         (1u << 14)      /* base rate 44.1 kHz (else 48) */
+#define FMT_MULT(m)     (((m) - 1) << 11)
+#define FMT_DIV(d)      (((d) - 1) << 8)
+#define FMT_BITS_16     (1u << 4)
+#define FMT_BITS_20     (2u << 4)
+#define FMT_BITS_24     (3u << 4)
+#define FMT_BITS_32     (4u << 4)
+#define FMT_CHANNELS(n) ((n) - 1)
 
 /* PCI configuration space: Intel's. */
 #define PCI_TCSEL       0x44            /* traffic class: bits 2:0 (0: TC0) */
@@ -83,6 +116,24 @@
 #define V_GET_AMP       0xb0000         /* | AMP_GET_* | index */
 #define  AMP_GET_OUT    (1u << 15)
 #define  AMP_GET_LEFT   (1u << 13)
+
+#define V_SET_FORMAT    0x20000         /* | FMT_* (a converter's) */
+#define V_SET_AMP       0x30000         /* | AMP_SET_* | index << 8 | AMP_MUTED | gain */
+#define  AMP_SET_OUT    (1u << 15)
+#define  AMP_SET_IN     (1u << 14)
+#define  AMP_SET_LEFT   (1u << 13)
+#define  AMP_SET_RIGHT  (1u << 12)
+#define  AMP_SET_INDEX(i) ((i) << 8)
+#define  AMP_MUTED      (1u << 7)
+#define V_SET_CONN_SEL  0x70100         /* | index in the connection list */
+#define V_SET_POWER     0x70500         /* | D-state (0: D0) */
+#define V_SET_STREAM    0x70600         /* | tag << 4 | first channel */
+#define V_SET_PIN_CTL   0x70700
+#define  PIN_IN_EN      (1u << 5)
+#define  PIN_OUT_EN     (1u << 6)
+#define  PIN_HP_EN      (1u << 7)       /* the headphone amplifier */
+#define V_SET_EAPD      0x70c00
+#define  EAPD_ON        (1u << 1)
 
 /* Parameters (V_GET_PARAM). */
 #define P_VENDOR        0x00            /* vendor in 31:16, device in 15:0 */
@@ -139,6 +190,9 @@
 #define  PORT_NONE      1
 #define CFG_LOCATION(x) (((x) >> 24) & 0x3f)
 #define CFG_DEVICE(x)   (((x) >> 20) & 0xf)
+#define  DEV_LINE_OUT   0x0
+#define  DEV_SPEAKER    0x1
+#define  DEV_HP_OUT     0x2
 #define CFG_CONN(x)     (((x) >> 16) & 0xf)     /* connector's type */
 #define CFG_COLOR(x)    (((x) >> 12) & 0xf)
 #define CFG_MISC(x)     (((x) >> 8) & 0xf)      /* bit 0: no presence detection */

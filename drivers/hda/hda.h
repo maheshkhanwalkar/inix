@@ -8,9 +8,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <inix/pci.h>
+#include "hdareg.h"
 
 #define MAX_CODECS 15                   /* (the addresses STATESTS has bits for) */
 #define MAX_CONN   32                   /* connections we keep of a widget */
+#define MAX_PATH   6                    /* widgets from a pin to its converter */
+#define MAX_PATHS  8                    /* outputs used of a codec */
 
 /* A widget: a node of a codec's audio function group. */
 struct widget {
@@ -25,6 +28,17 @@ struct widget {
 	uint8_t conn[MAX_CONN];         /* the nodes it takes its input from */
 };
 
+/*
+ * How a pin is reached from a converter: node[0] the pin, node[n - 1]
+ * the DAC, each taking its input from the next, through its
+ * connection index sel[i] (of node[i]'s list).
+ */
+struct path {
+	unsigned n;
+	uint8_t node[MAX_PATH];
+	uint8_t sel[MAX_PATH];
+};
+
 struct codec {
 	unsigned cad;                   /* its address on the link */
 	uint32_t vendor;                /* vendor in 31:16, device in 15:0 */
@@ -33,6 +47,20 @@ struct codec {
 	uint32_t afg_pcm, afg_inamp, afg_outamp, afg_gpio;
 	unsigned start, nwidgets;       /* the group's nodes */
 	struct widget *w;
+	unsigned nout;
+	struct path out[MAX_PATHS];     /* the outputs: speakers, headphones, line out */
+};
+
+/* A stream: a descriptor of the controller's, its BDL and its cyclic buffer. */
+struct stream {
+	unsigned sd;                    /* the descriptor's registers (offset) */
+	unsigned tag;                   /* its number on the link (1-15) */
+	struct bdl_entry *bdl;
+	uint64_t bdl_pa;
+	uint8_t *buf;
+	uint64_t buf_pa;
+	size_t size;                    /* the buffer's bytes */
+	unsigned nfrags;                /* BDL entries: the buffer in equal pieces */
 };
 
 struct hda {
@@ -52,13 +80,34 @@ struct hda {
 };
 #define RIRB_UNSOL (1u << 4)
 
+static inline uint8_t rd8(struct hda *h, unsigned r) { return *(volatile uint8_t *)(h->regs + r); }
+static inline uint16_t rd16(struct hda *h, unsigned r) { return *(volatile uint16_t *)(h->regs + r); }
+static inline uint32_t rd32(struct hda *h, unsigned r) { return *(volatile uint32_t *)(h->regs + r); }
+static inline void wr8(struct hda *h, unsigned r, uint8_t v) { *(volatile uint8_t *)(h->regs + r) = v; }
+static inline void wr16(struct hda *h, unsigned r, uint16_t v) { *(volatile uint16_t *)(h->regs + r) = v; }
+static inline void wr32(struct hda *h, unsigned r, uint32_t v) { *(volatile uint32_t *)(h->regs + r) = v; }
+
 /* hda.c */
+#define MS 1000000ull                   /* (sys_clock and sys_sleep count nanoseconds) */
 int hda_cmd(struct hda *h, uint32_t cmd, uint32_t *resp);
 uint32_t hda_get(struct hda *h, unsigned cad, unsigned nid, uint32_t verb);
+void hda_set(struct hda *h, unsigned cad, unsigned nid, uint32_t verb);
+bool hda_wait8(struct hda *h, unsigned r, uint8_t mask, uint8_t want, uint64_t timeout);
 
 /* codec.c */
 bool codec_probe(struct hda *h, struct codec *c);
 void codec_dump(const struct codec *c, FILE *f);
 const char *codec_name(const struct codec *c);
+void codec_find_outputs(struct codec *c);
+void codec_enable_output(struct hda *h, struct codec *c, const struct path *p);
+void codec_attach(struct hda *h, struct codec *c, const struct path *p, unsigned tag, uint16_t fmt);
+void codec_detach(struct hda *h, struct codec *c, const struct path *p);
+
+/* stream.c */
+bool stream_init(struct hda *h, struct stream *s, unsigned index, unsigned tag,
+		 size_t size, unsigned nfrags);
+void stream_start(struct hda *h, struct stream *s, uint16_t fmt);
+void stream_stop(struct hda *h, struct stream *s);
+uint32_t stream_position(struct hda *h, struct stream *s);
 
 #endif

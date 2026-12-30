@@ -93,6 +93,13 @@ QEMU_GL_RENDERNODE ?= $(firstword $(wildcard /dev/dri/renderD128))
 QEMU_GPU_TEST_DEVICES = -device virtio-gpu$(if $(QEMU_GL_RENDERNODE),-gl)-pci,id=gpu,xres=1024,yres=768 \
 	-vnc unix:$(O)/test.vnc,display=gpu
 comma := ,
+
+# A sound card (HD Audio, with QEMU's output-only codec), playing into
+# a file the tests read (@ audio).
+TEST_WAV := $(O)/test.wav
+QEMU_AUDIO_TEST_DEVICES = -audiodev wav,id=snd,path=$(abspath $(TEST_WAV)) \
+	-device intel-hda,id=hda -device hda-output,audiodev=snd
+
 QEMU_TEST_DISPLAY = $(if $(QEMU_GL_RENDERNODE),-display egl-headless$(comma)rendernode=$(QEMU_GL_RENDERNODE),-display none)
 TEST_FEATURES = $(if $(QEMU_GL_RENDERNODE),gl)
 
@@ -140,9 +147,10 @@ CASES ?= tools/test/cases
 test: $(IMAGE) $(TEST_DISK) $(USB_TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
 	$(Q)rm -rf $(TEST_SHARE) && mkdir -p $(TEST_SHARE)/dir && echo "the host's" > $(TEST_SHARE)/hello.txt
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
-		--vnc $(O)/test.vnc --machine $(MACHINE) \
+		--vnc $(O)/test.vnc --wav $(TEST_WAV) --machine $(MACHINE) \
 		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
 		$(foreach f,$(TEST_FEATURES),--feature $(f)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB_TEST_DEVICES) \
-		$(QEMU_GPU_TEST_DEVICES) $(QEMU_SHARE_TEST_DEVICES) $(QEMU_TEST_DISPLAY) \
+		$(QEMU_GPU_TEST_DEVICES) $(QEMU_SHARE_TEST_DEVICES) $(QEMU_AUDIO_TEST_DEVICES) \
+		$(QEMU_TEST_DISPLAY) \
 		-snapshot -no-reboot

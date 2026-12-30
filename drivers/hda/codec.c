@@ -85,6 +85,7 @@ bool codec_probe(struct hda *h, struct codec *c)
 		if (w->caps & WC_CONN_LIST)
 			conn_list(h, c, w);
 	}
+	codec_find_outputs(c);
 	return true;
 }
 
@@ -213,4 +214,121 @@ void codec_dump(const struct codec *c, FILE *f)
 		}
 		fprintf(f, "\n");
 	}
+	for (unsigned i = 0; i < c->nout; i++) {
+		const struct path *p = &c->out[i];
+		fprintf(f, "  output %s:", devices[CFG_DEVICE(c->w[p->node[0] - c->start].config)]);
+		for (unsigned j = 0; j < p->n; j++)
+			fprintf(f, " %s%#04x", j ? "<- " : "", p->node[j]);
+		fprintf(f, "\n");
+	}
+}
+
+/* ------------------------------------------------------------ outputs */
+
+static struct widget *widget(struct codec *c, unsigned nid)
+{
+	return nid >= c->start && nid < c->start + c->nwidgets ? &c->w[nid - c->start] : NULL;
+}
+
+/*
+ * A path from p->node[p->n - 1] back to a DAC, through mixers and
+ * selectors (depth first, the connection lists in order): true, with p
+ * filled in, if there is one.
+ */
+static bool find_dac(struct codec *c, struct path *p)
+{
+	struct widget *w = widget(c, p->node[p->n - 1]);
+	if (!w)
+		return false;
+	if (w->type == WT_DAC)
+		return !(w->caps & WC_DIGITAL);
+	if (p->n == MAX_PATH || (p->n > 1 && w->type != WT_MIXER && w->type != WT_SELECTOR))
+		return false;
+	for (unsigned i = 0; i < w->nconn; i++) {
+		bool seen = false;
+		for (unsigned j = 0; j < p->n; j++)
+			seen |= p->node[j] == w->conn[i];
+		if (seen)
+			continue;
+		p->sel[p->n - 1] = i;
+		p->node[p->n++] = w->conn[i];
+		if (find_dac(c, p))
+			return true;
+		p->n--;
+	}
+	return false;
+}
+
+/*
+ * The outputs the board has (pins wired as speakers, headphones or line
+ * out, by their configuration defaults), each with a path from a DAC:
+ * into c->out, in the firmware's order (association, then sequence).
+ */
+void codec_find_outputs(struct codec *c)
+{
+	c->nout = 0;
+	for (unsigned assoc = 0; assoc < 16; assoc++) {
+		for (unsigned i = 0; i < c->nwidgets && c->nout < MAX_PATHS; i++) {
+			struct widget *w = &c->w[i];
+			unsigned dev = CFG_DEVICE(w->config);
+			if (w->type != WT_PIN || !(w->pincaps & PC_OUT) ||
+			    CFG_PORT(w->config) == PORT_NONE || CFG_ASSOC(w->config) != assoc ||
+			    (dev != DEV_LINE_OUT && dev != DEV_SPEAKER && dev != DEV_HP_OUT) ||
+			    (w->caps & WC_DIGITAL))
+				continue;
+			struct path *p = &c->out[c->nout];
+			*p = (struct path){ .n = 1, .node = { w->nid } };
+			if (find_dac(c, p))
+				c->nout++;
+		}
+	}
+}
+
+/* An amplifier unmuted, at 0 dB (or its loudest, if it cannot be 0 dB). */
+static void unmute(struct hda *h, struct codec *c, unsigned nid, uint32_t dir, unsigned index, uint32_t caps)
+{
+	unsigned gain = AMP_OFFSET(caps) <= AMP_STEPS(caps) ? AMP_OFFSET(caps) : AMP_STEPS(caps);
+	hda_set(h, c->cad, nid, V_SET_AMP | dir | AMP_SET_LEFT | AMP_SET_RIGHT |
+	    AMP_SET_INDEX(index) | gain);
+}
+
+/* Switch on what is along an output's path: power, connections, amplifiers, the pin. */
+void codec_enable_output(struct hda *h, struct codec *c, const struct path *p)
+{
+	hda_set(h, c->cad, c->afg, V_SET_POWER | 0);
+	for (unsigned i = 0; i < p->n; i++) {
+		struct widget *w = widget(c, p->node[i]);
+		if (w->caps & WC_POWER)
+			hda_set(h, c->cad, w->nid, V_SET_POWER | 0);
+		if (i + 1 < p->n) {
+			/* Its input from the next: chosen (a pin's, a selector's), or unmuted (a mixer's). */
+			if (w->type == WT_MIXER) {
+				if (w->caps & WC_IN_AMP)
+					unmute(h, c, w->nid, AMP_SET_IN, p->sel[i], w->inamp);
+			} else if (w->nconn > 1) {
+				hda_set(h, c->cad, w->nid, V_SET_CONN_SEL | p->sel[i]);
+			}
+		}
+		if (w->caps & WC_OUT_AMP)
+			unmute(h, c, w->nid, AMP_SET_OUT, 0, w->outamp);
+	}
+
+	struct widget *pin = widget(c, p->node[0]);
+	bool hp = CFG_DEVICE(pin->config) == DEV_HP_OUT && (pin->pincaps & PC_HP_DRIVE);
+	hda_set(h, c->cad, pin->nid, V_SET_PIN_CTL | PIN_OUT_EN | (hp ? PIN_HP_EN : 0));
+	if (pin->pincaps & PC_EAPD)
+		hda_set(h, c->cad, pin->nid, V_SET_EAPD | EAPD_ON);
+}
+
+/* The path's DAC plays stream 'tag', of format fmt. */
+void codec_attach(struct hda *h, struct codec *c, const struct path *p, unsigned tag, uint16_t fmt)
+{
+	unsigned dac = p->node[p->n - 1];
+	hda_set(h, c->cad, dac, V_SET_FORMAT | fmt);
+	hda_set(h, c->cad, dac, V_SET_STREAM | tag << 4);
+}
+
+void codec_detach(struct hda *h, struct codec *c, const struct path *p)
+{
+	hda_set(h, c->cad, p->node[p->n - 1], V_SET_STREAM | 0);
 }

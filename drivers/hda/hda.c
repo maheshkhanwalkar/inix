@@ -12,10 +12,13 @@
  * configuration defaults tell (see codec.c).
  *
  * So far this resets each controller, sets up the rings, and finds its
- * codecs and their widgets: "hda -d" prints them.  Streams (playing and
- * recording) are still to come.
+ * codecs, their widgets and the paths to their outputs: "hda -d" prints
+ * them.  "hda -t secs" plays a tone of 1 kHz on every output, through
+ * the first output stream (stream.c).  Serving them to programs is
+ * still to come.
  */
 #include <errno.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
@@ -23,18 +26,9 @@
 #include <inix/pci.h>
 #include <inix/sys.h>
 #include "hda.h"
-#include "hdareg.h"
 
-#define MS              1000000ull      /* (sys_clock and sys_sleep count nanoseconds) */
 #define CMD_TIMEOUT     (100 * MS)
 #define MAX_CONTROLLERS 4
-
-static inline uint8_t rd8(struct hda *h, unsigned r) { return *(volatile uint8_t *)(h->regs + r); }
-static inline uint16_t rd16(struct hda *h, unsigned r) { return *(volatile uint16_t *)(h->regs + r); }
-static inline uint32_t rd32(struct hda *h, unsigned r) { return *(volatile uint32_t *)(h->regs + r); }
-static inline void wr8(struct hda *h, unsigned r, uint8_t v) { *(volatile uint8_t *)(h->regs + r) = v; }
-static inline void wr16(struct hda *h, unsigned r, uint16_t v) { *(volatile uint16_t *)(h->regs + r) = v; }
-static inline void wr32(struct hda *h, unsigned r, uint32_t v) { *(volatile uint32_t *)(h->regs + r) = v; }
 
 /* Wait up to 'timeout' for (register r & mask) == want; false if it never was. */
 static bool wait16(struct hda *h, unsigned r, uint16_t mask, uint16_t want, uint64_t timeout)
@@ -59,6 +53,17 @@ static bool wait32(struct hda *h, unsigned r, uint32_t mask, uint32_t want, uint
 	return true;
 }
 
+bool hda_wait8(struct hda *h, unsigned r, uint8_t mask, uint8_t want, uint64_t timeout)
+{
+	uint64_t end = sys_clock() + timeout;
+	while ((rd8(h, r) & mask) != want) {
+		if (sys_clock() > end)
+			return false;
+		sys_sleep(10000);
+	}
+	return true;
+}
+
 /*
  * Send a command and wait for its response, into *resp: 0, or -ETIMEDOUT
  * if none came (no codec at that address, or a node it has not).
@@ -73,6 +78,8 @@ int hda_cmd(struct hda *h, uint32_t cmd, uint32_t *resp)
 	uint64_t end = sys_clock() + CMD_TIMEOUT;
 	for (;;) {
 		unsigned wp = rd16(h, RIRBWP) % h->rirb_n;
+		if (h->rirb_rp != wp)
+			wr8(h, RIRBSTS, RIRBSTS_INTFL | RIRBSTS_OIS);
 		while (h->rirb_rp != wp) {
 			h->rirb_rp = (h->rirb_rp + 1) % h->rirb_n;
 			__atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -93,6 +100,13 @@ uint32_t hda_get(struct hda *h, unsigned cad, unsigned nid, uint32_t verb)
 {
 	uint32_t r;
 	return hda_cmd(h, CMD(cad, nid, verb), &r) == 0 ? r : 0;
+}
+
+/* A setting (a verb whose response says nothing). */
+void hda_set(struct hda *h, unsigned cad, unsigned nid, uint32_t verb)
+{
+	uint32_t r;
+	hda_cmd(h, CMD(cad, nid, verb), &r);
 }
 
 /* Put the function in D0 (on), as its power management capability has it. */
@@ -173,8 +187,10 @@ static bool rings_init(struct hda *h)
 {
 	uint64_t pa;
 	uint8_t *page = pci_dma_alloc(&h->pci, 4096, &pa);
-	if (!page)
+	if (!page) {
+		syslog(LOG_ERR, "hda%d: no DMA memory", h->index);
 		return false;
+	}
 	h->corb = (volatile uint32_t *)page;                    /* 256 entries of 4 bytes */
 	h->rirb = (volatile struct rirb_entry *)(page + 2048);  /* 256 of 8 */
 
@@ -199,8 +215,13 @@ static bool rings_init(struct hda *h)
 	wr32(h, RIRBUBASE, (pa + 2048) >> 32);
 	wr16(h, RIRBWP, RIRBWP_RST);
 	h->rirb_rp = 0;
+	/*
+	 * A response interrupt (to come: no global enable yet) at each
+	 * response.  QEMU's controller stops after RINTCNT responses
+	 * until RIRBSTS is cleared, and says so there only with it on.
+	 */
 	wr16(h, RINTCNT, 1);
-	wr8(h, RIRBCTL, RIRBCTL_DMA);
+	wr8(h, RIRBCTL, RIRBCTL_DMA | RIRBCTL_INT);
 	return true;
 }
 
@@ -208,8 +229,10 @@ static bool hda_init(struct hda *h)
 {
 	struct pci_dev *d = &h->pci;
 
-	if (!(h->regs = pci_map_bar(d, 0, MAP_UNCACHED, NULL)))
+	if (!(h->regs = pci_map_bar(d, 0, MAP_UNCACHED, NULL))) {
+		syslog(LOG_ERR, "hda%d: no registers (BAR 0)", h->index);
 		return false;
+	}
 	pci_power_on(d);
 	pci_write16(d, PCI_COMMAND, pci_read16(d, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
 	if (d->vendor == 0x8086)        /* traffic class 0 (TCSEL), as Intel's must be */
@@ -236,30 +259,81 @@ static bool hda_init(struct hda *h)
 	return rings_init(h);
 }
 
+/*
+ * Play a tone of TONE_HZ on every output of h's codecs for secs: 48 kHz
+ * stereo 16-bit samples, from a buffer of 0.1 s (a whole number of the
+ * tone's periods) played round and round.
+ */
+#define TONE_HZ   1000
+#define TONE_RATE 48000
+static bool tone(struct hda *h, int secs)
+{
+	uint16_t fmt = FMT_BITS_16 | FMT_CHANNELS(2);   /* (48 kHz: base, no multiple) */
+	unsigned frames = TONE_RATE / 10;
+	struct stream s;
+
+	if (GCAP_OSS(rd16(h, GCAP)) == 0 ||
+	    !stream_init(h, &s, GCAP_ISS(rd16(h, GCAP)), 1, frames * 4, 2))
+		return false;
+	int16_t *out = (int16_t *)s.buf;
+	for (unsigned i = 0; i < frames; i++)
+		out[2 * i] = out[2 * i + 1] = 8000 * sin(2 * M_PI * TONE_HZ * i / TONE_RATE);
+
+	unsigned n = 0;
+	for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
+		struct codec *c = &h->codecs[cad];
+		for (unsigned i = 0; c->afg && i < c->nout; i++, n++) {
+			codec_enable_output(h, c, &c->out[i]);
+			codec_attach(h, c, &c->out[i], s.tag, fmt);
+		}
+	}
+	if (n == 0) {
+		fprintf(stderr, "hda%d: no outputs\n", h->index);
+		return false;
+	}
+	stream_start(h, &s, fmt);
+	uint32_t first = stream_position(h, &s);
+	sys_sleep(secs * 1000 * MS);
+	bool moved = stream_position(h, &s) != first || first != 0;
+	stream_stop(h, &s);
+	for (unsigned cad = 0; cad < MAX_CODECS; cad++)
+		for (unsigned i = 0; h->codecs[cad].afg && i < h->codecs[cad].nout; i++)
+			codec_detach(h, &h->codecs[cad], &h->codecs[cad].out[i]);
+	printf("hda%d: played %d s on %u outputs%s\n", h->index, secs, n,
+	    moved ? "" : ", but the stream did not move");
+	return moved;
+}
+
 static void usage(void)
 {
-	fprintf(stderr, "usage: hda [-d]\n");
+	fprintf(stderr, "usage: hda [-d] [-t secs]\n");
 	exit(2);
 }
 
 int main(int argc, char **argv)
 {
 	bool dump = false;
+	int secs = 0;
 	int ch;
 
-	while ((ch = getopt(argc, argv, "d")) != -1) {
+	while ((ch = getopt(argc, argv, "dt:")) != -1) {
 		switch (ch) {
 		case 'd':
 			dump = true;
+			break;
+		case 't':
+			if ((secs = atoi(optarg)) <= 0)
+				usage();
 			break;
 		default:
 			usage();
 		}
 	}
-	openlog("hda", 0, LOG_DAEMON);
+	openlog("hda", isatty(2) ? LOG_PERROR : 0, LOG_DAEMON);    /* (by hand: errors said) */
 
 	struct pci_dev d = { 0 };
 	int n = 0;
+	bool ok = true;
 	while (n < MAX_CONTROLLERS && pci_find_class(4, 3, -1, &d)) {   /* multimedia: HD Audio */
 		struct hda *h = calloc(1, sizeof(*h));
 		if (!h)
@@ -292,10 +366,12 @@ int main(int argc, char **argv)
 				syslog(LOG_INFO, "hda%d: codec %u: %s (%08x)", h->index, cad,
 				    codec_name(c), c->vendor);
 		}
+		if (secs)
+			ok &= tone(h, secs);
 	}
 	if (n == 0) {
 		fprintf(stderr, "hda: no HD Audio controller\n");
 		return 1;
 	}
-	return 0;
+	return ok ? 0 : 1;
 }
