@@ -4,13 +4,17 @@
 # (CONFIG_IMAGE_PORTS).
 #
 #   make port P=lang/lua        lang/lua's package, in $(O)/packages
+#   make runner                 the image of the virtual machine that the
+#                               ports' builds run Inix's programs in
+#                               (vm=yes; made when such a port is built)
 #   make host-tools             CMake, Meson and Ninja, for the ports that
 #                               build with them, Python's Mako, PyYAML
 #                               and packaging (Mesa's generators), and
 #                               GLib's tools (glib-compile-resources, ...,
-#                               for the ports built on GLib), gperf (for
-#                               fontconfig), and Rust (rustc and Cargo,
-#                               for the ports in Rust), in
+#                               for the ports built on GLib), GObject
+#                               introspection's (g-ir-scanner, ...),
+#                               gperf (for fontconfig), and Rust (rustc
+#                               and Cargo, for the ports in Rust), in
 #                               build/host-tools (made when such a port is
 #                               built, if not there)
 #
@@ -27,13 +31,15 @@ PORTS_ENV      = MAKEFLAGS= MFLAGS= \
 	SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 	WRKDIRPREFIX=$(abspath $(O))/ports PKGDIR=$(abspath $(PORTS_PKGDIR)) \
 	PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
-	PKG_CONFIG_PATH_FOR_BUILD="$(CURDIR)/build/host-tools/lib/pkgconfig"
+	PKG_CONFIG_PATH_FOR_BUILD="$(CURDIR)/build/host-tools/lib/pkgconfig" \
+	VM_RUNNER=$(abspath $(RUNNER))
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 HOST_CMAKE    := build/host-tools/bin/cmake
 HOST_MESON    := build/host-tools/bin/meson
 HOST_MAKO     := build/host-tools/bin/mako-render
 HOST_GLIB     := build/host-tools/bin/glib-compile-resources
 HOST_GPERF    := build/host-tools/bin/gperf
+HOST_GI       := build/host-tools/bin/g-ir-scanner
 HOST_RUST     := build/host-tools/rust/.installed
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
@@ -51,6 +57,45 @@ IMAGE_PORTS   := $(filter-out net/wpa_supplicant,$(IMAGE_PORTS)) net/wpa_supplic
 endif
 IMAGE_PORTS   := $(strip $(IMAGE_PORTS))
 
+# The ports' runner: a virtual machine that runs, for the builds of the
+# ports that run what they build (a recipe's vm=yes), Inix's programs
+# (ports/Mk/vm-exec.sh, Meson's exe wrapper).  Its image is the base
+# system (DESTDIR, without /src or /local) with two 9P shares mounted
+# by its /etc/fstab: the build's directory (O=), at the same path, and
+# the machine's own (vm-exec.sh's VM_DIR), at /vm, whose jobs
+# ports/Mk/vm-jobs.sh runs (a service of /etc/svc.conf).  qemu.sh DIR
+# boots it, in the background, in DIR: QEMU's flags as make run's, with
+# this disk, DIR's copy of the firmware's variables, and the console in
+# DIR/console.log.
+RUNNER       := $(O)/runner
+RUNNER_IMAGE := $(RUNNER)/disk.img
+RUNNER_QEMU  = $(subst $(IMAGE),$(abspath $(RUNNER_IMAGE)),$(subst $(QEMU_DEPS),"$$d/vars.fd",\
+	$(subst -serial stdio,-serial file:"$$d/console.log",$(subst -m $(QEMU_MEM),-m 2G,$(QEMU_FLAGS)))))
+$(RUNNER_IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) $(INSTALLED) tools/mkimage.sh \
+		ports/Mk/vm-jobs.sh $(CONFIG) $(QEMU_DEPS)
+	@echo "  IMAGE   $@"
+	$(Q)[ "$(CONFIG_DRV_9P)" = y ] || { echo "the runner wants the 9p driver (CONFIG_DRV_9P)" >&2; exit 1; }
+	$(Q)rm -rf $(RUNNER)/esp $(RUNNER)/root
+	$(Q)mkdir -p $(RUNNER)/esp/EFI/BOOT $(RUNNER)/esp/inix
+	$(Q)cp $(EFIBOOT_EFI) $(RUNNER)/esp/EFI/BOOT/
+	$(Q)cp $(KERNEL_ELF) $(RUNNER)/esp/inix/inix
+	$(Q)$(if $(INITRD),cp $(INITRD) $(RUNNER)/esp/inix/initrd.tar)
+	$(Q)cp -a $(DESTDIR) $(RUNNER)/root
+	$(Q)mkdir -p $(RUNNER)/root$(abspath $(O)) $(RUNNER)/root/vm $(RUNNER)/root/var/log \
+		$(RUNNER)/root/var/run $(RUNNER)/root/var/crash
+	$(Q)chmod 1777 $(RUNNER)/root/tmp
+	$(Q)cp ports/Mk/vm-jobs.sh $(RUNNER)/root/sbin/vm-jobs
+	$(Q)printf 'o\t%s\t9p\trw\t0 0\nvm\t/vm\t9p\trw\t0 0\n' $(abspath $(O)) >> $(RUNNER)/root/etc/fstab
+	$(Q)printf '\nvmjobs  needs=/vm/jobs  sh /sbin/vm-jobs /vm\n' >> $(RUNNER)/root/etc/svc.conf
+	$(Q)tools/mkimage.sh $@ 33 $(RUNNER)/esp 128 $(RUNNER)/root /dev/null \
+		$(or $(call unquote,$(CONFIG_IMAGE_ROOT_FS)),ext4)
+	$(Q)rm -rf $(RUNNER)/esp $(RUNNER)/root
+	$(Q)cp $(QEMU_DEPS) $(RUNNER)/vars.fd
+	$(Q)printf '%s\n' '#!/bin/sh' '# Boot the ports'"'"' runner in DIR (inix.ports.mk).' \
+		'd=$$1' 'exec $(QEMU) $(RUNNER_QEMU) -display none -snapshot -daemonize -pidfile "$$d/qemu.pid" \' \
+		'	-virtfs local,path=$(abspath $(O)),mount_tag=o,security_model=none,id=o \' \
+		'	-virtfs local,path="$$d",mount_tag=vm,security_model=none,id=vm' > $(RUNNER)/qemu.sh
+
 # A port's package, and its installation in the SDK (for the ports built
 # with it: its depends, from the recipe's line), as stamps that make can
 # date.  Through make, a port's depends are packaged and installed one at
@@ -62,8 +107,10 @@ port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(
 port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_CMAKE)) \
 		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON) $(HOST_MAKO)) \
 		 $(if $(filter devel/glib,$(call port-closure,$(1))),$(HOST_GLIB)) \
+		 $(if $(filter devel/gobject-introspection,$(1) $(call port-closure,$(1))),$(HOST_GI)) \
 		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF)) \
-		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST))
+		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST)) \
+		 $(if $(shell grep -l '^vm=yes' ports/$(1)/recipe),$(RUNNER_IMAGE))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
@@ -81,11 +128,12 @@ $(foreach p,$(PORTS),$(eval $(call port-rule,$(p))))
 $(call port-stamp,devel/sysroot): $(SDK_FILES)
 $(call port-stamp,devel/sysroot): PORT_FLAGS = -f
 
-.PHONY: port host-tools
+.PHONY: port host-tools runner
+runner: $(RUNNER_IMAGE)
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_RUST)
+host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_GI) $(HOST_RUST)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -118,6 +166,31 @@ $(HOST_GLIB): ports/devel/glib/recipe ports/devel/glib/distinfo | $(HOST_MESON)
 		-Dintrospection=disabled -Dsysprof=disabled -Dlibelf=disabled > /dev/null
 	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
 		meson install --quiet -C build/host-tools/glib/_build > /dev/null
+	$(Q)touch $@
+
+# GObject introspection's tools (g-ir-scanner, Python's, and
+# g-ir-compiler), for the ports that describe their libraries' types
+# for other languages, from devel/gobject-introspection's distfile,
+# built for the host against GLib's static libraries above: their own
+# libgirepository is found by its path (rpath), not the host's.  The
+# scanner wants setuptools (distutils).  port.sh wraps them for Inix.
+HOST_GI_VERSION = $(shell sed -n 's/^version=//p' ports/devel/gobject-introspection/recipe)
+$(HOST_GI): ports/devel/gobject-introspection/recipe ports/devel/gobject-introspection/distinfo \
+		| $(HOST_GLIB)
+	@echo "  GEN     build/host-tools (GObject introspection's tools)"
+	$(Q)build/host-tools/bin/pip install -q setuptools
+	$(Q)$(PORT_SH) fetch devel/gobject-introspection && $(PORT_SH) checksum devel/gobject-introspection
+	$(Q)rm -rf build/host-tools/gi && mkdir -p build/host-tools/gi
+	$(Q)tar -xJf $(PORTS_DISTDIR)/gobject-introspection-$(HOST_GI_VERSION).tar.xz \
+		-C build/host-tools/gi --strip-components=1
+	$(Q)cd build/host-tools/gi && PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		PKG_CONFIG_PATH="$(CURDIR)/build/host-tools/lib/pkgconfig" \
+		LDFLAGS="-Wl,-rpath,$(CURDIR)/build/host-tools/lib" \
+		meson setup _build --prefix=$(CURDIR)/build/host-tools --libdir=lib \
+		--buildtype=release -Dbuild_introspection_data=false -Dtests=false \
+		-Dcairo=disabled -Ddoctool=disabled -Dgtk_doc=false > /dev/null
+	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		meson install --quiet -C build/host-tools/gi/_build > /dev/null
 	$(Q)touch $@
 
 # gperf, for fontconfig's build, from devel/gperf's distfile.

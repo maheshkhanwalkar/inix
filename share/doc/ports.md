@@ -53,7 +53,10 @@ it never becomes part of the base tree.
 | `devel/fribidi` | the Unicode bidirectional algorithm, for Pango |
 | `devel/git` | Git |
 | `devel/glib` | GLib, GObject and GIO, the GNOME platform's base, with `gio`, `gdbus` and `gsettings` |
+| `devel/glib-gir` | GLib's, GObject's and GIO's introspection data |
+| `devel/gobject-introspection` | GObject introspection: the libraries' types for other languages (typelibs, libgirepository) |
 | `devel/gperf` | GNU gperf, the perfect hash function generator |
+| `devel/gsettings-desktop-schemas` | the desktop's shared settings (GSettings schemas) |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
 | `devel/libevdev` | a library for input devices' events (evdev), for libinput |
@@ -240,6 +243,20 @@ scripts work with `--host`.  What to watch for:
   (`textproc/ripgrep`); `rust=yes` gives Cargo's settings to a port
   that runs it some other way (`graphics/librsvg`, through Meson).
   There is no Rust on Inix itself yet.
+- **Programs run while building.**  A build that runs what it builds
+  (Meson's checks, GObject introspection's scanner) runs it on Inix: in
+  a virtual machine (`vm=yes` in the recipe), which boots, on QEMU,
+  the base system of the build's own configuration (`make runner`),
+  with the build directory shared with it at the same path, by 9P.
+  `ports/Mk/vm-exec.sh` is Meson's exe wrapper; each port has its own
+  machine, booted when first wanted (in a second or so) and stopped
+  when the port is built.
+- **GObject introspection.**  The ports that describe their libraries
+  for other languages (`.gir` files and typelibs) do so with the host's
+  `g-ir-scanner` and `g-ir-compiler` (`make host-tools`), which
+  `port.sh` wraps so that the scanner's programs run in the machine.
+  `devel/glib-gir` is GLib's (its build again, once
+  `devel/gobject-introspection` is there).
 - **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
   `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
   tells configure scripts so.

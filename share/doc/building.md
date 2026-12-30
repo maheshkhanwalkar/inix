@@ -74,6 +74,7 @@ login prompt on both.  Log in as `root` with password `root`, or as
 | `make sdk` | the SDK for building ports on the host (Chapter 9) |
 | `make dist` | a release's sets, in `build/dist`, for `sysupgrade` (Section 5.13); builds the SDK, for the sysroot |
 | `make port P=category/name` | build one port's package (Chapter 9) |
+| `make runner` | the image of the virtual machine the ports' builds run Inix's programs in (Chapter 9) |
 | `make clean` | remove the build directory |
 
 Two variables apply to every target.  `O=dir` puts the build in `dir`

@@ -12,6 +12,9 @@ $ ls /local/var/db/pkg | cat
 ^fossil$
 ^git$
 ^glib$
+^glib-gir$
+^gobject-introspection$
+^gsettings-desktop-schemas$
 ^gtk3$
 ^kmscube$
 ^less$
@@ -385,6 +388,23 @@ $ gdk-pixbuf-csource --struct /tmp/t.svg | sed -n '8,10p'; rm /tmp/t.svg /tmp/t.
 ^  40, /\* width \*/$
 ^  20, /\* height \*/$
 ^  /\* pixel_data: \*/$
+
+== GObject introspection (devel/gobject-introspection, devel/glib-gir) (60 s)
+# Typelibs made by the host's tools, the programs they ran run in the
+# runner's virtual machine (GLib's, gsettings-desktop-schemas'), and by
+# Inix's g-ir-compiler there (cairo's), read on Inix; and the desktop's
+# settings, compiled when their package was added.
+$ g-ir-inspect --print-shlibs --print-typelibs GObject
+^shlib: libgobject-2\.0\.so\.0$
+^typelib: GLib-2\.0$
+$ g-ir-generate /local/lib/girepository-1.0/GLib-2.0.typelib | grep -c 'name="get_user_name"'
+^1$
+$ g-ir-generate /local/lib/girepository-1.0/cairo-1.0.typelib | grep '<namespace'
+shared-library="libcairo-gobject\.so\.2"
+$ g-ir-generate /local/lib/girepository-1.0/GDesktopEnums-3.0.typelib | grep -c '<enumeration'
+^[1-9][0-9]*$
+$ gsettings get org.gnome.desktop.interface font-name
+^'Adwaita Sans 11'$
 
 == GTK 3 (x11-toolkits/gtk3) on Weston, with a session bus (240 s) [gl]
 # The widget factory, on Weston's desktop shell (its window is larger

@@ -1,0 +1,20 @@
+# GLib's introspection data: the .gir files and typelibs of GLib,
+# GObject, GModule, GIO and GIRepository, for the libraries described
+# with them (and the languages that call them).  GLib's build makes them,
+# with gobject-introspection, which is built on GLib: so this is GLib's
+# build again, as devel/glib's recipe says, once gobject-introspection is
+# there, and only those files are kept (its depends, and gobject-
+# introspection: make reads them from the line).
+. "$PORTSDIR/devel/glib/recipe"
+name=glib-gir
+wrksrc=glib-$version
+comment="GLib's introspection data (.gir files and typelibs)"
+depends="archivers/zlib devel/libffi devel/pcre2 devel/gobject-introspection"
+run_depends="devel/glib"
+vm=yes
+meson_args=$(echo "$meson_args" | sed 's/-Dintrospection=disabled/-Dintrospection=enabled/')
+
+post_install() {
+	cd "$stagedir$PREFIX" && find . ! -type d ! -path './share/gir-1.0/*' \
+	    ! -path './lib/girepository-1.0/*' -exec rm -f {} + && find . -type d -empty -delete
+}

@@ -1,0 +1,29 @@
+# GObject introspection: descriptions of the GObject libraries' types and
+# functions (.gir files, and the typelibs made of them) for the languages
+# that call them (JavaScript's cjs, Python's PyGObject), and the
+# libgirepository that reads them; with those of GLib, GObject and GIO.
+name=gobject-introspection
+version=1.86.0
+comment="GObject introspection: the GObject libraries' types, for other languages"
+license="LGPL-2.0-or-later AND MIT"
+www=https://gi.readthedocs.io/
+distfiles="https://download.gnome.org/sources/gobject-introspection/${version%.*}/gobject-introspection-$version.tar.xz"
+style=meson
+depends="devel/glib devel/libffi"
+
+# The .gir files are made by scanning the headers and running a program
+# built against each library, which asks GObject for its types: here, by
+# the host's tools (make host-tools, with port.sh's wrappers: inix-ldd
+# is their ldd), with the programs run in the runner's virtual machine
+# (vm=yes), and Inix's g-ir-compiler there too.  The scanner's commands
+# are Python's, which Inix has not: they are not installed.
+libraries=shared
+vm=yes
+meson_args="-Dgi_cross_use_prebuilt_gi=true -Dgi_cross_binary_wrapper=$PORTSDIR/Mk/vm-exec.sh \
+	-Dgi_cross_ldd_wrapper=inix-ldd -Dcairo=disabled -Ddoctool=disabled \
+	-Dgtk_doc=false -Dtests=false"
+
+post_install() {
+	rm -f "$stagedir$PREFIX"/bin/g-ir-scanner "$stagedir$PREFIX"/bin/g-ir-annotation-tool \
+	    "$stagedir$PREFIX"/bin/g-ir-doc-tool
+}

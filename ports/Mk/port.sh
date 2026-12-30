@@ -130,7 +130,7 @@ load() {
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
 	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
-	meson_properties= rust= cargo_args=
+	meson_properties= rust= cargo_args= vm=
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -302,6 +302,57 @@ pkg_config_wrapper() {
 # Cargo, say).
 uses_rust() { [ "$style" = cargo ] || [ "$rust" = yes ]; }
 
+# A port whose build runs what it builds (vm=yes): Inix's programs run
+# in a virtual machine of the port's own, booted from the runner's image
+# when first wanted (vm-exec.sh, VM_RUNNER: make's), and stopped when we
+# are done with the port.
+vm_env() {
+	[ "$vm" = yes ] && [ $MODE = cross ] || return 0
+	# (9P, which shares the build with it, wants an IOMMU: amd64's.)
+	[ $MACHINE = amd64 ] || die "$origin: its build runs Inix's programs, in the runner, which is amd64's"
+	[ -f "${VM_RUNNER:-}/disk.img" ] || die "no runner image (make runner)"
+	export VM_RUNNER VM_DIR="$wrkdir/vm"
+	gi_wrappers
+}
+
+# GObject introspection's tools, the host's (make host-tools), for Inix:
+# the scanner builds its dump program with the SDK's compiler (and our
+# pkg-config) and runs it in the virtual machine, finds the libraries it
+# was linked with by their ELF headers (as ldd would list them), and
+# both look for the depends' .gir files in LOCALBASE.  (The typelibs
+# g-ir-compiler writes are the same on every little-endian machine.)
+# They come first in PATH, as GObject introspection's own build finds
+# them there; Meson finds them in the cross file.
+gi_wrappers() {
+	gi=$wrkdir/gi-bin
+	case :$PATH: in *:$gi:*) return 0 ;; esac
+	scanner=$(command -v g-ir-scanner) && compiler=$(command -v g-ir-compiler) || return 0
+	mkdir -p "$gi"
+	cat > "$gi/inix-ldd" <<-EOF
+	#!/bin/sh
+	$READELF -d "\$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/	\1 => \1 (0x0)/p'
+	EOF
+	cat > "$gi/g-ir-scanner" <<-EOF
+	#!/bin/sh
+	export CC='$CC' PKG_CONFIG='$wrkdir/pkg-config'
+	exec $scanner --use-binary-wrapper=$PORTSDIR/Mk/vm-exec.sh --use-ldd-wrapper=$gi/inix-ldd \\
+	    --add-include-path=$LOCALBASE/share/gir-1.0 "\$@"
+	EOF
+	cat > "$gi/g-ir-compiler" <<-EOF
+	#!/bin/sh
+	exec $compiler --includedir=$LOCALBASE/share/gir-1.0 "\$@"
+	EOF
+	chmod +x "$gi/inix-ldd" "$gi/g-ir-scanner" "$gi/g-ir-compiler"
+	export PATH="$gi:$PATH"
+}
+
+vm_stop() {
+	if [ "${vm:-}" = yes ] && [ -f "${VM_DIR:-}/qemu.pid" ]; then
+		sh "$PORTSDIR/Mk/vm-exec.sh" -s
+	fi
+}
+trap vm_stop EXIT
+
 rust_env() {
 	command -v cargo > /dev/null || die "$origin: no Rust (make host-tools)"
 	pkg_config_wrapper
@@ -331,11 +382,20 @@ rust_env() {
 # the recipe's answers for what Meson cannot run to find out
 # (meson_properties: key=value ..., values as Meson's: true, 'text').
 # Inix's programs never run on the host, though it is Linux on the same
-# CPU, as Meson would otherwise think (needs_exe_wrapper).
+# CPU, as Meson would otherwise think (needs_exe_wrapper); with vm=yes,
+# they run in the runner's virtual machine (vm_env).
 meson_cross() {
 	pkg_config_wrapper
+	wrapper=
+	if [ "$vm" = yes ]; then
+		wrapper="exe_wrapper = ['sh', '$PORTSDIR/Mk/vm-exec.sh']"
+		[ -x "$wrkdir/gi-bin/g-ir-scanner" ] && wrapper="$wrapper
+g-ir-scanner = '$wrkdir/gi-bin/g-ir-scanner'
+g-ir-compiler = '$wrkdir/gi-bin/g-ir-compiler'"
+	fi
 	cat > "$wrkdir/cross.ini" <<-EOF
 	[binaries]
+	$wrapper
 	c = '$CC'
 	cpp = '$CXX'
 	ar = '$AR'
@@ -419,6 +479,7 @@ phase_configure() {
 	phase_depends
 	msg "configuring $pkgname"
 	uses_rust && rust_env
+	vm_env
 	if command -v pre_configure >/dev/null 2>&1; then (cd "$wrksrc" && pre_configure); fi
 	if command -v do_configure >/dev/null 2>&1; then do_configure; else default_configure; fi
 	if command -v post_configure >/dev/null 2>&1; then (cd "$wrksrc" && post_configure); fi
@@ -430,6 +491,7 @@ phase_build() {
 	phase_configure
 	msg "building $pkgname"
 	uses_rust && rust_env
+	vm_env
 	if command -v do_build >/dev/null 2>&1; then (cd "$wrksrc" && do_build); else default_build; fi
 	mark build
 }
@@ -440,6 +502,7 @@ phase_stage() {
 	phase_build
 	msg "staging $pkgname"
 	uses_rust && rust_env
+	vm_env
 	rm -rf "$stagedir" && mkdir -p "$stagedir$PREFIX"
 	if command -v do_install >/dev/null 2>&1; then (cd "$wrksrc" && do_install); else default_install; fi
 	if command -v post_install >/dev/null 2>&1; then (cd "$wrksrc" && post_install); fi
@@ -663,4 +726,5 @@ for o in "$@"; do
 	pkgname)   echo "$pkgname" ;;
 	*) die "no such target: $goal" ;;
 	esac
+	vm_stop
 done

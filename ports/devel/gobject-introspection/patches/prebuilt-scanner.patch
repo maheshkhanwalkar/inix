@@ -1,0 +1,31 @@
+With the build machine's tools (gi_cross_use_prebuilt_gi, cross-building),
+no scanner module for the machine built for: it would want that machine's
+Python, which Inix has not.
+--- a/meson.build
++++ b/meson.build
+@@ -227,8 +227,10 @@
+   output: 'config.h'
+ )
+ 
+-# python headers
+-cc.check_header('Python.h', dependencies: [python.dependency()], required: true)
++# python headers (for the scanner's module, not built with the build machine's tools)
++if not get_option('gi_cross_use_prebuilt_gi')
++  cc.check_header('Python.h', dependencies: [python.dependency()], required: true)
++endif
+ 
+ # cairo
+ cairo_option = get_option('cairo')
+@@ -284,7 +286,11 @@
+ 
+ subdir('girepository')
+ subdir('tools')
+-subdir('giscanner')
++if not get_option('gi_cross_use_prebuilt_gi')
++  subdir('giscanner')
++else
++  gdump = []            # (the uninstalled scanner's)
++endif
+ 
+ # Not building gir data might be useful in cross-compilation
+ # scenarios where running target binaries through software emulation

@@ -1,0 +1,18 @@
+# The desktop's shared settings (interface fonts and theme, input,
+# backgrounds, ...) as GSettings schemas, which GTK, Muffin and Cinnamon
+# read.
+name=gsettings-desktop-schemas
+version=51.0
+comment="GSettings schemas shared by the desktop"
+license=LGPL-2.1-or-later
+www=https://gitlab.gnome.org/GNOME/gsettings-desktop-schemas
+distfiles="https://download.gnome.org/sources/gsettings-desktop-schemas/${version%.*}/gsettings-desktop-schemas-$version.tar.xz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection"
+run_depends="devel/glib"
+
+# With the introspection data of its enumerations (GDesktopEnums), which
+# Muffin's includes: made by the host's scanner, as gobject-introspection
+# says, with what it runs run in the runner's virtual machine (vm=yes).
+vm=yes
+meson_args="-Dintrospection=true"

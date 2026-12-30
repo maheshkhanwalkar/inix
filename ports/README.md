@@ -120,6 +120,7 @@ Its variables:
 | `meson_properties` | `key=value ...` for the cross file's `[properties]`: what a Meson build would run a test program to learn |
 | `cargo_args` | for `cargo build` and `cargo install` (`--features ...`, `--bin ...`) |
 | `rust` | `yes`: the port's build runs Cargo (as Meson may), and wants its settings |
+| `vm` | `yes`: the port's build runs what it builds (Meson's checks, GObject introspection's scanner), in the runner's virtual machine |
 | `make_args`, `make_target`, `install_target` | for `make` |
 | `depends` | ports it is built with, installed first into the SDK (on one line: make reads it) |
 | `run_depends` | ports it needs installed to run |
@@ -195,6 +196,21 @@ raises it, and `port sync` refuses the tree on an older system.
   come from crates.io when the port is configured, by `Cargo.lock`
   (`--locked`), and are kept with the distfiles (`cargo/`).  Rust
   programs build with the SDK only: there is no Rust on Inix.
+- A build that runs what it builds says `vm=yes`: Meson then has an exe
+  wrapper (`Mk/vm-exec.sh`), which runs the program in a virtual
+  machine of the port's own, the runner (`make runner`: the base
+  system, with the build directory shared at the same path), booted
+  when first wanted and stopped when `port.sh` is done.  Meson's checks
+  then run there too, rather than being answered by `meson_properties`.
+  The port's work directory has the job directories (`vm/jobs`) and
+  the machine's console (`vm/console.log`).  The runner is amd64's for
+  now: 9P wants an IOMMU, and Inix drives none of arm64's.
+- GObject introspection: with `vm=yes`, `port.sh` gives Meson wrapped
+  `g-ir-scanner` and `g-ir-compiler` (the host's, `make host-tools`):
+  the scanner's dump program is built by the SDK's compiler and run in
+  the machine, and the `.gir` files of the depends are found in the
+  SDK.  A port with introspection data depends on
+  `devel/gobject-introspection` and, for GLib's, `devel/glib-gir`.
 - GLib's programs find their data in `/local/share` and then `/share`,
   and their configuration in `/local/etc/xdg` and then `/etc/xdg`, when
   `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` are not set
