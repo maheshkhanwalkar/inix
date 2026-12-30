@@ -1,0 +1,15 @@
+# libxml2: GNOME's XML parser and toolkit (xmllint).
+name=libxml2
+version=2.15.4
+comment="XML parser and toolkit"
+license=MIT
+www=https://gitlab.gnome.org/GNOME/libxml2
+distfiles="https://download.gnome.org/sources/libxml2/${version%.*}/libxml2-$version.tar.xz"
+style=meson
+depends="archivers/zlib"
+
+# Shared: the desktop's libraries pass its documents to each other.
+# musl's iconv; no ICU, Python, readline or HTTP.
+libraries=shared
+meson_args="-Dpython=disabled -Dicu=disabled -Dreadline=disabled -Dhistory=disabled \
+	-Dhttp=disabled -Diconv=enabled -Dzlib=enabled -Ddocs=disabled"

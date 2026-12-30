@@ -2,18 +2,20 @@
 # more, which GTK, Pango and Weston's clients draw with.
 name=cairo
 version=1.18.6
+revision=1
 comment="A 2D graphics library"
 license="LGPL-2.1 MPL-1.1"
 www=https://www.cairographics.org/
 distfiles="https://www.cairographics.org/releases/cairo-$version.tar.xz"
 style=meson
-depends="archivers/zlib graphics/pixman graphics/png"
+depends="archivers/zlib devel/glib graphics/pixman graphics/png print/freetype x11-fonts/fontconfig"
+run_depends="devel/glib print/freetype x11-fonts/fontconfig"
 
 # Shared: it compares objects by address with static ones of its own (its
 # nil surfaces and the like), so a process has one copy, whoever uses it.
-# Image surfaces, PNG and the script surface, for now: no fonts (FreeType,
-# fontconfig), no X, no GLib.
+# Image surfaces, PNG and the script surface; text with FreeType and
+# fontconfig (Pango's); cairo-gobject, GTK's.  No X yet.
 libraries=shared
-meson_args="-Dfreetype=disabled -Dfontconfig=disabled -Dxcb=disabled -Dxlib=disabled \
-	-Dglib=disabled -Dspectre=disabled -Dlzo=disabled -Dsymbol-lookup=disabled \
+meson_args="-Dfreetype=enabled -Dfontconfig=enabled -Dglib=enabled -Dxcb=disabled \
+	-Dxlib=disabled -Dspectre=disabled -Dlzo=disabled -Dsymbol-lookup=disabled \
 	-Dtests=disabled -Dpng=enabled -Dzlib=enabled -Dquartz=disabled -Ddwrite=disabled"

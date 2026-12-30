@@ -1,0 +1,23 @@
+# D-Bus: the message bus the desktop's programs talk over (dbus-daemon,
+# its session and system buses) and libdbus.
+name=dbus
+version=1.16.6
+comment="D-Bus: the desktop's message bus and libdbus"
+license="AFL-2.1 OR GPL-2.0-or-later"
+www=https://www.freedesktop.org/wiki/Software/dbus/
+distfiles="https://dbus.freedesktop.org/releases/dbus/dbus-$version.tar.xz"
+style=meson
+depends="textproc/expat"
+
+# libdbus is shared: a process's connections to a bus are one, whoever
+# opens them.  The system bus runs as nobody (Inix has no messagebus
+# user), its socket in /var/run/dbus.  No systemd, X11 autolaunching,
+# SELinux, AppArmor, audit, inotify (Inix has none: configuration is
+# read again on SIGHUP), documentation or tests.
+libraries=shared
+meson_args="-Dsystemd=disabled -Duser_session=false -Dx11_autolaunch=disabled \
+	-Dselinux=disabled -Dapparmor=disabled -Dlibaudit=disabled -Dinotify=disabled \
+	-Dkqueue=disabled -Dlaunchd=disabled -Depoll=enabled -Dvalgrind=disabled \
+	-Ddoxygen_docs=disabled -Dducktype_docs=disabled -Dxml_docs=disabled \
+	-Dqt_help=disabled -Dmodular_tests=disabled -Dinstalled_tests=false \
+	-Ddbus_user=nobody -Druntime_dir=/var/run -Dlocalstatedir=/var"

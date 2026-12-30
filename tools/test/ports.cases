@@ -7,8 +7,12 @@ $ ls /local/var/db/pkg | cat
 ^bmake$
 ^bzip2$
 ^curl$
+^dbus$
+^dejavu$
 ^fossil$
 ^git$
+^glib$
+^gtk3$
 ^kmscube$
 ^less$
 ^libcxx$
@@ -21,6 +25,7 @@ $ ls /local/var/db/pkg | cat
 ^ncurses$
 ^onetrue-awk$
 ^openssh$
+^pango$
 ^pkgconf$
 ^sqlite$
 ^tmux$
@@ -309,6 +314,56 @@ $ sleep 1
 @ gpu 4,4=000000 512,384=40407f
 # Weston gone, its session with it: the console's again.
 $ kill %3 %1; wait; rm -rf /tmp/xdg /tmp/egl.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== GLib and D-Bus (devel/glib, devel/dbus) (120 s)
+# GIO on a file; a session bus, asked through libdbus (dbus-send) and
+# through GLib's own D-Bus (gdbus).
+$ gio info -a standard::size,standard::type /etc/passwd
+^  standard::type: 1$
+^  standard::size: [0-9]+$
+$ dbus-daemon --session --nofork --print-address=1 > /tmp/bus &
+$ sleep 1; cat /tmp/bus
+^unix:
+$ export DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/bus); dbus-send --session --dest=org.freedesktop.DBus --print-reply /org/freedesktop/DBus org.freedesktop.DBus.ListNames
+^   array \[
+^      string "org.freedesktop.DBus"
+$ gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner org.freedesktop.DBus
+^\('org.freedesktop.DBus',\)$
+$ gdbus introspect --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus | grep -c method
+^[1-9][0-9]*$
+$ kill %1; wait; unset DBUS_SESSION_BUS_ADDRESS; rm /tmp/bus
+# The settings schemas installed are compiled (port.sh, as packages come).
+$ gsettings list-schemas | grep -c org.gtk
+^[1-9][0-9]*$
+
+== fonts and text: fontconfig, Pango, cairo (x11-toolkits/pango) (120 s)
+$ fc-list | grep -c DejaVu
+^[1-9][0-9]*$
+$ fc-match sans; fc-match monospace
+^DejaVuSans\.ttf: "DejaVu Sans" "Book"$
+^DejaVuSansMono\.ttf: "DejaVu Sans Mono" "Book"$
+# A line of text in three scripts, one right to left, drawn into a PNG.
+$ pango-view -q --font="DejaVu Sans 24" --text="Inix: héllo, мир, שלום" -o /tmp/t.png; dd if=/tmp/t.png bs=1 skip=1 count=3 2>/dev/null; echo; rm /tmp/t.png
+^PNG$
+$ fc-cache /local/share/fonts; echo $?; ls /local/var/cache/fontconfig | grep -c cache
+^0$
+^[1-9][0-9]*$
+
+== GTK 3 (x11-toolkits/gtk3) on Weston, with a session bus (240 s) [gl]
+# The widget factory, on Weston's desktop shell (its window is larger
+# than the screen, which the kiosk shell refuses): its window's
+# background, and the shell's panel.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=desktop --log=/tmp/weston.log > /dev/null 2>&1 &
+$ sleep 4; grep -c 'Using GL renderer' /tmp/weston.log
+^1$
+$ WAYLAND_DISPLAY=wayland-1 dbus-run-session gtk3-widget-factory > /tmp/gtk.log 2>&1 &
+$ sleep 10; jobs %2
+^\[2\].*Running
+@ gpu 600,600=f6f5f4 300,600=f6f5f4 700,20=2e2c2b
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

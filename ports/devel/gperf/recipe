@@ -1,0 +1,10 @@
+# GNU gperf: makes perfect hash functions of keyword lists, as C (for
+# fontconfig's build; `make host-tools` builds the host's from this
+# port's distfile).
+name=gperf
+version=3.3
+comment="Perfect hash function generator"
+license=GPL-3.0-or-later
+www=https://www.gnu.org/software/gperf/
+distfiles="https://ftp.gnu.org/gnu/gperf/gperf-$version.tar.gz"
+depends="devel/libcxx"

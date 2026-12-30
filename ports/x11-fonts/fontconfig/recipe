@@ -1,0 +1,21 @@
+# Fontconfig: finds the fonts installed and chooses among them (fc-list,
+# fc-match, fc-cache).
+name=fontconfig
+version=2.19.0
+comment="Fontconfig: font configuration and selection"
+license=MIT
+www=https://www.freedesktop.org/wiki/Software/fontconfig/
+distfiles="https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/$version/fontconfig-$version.tar.xz"
+style=meson
+depends="print/freetype textproc/expat"
+run_depends="print/freetype"
+
+# Shared: cairo and Pango hand each other its patterns.  Fonts are in
+# /local/share/fonts, the configuration in /local/etc/fonts and the
+# caches in /local/var/cache/fontconfig, made by fc-cache when fonts
+# are added (not when this is built).  Its keyword tables are made by
+# the host's gperf (make host-tools).
+libraries=shared
+meson_args="-Ddoc=disabled -Dnls=disabled -Dtests=disabled -Dtools=enabled \
+	-Dcache-build=disabled -Dxml-backend=expat -Dfontations=disabled -Diconv=disabled \
+	-Ddefault-fonts-dirs=/local/share/fonts"

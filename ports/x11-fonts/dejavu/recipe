@@ -1,0 +1,16 @@
+# The DejaVu fonts: sans, serif and monospace, with wide coverage of
+# Unicode (Bitstream Vera's, extended), for fontconfig.
+name=dejavu
+version=2.37
+comment="The DejaVu TrueType fonts"
+license=LicenseRef-Bitstream-Vera
+www=https://dejavu-fonts.github.io/
+distfiles="https://download.sourceforge.net/dejavu/dejavu-fonts-ttf-$version.tar.bz2"
+wrksrc=dejavu-fonts-ttf-$version
+style=none
+
+do_install() {
+	mkdir -p "$stagedir$PREFIX/share/fonts/dejavu" "$stagedir$PREFIX/share/doc/dejavu"
+	cp ttf/*.ttf "$stagedir$PREFIX/share/fonts/dejavu/"
+	cp LICENSE "$stagedir$PREFIX/share/doc/dejavu/"
+}

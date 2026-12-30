@@ -1,0 +1,18 @@
+# HarfBuzz: text shaping (which glyphs, where), for Pango.
+name=harfbuzz
+version=15.2.0
+comment="HarfBuzz: text shaping"
+license=MIT
+www=https://harfbuzz.github.io/
+distfiles="https://github.com/harfbuzz/harfbuzz/releases/download/$version/harfbuzz-$version.tar.xz"
+style=meson
+depends="devel/glib devel/libcxx print/freetype"
+run_depends="devel/glib print/freetype"
+
+# Shared, with its FreeType and GLib (Unicode data) parts, as Pango
+# wants them.  No ICU, cairo, GObject (introspection), utilities, tests
+# or documentation.
+libraries=shared
+meson_args="-Dfreetype=enabled -Dglib=enabled -Dgobject=disabled -Dcairo=disabled \
+	-Dicu=disabled -Dchafa=disabled -Dintrospection=disabled -Dutilities=disabled \
+	-Dtests=disabled -Ddocs=disabled -Dbenchmark=disabled"

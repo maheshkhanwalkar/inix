@@ -1,0 +1,9 @@
+# The hicolor icon theme: the directories every icon theme falls back
+# on, where programs put their own icons.
+name=hicolor-icon-theme
+version=0.18
+comment="The fallback icon theme's directories"
+license=GPL-2.0-only
+www=https://www.freedesktop.org/wiki/Software/icon-theme/
+distfiles="https://icon-theme.freedesktop.org/releases/hicolor-icon-theme-$version.tar.xz"
+style=meson

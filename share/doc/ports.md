@@ -41,14 +41,19 @@ it never becomes part of the base tree.
 
 | Origin | What it is |
 |---|---|
+| `accessibility/at-spi2-core` | accessibility over D-Bus (AT-SPI), and ATK, for GTK |
 | `archivers/bzip2` | bzip2, bunzip2, bzcat and libbz2 |
 | `archivers/xz` | XZ Utils: xz, unxz, xzcat and liblzma |
 | `archivers/zlib` | the zlib compression library |
 | `archivers/zstd` | Zstandard: zstd and libzstd |
 | `databases/sqlite` | SQLite and its shell |
 | `devel/bmake` | NetBSD's make |
+| `devel/dbus` | D-Bus: `dbus-daemon`, the desktop's message bus, and libdbus |
 | `devel/fossil` | Fossil version control |
+| `devel/fribidi` | the Unicode bidirectional algorithm, for Pango |
 | `devel/git` | Git |
+| `devel/glib` | GLib, GObject and GIO, the GNOME platform's base, with `gio`, `gdbus` and `gsettings` |
+| `devel/gperf` | GNU gperf, the perfect hash function generator |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
 | `devel/libevdev` | a library for input devices' events (evdev), for libinput |
@@ -57,14 +62,17 @@ it never becomes part of the base tree.
 | `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
 | `devel/mtdev` | multi-touch events made one kind, for libinput |
 | `devel/ncurses` | curses, terminfo, and the terminal database |
+| `devel/pcre2` | Perl-compatible regular expressions |
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
-| `graphics/cairo` | 2D drawing to images and PNG files (no fonts yet) |
+| `graphics/cairo` | 2D drawing to images and PNG files, with text (FreeType and fontconfig) |
+| `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; no SVG yet) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdisplay-info` | reads what a display says it is (EDID) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
+| `graphics/libepoxy` | OpenGL's and EGL's functions, for GTK |
 | `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL on GBM and on Wayland, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
@@ -74,11 +82,19 @@ it never becomes part of the base tree.
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
+| `print/freetype` | FreeType: fonts' glyphs |
+| `print/harfbuzz` | HarfBuzz: text shaping |
 | `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `textproc/expat` | the Expat XML parser (a library) |
+| `textproc/libxml2` | the XML library, and `xmllint` |
+| `x11-fonts/dejavu` | the DejaVu fonts |
+| `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
+| `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
+| `x11-toolkits/gtk3` | GTK 3 (Wayland), with `gtk3-widget-factory` and `gtk3-demo` |
+| `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
 | `x11/libxkbcommon` | keymaps as X11 and Wayland have them |
 | `x11/weston` | Weston, a Wayland compositor, with its kiosk and desktop shells and simple clients |
@@ -116,6 +132,16 @@ to Weston again.  It needs a directory for its socket:
 
 It draws with OpenGL ES (Mesa) and sets modes with DRM's older requests,
 the atomic ones being still to come.
+
+GTK's programs run on it, with a session bus for what they say to each
+other (`dbus-run-session`, `devel/dbus`); the desktop shell lets a
+window be larger than the screen, as `gtk3-widget-factory`'s is:
+
+    # weston --shell=desktop &
+    # WAYLAND_DISPLAY=wayland-1 dbus-run-session gtk3-widget-factory
+
+Icons drawn as SVG (Adwaita's symbolic ones) do not show yet: SVG is
+librsvg's, which is Rust's.
 
 ## 9.4. Ports on the disk image
 

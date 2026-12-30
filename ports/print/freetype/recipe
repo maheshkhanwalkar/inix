@@ -1,0 +1,16 @@
+# FreeType: reads and draws fonts' glyphs (TrueType, OpenType, ...).
+name=freetype
+version=2.15.0
+comment="FreeType: font rendering"
+license="FTL OR GPL-2.0-or-later"
+www=https://freetype.org/
+distfiles="https://download.savannah.gnu.org/releases/freetype/freetype-$version.tar.xz"
+style=meson
+depends="archivers/zlib graphics/png"
+
+# Shared: fontconfig, cairo and Pango hand each other its faces.  No
+# HarfBuzz (which is built on it), Brotli (WOFF2) or bzip2 (fonts
+# compressed so).
+libraries=shared
+meson_args="-Dzlib=system -Dpng=enabled -Dharfbuzz=disabled -Dbrotli=disabled \
+	-Dbzip2=disabled -Dtests=disabled"

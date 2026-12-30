@@ -1,0 +1,10 @@
+# PCRE2: Perl-compatible regular expressions, the 8-bit library (GLib's
+# GRegex).
+name=pcre2
+version=10.50
+comment="Perl-compatible regular expressions"
+license=BSD-3-Clause
+www=https://pcre2project.github.io/pcre2/
+distfiles="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-$version/pcre2-$version.tar.bz2"
+configure_args="--disable-shared --with-pic --enable-pcre2-8 --disable-pcre2-16 \
+	--disable-pcre2-32 --disable-pcre2grep-libz --disable-pcre2grep-libbz2"

@@ -1,0 +1,17 @@
+# libepoxy: OpenGL's and EGL's functions, looked up as they are first
+# called (GTK draws with it).
+name=libepoxy
+version=1.5.10
+comment="OpenGL function pointer management"
+license=MIT
+www=https://github.com/anholt/libepoxy
+distfiles="https://github.com/anholt/libepoxy/archive/$version/libepoxy-$version.tar.gz"
+style=meson
+depends="graphics/mesa"
+run_depends="graphics/mesa"
+
+# Shared: the functions it finds are a process's, whoever calls them.
+# It opens Mesa's libEGL and libGLESv2 when first asked.  EGL only: no
+# GLX or X11.
+libraries=shared
+meson_args="-Degl=yes -Dglx=no -Dx11=false -Ddocs=false -Dtests=false"

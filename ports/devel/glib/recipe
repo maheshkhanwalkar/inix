@@ -1,0 +1,28 @@
+# GLib: the GNOME platform's base libraries: GLib (data structures, the
+# main loop), GObject, GModule and GIO (files, D-Bus, settings), and their
+# tools (gdbus, gsettings, glib-compile-resources, ...).
+name=glib
+version=2.90.3
+comment="GLib, GObject and GIO: the GNOME platform's base libraries"
+license=LGPL-2.1-or-later
+www=https://docs.gtk.org/glib/
+distfiles="https://download.gnome.org/sources/glib/${version%.*}/glib-$version.tar.xz"
+style=meson
+depends="archivers/zlib devel/libffi devel/pcre2"
+
+# The libraries are shared: types are registered once per process, in
+# GObject's tables, and every library of the desktop above uses them.
+# What the build would run test programs for is answered here: musl's
+# printf family is C99's and Unix 98's, and its strlcpy BSD's; a
+# va_list is an array on amd64 (not copied by value) and a struct on
+# arm64; the stack grows down; there is no /proc/self/cmdline.  No
+# translations, extended attributes, libmount, SELinux, tracing, or
+# introspection (gobject-introspection is a port of its own, later).
+libraries=shared
+meson_properties="have_c99_vsnprintf=true have_c99_snprintf=true have_unix98_printf=true \
+	have_strlcpy=true growing_stack=false have_proc_self_cmdline=false \
+	va_val_copy=$([ "$ARCH" = x86_64 ] && echo false || echo true)"
+meson_args="-Dtests=false -Dinstalled_tests=false -Dnls=disabled -Dselinux=disabled \
+	-Dxattr=false -Dlibmount=disabled -Dman-pages=disabled -Ddocumentation=false \
+	-Dintrospection=disabled -Dsysprof=disabled -Dlibelf=disabled -Ddtrace=disabled \
+	-Dsystemtap=disabled"
