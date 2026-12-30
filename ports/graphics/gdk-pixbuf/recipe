@@ -2,20 +2,23 @@
 # GTK's icons and pictures.
 name=gdk-pixbuf
 version=2.44.8
+revision=1
 comment="Image loading for GTK"
 license=LGPL-2.1-or-later
 www=https://gitlab.gnome.org/GNOME/gdk-pixbuf
 distfiles="https://download.gnome.org/sources/gdk-pixbuf/${version%.*}/gdk-pixbuf-$version.tar.xz"
 style=meson
-depends="devel/glib graphics/png"
+depends="devel/glib devel/glib-gir devel/gobject-introspection graphics/png"
 run_depends="devel/glib"
 
-# Shared, as GLib's libraries are.  Its loaders are built in (PNG, GIF,
-# BMP, ICO, ...: no loaders.cache to make), and it tells formats apart
-# itself (gio_sniffing would want shared-mime-info's database).  No
-# JPEG or TIFF yet, glycin, thumbnailer, introspection or tests.
+# Shared, as GLib's libraries are, with their introspection data.  Its
+# loaders are built in (PNG, GIF, BMP, ICO, ...: no loaders.cache to
+# make), and it tells formats apart itself (gio_sniffing would want
+# shared-mime-info's database).  No JPEG or TIFF yet, glycin,
+# thumbnailer or tests.
 libraries=shared
+vm=yes
 meson_args="-Dpng=enabled -Djpeg=disabled -Dtiff=disabled -Dgif=enabled -Dglycin=disabled \
 	-Dothers=enabled -Dbuiltin_loaders=all -Dgio_sniffing=false -Dthumbnailer=disabled \
-	-Dintrospection=disabled -Dman=false -Dgtk_doc=false -Ddocumentation=false \
+	-Dintrospection=enabled -Dman=false -Dgtk_doc=false -Ddocumentation=false \
 	-Dtests=false -Dinstalled_tests=false"

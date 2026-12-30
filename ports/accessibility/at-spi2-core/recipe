@@ -2,18 +2,20 @@
 # registry, libatspi) and ATK, which GTK 3 implements, with its bridge.
 name=at-spi2-core
 version=2.62.2
+revision=1
 comment="Accessibility: AT-SPI over D-Bus, and ATK"
 license=LGPL-2.1-or-later
 www=https://gitlab.gnome.org/GNOME/at-spi2-core
 distfiles="https://download.gnome.org/sources/at-spi2-core/${version%.*}/at-spi2-core-$version.tar.xz"
 style=meson
-depends="devel/dbus devel/glib textproc/libxml2"
+depends="devel/dbus devel/glib devel/glib-gir devel/gobject-introspection textproc/libxml2"
 run_depends="devel/dbus devel/glib textproc/libxml2"
 
-# Shared, as GLib's libraries are.  Its bus is devel/dbus's dbus-daemon,
-# named, as the build would look on the host for one (and find a
-# dbus-broker); no systemd, X11, introspection or docs.
+# Shared, as GLib's libraries are, with their introspection data.  Its
+# bus is devel/dbus's dbus-daemon, named, as the build would look on the
+# host for one (and find a dbus-broker); no systemd, X11 or docs.
 libraries=shared
+vm=yes
 meson_args="-Duse_systemd=false -Ddefault_bus=dbus-daemon \
-	-Ddbus_daemon=/local/bin/dbus-daemon -Dx11=disabled -Dintrospection=disabled \
+	-Ddbus_daemon=/local/bin/dbus-daemon -Dx11=disabled -Dintrospection=enabled \
 	-Ddocs=false -Dgtk2_atk_adaptor=false"

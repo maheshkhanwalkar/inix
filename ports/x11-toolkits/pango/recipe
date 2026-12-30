@@ -2,17 +2,20 @@
 # GTK, with HarfBuzz, fontconfig and cairo.
 name=pango
 version=1.58.3
+revision=1
 comment="Pango: text layout and rendering"
 license=LGPL-2.1-or-later
 www=https://www.gtk.org/
 distfiles="https://download.gnome.org/sources/pango/${version%.*}/pango-$version.tar.xz"
 style=meson
-depends="devel/fribidi devel/glib graphics/cairo print/freetype print/harfbuzz x11-fonts/fontconfig"
+depends="devel/fribidi devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo print/freetype print/harfbuzz x11-fonts/fontconfig"
 run_depends="devel/glib graphics/cairo print/freetype print/harfbuzz x11-fonts/fontconfig"
 
-# Shared, as GLib's libraries are.  Fonts from fontconfig, drawn with
-# cairo; no Xft, libthai, sysprof, introspection, tests or documentation.
+# Shared, as GLib's libraries are, with their introspection data.  Fonts
+# from fontconfig, drawn with cairo; no Xft, libthai, sysprof, tests or
+# documentation.
 libraries=shared
+vm=yes
 meson_args="-Dfontconfig=enabled -Dfreetype=enabled -Dcairo=enabled -Dxft=disabled \
-	-Dlibthai=disabled -Dsysprof=disabled -Dintrospection=disabled \
+	-Dlibthai=disabled -Dsysprof=disabled -Dintrospection=enabled \
 	-Dbuild-testsuite=false -Dbuild-examples=false -Ddocumentation=false -Dman-pages=false"

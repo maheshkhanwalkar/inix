@@ -2,23 +2,25 @@
 # with gtk3-widget-factory and gtk3-demo to try it.
 name=gtk3
 version=3.24.52
-revision=2
+revision=3
 comment="GTK 3: a toolkit for graphical user interfaces"
 license=LGPL-2.1-or-later
 www=https://www.gtk.org/
 distfiles="https://download.gnome.org/sources/gtk/${version%.*}/gtk-$version.tar.xz"
 wrksrc=gtk-$version
 style=meson
-depends="accessibility/at-spi2-core devel/fribidi devel/glib graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/wayland graphics/wayland-protocols print/harfbuzz x11/libX11 x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXrender x11/libxkbcommon x11-fonts/fontconfig x11-toolkits/pango"
+depends="accessibility/at-spi2-core devel/fribidi devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/wayland graphics/wayland-protocols print/harfbuzz x11-fonts/fontconfig x11-toolkits/pango x11/libX11 x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXrender x11/libxkbcommon"
 run_depends="accessibility/at-spi2-core devel/glib graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/librsvg graphics/wayland print/harfbuzz x11/libxkbcommon x11-fonts/fontconfig x11-themes/hicolor-icon-theme x11-toolkits/pango x11/libX11 x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXrender"
 
-# Shared, as GLib's libraries are.  The Wayland and X11 backends (X11's
-# for Muffin, which draws its frames with it, and X programs on
-# Xwayland); input methods built in; printing to files only; no
-# colord, tracker, cloud providers, introspection or tests.  Its
-# resources are compiled by the host's GLib (make host-tools).
+# Shared, as GLib's libraries are, with their introspection data (for
+# Cinnamon's JavaScript).  The Wayland and X11 backends (X11's for
+# Muffin, which draws its frames with it, and X programs on Xwayland);
+# input methods built in; printing to files only; no colord, tracker,
+# cloud providers or tests.  Its resources are compiled by the host's
+# GLib (make host-tools).
 libraries=shared
+vm=yes
 meson_args="-Dwayland_backend=true -Dx11_backend=true -Dbroadway_backend=false \
 	-Dprint_backends=file -Dcolord=no -Dcloudproviders=false -Dtracker3=false \
-	-Dprofiler=false -Dintrospection=false -Ddemos=true -Dexamples=false -Dtests=false \
+	-Dprofiler=false -Dintrospection=true -Ddemos=true -Dexamples=false -Dtests=false \
 	-Dinstalled_tests=false -Dgtk_doc=false -Dman=false -Dbuiltin_immodules=yes"
