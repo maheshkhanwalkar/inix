@@ -26,7 +26,13 @@
  * it (SEAT_KEYMAP), and each session is told and fetches it.
  *
  * A monitor (a session without terminals) is sent every device's
- * events, whoever has the input; it is for testing and debugging.
+ * events, whoever has the input: evdev is one.  A quiet session is told
+ * when its terminals are shown and when not, and nothing else: a
+ * graphical one (libseat's), whose input comes from evdev.
+ *
+ * A session lasts while a handle to it does (a watched badge): when the
+ * last goes, as its program exits, its terminals are free again, and if
+ * one was shown, the terminal shown before it is shown again.
  */
 #include <errno.h>
 #include <string.h>
@@ -41,10 +47,12 @@
 #define MAX_TERMINALS   12
 #define QUEUE_SIZE      512             /* events (a power of two) */
 #define BADGE_DRIVER    2
-#define BADGE_SESSION   16              /* + the session's index */
+#define BADGE_SESSION   16              /* + the session's index, + its generation << 16 */
 
 struct session {
 	bool used;
+	bool quiet;                     /* told of the screen alone */
+	uint32_t gen;                   /* counts the times the slot was used */
 	int first, count;               /* its terminals; count 0: a monitor */
 	int notify;                     /* its endpoint, -1: not attached */
 	uint64_t bits;
@@ -56,6 +64,7 @@ struct session {
 static struct session sessions[MAX_SESSIONS];
 static struct session *active;          /* the one with the input */
 static int shown;                       /* its terminal on the screen, 0: none */
+static int back;                        /* the one shown before another session's */
 static int endpoint;
 static uint32_t down[(KEY_MAX + 31) / 32];      /* keys and buttons down */
 static char keymap[32768];                      /* its text; none: US */
@@ -68,6 +77,8 @@ static bool is_down(unsigned code)
 
 static void queue(struct session *s, uint16_t type, uint16_t code, int32_t value)
 {
+	if (s->quiet && type != EV_SEAT)
+		return;
 	if (s->head - s->tail == QUEUE_SIZE) {
 		s->lost = true;                 /* (too slow: forget the newest) */
 		return;
@@ -118,6 +129,7 @@ static int activate(int t)
 			if (is_down(c))
 				queue(s, EV_KEY, c, 1);
 		queue(s, EV_SYN, 0, 0);
+		back = shown;
 	} else if (t != shown) {
 		queue(s, EV_SEAT, SEAT_ACTIVE, t);
 	}
@@ -232,10 +244,12 @@ static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg
 			i++;
 		if (i == MAX_SESSIONS)
 			return -ENOSPC;
-		h = sys_handle_dup(endpoint, BADGE_SESSION + i);
+		uint32_t gen = sessions[i].gen + 1;
+		h = sys_handle_dup_watched(endpoint, BADGE_SESSION + i + ((uint64_t)gen << 16));
 		if (h < 0)
 			return h;
-		sessions[i] = (struct session){ .used = true, .first = first, .count = count,
+		sessions[i] = (struct session){ .used = true, .gen = gen, .first = first,
+						.count = count, .quiet = req->w[2] & SEAT_QUIET,
 						.notify = -1 };
 		break;
 	}
@@ -267,10 +281,50 @@ static long service_request(struct ipc_msg *req, const void *buf, struct ipc_msg
 	return 0;
 }
 
+/* The session a badge names, or NULL (one ended since). */
+static struct session *session_of(uint64_t badge)
+{
+	uint64_t i = (badge & 0xffff) - BADGE_SESSION;
+	if ((badge & 0xffff) < BADGE_SESSION || i >= MAX_SESSIONS || !sessions[i].used ||
+	    badge >> 16 != sessions[i].gen)
+		return NULL;
+	return &sessions[i];
+}
+
+/*
+ * The sessions nobody holds any more: their programs are gone.  If one
+ * had the screen, the terminal shown before it is shown again, or else
+ * the first any session has.
+ */
+static void released(void)
+{
+	uint64_t badge;
+	while (sys_badge_released(endpoint, &badge) == 0) {
+		struct session *s = session_of(badge);
+		if (!s)
+			continue;
+		if (s->notify >= 0)
+			sys_handle_close(s->notify);
+		s->used = false;
+		if (s != active)
+			continue;
+		active = NULL;
+		shown = 0;
+		if (back && activate(back) == 0)
+			continue;
+		for (int t = 1; t <= MAX_TERMINALS; t++)
+			if (activate(t) == 0)
+				break;
+	}
+}
+
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY)
+	if (IPC_LABEL(req->tag) == IPC_LABEL_NOTIFY) {
+		if (req->w[0] & IPC_NOTIFY_RELEASED)
+			released();
 		return 0;
+	}
 	if (req->badge == BADGE_SERVICE)
 		return from_root(req) ? service_request(req, buf, reply) : -EPERM;
 	if (req->badge == BADGE_DRIVER) {
@@ -278,10 +332,8 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 			return -ENOSYS;
 		return driver_events(buf, req->rlen / sizeof(struct input_event));
 	}
-	uint64_t i = req->badge - BADGE_SESSION;
-	if (req->badge < BADGE_SESSION || i >= MAX_SESSIONS || !sessions[i].used)
-		return -EBADF;
-	return session_request(&sessions[i], req, reply);
+	struct session *s = session_of(req->badge);
+	return s ? session_request(s, req, reply) : -EBADF;
 }
 
 int main(void)

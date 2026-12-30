@@ -510,7 +510,9 @@ struct io_dirent {
  */
 #define SEAT_DRIVER     0x0b00  /* -> w3: a handle for an input driver */
 #define SEAT_SESSION    0x0b01  /* w0: first terminal, w1: how many (0: a monitor, which
-				   sees every device's events) -> w3: a session handle */
+				   sees every device's events), w2: SEAT_QUIET -> w3: a
+				   session handle (it lasts while a handle to it does) */
+#define SEAT_QUIET      1       /* SEAT_SESSION: told of the screen alone (EV_SEAT) */
 #define SEAT_KEYMAP     0x0b06  /* bulk: the keymap for every session (keymap(5)) -> w1:
 				   the line of an error */
 /* On a driver's handle: */
