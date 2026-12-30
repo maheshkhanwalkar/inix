@@ -23,19 +23,23 @@
 
 #define PAGE 4096ul
 
-/* 'at' with what was mapped there gone (MAP_FIXED: replacing it). */
-static void *alloc_free(void *at, size_t len)
+/*
+ * MAP_FIXED replaces what is mapped at 'at' in the same system call
+ * (VM_REPLACE): unmapped first with vm_free, the place would be a hole
+ * that another thread's mmap (malloc's) could take before the new
+ * mapping came, which would then fail; the dynamic linker, mapping a
+ * library's segments into the room it reserved, would give that room
+ * back, the other thread's memory with it.
+ */
+static int replace(void *at)
 {
-	sys_vm_free(at, len);
-	return at;
+	return at ? VM_REPLACE : 0;
 }
 
 /* Anonymous memory, at 'at' if not NULL (MAP_FIXED: replacing what is there). */
 static long alloc_at(void *at, size_t len, int prot)
 {
-	if (at)
-		sys_vm_free(at, len);
-	return sys_vm_alloc(at, len, prot);
+	return sys_vm_alloc(at, len, prot | replace(at));
 }
 
 /* Map [off, off + len) of a served file, if its server keeps it in memory (FILE_MAP). */
@@ -65,9 +69,7 @@ static long file_copy(struct ofile *of, void *at, off_t off, size_t len, int pro
 		return r;
 	if (!(m.tag & IPC_TAG_HANDLE))
 		return -EIO;
-	if (at)
-		sys_vm_free(at, len);
-	r = sys_vm_map_copy(m.w[3], m.w[1], len, prot, at);
+	r = sys_vm_map_copy(m.w[3], m.w[1], len, prot | replace(at), at);
 	sys_handle_close(m.w[3]);       /* (the mapping keeps it) */
 	return r;
 }
@@ -104,7 +106,7 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 		if (!of->handle)
 			r = -ENXIO;     /* empty: no ftruncate yet */
 		else if (type == MAP_PRIVATE)
-			r = sys_vm_map_copy(of->handle, off, len, prot, at ? alloc_free(at, len) : NULL);
+			r = sys_vm_map_copy(of->handle, off, len, prot | replace(at), at);
 		else if (at)
 			r = -EINVAL;    /* (shared, no fixed address) */
 		else if ((prot & PROT_WRITE) && (of_flags(of) & O_ACCMODE) == O_RDONLY)

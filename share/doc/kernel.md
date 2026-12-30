@@ -173,6 +173,13 @@ written is the object's, an object that changes shows the change in
 its copies' pages not written yet: whoever hands out an object to
 copy keeps it as it is.
 
+`vm_alloc` and `vm_map_copy` map where they are told, if given an
+address, and fail if something is mapped there, unless `VM_REPLACE`
+is or'ed into the protection: then it is unmapped first, in the same
+call.  That is mmap's `MAP_FIXED`, as the dynamic linker uses it to
+map a library's segments into room it reserved; unmapping first with
+`vm_free` would leave a hole another thread's mapping could take.
+
 ### 11.4.5. Memory objects
 
 Memory objects (`sys/sys/memobj.h`, `sys/vm/vm_memobj.c`) are pages

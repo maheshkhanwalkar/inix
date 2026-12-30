@@ -231,14 +231,15 @@ long sys_vm_map_obj(struct trap_frame *f)
  * object from offset (page aligned, within it), copy on write: a
  * program's or library's segment.  Past the object's end it is zeroes.
  * Any handle will do, a read-only one too; prot may be anything.  At
- * addr if not 0 (where nothing is mapped), else where the kernel likes.
+ * addr if not 0 (where nothing is mapped, unless VM_REPLACE: then what
+ * is goes), else where the kernel likes.
  */
 long sys_vm_map_copy(struct trap_frame *f)
 {
 	struct memobj *m = (struct memobj *)handle_get(curproc, frame_arg(f, 0), KOBJ_MEMOBJ,
 						       NULL);
 	uint64_t off = frame_arg(f, 1), size = frame_arg(f, 2);
-	int prot = frame_arg(f, 3);
+	int flags = frame_arg(f, 3), prot = flags & ~VM_REPLACE;
 	vaddr_t addr = frame_arg(f, 4);
 
 	if (!m)
@@ -246,7 +247,9 @@ long sys_vm_map_copy(struct trap_frame *f)
 	if ((prot & ~(VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE)) || m->mo_discardable ||
 	    m->mo_dma || !size || !IS_ALIGNED(off, PAGE_SIZE) || off > m->mo_npages * PAGE_SIZE)
 		return -EINVAL;
-	int err = vm_map_copy(curproc->p_vmspace, &addr, m, off / PAGE_SIZE, size, prot);
+	int err = vm_replace(addr, size, flags);
+	if (!err)
+		err = vm_map_copy(curproc->p_vmspace, &addr, m, off / PAGE_SIZE, size, prot);
 	return err ? err : (long)addr;
 }
 

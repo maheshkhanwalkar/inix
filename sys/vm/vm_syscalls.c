@@ -17,11 +17,26 @@
 
 /* ------------------------------------------------------------- memory */
 
+/*
+ * With VM_REPLACE and an address, what is mapped there goes first, in
+ * this call: under the kernel lock, so no other thread's mapping can
+ * take the place between.  (If the new mapping then fails, the old one
+ * is gone anyway, as with Linux's MAP_FIXED.)
+ */
+int vm_replace(vaddr_t addr, size_t size, int flags)
+{
+	if (!(flags & VM_REPLACE) || !addr)
+		return 0;
+	return vm_unmap(curproc->p_vmspace, addr, ALIGN_UP(size, PAGE_SIZE));
+}
+
 long sys_vm_alloc(struct trap_frame *f)
 {
 	vaddr_t addr = frame_arg(f, 0);
 	int prot = frame_arg(f, 2) & (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
-	int err = vm_map_anon(curproc->p_vmspace, &addr, frame_arg(f, 1), prot);
+	int err = vm_replace(addr, frame_arg(f, 1), frame_arg(f, 2));
+	if (!err)
+		err = vm_map_anon(curproc->p_vmspace, &addr, frame_arg(f, 1), prot);
 	return err ? err : (long)addr;
 }
 

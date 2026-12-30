@@ -457,7 +457,8 @@ $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 # its GPU's and input's files opened by logind for it.  The widget factory
 # as its Wayland client, then as an X client of the Xwayland Muffin
 # starts, with GLX and DRI3.  When Muffin goes, so does its session, and
-# the console is shown again.
+# the console is shown again.  (A factory that has gone says why: its
+# log and Muffin's.)
 $ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind &
 $ sleep 2; logind-run -t tty sh -c 'grep -e TYPE= -e LEADER= /var/run/systemd/sessions/$XDG_SESSION_ID'
 ^TYPE=tty$
@@ -468,14 +469,14 @@ $ sleep 20; grep -h -e ACTIVE= -e TYPE= -e VTNR= /var/run/systemd/sessions/*
 ^TYPE=wayland$
 ^VTNR=5$
 $ export XDG_RUNTIME_DIR=/var/run/user/0; WAYLAND_DISPLAY=wayland-0 gtk3-widget-factory > /tmp/gtk.log 2>&1 &
-$ sleep 15; jobs %3
+$ sleep 15; jobs %3; jobs %3 | grep -q Running || cat /tmp/gtk.log /tmp/muffin.log
 ^\[3\].*Running
 @ gpu 512,384=f6f5f4 276,399=3168a0 100,760=000000
 $ kill %3; wait %3; DISPLAY=:0 xdpyinfo | grep -e DRI3 -e GLX
 ^    DRI3$
 ^    GLX$
 $ DISPLAY=:0 GDK_BACKEND=x11 gtk3-widget-factory > /tmp/gtk.log 2>&1 &
-$ sleep 20; jobs %3
+$ sleep 20; jobs %3; jobs %3 | grep -q Running || cat /tmp/gtk.log /tmp/muffin.log
 ^\[3\].*Running
 @ gpu 512,384=f6f5f4 276,399=3168a0 100,760=000000
 $ kill %3; pkill -x muffin; wait %3 %2; sleep 2; ls /var/run/systemd/sessions | wc -l

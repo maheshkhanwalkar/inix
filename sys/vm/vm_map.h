@@ -126,6 +126,8 @@ bool vm_copy_source(struct vmspace *vs, vaddr_t va, size_t len, struct memobj **
  * memory goes only as a whole region.  Returns 0 or -errno.
  */
 int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);
+/* For a system call mapping at addr: unmap there first if flags has VM_REPLACE (vm_syscalls.c). */
+int vm_replace(vaddr_t addr, size_t size, int flags);
 
 /*
  * Change the protection of [addr, addr + size), which must be mapped

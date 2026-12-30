@@ -15,6 +15,8 @@
 #define VM_PROT_READ    0x1
 #define VM_PROT_WRITE   0x2
 #define VM_PROT_EXECUTE 0x4
+/* With vm_alloc's and vm_map_copy's protection: replace what is mapped there (<sys/syscall.h>). */
+#define VM_REPLACE      0x100
 
 /* pmap_enter flags: cache attributes (default: write-back). */
 #define PMAP_NOCACHE       0x1      /* uncached, for device registers */

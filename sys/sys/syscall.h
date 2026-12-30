@@ -16,7 +16,7 @@
 #define SYS_sleep            5   /* (ns) */
 #define SYS_clock            6   /* () -> ns since boot */
 #define SYS_getpid           7   /* () -> pid */
-#define SYS_vm_alloc         8   /* (addr or 0, size, prot) -> addr */
+#define SYS_vm_alloc         8   /* (addr or 0, size, prot | VM_REPLACE?) -> addr */
 #define SYS_vm_free          9   /* (addr, size): unmap what is mapped there */
 #define SYS_vm_map_phys     10   /* (resource, paddr, size, cache) -> addr */
 #define SYS_vm_alloc_dma    11   /* (PCI function resource, size, paddr_t *out) -> addr */
@@ -95,7 +95,7 @@
 #define SYS_getsid          84   /* (pid, 0: us) -> its session */
 #define SYS_memobj_pages    85   /* (handle, first, paddr_t *out, n, device): a DMA object's pages */
 #define SYS_handle_badge    86   /* (endpoint, handle, uint64_t *badge): a handle to it, ours */
-#define SYS_vm_map_copy     87   /* (handle, offset, size, prot, addr) -> addr: copy on write */
+#define SYS_vm_map_copy     87   /* (handle, offset, size, prot | VM_REPLACE?, addr) -> addr: COW */
 #define SYS_core            88   /* (op, handle, pointer, n, address): core dumps [root] */
 #define SYS_timer_take      89   /* (id): a SIGEV_COUNT timer's expirations, taken */
 #define SYS_timer_watch     90   /* (id, endpoint, bits): its expirations, or notify at the next */
@@ -110,6 +110,14 @@
 #define PROT_WRITE  0x2
 #define PROT_EXEC   0x4
 #endif
+
+/*
+ * With the protection of vm_alloc and vm_map_copy at an address: what is
+ * mapped there is unmapped first, in the same call (mmap's MAP_FIXED).
+ * Freeing it with vm_free first would leave a hole another thread's
+ * mapping could take meanwhile.  (The kernel's VM_REPLACE.)
+ */
+#define VM_REPLACE  0x100
 
 /* vm_map_phys cache modes. */
 #define MAP_CACHED          0
