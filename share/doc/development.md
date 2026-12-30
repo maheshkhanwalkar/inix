@@ -195,7 +195,7 @@ and end with `<name>: N failed`; the case expects 0:
 | `sectest` | the security model, run as `user` (Chapter 20, Section 20.10) |
 | `memtest` | memory objects and shared memory, read-only handles |
 | `thrtest`, `sigtest` | clone, futexes and the exit word; interrupted and restarted calls, stopping, handlers |
-| `epolltest` | epoll on pipes and TCP sockets |
+| `epolltest` | epoll on pipes and TCP sockets, sets in sets, members closed |
 | `ptytest`, `kbdtest`, `inputtest` | pseudo-terminals; keymaps; input events |
 | `musltest` | the C library at work: start-up, stdio, files, threads and TLS, signals, processes, poll, time, local sockets |
 | `forktest` | `fork` (copy-on-write memory, shared files, threads, epoll), `vfork`, `exec` in place |

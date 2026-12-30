@@ -18,6 +18,17 @@
  * were reported last time.  poll and select ask all their files each
  * call, then wait, with one endpoint for each thread.
  *
+ * A set's members are descriptors, each with the file it was when added
+ * (its serial): a descriptor closed is no longer a member, even when
+ * its number is used again, as Linux drops a file closed from its sets.
+ *
+ * An epoll set is a file too, which may be polled or be in another set
+ * (as Wayland's event loops and libinput's are): readable when one of
+ * its members is ready.  Asked, it asks its members on the asker's
+ * behalf, with the asker's endpoint and bits, so that if none is ready
+ * the one that becomes so notifies the asker itself; and its own next
+ * wait asks them all again, which takes their watches back.
+ *
  * A forked child cannot hear on its parent's endpoints, and must not
  * replace its parent's watches: it has endpoints of its own, and its
  * pid in its watcher ids, and each epoll set asks all its files again
@@ -42,6 +53,7 @@
 #include "lx.h"
 
 #define WORDS       (FD_MAX / 64)
+#define NEST_MAX    4               /* sets in sets in sets..., as Linux's */
 #define BIT(fd)     (1ull << ((fd) % 64))
 #define WANT        (EPOLLIN | EPOLLOUT)        /* what servers know of */
 
@@ -78,6 +90,8 @@ static unsigned from_server(unsigned ready, unsigned events)
 	return r;
 }
 
+static unsigned epoll_peek(struct epoll *e, unsigned events, uint64_t bits, int ep);
+
 /*
  * Which of 'events' (EPOLLIN, EPOLLOUT) the open file has ready.  With
  * bits, and none is (or with POLL_EDGE, regardless), the server watches
@@ -95,6 +109,8 @@ static unsigned ask(struct ofile *of, unsigned events, uint64_t bits, uint64_t i
 	}
 	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
 		return fdobj_poll(of, events, bits, ep);
+	if (of->type == OF_EPOLL)
+		return epoll_peek(of->epoll, events, bits, ep);
 	if (of->type != OF_FILE)
 		return events & WANT;           /* the kernel log, a memfd */
 	struct ipc_msg m = { .tag = FILE_POLL, .w = { events, bits, id, ep } };
@@ -122,6 +138,17 @@ static long await(int ep, uint64_t deadline)
 		if (IPC_LABEL(m.tag) == IPC_LABEL_NOTIFY && m.w[0])
 			return m.w[0];
 	}
+}
+
+/* The bits of the notifications ep has already, without waiting. */
+static uint64_t pending(int ep)
+{
+	struct ipc_msg m = { 0 };
+	uint64_t bits = 0;
+	while (ipc_recv_until(ep, 1, &m) >= 0)
+		if (IPC_LABEL(m.tag) == IPC_LABEL_NOTIFY)
+			bits |= m.w[0];
+	return bits;
 }
 
 /* A deadline for sys_clock() from a timeout in ms (< 0, or no ts: none, 0). */
@@ -159,11 +186,23 @@ struct epoll {
 	uint64_t recheck[WORDS];        /* to ask at the next wait */
 	uint64_t off[WORDS];            /* EPOLLONESHOT ones reported: until EPOLL_CTL_MOD */
 	struct epoll_event ev[FD_MAX];  /* by descriptor */
+	uint64_t file[FD_MAX];          /* ... and the file it was added as (its serial) */
 };
 
 #define HAS(set, fd)    ((set)[(fd) / 64] >> ((fd) % 64) & 1)
 #define ADD(set, fd)    ((set)[(fd) / 64] |= 1ull << ((fd) % 64))
 #define DEL(set, fd)    ((set)[(fd) / 64] &= ~(1ull << ((fd) % 64)))
+
+/* Member fd's file, held (of_put), or NULL: closed since it was added. */
+static struct ofile *member(struct epoll *e, int fd)
+{
+	struct ofile *of = fd_get(fd);
+	if (of && of->serial != e->file[fd]) {
+		of_put(of);
+		of = NULL;
+	}
+	return of;
+}
 
 void epoll_free(struct epoll *e)
 {
@@ -210,6 +249,60 @@ static struct epoll *get_epoll(int epfd, struct ofile **ofp)
 	return NULL;
 }
 
+/*
+ * Does set 'from' have 'to' in it, or in a set in it...?  (Or are they
+ * nested too deep to tell: as good as a loop.)  No set is locked while
+ * those in it are looked at.
+ */
+static bool reaches(struct epoll *from, struct epoll *to, int depth)
+{
+	uint64_t members[WORDS];
+	bool found = depth > NEST_MAX;
+	LOCK(from->lock);
+	memcpy(members, from->members, sizeof(members));
+	UNLOCK(from->lock);
+	for (int w = 0; w < WORDS && !found; w++) {
+		for (uint64_t m = members[w]; m && !found; m &= m - 1) {
+			struct ofile *of = member(from, w * 64 + __builtin_ctzll(m));
+			if (of && of->type == OF_EPOLL)
+				found = of->epoll == to || reaches(of->epoll, to, depth + 1);
+			of_put(of);
+		}
+	}
+	return found;
+}
+
+/*
+ * The set as a file (ask): readable if a member is ready.  The members
+ * are asked with the asker's bits and endpoint, so that if none is
+ * ready the first to become so notifies the asker; and are all asked
+ * again at the set's own next wait, for their watches to be its again.
+ * (A set is never writable.)
+ */
+static unsigned epoll_peek(struct epoll *e, unsigned events, uint64_t bits, int ep)
+{
+	unsigned ready = 0;
+	if (!(events & EPOLLIN))
+		return 0;
+	LOCK(e->lock);
+	for (int w = 0; w < WORDS && !ready; w++) {
+		for (uint64_t m = e->members[w] & ~e->off[w]; m && !ready; m &= m - 1) {
+			int fd = w * 64 + __builtin_ctzll(m);
+			struct ofile *of = member(e, fd);
+			if (!of)
+				continue;
+			uint32_t want = e->ev[fd].events;
+			ready = from_server(ask(of, to_server(want), bits, watcher(e->owner, fd), ep),
+					    want);
+			of_put(of);
+		}
+	}
+	for (int w = 0; w < WORDS; w++)
+		e->recheck[w] |= e->members[w];
+	UNLOCK(e->lock);
+	return ready ? EPOLLIN : 0;
+}
+
 long lx_epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 {
 	struct ofile *eof, *of = fd_get(fd);
@@ -220,26 +313,27 @@ long lx_epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 		r = -EBADF;
 		goto out;
 	}
-	if (of->type == OF_EPOLL) {
-		r = -EINVAL;            /* (no sets of sets) */
+	if (of->type == OF_EPOLL && (of->epoll == e || reaches(of->epoll, e, 1))) {
+		r = of->epoll == e ? -EINVAL : -ELOOP;
 		goto out;
 	}
 	LOCK(e->lock);
-	bool member = HAS(e->members, fd);
+	bool in = HAS(e->members, fd) && e->file[fd] == of->serial;
 	switch (op) {
 	case EPOLL_CTL_ADD:
 	case EPOLL_CTL_MOD:
-		if (member != (op == EPOLL_CTL_MOD)) {
-			r = member ? -EEXIST : -ENOENT;
+		if (in != (op == EPOLL_CTL_MOD)) {
+			r = in ? -EEXIST : -ENOENT;
 			break;
 		}
 		e->ev[fd] = *event;
+		e->file[fd] = of->serial;
 		ADD(e->members, fd);
 		ADD(e->recheck, fd);    /* asked, and watched, at the next wait */
 		DEL(e->off, fd);
 		break;
 	case EPOLL_CTL_DEL:
-		if (!member) {
+		if (!in) {
 			r = -ENOENT;
 			break;
 		}
@@ -272,7 +366,7 @@ static int epoll_scan(struct epoll *e, uint64_t *todo, struct epoll_event *event
 				e->recheck[w] |= m;     /* the rest, next time */
 				break;
 			}
-			struct ofile *of = fd_get(fd);
+			struct ofile *of = member(e, fd);
 			if (!of) {
 				DEL(e->members, fd);    /* closed */
 				continue;
@@ -313,6 +407,15 @@ long lx_epoll_pwait(int epfd, struct epoll_event *events, int max, int timeout,
 	LOCK(e->lock);
 	memcpy(todo, e->recheck, sizeof(todo));
 	memset(e->recheck, 0, sizeof(todo));
+	/*
+	 * What fired since the last wait is asked now, with the rest: left
+	 * queued, it would be asked again after this wait's answers, and an
+	 * edge-triggered file reported twice for one change; and a wait that
+	 * does not wait would never take it.
+	 */
+	uint64_t fired = pending(e->ep);
+	for (int w = 0; fired && w < WORDS; w++)
+		todo[w] |= fired;
 	for (;;) {
 		n = epoll_scan(e, todo, events, max);
 		if (n || timeout == 0)

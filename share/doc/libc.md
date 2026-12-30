@@ -291,6 +291,15 @@ Level-triggered, edge-triggered and one-shot all work.  `poll` and
 per thread.  Files whose servers do not take `FILE_POLL`, such as disk
 files, are always ready.
 
+A set's members are descriptors, each with the file it was when added:
+a descriptor closed leaves the set, even when its number is used again,
+as on Linux.  A set is a file too, and may be polled or be in another
+set (as libinput's is in a compositor's): it is readable when a member
+is, and asked, it asks its members with the asker's endpoint, so that
+the member that becomes ready notifies the asker itself.  Sets nest
+four deep, as on Linux, and a set cannot be put in itself (`EINVAL`) or
+in a set in it (`ELOOP`).
+
 The cost of this design is a message per file per change, against
 Linux's in-kernel wait queues; the benefit is that any server can make
 its files pollable with three calls (Chapter 12, Section 12.9.2).

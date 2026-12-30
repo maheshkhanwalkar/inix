@@ -48,6 +48,7 @@ struct ofile {
 	off_t offset;
 	volatile int lock[1];   /* for offset (OF_KLOG: for line) */
 	volatile int refs;      /* descriptors and callers using it */
+	uint64_t serial;        /* which open this is: never reused (epoll.c) */
 	char *path;             /* what it was opened as (absolute), or NULL */
 	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
 	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */

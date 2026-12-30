@@ -1,8 +1,10 @@
 /*
- * epolltest: epoll on pipes and TCP sockets, for make test.  One line
- * per check, "ok" or "FAIL", then "epolltest: N failed".
+ * epolltest: epoll on pipes and TCP sockets, and epoll sets as files
+ * (polled, and in other sets), and members closed, for make test.  One
+ * line per check, "ok" or "FAIL", then "epolltest: N failed".
  */
 #include <errno.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -232,10 +234,107 @@ static void sockets(void)
 	close(l);
 }
 
+/*
+ * Sets as files, as Wayland's event loops are: polled, in another set,
+ * and a wait that does not wait seeing what came since the last.
+ */
+static void sets(void)
+{
+	struct epoll_event e = { .events = EPOLLIN }, ev[2];
+	int p[2], q[2], inner = epoll_create1(0), outer = epoll_create1(0);
+	char c;
+
+	if (pipe(p) < 0 || pipe(q) < 0 || inner < 0 || outer < 0) {
+		check("sets", false);
+		return;
+	}
+	e.data.u32 = 1;
+	epoll_ctl(inner, EPOLL_CTL_ADD, p[0], &e);
+	e.data.u32 = 2;
+	check("a set in a set", epoll_ctl(outer, EPOLL_CTL_ADD, inner, &e) == 0);
+	check("not in itself", epoll_ctl(inner, EPOLL_CTL_ADD, inner, &e) < 0 && errno == EINVAL);
+	check("nor in a set in it",
+	      epoll_ctl(inner, EPOLL_CTL_ADD, outer, &e) < 0 && errno == ELOOP);
+	e.data.u32 = 3;
+	epoll_ctl(outer, EPOLL_CTL_ADD, q[0], &e);
+
+	struct pollfd pf = { .fd = inner, .events = POLLIN };
+	check("a set with nothing ready polls so", poll(&pf, 1, 100) == 0);
+	check("nor is it ready in the other", epoll_wait(outer, ev, 2, 100) == 0);
+	uint64_t t = sys_clock();
+	write_later(p[1]);
+	int n = epoll_wait(outer, ev, 2, -1);
+	join_later();
+	check("the other wakes when a member of it is ready",
+	      n == 1 && ev[0].data.u32 == 2 && ms_since(t) >= 90);
+	n = epoll_wait(inner, ev, 2, 0);
+	check("which it then says", n == 1 && ev[0].data.u32 == 1);
+	check("and poll says so", poll(&pf, 1, 0) == 1 && pf.revents == POLLIN);
+	read(p[0], &c, 1);
+	check("and not once read", poll(&pf, 1, 100) == 0);
+	t = sys_clock();
+	write_later(p[1]);
+	check("poll wakes when it is ready", poll(&pf, 1, -1) == 1 && ms_since(t) >= 90);
+	join_later();
+	read(p[0], &c, 1);
+
+	/* A set waited on only without waiting (as libinput_dispatch does). */
+	check("nothing", epoll_wait(inner, ev, 2, 0) == 0);
+	write_later(p[1]);
+	join_later();
+	check("a wait without waiting sees what came since",
+	      epoll_wait(inner, ev, 2, 0) == 1 && ev[0].data.u32 == 1);
+	read(p[0], &c, 1);
+	close(inner);
+	close(outer);
+	close(p[0]);
+	close(p[1]);
+	close(q[0]);
+	close(q[1]);
+}
+
+/*
+ * A member closed is no longer one, though its number is used again:
+ * by another file, which the set does not report; or by the set itself
+ * (as a compositor's descriptors come and go), which is no loop.
+ */
+static void closed(void)
+{
+	struct epoll_event e = { .events = EPOLLIN }, ev[2];
+	int p[2], q[2], set = epoll_create1(0), other = epoll_create1(0);
+
+	if (pipe(p) < 0 || pipe(q) < 0 || set < 0 || other < 0) {
+		check("closed members", false);
+		return;
+	}
+	int fd = p[0];
+	epoll_ctl(set, EPOLL_CTL_ADD, fd, &e);
+	close(fd);
+	write(q[1], "x", 1);
+	dup2(q[0], fd);                         /* (ready) */
+	check("a member closed is none, its number used again",
+	      epoll_wait(set, ev, 2, 0) == 0);
+	check("and the new file may be added", epoll_ctl(set, EPOLL_CTL_ADD, fd, &e) == 0 &&
+	      epoll_wait(set, ev, 2, 0) == 1);
+	close(fd);
+	dup2(set, fd);                          /* the set, at its old member's number */
+	check("the set there is not in itself",
+	      epoll_ctl(other, EPOLL_CTL_ADD, set, &e) == 0);
+	check("nor waits on itself", epoll_wait(other, ev, 2, 0) == 0);
+	close(fd);
+	close(set);
+	close(other);
+	close(p[1]);
+	close(q[0]);
+	close(q[1]);
+}
+
 int main(void)
 {
 	pipes();
 	sockets();
+	sets();
+	closed();
 	printf("epolltest: %d failed\n", failures);
 	return failures != 0;
 }

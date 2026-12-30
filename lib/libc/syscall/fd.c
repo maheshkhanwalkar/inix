@@ -37,12 +37,14 @@ static struct fdtab *T(void)
 
 struct ofile *of_new(enum of_type type, int handle, unsigned flags)
 {
+	static uint64_t serials;
 	struct ofile *of = calloc(1, sizeof(*of));
 	if (of) {
 		of->type = type;
 		of->handle = handle;
 		of->flags = flags;
 		of->refs = 1;
+		of->serial = __atomic_add_fetch(&serials, 1, __ATOMIC_RELAXED);
 	}
 	return of;
 }
