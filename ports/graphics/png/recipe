@@ -1,0 +1,10 @@
+# libpng: PNG images, read and written (cairo's, Weston's backgrounds).
+name=png
+version=1.6.59
+comment="The PNG reference library"
+license=libpng-2.0
+www=http://www.libpng.org/pub/png/libpng.html
+distfiles="https://download.sourceforge.net/libpng/libpng-$version.tar.xz"
+wrksrc=libpng-$version
+depends="archivers/zlib"
+configure_args="--disable-shared --with-pic --disable-tools"

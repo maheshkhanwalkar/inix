@@ -14,6 +14,7 @@ $ ls /local/var/db/pkg | cat
 ^libcxx$
 ^libdrm$
 ^libedit$
+^libinput$
 ^llvm$
 ^lua$
 ^mesa$
@@ -23,6 +24,8 @@ $ ls /local/var/db/pkg | cat
 ^pkgconf$
 ^sqlite$
 ^tmux$
+^wayland$
+^weston$
 ^xz$
 ^zlib$
 ^zstd$
@@ -256,6 +259,56 @@ $ kill %1; wait; rm /tmp/kmscube.log
 $ kmscube -N -D /dev/dri/card0 -c 1000 > /dev/null; echo status $?
 ^status 0$
 # The console's again.
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== libinput (x11/libinput): the keyboard and the mouse, found through libudev (60 s)
+# What each device is comes from libudev's properties (lib/libudev).
+# (Shift: a key that types nothing on the console, which has it too.)
+$ libinput list-devices 2>&1
+^Device:\s+Inix keyboard
+^Kernel:\s+/dev/input/event0
+^Capabilities:\s+keyboard
+^Device:\s+Inix mouse
+^Kernel:\s+/dev/input/event1
+^Capabilities:\s+pointer
+$ libinput debug-events --show-keycodes > /tmp/ev.log 2>&1 &
+$ sleep 2
+! mouse_move 20 10
+! sendkey shift
+$ sleep 1; kill -INT %1; wait; cat /tmp/ev.log; rm /tmp/ev.log
+^.*DEVICE_ADDED\s+Inix keyboard
+^.*DEVICE_ADDED\s+Inix mouse
+^.*POINTER_MOTION
+^.*KEYBOARD_KEY\s.*KEY_LEFTSHIFT \(42\) pressed
+
+== Weston (x11/weston): a Wayland compositor on the virtio GPU (180 s) [gl]
+# A session of the seat on terminal 5 (libseat), the GPU's master, with
+# libinput's input; a client drawing in shared memory (a memfd's pool,
+# grown with mremap), then one with OpenGL ES (EGL on Wayland: virgl).
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=kiosk --log=/tmp/weston.log &
+$ sleep 4; grep -e 'a session on' -e 'Using GL renderer' /tmp/weston.log
+^.*a session on terminal 5$
+^.*Using GL renderer$
+$ WAYLAND_DISPLAY=wayland-1 weston-simple-shm &
+$ sleep 2
+@ gpu 10,10=ffffff
+$ kill %2; WAYLAND_DISPLAY=wayland-1 weston-simple-egl > /tmp/egl.log 2>&1 &
+$ sleep 3; head -n 1 /tmp/egl.log
+^Using config: r8g8b8a8$
+# Its triangle turns about the middle, whose colour stays.
+@ gpu 10,10=000000 512,384=40407f
+# Ctrl-Alt-F1: the console's terminal, which draws again; Ctrl-Alt-F5:
+# Weston's, which does, its client still drawing.
+! sendkey ctrl-alt-f1
+$ sleep 1; printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+! sendkey ctrl-alt-f5
+$ sleep 1
+@ gpu 4,4=000000 512,384=40407f
+# Weston gone, its session with it: the console's again.
+$ kill %3 %1; wait; rm -rf /tmp/xdg /tmp/egl.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

@@ -1,0 +1,19 @@
+# cairo: 2D drawing (paths, text, images) into images, PNG files and
+# more, which GTK, Pango and Weston's clients draw with.
+name=cairo
+version=1.18.6
+comment="A 2D graphics library"
+license="LGPL-2.1 MPL-1.1"
+www=https://www.cairographics.org/
+distfiles="https://www.cairographics.org/releases/cairo-$version.tar.xz"
+style=meson
+depends="archivers/zlib graphics/pixman graphics/png"
+
+# Shared: it compares objects by address with static ones of its own (its
+# nil surfaces and the like), so a process has one copy, whoever uses it.
+# Image surfaces, PNG and the script surface, for now: no fonts (FreeType,
+# fontconfig), no X, no GLib.
+libraries=shared
+meson_args="-Dfreetype=disabled -Dfontconfig=disabled -Dxcb=disabled -Dxlib=disabled \
+	-Dglib=disabled -Dspectre=disabled -Dlzo=disabled -Dsymbol-lookup=disabled \
+	-Dtests=disabled -Dpng=enabled -Dzlib=enabled -Dquartz=disabled -Ddwrite=disabled"

@@ -1,0 +1,29 @@
+# Weston: Wayland's reference compositor, on DRM (the graphics drivers'
+# /dev/dri) with OpenGL ES (Mesa) or pixman, libinput's input, and the
+# seat through libseat: a desktop shell or a kiosk's, and simple
+# clients (weston-simple-egl, weston-simple-shm).  Run as root, from a
+# terminal: weston (see weston(1), weston-drm(7)).
+name=weston
+version=16.0.2
+comment="Wayland's reference compositor"
+license=MIT
+www=https://wayland.pages.freedesktop.org/weston/
+distfiles="https://gitlab.freedesktop.org/wayland/weston/-/releases/$version/downloads/weston-$version.tar.xz"
+style=meson
+depends="devel/libevdev graphics/cairo graphics/libdisplay-info graphics/libdrm graphics/mesa graphics/pixman graphics/png graphics/wayland graphics/wayland-protocols x11/libinput x11/libxkbcommon"
+run_depends="graphics/cairo graphics/mesa graphics/wayland x11/libinput x11/xkeyboard-config"
+
+# The DRM backend alone, with the GL renderer (and pixman, which it has
+# anyway); the desktop and kiosk shells; the simple clients, not the
+# demonstrations (which want fonts: Pango).  No X (Xwayland), systemd,
+# colour management (lcms2), JPEG or WebP, Lua, remote desktops or
+# tests.  Inix's graphics drivers set modes with DRM's first requests
+# (SETCRTC, PAGE_FLIP), not atomically, which Weston still does if
+# allowed (allow-deprecated-modeset).
+meson_args="-Dbackend-drm=true -Dbackend-default=drm -Dbackend-headless=false \
+	-Dbackend-pipewire=false -Dbackend-rdp=false -Dbackend-vnc=false \
+	-Dbackend-wayland=false -Dbackend-x11=false -Drenderer-gl=true -Drenderer-vulkan=false \
+	-Dxwayland=false -Dsystemd=false -Dshell-desktop=true -Dshell-kiosk=true \
+	-Dshell-ivi=false -Dshell-lua=false -Dcolor-management-lcms=false -Dimage-jpeg=false \
+	-Dimage-webp=false -Dtools= -Ddemo-clients=false -Dsimple-clients=egl,shm,damage \
+	-Dtests=false -Ddoc=false -Dallow-deprecated-modeset=true"

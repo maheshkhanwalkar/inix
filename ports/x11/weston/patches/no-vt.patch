@@ -1,0 +1,23 @@
+The DRM backend no longer switches virtual terminals itself (libseat
+does, here Inix's seat), and uses nothing of <linux/vt.h>, which Inix
+has not.
+--- a/libweston/backend-drm/drm-internal.h
++++ b/libweston/backend-drm/drm-internal.h
+@@ -39,7 +39,6 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <linux/input.h>
+-#include <linux/vt.h>
+ #include <assert.h>
+ #include <sys/mman.h>
+ #include <time.h>
+--- a/libweston/backend-drm/drm.c
++++ b/libweston/backend-drm/drm.c
+@@ -37,7 +37,6 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <linux/input.h>
+-#include <linux/vt.h>
+ #include <assert.h>
+ #include <sys/mman.h>
+ #include <time.h>

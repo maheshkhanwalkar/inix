@@ -51,16 +51,25 @@ it never becomes part of the base tree.
 | `devel/git` | Git |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
+| `devel/libevdev` | a library for input devices' events (evdev), for libinput |
 | `devel/libevent` | event notification (epoll, timers, signals) |
+| `devel/libffi` | calls to functions known only when running, for Wayland |
 | `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
+| `devel/mtdev` | multi-touch events made one kind, for libinput |
 | `devel/ncurses` | curses, terminfo, and the terminal database |
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
+| `graphics/cairo` | 2D drawing to images and PNG files (no fonts yet) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
+| `graphics/libdisplay-info` | reads what a display says it is (EDID) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
-| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL and GBM, drawn by the host's GPU (virgl) or Intel's (iris) |
+| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL on GBM and on Wayland, drawn by the host's GPU (virgl) or Intel's (iris) |
+| `graphics/pixman` | pixel manipulation, for cairo and Weston |
+| `graphics/png` | libpng |
+| `graphics/wayland` | Wayland's libraries and wayland-scanner |
+| `graphics/wayland-protocols` | Wayland's protocols beyond the core one |
 | `lang/lua` | Lua |
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
@@ -70,6 +79,10 @@ it never becomes part of the base tree.
 | `sysutils/less` | less |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `textproc/expat` | the Expat XML parser (a library) |
+| `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
+| `x11/libxkbcommon` | keymaps as X11 and Wayland have them |
+| `x11/weston` | Weston, a Wayland compositor, with its kiosk and desktop shells and simple clients |
+| `x11/xkeyboard-config` | the keymaps libxkbcommon reads |
 
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.
@@ -91,6 +104,18 @@ namespace of their own, the terminal at `/dev/tty` and their own
   owns the file and its directories;
 - ptys have no names, and no owner or mode to set;
 - there is no `ChrootDirectory`.
+
+**Weston** runs as root, from a console terminal, and takes a terminal
+of its own (5 to 12: the first free one) as a session of the seat
+(Section 18.3); Ctrl-Alt-F1 goes back to the console, and Ctrl-Alt-F5
+to Weston again.  It needs a directory for its socket:
+
+    # mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+    # weston --shell=kiosk &
+    # WAYLAND_DISPLAY=wayland-1 weston-simple-egl &
+
+It draws with OpenGL ES (Mesa) and sets modes with DRM's older requests,
+the atomic ones being still to come.
 
 ## 9.4. Ports on the disk image
 
@@ -176,13 +201,16 @@ scripts work with `--host`.  What to watch for:
 - **epoll sets after `fork`.**  `fork`, `vfork` and `exec` are as on
   Unix, but an epoll set is each process's own after a fork, rather
   than one instance shared (Chapter 19).
-- **Shared libc only.**  Programs are linked against libc.so, the
-  dynamic linker too (Section 19.5.3); the ports' own libraries are
-  static, and `devel/pkgconf`'s `pkg-config` gives static link flags by
-  default.  `-static` links a program statically, as `devel/llvm` is.
-- **Missing Linux interfaces.**  `eventfd`, `signalfd`, `timerfd` and
-  `inotify` are absent; `epoll` works.  `ports/Mk/config.site` tells
-  configure scripts so.
+- **Shared libraries.**  Programs are linked against libc.so, the
+  dynamic linker too (Section 19.5.3).  The ports' own libraries are
+  mostly static, and `devel/pkgconf`'s `pkg-config` gives static link
+  flags by default; those whose objects must be one in a program are
+  shared (Wayland's, cairo, libinput, Mesa's: the recipe's
+  `libraries=shared`).  `-static` links a program statically, as
+  `devel/llvm` is.
+- **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
+  `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
+  tells configure scripts so.
 - **No shared, writable file mappings.**  `mmap` of a file with
   `MAP_SHARED` and write access fails with `ENODEV`.
 - **The terminal** type is `inix` (`devel/ncurses` has its terminfo
