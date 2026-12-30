@@ -8,8 +8,9 @@
 #                               build with them, Python's Mako, PyYAML
 #                               and packaging (Mesa's generators), and
 #                               GLib's tools (glib-compile-resources, ...,
-#                               for the ports built on GLib) and gperf
-#                               (for fontconfig), in
+#                               for the ports built on GLib), gperf (for
+#                               fontconfig), and Rust (rustc and Cargo,
+#                               for the ports in Rust), in
 #                               build/host-tools (made when such a port is
 #                               built, if not there)
 #
@@ -33,6 +34,7 @@ HOST_MESON    := build/host-tools/bin/meson
 HOST_MAKO     := build/host-tools/bin/mako-render
 HOST_GLIB     := build/host-tools/bin/glib-compile-resources
 HOST_GPERF    := build/host-tools/bin/gperf
+HOST_RUST     := build/host-tools/rust/.installed
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -60,7 +62,8 @@ port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(
 port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_CMAKE)) \
 		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON) $(HOST_MAKO)) \
 		 $(if $(filter devel/glib,$(call port-closure,$(1))),$(HOST_GLIB)) \
-		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF))
+		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF)) \
+		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
@@ -82,7 +85,7 @@ $(call port-stamp,devel/sysroot): PORT_FLAGS = -f
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF)
+host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_RUST)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -127,4 +130,44 @@ $(HOST_GPERF): ports/devel/gperf/recipe ports/devel/gperf/distinfo | $(HOST_CMAK
 		-C build/host-tools/gperf --strip-components=1
 	$(Q)cd build/host-tools/gperf && ./configure -q --prefix=$(CURDIR)/build/host-tools && \
 		env MAKEFLAGS= MFLAGS= make -s && env MAKEFLAGS= MFLAGS= make -s install > /dev/null
+	$(Q)touch $@
+
+# Rust, for the host, with the standard library for Inix's machines as
+# Linux's with musl (Inix's C library is musl, and takes Linux's system
+# calls), and cargo-c: the downloads of ports/Mk/rust.sums (a URL's
+# #name is the file's), checked, in build/host-tools/rust.  Programs for
+# Inix link against libc.so (port.sh says how); Rust's unwinder, which
+# on Linux is libgcc_s.so, is its own LLVM libunwind, linked in:
+# libgcc_s.a is it, and libunwind.a, as a static build names it (which
+# is what Meson asks rustc for: librsvg's).
+$(HOST_RUST): ports/Mk/rust.sums
+	@echo "  GEN     build/host-tools (Rust)"
+	$(Q)mkdir -p $(PORTS_DISTDIR)
+	$(Q)grep -v '^#' ports/Mk/rust.sums | while read sum url; do \
+		f=$${url##*/}; f=$${f##*\#}; url=$${url%\#*}; \
+		if [ ! -f $(PORTS_DISTDIR)/$$f ]; then \
+			curl -fsSL --retry 2 -o $(PORTS_DISTDIR)/$$f.part "$$url" && \
+			mv $(PORTS_DISTDIR)/$$f.part $(PORTS_DISTDIR)/$$f || exit 1; \
+		fi; \
+		echo "$$sum  $(PORTS_DISTDIR)/$$f" | sha256sum --quiet -c || exit 1; \
+	done
+	$(Q)rm -rf build/host-tools/rust build/host-tools/rust-src && mkdir -p build/host-tools/rust-src
+	$(Q)grep -v '^#' ports/Mk/rust.sums | while read sum url; do \
+		f=$${url##*/}; f=$${f##*\#}; d=build/host-tools/rust-src/$${f%%.tar.*}; \
+		mkdir -p $$d && tar -xf $(PORTS_DISTDIR)/$$f -C $$d || exit 1; \
+	done
+	$(Q)for d in build/host-tools/rust-src/rust-*/*/; do \
+		c=$$(case $$d in */rust-std-*) cat $$d/components ;; \
+			*) echo rustc,cargo,$$(grep '^rust-std' $$d/components) ;; esac); \
+		sh $$d/install.sh --prefix=$(CURDIR)/build/host-tools/rust --components=$$c \
+			--disable-ldconfig > /dev/null || exit 1; \
+	done
+	$(Q)cp build/host-tools/rust-src/cargo-c-*/cargo-* build/host-tools/rust/bin/
+	$(Q)for t in build/host-tools/rust/lib/rustlib/*-linux-musl/; do \
+		mkdir -p $${t}lib/inix && ln -sf ../self-contained/libunwind.a $${t}lib/inix/libgcc_s.a && \
+		ln -sf ../self-contained/libunwind.a $${t}lib/inix/libunwind.a; \
+	done
+	$(Q)rm -rf build/host-tools/rust-src
+	$(Q)mkdir -p build/host-tools/bin
+	$(Q)cd build/host-tools/bin && for p in ../rust/bin/*; do ln -sf $$p .; done
 	$(Q)touch $@

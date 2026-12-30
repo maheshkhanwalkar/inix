@@ -130,7 +130,7 @@ load() {
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
 	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
-	meson_properties=
+	meson_properties= rust= cargo_args=
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -275,12 +275,56 @@ cmake_toolchain() {
 pkg_config_wrapper() {
 	cat > "$wrkdir/pkg-config" <<-EOF
 	#!/bin/sh
+	# (Of PKG_CONFIG_PATH, only the port's own: a build's uninstalled .pc files.)
+	keep=
+	IFS=:
+	for d in \$PKG_CONFIG_PATH; do
+		case \$d in $wrkdir/*) keep=\${keep:+\$keep:}\$d ;; esac
+	done
+	unset IFS
 	PKG_CONFIG_LIBDIR=$LOCALBASE/lib/pkgconfig:$LOCALBASE/share/pkgconfig:$LOCALBASE/sysroot/usr/lib/pkgconfig \\
 	PKG_CONFIG_SYSTEM_LIBRARY_PATH=$LOCALBASE/lib \\
-	PKG_CONFIG_PATH= exec env -u PKG_CONFIG_ALLOW_SYSTEM_LIBS \\
+	PKG_CONFIG_PATH=\$keep exec env -u PKG_CONFIG_ALLOW_SYSTEM_LIBS \\
 	    pkg-config --define-prefix --static "\$@"
 	EOF
 	chmod +x "$wrkdir/pkg-config"
+}
+
+# Cargo's settings for building Rust for Inix, which Rust knows as
+# Linux with musl (<arch>-unknown-linux-musl): linked by the SDK's
+# compiler against libc.so, not statically with Rust's own musl
+# (-crt-static, link-self-contained=no), and with Rust's LLVM unwinder
+# linked in for libgcc_s (make host-tools); C compiled by build scripts
+# (the cc crate) with the SDK, position independent, and their
+# pkg-config the SDK's.  Crates
+# come from crates.io, by Cargo.lock's checksums, into a cache with the
+# distfiles.  For style=cargo, and a recipe's rust=yes (Meson running
+# Cargo, say).
+uses_rust() { [ "$style" = cargo ] || [ "$rust" = yes ]; }
+
+rust_env() {
+	command -v cargo > /dev/null || die "$origin: no Rust (make host-tools)"
+	pkg_config_wrapper
+	rt=$ARCH-unknown-linux-musl
+	RT=$(echo "$rt" | tr 'a-z-' 'A-Z_')
+	ut=$(echo "$rt" | tr '-' '_')
+	sysroot=$(rustc --print sysroot)
+	[ -f "$sysroot/lib/rustlib/$rt/lib/inix/libunwind.a" ] ||
+		die "$origin: Rust has no standard library for $rt (make host-tools)"
+	export CARGO_HOME="$DISTDIR/cargo" CARGO_BUILD_TARGET=$rt CARGO_BUILD_JOBS=$JOBS
+	export CARGO_TARGET_DIR="$builddir" CARGO_PROFILE_RELEASE_DEBUG=0
+	export "CARGO_TARGET_${RT}_LINKER=$CC"
+	# (RUSTFLAGS: over a project's own for the target, a static build for
+	# musl, say; with a target named, not for its build scripts.)
+	unwind=$sysroot/lib/rustlib/$rt/lib/inix
+	export "RUSTFLAGS=-C target-feature=-crt-static -C link-self-contained=no -L native=$unwind"
+	# (And for C linking Rust's libraries: the unwinder they name.)
+	export LDFLAGS="${LDFLAGS:+$LDFLAGS }-L$unwind"
+	# (Without the cc crate's own flags: its --target would be Linux's,
+	# not the SDK's compiler's own, with Inix's sysroot.)
+	export "CC_$ut=$CC" "CXX_$ut=$CXX" "AR_$ut=$AR" CRATE_CC_NO_DEFAULTS=1
+	export "CFLAGS_$ut=$CFLAGS -fPIC" "CXXFLAGS_$ut=$CXXFLAGS -fPIC"
+	export "PKG_CONFIG_$ut=$wrkdir/pkg-config" PKG_CONFIG_ALLOW_CROSS=1
 }
 
 # A Meson cross file: the SDK's tools, the machine they build for, and
@@ -337,6 +381,9 @@ default_configure() {
 		env CFLAGS="$CFLAGS" CXXFLAGS="$CXXFLAGS" meson setup "$builddir" "$wrksrc" \
 			--cross-file "$wrkdir/cross.ini" --prefix=$PREFIX --buildtype=release \
 			--default-library=$libraries $meson_args ;;
+	cargo)
+		[ $MODE = cross ] || die "$origin: Rust ports are built with the SDK"
+		(cd "$wrksrc" && cargo fetch --locked) ;;
 	make|none) ;;
 	*) die "$origin: no such style: $style" ;;
 	esac
@@ -347,6 +394,7 @@ default_build() {
 	configure|make) (cd "$wrksrc" && $MAKE -j"$JOBS" $make_args $make_target) ;;
 	cmake) cmake --build "$builddir" -j "$JOBS" ${make_target:+--target $make_target} ;;
 	meson) ninja -C "$builddir" -j "$JOBS" $make_target ;;
+	cargo) (cd "$wrksrc" && cargo build --release --locked $cargo_args) ;;
 	none) ;;
 	esac
 }
@@ -357,6 +405,10 @@ default_install() {
 				$install_target) ;;
 	cmake) DESTDIR=$stagedir cmake --install "$builddir" ;;
 	meson) DESTDIR=$stagedir meson install -C "$builddir" --no-rebuild ;;
+	cargo)
+		# (Cargo's record of what it installed is not the package's.)
+		(cd "$wrksrc" && cargo install --path . --locked --no-track \
+			--root "$stagedir$PREFIX" $cargo_args) ;;
 	none) ;;
 	esac
 }
@@ -366,6 +418,7 @@ phase_configure() {
 	phase_patch
 	phase_depends
 	msg "configuring $pkgname"
+	uses_rust && rust_env
 	if command -v pre_configure >/dev/null 2>&1; then (cd "$wrksrc" && pre_configure); fi
 	if command -v do_configure >/dev/null 2>&1; then do_configure; else default_configure; fi
 	if command -v post_configure >/dev/null 2>&1; then (cd "$wrksrc" && post_configure); fi
@@ -376,6 +429,7 @@ phase_build() {
 	done_ build && return
 	phase_configure
 	msg "building $pkgname"
+	uses_rust && rust_env
 	if command -v do_build >/dev/null 2>&1; then (cd "$wrksrc" && do_build); else default_build; fi
 	mark build
 }
@@ -385,6 +439,7 @@ phase_stage() {
 	done_ stage && return
 	phase_build
 	msg "staging $pkgname"
+	uses_rust && rust_env
 	rm -rf "$stagedir" && mkdir -p "$stagedir$PREFIX"
 	if command -v do_install >/dev/null 2>&1; then (cd "$wrksrc" && do_install); else default_install; fi
 	if command -v post_install >/dev/null 2>&1; then (cd "$wrksrc" && post_install); fi

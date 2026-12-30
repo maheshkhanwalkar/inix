@@ -112,12 +112,14 @@ Its variables:
 | `comment`, `license`, `www` | for the package's `+MANIFEST` |
 | `distfiles` | URLs, kept in `$DISTDIR` once fetched |
 | `wrksrc` | the directory they unpack to, if not `name-version` |
-| `style` | `configure` (the default), `cmake`, `meson`, `make` or `none` |
+| `style` | `configure` (the default), `cmake`, `meson`, `cargo` (Rust's), `make` or `none` |
 | `configure_args`, `configure_env` | for `./configure` |
 | `libraries` | `static` (the default) or `shared`: a Meson port's libraries |
 | `cmake_args` | for `cmake` |
 | `meson_args` | for `meson setup` (with the SDK only: Meson is not ported) |
 | `meson_properties` | `key=value ...` for the cross file's `[properties]`: what a Meson build would run a test program to learn |
+| `cargo_args` | for `cargo build` and `cargo install` (`--features ...`, `--bin ...`) |
+| `rust` | `yes`: the port's build runs Cargo (as Meson may), and wants its settings |
 | `make_args`, `make_target`, `install_target` | for `make` |
 | `depends` | ports it is built with, installed first into the SDK (on one line: make reads it) |
 | `run_depends` | ports it needs installed to run |
@@ -186,6 +188,13 @@ raises it, and `port sync` refuses the tree on an older system.
   programs never run on the host (the cross file says so:
   `needs_exe_wrapper`); a build that would run one asks the cross file's
   properties instead (`meson_properties`, as `devel/glib`'s recipe).
+- Rust is the host's (`make host-tools`: Rust's own release, of the
+  version in `Mk/rust.sums`), building for Inix as for Linux with musl
+  (`x86_64-unknown-linux-musl`), linked against libc.so by the SDK's
+  compiler; `port.sh` gives Cargo its settings (`rust_env`).  Crates
+  come from crates.io when the port is configured, by `Cargo.lock`
+  (`--locked`), and are kept with the distfiles (`cargo/`).  Rust
+  programs build with the SDK only: there is no Rust on Inix.
 - GLib's programs find their data in `/local/share` and then `/share`,
   and their configuration in `/local/etc/xdg` and then `/etc/xdg`, when
   `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` are not set

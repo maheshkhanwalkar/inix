@@ -1,0 +1,9 @@
+# ripgrep: searches directories for a regular expression, as grep -r,
+# and quickly: rg (see rg --help).  Rust's.
+name=ripgrep
+version=16.0.0
+comment="Recursively search directories for a regex pattern"
+license="MIT OR Unlicense"
+www=https://github.com/BurntSushi/ripgrep
+distfiles="https://github.com/BurntSushi/ripgrep/archive/$version/ripgrep-$version.tar.gz"
+style=cargo

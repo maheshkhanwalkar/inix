@@ -27,6 +27,7 @@ $ ls /local/var/db/pkg | cat
 ^openssh$
 ^pango$
 ^pkgconf$
+^ripgrep$
 ^sqlite$
 ^tmux$
 ^wayland$
@@ -316,6 +317,25 @@ $ sleep 1
 $ kill %3 %1; wait; rm -rf /tmp/xdg /tmp/egl.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
+
+== ripgrep (textproc/ripgrep): Rust's, searching the source tree (60 s)
+# A Rust program (built by the host's Rust, for Inix as Linux with
+# musl): threads walking /src, with jemalloc, which finds that
+# MADV_DONTNEED frees pages (else it says so, on stderr).
+$ rg --version 2>&1 | head -n 1
+^ripgrep 16\.0\.0
+$ rg -l vm_remap /src/sys 2>/tmp/rg.err | sort; wc -c < /tmp/rg.err; rm /tmp/rg.err
+^/src/sys/kern/kern_syscall\.c$
+^/src/sys/sys/syscall\.h$
+^/src/sys/sys/sysproto\.h$
+^/src/sys/vm/vm_map\.c$
+^/src/sys/vm/vm_map\.h$
+^/src/sys/vm/vm_syscalls\.c$
+^ *0 *$
+$ rg -n '^int vm_remap' /src/sys/vm/vm_map.c
+^[0-9]+:int vm_remap\(struct vmspace \*vs
+$ echo nothing | rg something; echo $?
+^1$
 
 == GLib and D-Bus (devel/glib, devel/dbus) (120 s)
 # GIO on a file; a session bus, asked through libdbus (dbus-send) and

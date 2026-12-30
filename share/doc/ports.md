@@ -90,6 +90,7 @@ it never becomes part of the base tree.
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `textproc/expat` | the Expat XML parser (a library) |
 | `textproc/libxml2` | the XML library, and `xmllint` |
+| `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
@@ -234,6 +235,12 @@ scripts work with `--host`.  What to watch for:
   shared (Wayland's, cairo, libinput, Mesa's: the recipe's
   `libraries=shared`).  `-static` links a program statically, as
   `devel/llvm` is.
+- **Rust.**  Rust programs and libraries are built by the host's Rust
+  (`make host-tools`), for Inix as for Linux with musl, linked against
+  libc.so; Cargo fetches their crates, by `Cargo.lock`, while the port
+  is configured.  `style=cargo` builds a Rust program
+  (`textproc/ripgrep`); `rust=yes` gives Cargo's settings to a port
+  that runs it some other way.  There is no Rust on Inix itself yet.
 - **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
   `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
   tells configure scripts so.

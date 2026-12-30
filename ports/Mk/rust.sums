@@ -1,0 +1,10 @@
+# The host's Rust (make host-tools): a checksum and a URL a line, kept
+# in the distfiles by the URL's last part.  Rust's own installers:
+# rustc and Cargo for the host, and the standard library for Inix's
+# machines (as Linux's with musl).
+1ca5a637c974ee38f38baf6d2bc697d87dc9c221579982d00b44a179f67a8858 https://static.rust-lang.org/dist/rust-1.101.0-x86_64-unknown-linux-gnu.tar.xz
+51845309afbdfe1f5b4139f82c9843ad848ad3f909a54feb7ed5f5d28f60d368 https://static.rust-lang.org/dist/rust-std-1.101.0-x86_64-unknown-linux-musl.tar.xz
+3202ef1435128e17bfea24abbd542467c1028b9769682b9868f0142b37c85b74 https://static.rust-lang.org/dist/rust-std-1.101.0-aarch64-unknown-linux-musl.tar.xz
+# cargo-c (cargo cbuild, cinstall: Rust's libraries for C, librsvg's
+# build), its release's programs for the host.
+debde8114216946e3f48cd8ec0c92e79734ec728baacd73e99d2889b56f18b3b https://github.com/lu-zero/cargo-c/releases/download/v0.10.28/cargo-c-x86_64-unknown-linux-musl.tar.gz#cargo-c-0.10.28-x86_64-unknown-linux-musl.tar.gz
