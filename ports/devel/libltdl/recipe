@@ -1,0 +1,11 @@
+# libltdl: libtool's portable dlopen, for libcanberra's backends.
+# Built alone, from the libltdl directory of libtool's sources.
+name=libltdl
+version=2.5.4
+comment="libtool's library for loading modules"
+license=LGPL-2.1-or-later
+www=https://www.gnu.org/software/libtool/
+distfiles="https://ftp.gnu.org/gnu/libtool/libtool-$version.tar.xz"
+wrksrc=libtool-$version/libltdl
+configure_args="--enable-ltdl-install"
+libraries=shared

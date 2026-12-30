@@ -28,9 +28,10 @@ ports' own libraries are mostly static), and configure scripts work with
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
     make host-tools             CMake, Meson and Ninja, Python's Mako,
-                                PyYAML and packaging, GLib's tools and
-                                gperf (for ports that use them; made when
-                                such a port is built, if not there)
+                                PyYAML and packaging, GLib's tools,
+                                gperf and cvt (for ports that use them;
+                                made when such a port is built, if not
+                                there)
 
 The host's GLib tools (`glib-compile-resources`, `glib-compile-schemas`,
 `glib-mkenums`, ...) are built from `devel/glib`'s distfile, as the ports

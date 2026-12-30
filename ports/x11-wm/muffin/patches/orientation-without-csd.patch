@@ -1,0 +1,36 @@
+The rotation lock is cinnamon-settings-daemon's setting: without its
+schema (no daemon), the screen is not locked, rather than Muffin aborting.
+--- a/src/backends/meta-orientation-manager.c	2026-12-30 11:45:40.511243755 -0500
++++ b/src/backends/meta-orientation-manager.c	2026-12-30 11:45:40.516984878 -0500
+@@ -100,7 +100,8 @@
+ static void
+ sync_state (MetaOrientationManager *self)
+ {
+-  if (g_settings_get_boolean (self->settings, ORIENTATION_LOCK_KEY))
++  if (self->settings &&
++      g_settings_get_boolean (self->settings, ORIENTATION_LOCK_KEY))
+     return;
+ 
+   read_iio_proxy (self);
+@@ -235,9 +236,18 @@
+                                          self,
+                                          NULL);
+ 
+-  self->settings = g_settings_new (CONF_SCHEMA);
+-  g_signal_connect_object (self->settings, "changed::"ORIENTATION_LOCK_KEY,
+-                           G_CALLBACK (orientation_lock_changed), self, 0);
++  {
++    GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++    g_autoptr (GSettingsSchema) schema =
++      source ? g_settings_schema_source_lookup (source, CONF_SCHEMA, TRUE) : NULL;
++
++    if (schema)
++      {
++        self->settings = g_settings_new (CONF_SCHEMA);
++        g_signal_connect_object (self->settings, "changed::"ORIENTATION_LOCK_KEY,
++                                 G_CALLBACK (orientation_lock_changed), self, 0);
++      }
++  }
+   sync_state (self);
+ }
+ 

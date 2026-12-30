@@ -1,0 +1,15 @@
+# JSON-GLib: JSON read and written with GLib's types, for Clutter's
+# scripts (Muffin), with its introspection data.
+name=json-glib
+version=1.10.8
+comment="JSON library built on GLib"
+license=LGPL-2.1-or-later
+www=https://gnome.pages.gitlab.gnome.org/json-glib/
+distfiles="https://download.gnome.org/sources/json-glib/1.10/json-glib-$version.tar.xz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection"
+run_depends="devel/glib"
+libraries=shared
+vm=yes
+meson_args="-Dintrospection=enabled -Ddocumentation=disabled -Dgtk_doc=disabled -Dman=false \
+	-Dtests=false -Dconformance=false -Dinstalled_tests=false"

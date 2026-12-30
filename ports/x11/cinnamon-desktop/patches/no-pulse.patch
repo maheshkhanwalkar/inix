@@ -1,0 +1,14 @@
+--- a/meson.build
++++ b/meson.build
+@@ -123,7 +123,10 @@
+ subdir('install-scripts')
+ subdir('po')
+ subdir('libcinnamon-desktop')
+-subdir('libcvc')
++# (Cvc, the sound applet's library, speaks to PulseAudio: none without it.)
++if dependency('libpulse', required: false).found()
++  subdir('libcvc')
++endif
+ subdir('schemas')
+ 
+ message('\n'.join([

@@ -1,0 +1,14 @@
+# libgudev: libudev's devices as GObjects, with signals for their
+# coming and going: Muffin's native backend finds the graphics cards and
+# input devices with it, over Inix's libudev.
+name=libgudev
+version=238
+comment="GObject bindings for libudev"
+license=LGPL-2.1-or-later
+www=https://gitlab.gnome.org/GNOME/libgudev
+distfiles="https://download.gnome.org/sources/libgudev/$version/libgudev-$version.tar.xz"
+style=meson
+depends="devel/glib"
+run_depends="devel/glib"
+libraries=shared
+meson_args="-Dintrospection=disabled -Dvapi=disabled -Dgtk_doc=false -Dtests=disabled"

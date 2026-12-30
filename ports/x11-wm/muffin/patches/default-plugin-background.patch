@@ -1,0 +1,15 @@
+The default plugin's backgrounds at the bottom of the bottom window group,
+which restacking keeps beneath the windows: in the window group itself,
+the windows are sunk beneath them, and their opaque black covers them
+all.  (Cinnamon, the plugin otherwise, keeps its own backgrounds low.)
+--- a/src/compositor/plugins/default.c	2026-12-30 12:06:56.908327572 -0500
++++ b/src/compositor/plugins/default.c	2026-12-30 12:12:25.238014439 -0500
+@@ -411,7 +411,7 @@
+   MetaMonitorManager *monitor_manager = meta_monitor_manager_get ();
+ 
+   self->priv->background_group = clutter_actor_new ();
+-  clutter_actor_insert_child_below (meta_get_window_group_for_display (display),
++  clutter_actor_insert_child_below (meta_get_bottom_window_group_for_display (display),
+                                     self->priv->background_group, NULL);
+ 
+   g_signal_connect (monitor_manager, "monitors-changed",

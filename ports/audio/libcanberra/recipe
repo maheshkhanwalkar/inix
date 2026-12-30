@@ -1,0 +1,15 @@
+# libcanberra: event sounds (a window closing, a bell) from the sound
+# theme, for Muffin and Cinnamon.  Inix has no sound yet, so it is
+# built with its null backend alone: the calls succeed, silently.
+name=libcanberra
+version=0.30
+comment="Event sound library (XDG sound theme)"
+license=LGPL-2.1-or-later
+www=http://0pointer.de/lennart/projects/libcanberra/
+distfiles="http://0pointer.de/lennart/projects/libcanberra/libcanberra-$version.tar.xz"
+depends="audio/libvorbis devel/libltdl"
+run_depends="audio/libvorbis devel/libltdl"
+libraries=shared
+configure_args="--disable-alsa --disable-oss --disable-pulse --disable-gstreamer \
+	--disable-udev --disable-tdb --disable-lynx --disable-gtk --disable-gtk3 \
+	--enable-null --disable-gtk-doc"

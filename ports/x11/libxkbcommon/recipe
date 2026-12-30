@@ -2,17 +2,19 @@
 # pressed made characters, for Wayland's compositors and toolkits.
 name=libxkbcommon
 version=1.13.3
+revision=1
 comment="Keymap handling library for Wayland and X"
 license=MIT
 www=https://xkbcommon.org/
 distfiles="https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-$version.tar.gz"
 wrksrc=libxkbcommon-xkbcommon-$version
 style=meson
-depends="x11/xkeyboard-config"
-run_depends="x11/xkeyboard-config"
+depends="x11/libxcb x11/xkeyboard-config"
+run_depends="x11/libxcb x11/xkeyboard-config"
 
-# The library and xkbcli, without X (libxcb) or the registry of layouts
-# (libxml2), for now.  Its parser is made by the host's bison.
-meson_args="-Denable-x11=false -Denable-wayland=false -Denable-xkbregistry=false \
+# The library, xkbcli, and libxkbcommon-x11 (an X server's keymap, over
+# libxcb: Muffin's), without the registry of layouts (libxml2), for
+# now.  Its parser is made by the host's bison.
+meson_args="-Denable-x11=true -Denable-wayland=false -Denable-xkbregistry=false \
 	-Denable-docs=false -Denable-bash-completion=false \
 	-Dxkb-config-root=/local/share/X11/xkb"

@@ -1,0 +1,16 @@
+# Graphene: the vectors, matrices, points and rectangles of 2D and 3D
+# graphics, with SIMD where there is some, for Clutter (Muffin), with
+# its GObject types and introspection data.
+name=graphene
+version=1.10.8
+comment="Thin layer of graphic data types"
+license=MIT
+www=https://ebassi.github.io/graphene/
+distfiles="https://download.gnome.org/sources/graphene/1.10/graphene-$version.tar.xz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection"
+run_depends="devel/glib"
+libraries=shared
+vm=yes
+meson_args="-Dgobject_types=true -Dintrospection=enabled -Dgtk_doc=false -Dtests=false \
+	-Dinstalled_tests=false"

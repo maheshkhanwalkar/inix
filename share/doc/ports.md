@@ -46,6 +46,9 @@ it never becomes part of the base tree.
 | `archivers/xz` | XZ Utils: xz, unxz, xzcat and liblzma |
 | `archivers/zlib` | the zlib compression library |
 | `archivers/zstd` | Zstandard: zstd and libzstd |
+| `audio/libcanberra` | event sounds (none played yet: its null backend), for Muffin |
+| `audio/libogg` | the Ogg container, for libvorbis |
+| `audio/libvorbis` | the Vorbis audio codec, for libcanberra |
 | `databases/sqlite` | SQLite and its shell |
 | `devel/bmake` | NetBSD's make |
 | `devel/dbus` | D-Bus: `dbus-daemon`, the desktop's message bus, and libdbus |
@@ -57,11 +60,14 @@ it never becomes part of the base tree.
 | `devel/gobject-introspection` | GObject introspection: the libraries' types for other languages (typelibs, libgirepository) |
 | `devel/gperf` | GNU gperf, the perfect hash function generator |
 | `devel/gsettings-desktop-schemas` | the desktop's shared settings (GSettings schemas) |
+| `devel/json-glib` | JSON with GLib's types, for Clutter (Muffin) |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
 | `devel/libevdev` | a library for input devices' events (evdev), for libinput |
 | `devel/libevent` | event notification (epoll, timers, signals) |
 | `devel/libffi` | calls to functions known only when running, for Wayland |
+| `devel/libgudev` | GObject's view of the devices (libudev), for Muffin |
+| `devel/libltdl` | libtool's module loading, for libcanberra |
 | `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
 | `devel/mtdev` | multi-touch events made one kind, for libinput |
 | `devel/ncurses` | curses, terminfo, and the terminal database |
@@ -71,6 +77,7 @@ it never becomes part of the base tree.
 | `ftp/curl` | curl and libcurl, with HTTPS |
 | `graphics/cairo` | 2D drawing to images, PNG files and X11 windows, with text (FreeType and fontconfig) |
 | `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; SVG with `graphics/librsvg`) |
+| `graphics/graphene` | vectors and matrices, for Clutter (Muffin) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdisplay-info` | reads what a display says it is (EDID) |
@@ -94,6 +101,7 @@ it never becomes part of the base tree.
 | `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `textproc/expat` | the Expat XML parser (a library) |
+| `textproc/iso-codes` | ISO's lists of countries, languages and currencies |
 | `textproc/libxml2` | the XML library, and `xmllint` |
 | `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
@@ -104,6 +112,8 @@ it never becomes part of the base tree.
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
+| `x11-wm/muffin` | Muffin, Cinnamon's window manager and compositor (Wayland, with Xwayland) |
+| `x11/cinnamon-desktop` | Cinnamon's desktop library: its settings' schemas, monitors, backgrounds, thumbnails |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
 | `x11/libSM` | X session management |
@@ -172,6 +182,20 @@ window be larger than the screen, as `gtk3-widget-factory`'s is:
 
     # weston --shell=desktop &
     # WAYLAND_DISPLAY=wayland-1 dbus-run-session gtk3-widget-factory
+
+**Muffin**, Cinnamon's compositor, asks logind for its session and its
+devices (`sysutils/logind`, logind(8)): the system bus first, then
+logind, then Muffin in a session of its own, which takes a terminal as
+Weston's does:
+
+    # mkdir -p /var/run/dbus; dbus-daemon --system --fork
+    # /local/sbin/logind &
+    # logind-run dbus-run-session muffin --wayland --display-server &
+
+Its clients find it as `wayland-0`, in the session's runtime directory
+(`XDG_RUNTIME_DIR=/var/run/user/0`), and X programs as `DISPLAY=:0`, the
+Xwayland it starts.  It draws with desktop OpenGL (Mesa); until
+Cinnamon runs on it, windows are shown on black.
 
 ## 9.4. Ports on the disk image
 

@@ -24,8 +24,10 @@ $ ls /local/var/db/pkg | cat
 ^libinput$
 ^librsvg$
 ^llvm$
+^logind$
 ^lua$
 ^mesa$
+^muffin$
 ^ncurses$
 ^onetrue-awk$
 ^openssh$
@@ -445,6 +447,40 @@ $ sleep 15; jobs %3
 ^\[3\].*Running
 @ gpu 600,600=f6f5f4 463,417=3168a0 700,20=2e2c2b
 $ kill %3 %2 %1; wait; jobs; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log /tmp/xw.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== Muffin (x11-wm/muffin) in a session of logind's (sysutils/logind) (300 s) [gl]
+# The system bus, logind on it, and a text session (sd-login's state for
+# it, while it lasts).  Then Muffin (its default plugin: no Cinnamon yet)
+# as the display server, in a graphical session: on terminal 5, shown,
+# its GPU's and input's files opened by logind for it.  The widget factory
+# as its Wayland client, then as an X client of the Xwayland Muffin
+# starts, with GLX and DRI3.  When Muffin goes, so does its session, and
+# the console is shown again.
+$ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind &
+$ sleep 2; logind-run -t tty sh -c 'grep -e TYPE= -e LEADER= /var/run/systemd/sessions/$XDG_SESSION_ID'
+^TYPE=tty$
+^LEADER=[0-9]+$
+$ logind-run dbus-run-session muffin --wayland --display-server > /tmp/muffin.log 2>&1 &
+$ sleep 20; grep -h -e ACTIVE= -e TYPE= -e VTNR= /var/run/systemd/sessions/*
+^ACTIVE=1$
+^TYPE=wayland$
+^VTNR=5$
+$ export XDG_RUNTIME_DIR=/var/run/user/0; WAYLAND_DISPLAY=wayland-0 gtk3-widget-factory > /tmp/gtk.log 2>&1 &
+$ sleep 15; jobs %3
+^\[3\].*Running
+@ gpu 512,384=f6f5f4 276,399=3168a0 100,760=000000
+$ kill %3; wait %3; DISPLAY=:0 xdpyinfo | grep -e DRI3 -e GLX
+^    DRI3$
+^    GLX$
+$ DISPLAY=:0 GDK_BACKEND=x11 gtk3-widget-factory > /tmp/gtk.log 2>&1 &
+$ sleep 20; jobs %3
+^\[3\].*Running
+@ gpu 512,384=f6f5f4 276,399=3168a0 100,760=000000
+$ kill %3; pkill -x muffin; wait %3 %2; sleep 2; ls /var/run/systemd/sessions | wc -l
+^\s*0\s*$
+$ kill %1; pkill -x dbus-daemon; wait; rm -f /tmp/gtk.log /tmp/muffin.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

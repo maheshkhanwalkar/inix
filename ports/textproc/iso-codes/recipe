@@ -1,0 +1,11 @@
+# iso-codes: ISO's lists of countries, languages, currencies and
+# scripts, with their names in many languages (JSON and gettext's
+# catalogues), for cinnamon-desktop's keyboard layouts and languages.
+name=iso-codes
+version=4.20.1
+comment="ISO country, language, currency and script codes, translated"
+license=LGPL-2.1-or-later
+www=https://salsa.debian.org/iso-codes-team/iso-codes
+distfiles="https://salsa.debian.org/iso-codes-team/iso-codes/-/archive/v$version/iso-codes-v$version.tar.bz2"
+wrksrc=iso-codes-v$version
+style=meson

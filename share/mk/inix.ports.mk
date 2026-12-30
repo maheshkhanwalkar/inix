@@ -13,7 +13,8 @@
 #                               GLib's tools (glib-compile-resources, ...,
 #                               for the ports built on GLib), GObject
 #                               introspection's (g-ir-scanner, ...),
-#                               gperf (for fontconfig), and Rust (rustc
+#                               gperf (for fontconfig), cvt (Muffin's
+#                               list of modes), and Rust (rustc
 #                               and Cargo, for the ports in Rust), in
 #                               build/host-tools (made when such a port is
 #                               built, if not there)
@@ -39,6 +40,7 @@ HOST_MESON    := build/host-tools/bin/meson
 HOST_MAKO     := build/host-tools/bin/mako-render
 HOST_GLIB     := build/host-tools/bin/glib-compile-resources
 HOST_GPERF    := build/host-tools/bin/gperf
+HOST_CVT      := build/host-tools/bin/cvt
 HOST_GI       := build/host-tools/bin/g-ir-scanner
 HOST_RUST     := build/host-tools/rust/.installed
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
@@ -109,6 +111,7 @@ port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_C
 		 $(if $(filter devel/glib,$(call port-closure,$(1))),$(HOST_GLIB)) \
 		 $(if $(filter devel/gobject-introspection,$(1) $(call port-closure,$(1))),$(HOST_GI)) \
 		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF)) \
+		 $(if $(filter x11-wm/muffin,$(1)),$(HOST_CVT)) \
 		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST)) \
 		 $(if $(shell grep -l '^vm=yes' ports/$(1)/recipe),$(RUNNER_IMAGE))
 define port-rule
@@ -133,7 +136,8 @@ runner: $(RUNNER_IMAGE)
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_GI) $(HOST_RUST)
+host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_CVT) $(HOST_GI) \
+	$(HOST_RUST)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -203,6 +207,22 @@ $(HOST_GPERF): ports/devel/gperf/recipe ports/devel/gperf/distinfo | $(HOST_CMAK
 		-C build/host-tools/gperf --strip-components=1
 	$(Q)cd build/host-tools/gperf && ./configure -q --prefix=$(CURDIR)/build/host-tools && \
 		env MAKEFLAGS= MFLAGS= make -s && env MAKEFLAGS= MFLAGS= make -s install > /dev/null
+	$(Q)touch $@
+
+# cvt (VESA's timings for a mode), whose modelines Muffin's build makes
+# its list of modes from, from x11/libxcvt's distfile.
+HOST_CVT_VERSION = $(shell sed -n 's/^version=//p' ports/x11/libxcvt/recipe)
+$(HOST_CVT): ports/x11/libxcvt/recipe ports/x11/libxcvt/distinfo | $(HOST_MESON)
+	@echo "  GEN     build/host-tools (cvt)"
+	$(Q)$(PORT_SH) fetch x11/libxcvt && $(PORT_SH) checksum x11/libxcvt
+	$(Q)rm -rf build/host-tools/libxcvt && mkdir -p build/host-tools/libxcvt
+	$(Q)tar -xJf $(PORTS_DISTDIR)/libxcvt-$(HOST_CVT_VERSION).tar.xz \
+		-C build/host-tools/libxcvt --strip-components=1
+	$(Q)cd build/host-tools/libxcvt && PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		meson setup _build --prefix=$(CURDIR)/build/host-tools --libdir=lib \
+		--buildtype=release --default-library=static > /dev/null
+	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		meson install --quiet -C build/host-tools/libxcvt/_build > /dev/null
 	$(Q)touch $@
 
 # Rust, for the host, with the standard library for Inix's machines as
