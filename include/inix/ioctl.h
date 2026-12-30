@@ -28,7 +28,13 @@
  * Arrays follow in the table's order, the struct before them and each
  * of them padded to 8 bytes (so that each is aligned).  The pointers
  * themselves are left as they are; the driver ignores them.  Everything
- * must fit in IPC_MAX_BULK each way (else E2BIG).
+ * must fit in IPC_MAX_BULK each way (else E2BIG), but for frames: as
+ * many go as fit, the rest left for the program to send again, as
+ * ALSA's transfers may be done in part.
+ *
+ * A request that may wait (an ALSA write with no room yet) has
+ * IO_NOWAIT in w2 if the file is O_NONBLOCK, and then fails with
+ * EAGAIN instead.
  *
  * Linux's direction bits are not always the truth: some _IOR requests
  * read the struct too, and some _IOW ones write it back.  Their entries

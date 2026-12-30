@@ -260,7 +260,14 @@ long ioc_ioctl(struct ofile *of, unsigned long req, void *arg)
 		rmax = head;
 	for (unsigned i = 0; d && i < d->narrays; i++) {
 		data[i] = where(d, i, arg, size);
-		if ((count[i] = ioc_count(d, i, arg, data, unit)) < 0)
+		count[i] = ioc_count(d, i, arg, data, unit);
+		if ((d->a[i].flags & IOC_UNIT) && unit) {
+			/* Frames: as many as fit (so may ALSA's transfers be: partly done). */
+			size_t room = (IPC_MAX_BULK - head) / unit;
+			if (count[i] < 0 || (size_t)count[i] > room)
+				count[i] = room;
+		}
+		if (count[i] < 0)
 			return unit || !(d->a[i].flags & IOC_UNIT) ? -E2BIG : -EBADFD;
 		size_t len = IOC_ALIGN(count[i] * ioc_elem_size(d, i, unit));
 		if (d->a[i].flags & IOC_IN) {
@@ -282,6 +289,9 @@ long ioc_ioctl(struct ofile *of, unsigned long req, void *arg)
 	if (slen) {
 		memcpy(sbuf, arg, size);
 		memset(sbuf + size, 0, head - size);
+		for (size_t i = 0; d && i < d->narrays; i++)
+			if (d->a[i].flags & IOC_UNIT)
+				ioc_set_count(d, i, sbuf, count[i]);    /* (perhaps fewer) */
 		for (size_t i = 0, at = head; d && i < d->narrays; i++) {
 			if (!(d->a[i].flags & IOC_IN))
 				continue;
@@ -291,7 +301,9 @@ long ioc_ioctl(struct ofile *of, unsigned long req, void *arg)
 			at += IOC_ALIGN(len);
 		}
 	}
-	struct ipc_msg m = { .tag = FILE_IOCTL, .w = { (uint32_t)req, size ? 0 : (uintptr_t)arg },
+	struct ipc_msg m = { .tag = FILE_IOCTL,
+			     .w = { (uint32_t)req, size ? 0 : (uintptr_t)arg,
+				    of_flags(of) & O_NONBLOCK ? IO_NOWAIT : 0 },
 			     .sbuf = sbuf, .slen = slen, .rbuf = rbuf, .rmax = rmax };
 	struct ofile *given = NULL;
 	if (req == DRM_IOCTL_PRIME_FD_TO_HANDLE) {

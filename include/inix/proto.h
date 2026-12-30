@@ -63,7 +63,8 @@
 #define FILE_SYNC       0x0206
 #define FILE_IOCTL      0x0207  /* w0: request, w1: argument -> w1, w2: results; or a
 				   Linux request (_IOC) with its struct as bulk, there
-				   and back as _IOC_DIR says (DRM's: <inix/drm.h>) */
+				   and back as _IOC_DIR says, w2: IO_NOWAIT
+				   (<inix/ioctl.h>) */
 #define FILE_POLL       0x0209  /* w0: EPOLL* events (| POLL_EDGE), w1: bits, w2: watcher,
                                    w3: endpoint (with bits) -> w0: the events ready */
 #define FILE_LOCK       0x020a  /* w0: IO_LOCK_*, w1: IO_LOCK_RD, _WR or _UN,
