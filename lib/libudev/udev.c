@@ -16,6 +16,12 @@
  *                        it, from what the device says it has (EVIOCGBIT)
  *   /dev/dri/cardN and   subsystem "drm", devtype "drm_minor", syspath
  *   /dev/dri/renderDN    /sys/devices/virtual/drm/<name>
+ *   /dev/snd/controlCN,  subsystem "sound", syspath
+ *   /dev/snd/pcmC...     /sys/devices/virtual/sound/cardN/<name>; their
+ *                        parent is cardN, the card, which has no file but
+ *                        the properties PipeWire looks for
+ *                        (SOUND_INITIALIZED; ID_PATH and ID_MODEL, from
+ *                        what its control device says it is)
  *
  * Every device with a file has DEVNAME, DEVPATH, SUBSYSTEM, MAJOR and
  * MINOR, as on Linux, and none says it is on a seat (ID_SEAT): all are
@@ -45,12 +51,15 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <linux/input.h>
+#include <sound/asound.h>
 #include "libudev.h"
 
 #define INPUT_DIR       "/dev/input"
 #define INPUT_SYS       "/sys/devices/virtual/input/"
 #define DRM_DIR         "/dev/dri"
 #define DRM_SYS         "/sys/devices/virtual/drm/"
+#define SND_DIR         "/dev/snd"
+#define SND_SYS         "/sys/devices/virtual/sound/"
 #define MATCHES         8               /* of each kind, in an enumeration */
 
 struct udev {
@@ -303,6 +312,42 @@ static const char *number_after(const char *name, const char *prefix)
 }
 
 /*
+ * A sound card's properties, from what its control device says: its
+ * name, and where it is (a PCI function's address, the end of its long
+ * name, "... at 00:1b.0"), as udev's path_id names it.
+ */
+static int card_props(struct udev_device *d, const char *control)
+{
+	struct snd_ctl_card_info info = { 0 };
+	int fd = open(control, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	int ok = ioctl(fd, SNDRV_CTL_IOCTL_CARD_INFO, &info) == 0;
+	close(fd);
+	if (!ok)
+		return 0;
+	int r = info.name[0] ? list_add(&d->props, "ID_MODEL", (char *)info.name) : 0;
+	const char *at = strstr((char *)info.longname, " at ");
+	unsigned bus, dev, fn;
+	if (!r && at && sscanf(at, " at %x:%x.%x", &bus, &dev, &fn) == 3) {
+		char path[32];
+		snprintf(path, sizeof(path), "pci-0000:%02x:%02x.%x", bus, dev, fn);
+		r = list_add(&d->props, "ID_PATH", path);
+		r = r ? r : list_add(&d->props, "ID_BUS", "pci");
+	}
+	return r;
+}
+
+/* The card's number in a sound device's name (controlCN, pcmCNDM...), or -1. */
+static int card_of(const char *name)
+{
+	unsigned card;
+	if (sscanf(name, "controlC%u", &card) == 1 || sscanf(name, "pcmC%uD", &card) == 1)
+		return card;
+	return -1;
+}
+
+/*
  * The device of a subsystem by its name, if there is such a file (or,
  * for an input device's parent, inputN, if there is eventN), or NULL
  * and errno set.
@@ -378,6 +423,30 @@ static struct udev_device *device_new(struct udev *u, const char *subsystem,
 			r = list_add(&d->tags, "seat", NULL);
 			r = r ? r : list_add(&d->tags, "master-of-seat", NULL);
 		}
+	} else if (strcmp(subsystem, "sound") == 0 && (num = number_after(sysname, "card"))) {
+		/* A card, whose control device is our file. */
+		char path[32];
+		snprintf(path, sizeof(path), SND_DIR "/controlC%s", num);
+		if (stat(path, &st) < 0 || !(d = device_alloc(u)))
+			return NULL;
+		d->subsystem = "sound";
+		set_syspath(d, SND_SYS "card%s", num, NULL);
+		r = list_add(&d->props, "SUBSYSTEM", "sound");
+		r = r ? r : list_add(&d->props, "DEVPATH", d->syspath + strlen("/sys"));
+		r = r ? r : list_add(&d->props, "SOUND_INITIALIZED", "1");
+		r = r ? r : card_props(d, path);
+	} else if (strcmp(subsystem, "sound") == 0 && card_of(sysname) >= 0) {
+		char path[300], card[16];
+		snprintf(path, sizeof(path), SND_DIR "/%s", sysname);
+		if (stat(path, &st) < 0 || !S_ISCHR(st.st_mode) || strlen(path) >= 32 ||
+		    !(d = device_alloc(u)))
+			return NULL;
+		d->subsystem = "sound";
+		snprintf(card, sizeof(card), "card%d", card_of(sysname));
+		set_syspath(d, SND_SYS "%s/%s", card, sysname);
+		snprintf(d->devnode, sizeof(d->devnode), "%s", path);
+		d->devnum = st.st_rdev;
+		r = file_props(d);
 	} else {
 		errno = ENODEV;
 		return NULL;
@@ -429,6 +498,9 @@ struct udev_device *udev_device_new_from_syspath(struct udev *u, const char *sys
 	if (strncmp(syspath, DRM_SYS, strlen(DRM_SYS)) == 0 ||
 	    strncmp(syspath, "/sys/class/drm/", 15) == 0)
 		return device_new(u, "drm", name);
+	if (strncmp(syspath, SND_SYS, strlen(SND_SYS)) == 0 ||
+	    strncmp(syspath, "/sys/class/sound/", 17) == 0)
+		return device_new(u, "sound", name);
 	errno = ENODEV;
 	return NULL;
 }
@@ -443,7 +515,7 @@ struct udev_device *udev_device_new_from_subsystem_sysname(struct udev *u,
 struct udev_device *udev_device_new_from_devnum(struct udev *u, char type, dev_t devnum)
 {
 	static const struct { const char *dir, *subsystem; } dirs[] = {
-		{ INPUT_DIR, "input" }, { DRM_DIR, "drm" },
+		{ INPUT_DIR, "input" }, { DRM_DIR, "drm" }, { SND_DIR, "sound" },
 	};
 	if (type != 'c') {
 		errno = ENODEV;
@@ -483,7 +555,7 @@ struct udev_device *udev_device_new_from_device_id(struct udev *u, const char *i
 	return NULL;
 }
 
-/* An event device's parent is its input device; nothing else has one. */
+/* An event device's parent is its input device, a sound device's its card; nothing else has one. */
 struct udev_device *udev_device_get_parent(struct udev_device *d)
 {
 	if (!d)
@@ -494,6 +566,10 @@ struct udev_device *udev_device_get_parent(struct udev_device *d)
 			char name[24];
 			snprintf(name, sizeof(name), "input%s", d->sysnum);
 			d->parent = device_new(d->udev, "input", name);
+		} else if (strcmp(d->subsystem, "sound") == 0 && card_of(d->sysname) >= 0) {
+			char name[24];
+			snprintf(name, sizeof(name), "card%d", card_of(d->sysname));
+			d->parent = device_new(d->udev, "sound", name);
 		}
 	}
 	return d->parent;
@@ -895,13 +971,26 @@ int udev_enumerate_scan_devices(struct udev_enumerate *e)
 				r = consider(e, "drm", de->d_name);
 		closedir(dir);
 	}
+	if (subsystem_ok(e, "sound") && (dir = opendir(SND_DIR))) {
+		while (!r && (de = readdir(dir))) {
+			const char *num = number_after(de->d_name, "controlC");
+			if (num) {
+				char card[24];
+				snprintf(card, sizeof(card), "card%s", num);
+				r = consider(e, "sound", card);
+			}
+			if (!r && card_of(de->d_name) >= 0)
+				r = consider(e, "sound", de->d_name);
+		}
+		closedir(dir);
+	}
 	return r;
 }
 
 /* The subsystems, which the list names as /sys/subsystem/<name>. */
 int udev_enumerate_scan_subsystems(struct udev_enumerate *e)
 {
-	static const char *const names[] = { "drm", "input" };
+	static const char *const names[] = { "drm", "input", "sound" };
 	int r = 0;
 	if (!e)
 		return -EINVAL;

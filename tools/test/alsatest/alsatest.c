@@ -4,9 +4,11 @@
  *
  *   alsatest               the control device (the card, its elements,
  *                          the volume and its dB scale, events of a
- *                          change) and the playback device (the
+ *                          change), the playback device (the
  *                          parameters refined and set, a buffer filled
- *                          until it is full, one opener at a time).
+ *                          until it is full, one opener at a time), and
+ *                          the card as libudev says it (PipeWire's way
+ *                          of finding it).
  *                          Prints "alsatest: N failed".
  *   alsatest play secs     a tone of 1 kHz for secs, written (WRITEI),
  *                          then drained, as aplay plays
@@ -29,6 +31,7 @@
 #include <sys/mman.h>
 #include <sound/asound.h>
 #include <sound/tlv.h>
+#include <libudev.h>
 
 #define CONTROL "/dev/snd/controlC0"
 #define PCM     "/dev/snd/pcmC0D0p"
@@ -316,6 +319,45 @@ static void playback(void)
 	close(fd);
 }
 
+/* ------------------------------------------------------- libudev */
+
+static void udev(void)
+{
+	struct udev *u = udev_new();
+	struct udev_enumerate *e = udev_enumerate_new(u);
+	udev_enumerate_add_match_subsystem(e, "sound");
+	udev_enumerate_scan_devices(e);
+	int n = 0;
+	bool card = false, control = false, pcm = false;
+	struct udev_list_entry *l;
+	udev_list_entry_foreach(l, udev_enumerate_get_list_entry(e)) {
+		struct udev_device *d = udev_device_new_from_syspath(u, udev_list_entry_get_name(l));
+		const char *name = d ? udev_device_get_sysname(d) : "";
+		const char *node = udev_device_get_devnode(d);
+		n++;
+		if (strcmp(name, "card0") == 0) {
+			const char *path = udev_device_get_property_value(d, "ID_PATH");
+			printf("udev: card0 %s, %s\n", path, udev_device_get_property_value(d, "ID_MODEL"));
+			card = !node && udev_device_get_property_value(d, "SOUND_INITIALIZED") &&
+			       path && strncmp(path, "pci-0000:", 9) == 0;
+		} else if (strcmp(name, "controlC0") == 0) {
+			control = node && strcmp(node, CONTROL) == 0;
+		} else if (strcmp(name, "pcmC0D0p") == 0) {
+			struct udev_device *p = udev_device_get_parent(d);
+			pcm = node && strcmp(node, PCM) == 0 && p &&
+			      strcmp(udev_device_get_sysname(p), "card0") == 0 &&
+			      strcmp(udev_device_get_devpath(p), "/devices/virtual/sound/card0") == 0;
+		}
+		udev_device_unref(d);
+	}
+	check("libudev: three sound devices", n == 3);
+	check("libudev: card0, initialized, its PCI path", card);
+	check("libudev: controlC0", control);
+	check("libudev: pcmC0D0p, card0's", pcm);
+	udev_enumerate_unref(e);
+	udev_unref(u);
+}
+
 /* ------------------------------------------------------------- play */
 
 /* Play the tone for secs, written (WRITEI, blocking), then drained. */
@@ -418,6 +460,7 @@ int main(int argc, char **argv)
 	}
 	control();
 	playback();
+	udev();
 	printf("alsatest: %d failed\n", failures);
 	return failures != 0;
 }

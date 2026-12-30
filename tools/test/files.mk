@@ -3,6 +3,8 @@ TEST_PROGS := epolltest fdtest fstest inputtest kbdtest memtest musltest ptytest
 $(foreach p,$(TEST_PROGS),$(eval PROGS += tools/test/$(p))$(eval tools/test/$(p)_SRCS := tools/test/$(p)/$(p).c)$(eval tools/test/$(p)_DEST := tests/$(p)))
 tools/test/kbdtest_LIBS := libkbd
 tools/test/iommutest_LIBS := libpci
+tools/test/alsatest_LIBS := libudev
+tools/test/alsatest_CFLAGS := -Ilib/libudev
 
 # Scripts for make test, installed in /tests as they are (tools/test/NAME/NAME.sh).
 TEST_SCRIPTS := shtest texttest disktest admintest
