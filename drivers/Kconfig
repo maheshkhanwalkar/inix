@@ -94,3 +94,11 @@ config DRV_VIRTIO_GPU
 	  virtio-vga), its 2D part: Linux's DRM interface at /dev/dri/card0,
 	  for programs that set modes and show framebuffers (libdrm's
 	  modetest; later the console, and Wayland).
+
+config DRV_HDA
+	bool "Intel HD Audio driver (hda)"
+	default y
+	help
+	  Intel High Definition Audio controllers (QEMU's intel-hda and
+	  ich9-intel-hda) and their codecs.  So far only "hda -d", which
+	  prints the codecs and how their pins are wired.
