@@ -217,8 +217,9 @@ phase_extract() {
 		*)                cp "$DISTDIR/$f" "$wrkdir/" ;;
 		esac
 	done
-	# A port of Inix's own has no distfiles: its files/ is its source.
-	if [ -z "$distfiles" ]; then
+	# A port of Inix's own has no distfiles: its files/ is its source
+	# (if it has one: devel/sysroot's is the SDK's, copied at install).
+	if [ -z "$distfiles" ] && [ -d "$portdir/files" ]; then
 		mkdir -p "$wrksrc" && cp -R "$portdir/files/." "$wrksrc/"
 	fi
 	mark extract
