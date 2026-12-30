@@ -270,6 +270,14 @@ inside a cancellation point that the kernel has put back on a
 the instruction with `EINTR`, and the thread cancels itself on seeing
 it (`lib/libc/musl/thread/pthread_cancel.c`).
 
+Inix schedules every thread alike, so scheduling is what Linux gives a
+user without real-time rights: `pthread_getschedparam` says
+`SCHED_OTHER` at priority 0, setting `SCHED_FIFO` or `SCHED_RR` fails
+with `EPERM`, and the priority ranges are Linux's, for programs that
+ask before trying (PipeWire does).  With no priority-inheriting futexes
+either, a `PTHREAD_PRIO_INHERIT` mutex is an ordinary one; a
+`PTHREAD_PRIO_PROTECT` one is refused (`ENOTSUP`).
+
 ## 19.7. Waiting for files
 
 `epoll` (`epoll.c`) is built on the servers' `FILE_POLL`, since only a

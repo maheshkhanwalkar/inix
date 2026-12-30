@@ -21,6 +21,7 @@
 #include <time.h>
 
 struct epoll_event;
+struct sched_param;
 struct flock;
 struct itimerval;
 struct itimerspec;
@@ -115,6 +116,10 @@ long lx_setgroups(long n, const gid_t *list);
 long lx_uname(struct utsname *u);
 long lx_sysinfo(struct sysinfo *info);
 long lx_sched_getaffinity(int pid, size_t size, unsigned long *mask);
+long lx_sched_getscheduler(int tid);
+long lx_sched_getparam(int tid, struct sched_param *param);
+long lx_sched_setscheduler(int tid, int policy, const struct sched_param *param);
+long lx_sched_get_priority(int policy, bool max);
 long lx_prlimit64(int pid, int resource, const struct rlimit *new, struct rlimit *old);
 long lx_getrusage(int who, struct rusage *ru);
 long lx_times(struct tms *t);

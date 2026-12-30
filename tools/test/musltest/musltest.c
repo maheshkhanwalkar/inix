@@ -282,6 +282,38 @@ static void threads(void)
 	check("thread-local storage", tls_ok && tls == 5);
 }
 
+/*
+ * Scheduling, as a user without real-time rights has it on Linux (all
+ * Inix has): SCHED_OTHER at 0, real time refused.  A priority-inheriting
+ * mutex is an ordinary one (no PI futexes), not refused (PipeWire's).
+ */
+static void scheduling(void)
+{
+	struct sched_param sp = { .sched_priority = 7 };
+	int policy = -1;
+	check("pthread_getschedparam: SCHED_OTHER, 0",
+	      pthread_getschedparam(pthread_self(), &policy, &sp) == 0 &&
+	      policy == SCHED_OTHER && sp.sched_priority == 0);
+	sp.sched_priority = 10;
+	check("real time is refused",
+	      pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == EPERM);
+	sp.sched_priority = 0;
+	check("SCHED_OTHER is allowed",
+	      pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp) == 0);
+	check("priority ranges", sched_get_priority_max(SCHED_FIFO) == 99 &&
+	      sched_get_priority_min(SCHED_RR) == 1 && sched_get_priority_max(SCHED_OTHER) == 0);
+
+	pthread_mutexattr_t ma;
+	pthread_mutex_t m;
+	pthread_mutexattr_init(&ma);
+	bool pi = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT) == 0 &&
+		  pthread_mutex_init(&m, &ma) == 0 && pthread_mutex_lock(&m) == 0 &&
+		  pthread_mutex_trylock(&m) == EBUSY && pthread_mutex_unlock(&m) == 0;
+	check("priority-inheriting mutexes", pi);
+	check("priority-protected ones are not",
+	      pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_PROTECT) == ENOTSUP);
+}
+
 /* Blocks reading the pipe arg[0]; with arg[1] set, cancellation disabled. */
 static void *reader(void *arg)
 {
@@ -1004,6 +1036,7 @@ int main(int argc, char **argv)
 	files();
 	files_written();
 	threads();
+	scheduling();
 	guard();
 	cancellation();
 	processes();

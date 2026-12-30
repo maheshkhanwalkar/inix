@@ -276,6 +276,12 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_sysinfo:       return lx_sysinfo(P(a));
 	case SYS_sched_getaffinity: return lx_sched_getaffinity(a, b, P(c));
 	case SYS_sched_yield:   return lx_sched_yield();
+	case SYS_sched_getscheduler: return lx_sched_getscheduler(a);
+	case SYS_sched_getparam: return lx_sched_getparam(a, P(b));
+	case SYS_sched_setscheduler: return lx_sched_setscheduler(a, b, P(c));
+	case SYS_sched_setparam: return lx_sched_setscheduler(a, SCHED_OTHER, P(b));
+	case SYS_sched_get_priority_max: return lx_sched_get_priority(a, true);
+	case SYS_sched_get_priority_min: return lx_sched_get_priority(a, false);
 	case SYS_prlimit64:     return lx_prlimit64(a, b, P(c), P(d));
 	case SYS_getrlimit:     return lx_prlimit64(0, a, NULL, P(b));
 	case SYS_setrlimit:     return lx_prlimit64(0, a, P(b), NULL);

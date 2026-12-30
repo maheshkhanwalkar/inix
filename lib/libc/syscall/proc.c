@@ -372,6 +372,58 @@ long lx_sched_getaffinity(int pid, size_t size, unsigned long *mask)
 }
 
 /*
+ * Scheduling policies: Inix has one, Linux's SCHED_OTHER, at priority 0,
+ * for every thread.  What a thread may ask for is what Linux lets a
+ * user without RLIMIT_RTPRIO have: the others of its kind (SCHED_BATCH,
+ * SCHED_IDLE, all the same here), not real time (EPERM).  The priority
+ * ranges are Linux's, for programs that ask them before trying.
+ */
+long lx_sched_getscheduler(int tid)
+{
+	return tid < 0 ? -EINVAL : SCHED_OTHER;
+}
+
+long lx_sched_getparam(int tid, struct sched_param *param)
+{
+	if (tid < 0 || !param)
+		return -EINVAL;
+	param->sched_priority = 0;
+	return 0;
+}
+
+long lx_sched_setscheduler(int tid, int policy, const struct sched_param *param)
+{
+	if (tid < 0 || !param)
+		return -EINVAL;
+	switch (policy & ~SCHED_RESET_ON_FORK) {
+	case SCHED_OTHER:
+	case SCHED_BATCH:
+	case SCHED_IDLE:
+		return param->sched_priority == 0 ? 0 : -EINVAL;
+	case SCHED_FIFO:
+	case SCHED_RR:
+		return param->sched_priority >= 1 && param->sched_priority <= 99 ? -EPERM : -EINVAL;
+	default:
+		return -EINVAL;
+	}
+}
+
+long lx_sched_get_priority(int policy, bool max)
+{
+	switch (policy) {
+	case SCHED_OTHER:
+	case SCHED_BATCH:
+	case SCHED_IDLE:
+		return 0;
+	case SCHED_FIFO:
+	case SCHED_RR:
+		return max ? 99 : 1;
+	default:
+		return -EINVAL;
+	}
+}
+
+/*
  * Our resource limits, which the kernel keeps (<sys/rlimit.h>).  Only
  * our own: there is no setting another process's.  Descriptors are
  * ours to hold to RLIMIT_NOFILE, as many as our table has at most.
