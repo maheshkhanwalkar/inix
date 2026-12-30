@@ -1,10 +1,6 @@
 /*
- * eventfd, timerfd and signalfd: descriptors that no server serves.
- *
- * An eventfd is a counter in our memory: write adds to it, read takes
- * it (or one, as a semaphore).  A blocked read or write waits on a
- * futex that every change wakes.  Those polling it leave an endpoint and
- * bits with it, which the next change notifies, once.
+ * timerfd and signalfd: descriptors that no server serves.  (eventfds
+ * are the pipe server's, so that they can be shared: see io.c.)
  *
  * A timerfd is a kernel timer that counts its expirations rather than
  * signalling them (SIGEV_COUNT): read takes the count (SYS_timer_take);
@@ -18,10 +14,9 @@
  * poller asks again what is ready.  So a watch left behind (by a set the
  * descriptor was taken out of) costs one wakeup, and nothing more.
  *
- * They are the process's own, as Linux's are not: a forked child has a
- * copy of an eventfd's count, not the same counter, and a timerfd in a
- * child fails (EINVAL; timers are not inherited).  Neither is passed to
- * spawned programs or over sockets.
+ * They are the process's own, as Linux's are not: a timerfd in a forked
+ * child fails (EINVAL; timers are not inherited), and neither is passed
+ * to spawned programs or over sockets.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -30,29 +25,19 @@
 #include <string.h>
 #include <time.h>
 #include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <sys/signalfd.h>
 #include <sys/timerfd.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/sys.h>
 #include "fd.h"
-#include "futex.h"
 #include "lock.h"
 #include "lx.h"
 
-#define EVENT_MAX   0xfffffffffffffffeull       /* an eventfd's largest count */
-#define WATCHES     8
 #define SIGEV_COUNT 0x100       /* the kernel's (<sys/signal.h>): expirations counted */
 
 struct fdobj {
 	volatile int lock[1];
-	/* OF_EVENT */
-	uint64_t count;
-	bool semaphore;
-	volatile uint32_t changes;      /* (a futex: bumped at each change) */
-	volatile int waiters;           /* ... and how many wait on it */
-	struct { int ep; uint64_t bits; } watch[WATCHES];
 	/* OF_TIMER */
 	int timer;                      /* the kernel timer's id */
 	pid_t pid;                      /* ... which is this process's */
@@ -82,123 +67,6 @@ void fdobj_free(struct ofile *of)
 static bool nonblocking(struct ofile *of)
 {
 	return of_flags(of) & O_NONBLOCK;
-}
-
-/* ------------------------------------------------------------ eventfd */
-
-long lx_eventfd2(unsigned value, int flags)
-{
-	if (flags & ~(EFD_SEMAPHORE | EFD_CLOEXEC | EFD_NONBLOCK))
-		return -EINVAL;
-	struct fdobj *o = calloc(1, sizeof(*o));
-	if (!o)
-		return -ENOMEM;
-	o->count = value;
-	o->semaphore = flags & EFD_SEMAPHORE;
-	return install(OF_EVENT, o, (flags & EFD_NONBLOCK ? O_NONBLOCK : 0) |
-				    (flags & EFD_CLOEXEC ? O_CLOEXEC : 0));
-}
-
-long lx_eventfd(unsigned value)
-{
-	return lx_eventfd2(value, 0);
-}
-
-/* The count changed: wake the blocked, and tell the pollers.  (Locked.) */
-static void event_changed(struct fdobj *o)
-{
-	__atomic_add_fetch(&o->changes, 1, __ATOMIC_SEQ_CST);
-	if (__atomic_load_n(&o->waiters, __ATOMIC_SEQ_CST))
-		sys_futex(&o->changes, FUTEX_WAKE | FUTEX_PRIVATE, INT32_MAX, 0, NULL, 0);
-	for (int i = 0; i < WATCHES; i++) {
-		if (o->watch[i].bits) {
-			ipc_notify(o->watch[i].ep, o->watch[i].bits);
-			o->watch[i].bits = 0;
-		}
-	}
-}
-
-/* Wait for a change after 'seen' (or a signal: -EINTR). */
-static long event_wait(struct fdobj *o, uint32_t seen)
-{
-	__atomic_add_fetch(&o->waiters, 1, __ATOMIC_SEQ_CST);
-	long r = sys_futex(&o->changes, FUTEX_WAIT | FUTEX_PRIVATE, seen, 0, NULL, 0);
-	__atomic_sub_fetch(&o->waiters, 1, __ATOMIC_SEQ_CST);
-	return r == -EINTR ? r : 0;
-}
-
-static long event_read(struct ofile *of, void *buf, size_t n)
-{
-	struct fdobj *o = of->obj;
-	if (n < 8)
-		return -EINVAL;
-	for (;;) {
-		LOCK(o->lock);
-		uint32_t seen = o->changes;
-		if (o->count) {
-			uint64_t v = o->semaphore ? 1 : o->count;
-			o->count -= v;
-			event_changed(o);
-			UNLOCK(o->lock);
-			memcpy(buf, &v, 8);
-			return 8;
-		}
-		UNLOCK(o->lock);
-		if (nonblocking(of))
-			return -EAGAIN;
-		long r = event_wait(o, seen);
-		if (r < 0)
-			return r;
-	}
-}
-
-static long event_write(struct ofile *of, const void *buf, size_t n)
-{
-	struct fdobj *o = of->obj;
-	uint64_t v;
-	if (n < 8)
-		return -EINVAL;
-	memcpy(&v, buf, 8);
-	if (v == ~0ull)
-		return -EINVAL;
-	for (;;) {
-		LOCK(o->lock);
-		uint32_t seen = o->changes;
-		if (v <= EVENT_MAX - o->count) {
-			o->count += v;
-			if (v)
-				event_changed(o);
-			UNLOCK(o->lock);
-			return 8;
-		}
-		UNLOCK(o->lock);
-		if (nonblocking(of))
-			return -EAGAIN;
-		long r = event_wait(o, seen);
-		if (r < 0)
-			return r;
-	}
-}
-
-static unsigned event_poll(struct fdobj *o, unsigned events, uint64_t bits, int ep)
-{
-	LOCK(o->lock);
-	unsigned ready = (o->count ? EPOLLIN : 0) | (o->count < EVENT_MAX ? EPOLLOUT : 0);
-	if (bits && (!(ready & events) || (events & POLL_EDGE))) {
-		int i, free = -1;
-		for (i = 0; i < WATCHES; i++) {
-			if (o->watch[i].bits && o->watch[i].ep == ep)
-				break;
-			if (!o->watch[i].bits && free < 0)
-				free = i;
-		}
-		if (i == WATCHES)
-			i = free < 0 ? 0 : free;        /* (full: one misses a hint) */
-		o->watch[i].ep = ep;
-		o->watch[i].bits = bits;
-	}
-	UNLOCK(o->lock);
-	return ready & events & (EPOLLIN | EPOLLOUT);
 }
 
 /* ------------------------------------------------------------ timerfd */
@@ -406,12 +274,11 @@ static unsigned signal_poll(struct fdobj *o, unsigned events, uint64_t bits, int
 	return r > 0 ? events & EPOLLIN : r < 0 ? EPOLLERR : 0;
 }
 
-/* ------------------------------------------------------------ all three */
+/* ------------------------------------------------------------ both */
 
 long fdobj_read(struct ofile *of, void *buf, size_t n)
 {
 	switch (of->type) {
-	case OF_EVENT:  return event_read(of, buf, n);
 	case OF_TIMER:  return timer_read(of, buf, n);
 	case OF_SIGNAL: return signal_read(of, buf, n);
 	default:        return -EINVAL;
@@ -420,15 +287,14 @@ long fdobj_read(struct ofile *of, void *buf, size_t n)
 
 long fdobj_write(struct ofile *of, const void *buf, size_t n)
 {
-	return of->type == OF_EVENT ? event_write(of, buf, n) : -EINVAL;
+	(void)of, (void)buf, (void)n;
+	return -EINVAL;                 /* (neither is written) */
 }
 
 unsigned fdobj_poll(struct ofile *of, unsigned events, uint64_t bits, int ep)
 {
 	struct fdobj *o = of->obj;
 	switch (of->type) {
-	case OF_EVENT:
-		return event_poll(o, events, bits, ep);
 	case OF_TIMER: {
 		if (o->pid != sys_getpid())
 			return EPOLLERR;

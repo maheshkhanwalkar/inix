@@ -73,12 +73,11 @@ An open file is one of eight kinds:
 
 | Kind | What it is |
 |---|---|
-| `OF_FILE` | a handle to the server implementing it: a file, pipe, terminal or socket.  Reads and writes are IPC calls on it. |
+| `OF_FILE` | a handle to the server implementing it: a file, pipe, eventfd, terminal or socket.  Reads and writes are IPC calls on it. |
 | `OF_KLOG` | the kernel's message buffer, write-only, through a log handle (Section 11.17): each line a record, the daemon facility's, at `err` from standard error and `info` otherwise.  A line written in parts is kept until its end. |
 | `OF_EPOLL` | an epoll instance; its handle is the instance's endpoint |
 | `OF_MEMOBJ` | a `memfd_create` file: a memory object, made at the first `ftruncate` |
 | `OF_PROC` | a process descriptor (`proc_fd`): readable once the process exits |
-| `OF_EVENT` | an `eventfd`: a counter in the process's memory (Section 19.7.1) |
 | `OF_TIMER` | a `timerfd`: a kernel timer that counts its expirations |
 | `OF_SIGNAL` | a `signalfd`: a set of signals, taken with `sigtimedwait` |
 
@@ -306,14 +305,19 @@ its files pollable with three calls (Chapter 12, Section 12.9.2).
 
 ### 19.7.1. eventfd, timerfd and signalfd
 
-These have no server; `fdobj.c` answers for them, in the same way:
-asked whether one is ready, it says, and leaves the endpoint and bits
-to notify once when that changes.
+An **eventfd** is the pipe server's (`PIPE_EVENTFD`), a served file
+like a pipe's end: `write` adds to its counter, `read` takes it (or
+one, with `EFD_SEMAPHORE`), each waiting in the server as a pipe's
+would, and polling it is polling a served file.  So it is shared as
+Linux's is: a forked child has the same counter, and it can be given
+to a spawned program or passed over a local socket (PipeWire wakes
+its clients with eventfds it passes them).  Each read and write is a
+call to the server.
 
-- An **eventfd** is a counter in our memory.  `write` adds to it,
-  `read` takes it (or one, with `EFD_SEMAPHORE`); a blocked one waits
-  on a futex that each change wakes, and each change notifies the
-  endpoints left with it.
+The other two have no server; `fdobj.c` answers for them, in the same
+way: asked whether one is ready, it says, and leaves the endpoint and
+bits to notify once when that changes.
+
 - A **timerfd** is a kernel timer (Chapter 11, Section 11.7.3) whose expirations are
   counted rather than signalled (`SIGEV_COUNT`).  `read` takes the
   count (`timer_take`); polling has the kernel notify an endpoint at
@@ -325,10 +329,9 @@ to notify once when that changes.
   kernel notify an endpoint when one of them is made pending
   (`sig_watch`).
 
-Each is the process's own, where Linux's is shared: a forked child has
-a copy of an eventfd's count, not the counter, and its copy of a
-timerfd fails (`EINVAL`), since timers are not inherited.  None is
-passed to a spawned program or over a socket.
+Each is the process's own, where Linux's is shared: a forked child's
+copy of a timerfd fails (`EINVAL`), since timers are not inherited.
+Neither is passed to a spawned program or over a socket.
 
 ## 19.8. Sockets, time and memory
 

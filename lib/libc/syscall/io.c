@@ -1,7 +1,7 @@
 /*
  * I/O on descriptors: read, write and their variants, lseek, fstat,
  * ftruncate, fsync, getdents64, ioctl (terminals; graphics drivers' in
- * drm.c), pipe2.  Reads and
+ * drm.c), pipe2 and eventfd.  Reads and
  * writes on served files are IPC calls with the data as bulk; the
  * offset lives here, in the open file object.
  */
@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -114,7 +115,6 @@ static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *
 		return 0;       /* the kernel log has no input */
 	case OF_PROC:
 		return proc_read(of, buf, n);
-	case OF_EVENT:
 	case OF_TIMER:
 	case OF_SIGNAL:
 		return fdobj_read(of, buf, n);
@@ -229,7 +229,7 @@ static long of_write_at(struct ofile *of, const void *buf, size_t n, off_t off, 
 
 	if (of->type == OF_KLOG)
 		return klog_write(of, buf, n);
-	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
+	if (of->type == OF_TIMER || of->type == OF_SIGNAL)
 		return fdobj_write(of, buf, n);
 	if (of->type == OF_MEMOBJ) {
 		long r = memfd_rw(of, (void *)buf, n, &off, true);
@@ -788,19 +788,55 @@ long open_pair(int server, uint32_t create, uint32_t other, unsigned flags0, uns
 	return 0;
 }
 
+static int pipe_server;                 /* (pipes and eventfds) */
+
 long lx_pipe2(int fds[2], int flags)
 {
-	static int server;
 	long r;
 
 	if (flags & ~(O_CLOEXEC | O_NONBLOCK))
 		return -EINVAL;
 	for (bool again = false;; again = true) {
-		int h = ns_service(&server, "pipe", true);
+		int h = ns_service(&pipe_server, "pipe", true);
 		if (h < 0)
 			return h;
 		r = open_pair(h, PIPE_CREATE, PIPE_WRITER, O_RDONLY, O_WRONLY, fds, flags);
-		if (r != -EPIPE || again || !ns_service_lost(&server, h, "pipe"))
+		if (r != -EPIPE || again || !ns_service_lost(&pipe_server, h, "pipe"))
 			return r;
 	}
+}
+
+/*
+ * An eventfd is the pipe server's (PIPE_EVENTFD), a file like a pipe's
+ * end: so it can be shared, as Linux's are, with a forked child (the
+ * same counter), with spawned programs, and over local sockets.  Reads
+ * and writes are calls to the server.
+ */
+long lx_eventfd2(unsigned value, int flags)
+{
+	if (flags & ~(EFD_SEMAPHORE | EFD_CLOEXEC | EFD_NONBLOCK))
+		return -EINVAL;
+	for (bool again = false;; again = true) {
+		int h = ns_service(&pipe_server, "pipe", true);
+		if (h < 0)
+			return h;
+		struct ipc_msg m = { .tag = PIPE_EVENTFD,
+				     .w = { value, flags & EFD_SEMAPHORE ? PIPE_EVENT_SEMAPHORE : 0 } };
+		long r = ipc_rpc(h, &m);
+		if (r == -EPIPE && !again && ns_service_lost(&pipe_server, h, "pipe"))
+			continue;
+		if (r < 0)
+			return r;
+		struct ofile *of = of_new(OF_FILE, m.w[3], O_RDWR | (flags & EFD_NONBLOCK ? O_NONBLOCK : 0));
+		if (!of) {
+			file_close(m.w[3]);
+			return -ENOMEM;
+		}
+		return fd_install(of, 0, flags & EFD_CLOEXEC);
+	}
+}
+
+long lx_eventfd(unsigned value)
+{
+	return lx_eventfd2(value, 0);
 }

@@ -483,6 +483,9 @@ struct io_dirent {
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */
 #define PIPE_WRITER     0x0601  /* on the read end -> w3: write end handle */
+#define PIPE_EVENTFD    0x0602  /* w0: count, w1: PIPE_EVENT_* -> w3: an eventfd's
+				   handle (FILE_READ, FILE_WRITE of 8 bytes) */
+#define  PIPE_EVENT_SEMAPHORE 1 /* a read takes one (EFD_SEMAPHORE) */
 
 /*
  * Pseudo-terminals (the pty server): the master is read and written by

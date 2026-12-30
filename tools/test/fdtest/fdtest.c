@@ -1,6 +1,8 @@
 /*
  * fdtest: eventfd, timerfd and signalfd, read and polled, for make
- * test.  One line per check, "ok" or "FAIL", then "fdtest: N failed".
+ * test; eventfds shared with other processes (forked, spawned, passed
+ * over a socket).  One line per check, "ok" or "FAIL", then "fdtest: N
+ * failed".  ("fdtest -w fd n" adds n to eventfd fd: a spawned helper.)
  */
 #include <errno.h>
 #include <poll.h>
@@ -9,12 +11,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <sys/wait.h>
 
@@ -128,6 +132,103 @@ static void eventfds(void)
 	put(fd, 1);
 	check("eventfd: edge, again at the next write", epoll_wait(ep, &e, 1, 1000) == 1);
 	close(ep);
+	close(fd);
+}
+
+/* A child's exit status, or -1. */
+static int child_status(pid_t pid)
+{
+	int st;
+	return waitpid(pid, &st, 0) == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static bool send_fd(int sock, int fd)
+{
+	char byte = 0;
+	union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u = { 0 };
+	struct iovec iov = { &byte, 1 };
+	struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1,
+			    .msg_control = u.buf, .msg_controllen = sizeof(u.buf) };
+	struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+	c->cmsg_level = SOL_SOCKET;
+	c->cmsg_type = SCM_RIGHTS;
+	c->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(c), &fd, sizeof(int));
+	return sendmsg(sock, &m, 0) == 1;
+}
+
+static int recv_fd(int sock)
+{
+	char byte;
+	union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+	struct iovec iov = { &byte, 1 };
+	struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1,
+			    .msg_control = u.buf, .msg_controllen = sizeof(u.buf) };
+	if (recvmsg(sock, &m, 0) != 1)
+		return -1;
+	struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+	int fd = -1;
+	if (c && c->cmsg_type == SCM_RIGHTS)
+		memcpy(&fd, CMSG_DATA(c), sizeof(int));
+	return fd;
+}
+
+/* An eventfd is one counter wherever it goes, as Linux's is. */
+static void shared_eventfds(const char *self)
+{
+	int err, fd = eventfd(0, 0);
+
+	/* A forked child: the same counter, both ways. */
+	pid_t pid = fork();
+	if (pid == 0) {
+		put(fd, 7);
+		_exit(get(fd, &err) == 9 ? 0 : 1);      /* (waits for the parent's) */
+	}
+	check("shared eventfd: a forked child's write is read here", get(fd, &err) == 7);
+	put(fd, 9);
+	check("shared eventfd: ours is read by the child", child_status(pid) == 0);
+
+	/* A spawned program (exec keeps it). */
+	if ((pid = fork()) == 0) {
+		char arg[16];
+		snprintf(arg, sizeof(arg), "%d", fd);
+		execl(self, self, "-w", arg, "13", (char *)NULL);
+		_exit(127);
+	}
+	check("shared eventfd: a program it was given adds to it",
+	      get(fd, &err) == 13 && child_status(pid) == 0);
+	close(fd);
+
+	/* Passed over a local socket, made after the fork; polled here. */
+	int sv[2];
+	check("shared eventfd: a socket pair", socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+	if ((pid = fork()) == 0) {
+		int got = recv_fd(sv[1]);
+		sleep_ms(100);
+		_exit(got >= 0 && put(got, 11) ? 0 : 1);
+	}
+	fd = eventfd(0, EFD_NONBLOCK);
+	check("shared eventfd: sent", send_fd(sv[0], fd));
+	int ep = epoll_create1(0);
+	struct epoll_event e = { .events = EPOLLIN };
+	epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+	check("shared eventfd: epoll wakes at the other process's write",
+	      epoll_wait(ep, &e, 1, 2000) == 1 && get(fd, &err) == 11);
+	check("shared eventfd: the receiver wrote", child_status(pid) == 0);
+	close(ep);
+	close(fd);
+	close(sv[0]);
+	close(sv[1]);
+
+	/* What a write and a read cost (said, not checked). */
+	fd = eventfd(0, EFD_NONBLOCK);
+	uint64_t start = now_ms();
+	for (int i = 0; i < 2000; i++) {
+		put(fd, 1);
+		get(fd, &err);
+	}
+	printf("info eventfd: %llu us a write and a read\n",
+	       (unsigned long long)(now_ms() - start) * 1000 / 2000);
 	close(fd);
 }
 
@@ -270,10 +371,13 @@ static void signalfds(void)
 	close(fd);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	if (argc == 4 && strcmp(argv[1], "-w") == 0)
+		return put(atoi(argv[2]), strtoull(argv[3], NULL, 10)) ? 0 : 1;
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	eventfds();
+	shared_eventfds(argv[0]);
 	timerfds();
 	signalfds();
 	printf("fdtest: %d failed\n", failures);

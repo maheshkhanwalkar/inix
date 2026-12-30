@@ -19,6 +19,13 @@
  * then its read takes nothing and its write puts nothing in.  For epoll,
  * the read end is ready with data (or no writer), the write end with
  * room for PIPE_BUF bytes (or no reader).
+ *
+ * It keeps eventfds too (PIPE_EVENTFD), so that they can be shared as
+ * Linux's are: passed to other processes, and the same counter in a
+ * forked child.  An eventfd is a 64-bit count, with one end: a read
+ * takes the count (one, for a semaphore), waiting while it is 0; a
+ * write adds to it, waiting while the sum would pass EVENT_MAX.  It is
+ * ready to read with a count, and to write below EVENT_MAX.
  */
 #include <errno.h>
 #include <limits.h>
@@ -31,20 +38,23 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 
-#define PIPE_SIZE (64 * 1024)       /* holds at least one message */
-#define MAX_PIPES 256
+#define PIPE_SIZE  (64 * 1024)      /* holds at least one message */
+#define MAX_PIPES  256
+#define MAX_EVENTS 1024
+#define EVENT_MAX  0xfffffffffffffffeull        /* an eventfd's largest count */
+
+#define nitems(a) (sizeof(a) / sizeof((a)[0]))
 
 struct waiting {
 	struct waiting *next;
 	uint64_t token;
 	size_t len;                     /* read: wanted; write: bytes in data */
-	char data[];                    /* write: the data to go in */
+	char data[];                    /* write: the data to go in (an eventfd's: its value) */
 };
 
 enum { READ_END, WRITE_END };
 
 struct pipe {
-	uint32_t charged;               /* its maker's (<inix/server.h>, shares) */
 	bool reader, writer;            /* each end open (someone holds a handle) */
 	bool writer_made;               /* (the write end is given once) */
 	char *buf;                      /* ring buffer */
@@ -53,7 +63,23 @@ struct pipe {
 	struct watchers rwatch, wwatch; /* pollers of each end */
 };
 
-static struct pipe pipes[MAX_PIPES];
+struct event {
+	uint64_t count;
+	bool semaphore;
+	struct waiting *rq, *wq;        /* waiting readers and writers, FIFO */
+	struct watchers watch;
+};
+
+/* What is in a slot (struct objs): a pipe, an eventfd (its one end READ_END), or nothing. */
+enum kind { FREE, PIPE, EVENT };
+static struct thing {
+	enum kind kind;
+	uint32_t charged;               /* its maker's (<inix/server.h>, shares) */
+	union {
+		struct pipe pipe;
+		struct event event;
+	};
+} things[MAX_PIPES + MAX_EVENTS];
 static struct objs objs;
 
 static size_t used(struct pipe *p) { return p->head - p->tail; }
@@ -72,8 +98,9 @@ static unsigned write_ready(struct pipe *p)
 }
 
 /* Answer whatever waiting requests can be answered now. */
-static void progress(struct pipe *p)
+static void progress(struct thing *t)
 {
+	struct pipe *p = &t->pipe;
 	static char out[PIPE_SIZE];
 	bool moved;
 
@@ -116,33 +143,54 @@ static void progress(struct pipe *p)
 		server_unwatch(&p->rwatch);
 		server_unwatch(&p->wwatch);
 		free(p->buf);
-		*p = (struct pipe){ 0 };
-		objs_free(&objs, p - pipes);
+		*t = (struct thing){ 0 };
+		objs_free(&objs, t - things);
 	}
 }
 
-static long create(uint64_t token, struct ipc_msg *m)
+/*
+ * A slot for a new thing of the caller's, of which there may be max in
+ * all, each user having SHARE(max) at most: its number, or -errno.
+ */
+static int new_thing(uint64_t token, enum kind kind, unsigned max)
 {
 	struct cred cr;
-	int held = 0;
+	unsigned all = 0, held = 0;
 	if (sys_ipc_cred(token, &cr) < 0)
 		return -ESRCH;
-	for (int i = 0; i < MAX_PIPES; i++)
-		held += objs_used(&objs, i) && pipes[i].charged == cr.charged;
-	if (held >= SHARE(MAX_PIPES) && !cred_is_root(&cr))
+	for (size_t i = 0; i < nitems(things); i++) {
+		if (things[i].kind == kind) {
+			all++;
+			held += things[i].charged == cr.charged;
+		}
+	}
+	if (all >= max || (held >= SHARE(max) && !cred_is_root(&cr)))
 		return -ENFILE;
 	int i = objs_alloc(&objs);
 	if (i < 0)
 		return i;
-	struct pipe *p = &pipes[i];
+	things[i] = (struct thing){ .kind = kind, .charged = cr.charged };
+	return i;
+}
+
+static void free_thing(int i)
+{
+	things[i] = (struct thing){ 0 };
+	objs_free(&objs, i);
+}
+
+static long create(uint64_t token, struct ipc_msg *m)
+{
+	int i = new_thing(token, PIPE, MAX_PIPES);
+	if (i < 0)
+		return i;
+	struct pipe *p = &things[i].pipe;
 	int h = (p->buf = malloc(PIPE_SIZE)) ? objs_handle(&objs, i, READ_END) : -ENOMEM;
 	if (h < 0) {
 		free(p->buf);
-		p->buf = NULL;
-		objs_free(&objs, i);
+		free_thing(i);
 		return h;
 	}
-	p->charged = cr.charged;
 	p->reader = true;
 	m->tag = IPC_TAG_HANDLE;
 	m->w[1] = i;
@@ -153,21 +201,23 @@ static long create(uint64_t token, struct ipc_msg *m)
 /* The write end, for who has the read end. */
 static long writer(int id, struct ipc_msg *m)
 {
-	if (pipes[id].writer_made)
+	struct pipe *p = &things[id].pipe;
+	if (p->writer_made)
 		return -EINVAL;         /* only once per pipe */
 	int h = objs_handle(&objs, id, WRITE_END);
 	if (h < 0)
 		return h;
-	pipes[id].writer = pipes[id].writer_made = true;
+	p->writer = p->writer_made = true;
 	m->tag = IPC_TAG_HANDLE;
 	m->w[3] = h;
 	return 0;
 }
 
 /* A request on an end of a pipe. */
-static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
+static long end_request(struct thing *t, bool write_end, struct ipc_msg *req,
 			const char *data, struct ipc_msg *m)
 {
+	struct pipe *p = &t->pipe;
 	static struct io_stat st = { .mode = S_IFIFO | 0600, .blksize = PIPE_SIZE };
 	struct waiting *w;
 
@@ -186,7 +236,7 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 		w->token = req->token;
 		w->len = req->w[1] < PIPE_SIZE ? req->w[1] : PIPE_SIZE;
 		SERVER_ENQUEUE(&p->rq, w);
-		progress(p);
+		progress(t);
 		return SERVER_DEFER;
 	case FILE_WRITE:
 		if (!write_end)
@@ -202,7 +252,7 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 		w->len = len;
 		memcpy(w->data, data, len);
 		SERVER_ENQUEUE(&p->wq, w);
-		progress(p);
+		progress(t);
 		return SERVER_DEFER;
 	case FILE_STAT:
 		m->sbuf = &st;
@@ -221,12 +271,143 @@ static long end_request(struct pipe *p, bool write_end, struct ipc_msg *req,
 	}
 }
 
+/* ------------------------------------------------------------ eventfds */
+
+static unsigned event_ready(struct event *e)
+{
+	return (e->count && !e->rq ? EPOLLIN : 0) | (e->count < EVENT_MAX && !e->wq ? EPOLLOUT : 0);
+}
+
+/* Answer the waiting reads and writes that can be answered now. */
+static void event_progress(struct event *e)
+{
+	bool moved;
+
+	do {
+		moved = false;
+		while (e->rq && e->count) {
+			struct waiting *w = e->rq;
+			uint64_t v = e->semaphore ? 1 : e->count;
+			if (server_reply(w->token, sizeof(v), &v, sizeof(v)) == 0) {
+				e->count -= v;
+				moved = true;
+			}
+			e->rq = w->next;
+			free(w);
+		}
+		while (e->wq) {
+			struct waiting *w = e->wq;
+			uint64_t v;
+			memcpy(&v, w->data, sizeof(v));
+			if (v > EVENT_MAX - e->count)
+				break;
+			if (server_waiting(w->token)) {
+				e->count += v;
+				server_reply(w->token, sizeof(v), NULL, 0);
+				moved |= v > 0;
+			}
+			e->wq = w->next;
+			free(w);
+		}
+	} while (moved);
+	server_wake(&e->watch, event_ready(e));
+}
+
+/* PIPE_EVENTFD: w0 the count, w1 PIPE_EVENT_* -> w3 its handle. */
+static long event_create(uint64_t token, struct ipc_msg *req, struct ipc_msg *m)
+{
+	if (req->w[1] & ~PIPE_EVENT_SEMAPHORE)
+		return -EINVAL;
+	int i = new_thing(token, EVENT, MAX_EVENTS);
+	if (i < 0)
+		return i;
+	int h = objs_handle(&objs, i, READ_END);
+	if (h < 0) {
+		free_thing(i);
+		return h;
+	}
+	things[i].event.count = req->w[0];
+	things[i].event.semaphore = req->w[1] & PIPE_EVENT_SEMAPHORE;
+	m->tag = IPC_TAG_HANDLE;
+	m->w[3] = h;
+	return 0;
+}
+
+static long event_request(struct event *e, struct ipc_msg *req, const char *data, struct ipc_msg *m)
+{
+	static struct io_stat st = { .mode = 0600 };    /* (an "anonymous inode", as Linux's) */
+	struct waiting *w;
+	bool nowait = req->w[2] & IO_NOWAIT;
+	uint64_t v;
+
+	switch (IPC_LABEL(req->tag)) {
+	case FILE_READ:
+		if (req->w[1] < sizeof(v))
+			return -EINVAL;
+		if (nowait && (e->rq || !e->count))
+			return -EAGAIN;
+		if (!(w = malloc(sizeof(*w))))
+			return -ENOMEM;
+		w->token = req->token;
+		w->len = sizeof(v);
+		SERVER_ENQUEUE(&e->rq, w);
+		event_progress(e);
+		return SERVER_DEFER;
+	case FILE_WRITE:
+		if (req->rlen < sizeof(v))
+			return -EINVAL;
+		memcpy(&v, data, sizeof(v));
+		if (v == ~0ull)
+			return -EINVAL;
+		if (nowait && (e->wq || v > EVENT_MAX - e->count))
+			return -EAGAIN;
+		if (!(w = malloc(sizeof(*w) + sizeof(v))))
+			return -ENOMEM;
+		w->token = req->token;
+		w->len = sizeof(v);
+		memcpy(w->data, &v, sizeof(v));
+		SERVER_ENQUEUE(&e->wq, w);
+		event_progress(e);
+		return SERVER_DEFER;
+	case FILE_STAT:
+		m->sbuf = &st;
+		m->slen = sizeof(st);
+		return 0;
+	case FILE_POLL:
+		return server_poll(&e->watch, req, event_ready(e));
+	case FILE_CLOSE:
+		return 0;
+	case FILE_IOCTL:
+		return -ENOTTY;
+	default:
+		return -ESPIPE;
+	}
+}
+
+/* An eventfd nobody holds: those still waiting on it were killed. */
+static void event_free(int slot)
+{
+	struct event *e = &things[slot].event;
+	for (struct waiting *w; (w = e->rq) || (w = e->wq); ) {
+		*(w == e->rq ? &e->rq : &e->wq) = w->next;
+		free(w);
+	}
+	server_unwatch(&e->watch);
+	free_thing(slot);
+}
+
+/* ------------------------------------------------------------ requests */
+
 /* An end nobody holds a handle to any more: closed, by everyone. */
 static void released(int slot, unsigned end)
 {
-	struct pipe *p = &pipes[slot];
-	*(end == WRITE_END ? &p->writer : &p->reader) = false;
-	progress(p);
+	struct thing *t = &things[slot];
+	if (t->kind == EVENT) {
+		event_free(slot);
+		return;
+	}
+	*(end == WRITE_END ? &t->pipe.writer : &t->pipe.reader) = false;
+	progress(t);
 }
 
 /* Badges: BADGE_SERVICE, or an end of a pipe (struct objs). */
@@ -237,15 +418,25 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 			objs_released(&objs, released);
 		return 0;
 	}
-	if (req->badge == BADGE_SERVICE)
-		return IPC_LABEL(req->tag) == PIPE_CREATE ? create(req->token, reply) : -ENOSYS;
+	if (req->badge == BADGE_SERVICE) {
+		switch (IPC_LABEL(req->tag)) {
+		case PIPE_CREATE:
+			return create(req->token, reply);
+		case PIPE_EVENTFD:
+			return event_create(req->token, req, reply);
+		default:
+			return -ENOSYS;
+		}
+	}
 	unsigned end;
 	int id = objs_find(&objs, req->badge, &end);
 	if (id < 0)
 		return -EBADF;
+	if (things[id].kind == EVENT)
+		return event_request(&things[id].event, req, buf, reply);
 	if (IPC_LABEL(req->tag) == PIPE_WRITER)
 		return end == WRITE_END ? -EBADF : writer(id, reply);
-	return end_request(&pipes[id], end == WRITE_END, req, buf, reply);
+	return end_request(&things[id], end == WRITE_END, req, buf, reply);
 }
 
 int main(void)
@@ -253,7 +444,7 @@ int main(void)
 	static char buf[IPC_MAX_BULK];
 
 	int endpoint = sys_endpoint_create();
-	if (endpoint < 0 || objs_init(&objs, endpoint, MAX_PIPES, 2) < 0 ||
+	if (endpoint < 0 || objs_init(&objs, endpoint, nitems(things), 2) < 0 ||
 	    server_announce(endpoint) < 0)
 		return 1;
 	server_run(endpoint, buf, sizeof(buf), request);

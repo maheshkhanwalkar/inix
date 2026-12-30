@@ -33,7 +33,6 @@ enum of_type {
 	OF_MEMOBJ = 4,          /* memfd_create (mem.c); handle: the object, 0: none yet
 				   (changed atomically: it is made at the first use) */
 	OF_PROC = 5,            /* a process (proc.c); handle: the process */
-	OF_EVENT = 6,           /* eventfd (fdobj.c); handle: 0; obj: its counter */
 	OF_TIMER = 7,           /* timerfd (fdobj.c); handle: 0; obj: its kernel timer */
 	OF_SIGNAL = 8,          /* signalfd (fdobj.c); handle: 0; obj: its signals */
 };
@@ -54,7 +53,7 @@ struct ofile {
 	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */
 	unsigned seals;         /* OF_MEMOBJ: F_SEAL_* (mem.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
-	struct fdobj *obj;      /* OF_EVENT, OF_TIMER, OF_SIGNAL */
+	struct fdobj *obj;      /* OF_TIMER, OF_SIGNAL */
 	int pri;                /* OF_KLOG: the lines' LOG_* facility and level */
 	char *line;             /* ... a line begun, not yet written (NULL: none yet) */
 	size_t line_len;
@@ -125,7 +124,7 @@ void epoll_free(struct epoll *e);
 void epoll_atfork(struct ofile *of);    /* fork's child: of's set, or (NULL) poll's */
 int poll_endpoint(void);                /* the thread's endpoint for waiting, or -errno */
 
-/* fdobj.c: eventfd, timerfd, signalfd */
+/* fdobj.c: timerfd, signalfd */
 long fdobj_read(struct ofile *of, void *buf, size_t n);
 long fdobj_write(struct ofile *of, const void *buf, size_t n);
 unsigned fdobj_poll(struct ofile *of, unsigned events, uint64_t bits, int ep);

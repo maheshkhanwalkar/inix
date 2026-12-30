@@ -107,7 +107,7 @@ static unsigned ask(struct ofile *of, unsigned events, uint64_t bits, uint64_t i
 			sys_proc_watch(of->handle, ep, bits);   /* (at once, if it has since) */
 		return 0;
 	}
-	if (of->type == OF_EVENT || of->type == OF_TIMER || of->type == OF_SIGNAL)
+	if (of->type == OF_TIMER || of->type == OF_SIGNAL)
 		return fdobj_poll(of, events, bits, ep);
 	if (of->type == OF_EPOLL)
 		return epoll_peek(of->epoll, events, bits, ep);
