@@ -9,7 +9,10 @@ license=LGPL-2.1-or-later
 www=https://docs.gtk.org/glib/
 distfiles="https://download.gnome.org/sources/glib/${version%.*}/glib-$version.tar.xz"
 style=meson
-depends="archivers/zlib devel/libffi devel/pcre2"
+# (libcxx: the build takes up C++ when it finds a compiler for it, the
+# SDK's, which links nothing without libc++; then its checks fail, iconv
+# first.  Nothing of GLib is C++.)
+depends="archivers/zlib devel/libcxx devel/libffi devel/pcre2"
 
 # The libraries are shared: types are registered once per process, in
 # GObject's tables, and every library of the desktop above uses them.
