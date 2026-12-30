@@ -116,6 +116,12 @@ void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa)
 	return va < 0 ? NULL : (void *)va;
 }
 
+void pci_dma_free(void *va, size_t size)
+{
+	if (va)
+		sys_vm_free(va, size);
+}
+
 void pci_release(struct pci_dev *d)
 {
 	struct ipc_msg m = { .tag = PCI_RELEASE };

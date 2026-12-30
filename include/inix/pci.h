@@ -100,6 +100,15 @@ long pci_vbt(const struct pci_dev *d, void *buf, size_t max);
 void *pci_dma_alloc(struct pci_dev *d, size_t size, uint64_t *pa);
 
 /*
+ * Give back memory of pci_dma_alloc (the address and size it was given):
+ * its pages are freed, and the device no longer reaches them.  The
+ * device must have stopped using it.  (Memory a client maps too, the
+ * driver makes a DMA memory object of instead, sys_memobj_create_dma:
+ * that goes with its last mapping and handle.)
+ */
+void pci_dma_free(void *va, size_t size);
+
+/*
  * The function's device resource (DEVRES_PCI), for the DMA system
  * calls: memory objects it reaches (sys_memobj_create_dma) and their
  * pages' addresses (sys_memobj_pages).  Negative: none.
