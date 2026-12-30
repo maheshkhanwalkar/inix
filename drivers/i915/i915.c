@@ -269,7 +269,10 @@ static int fb_create(struct drm_fb *fb)
 	if (fb->offset || fb->pitch % unit || fb->pitch > 32768)
 		return -EINVAL;
 	/* (A buffer the GPU draws, gem.c's, has a GTT address once it may be shown.) */
-	return gem_gtt(fb->bo) ? 0 : -ENOSPC;
+	if (!gem_gtt(fb->bo))
+		return -ENOSPC;
+	gem_scanout(fb->bo);
+	return 0;
 }
 
 /* -------------------------------------------------- the panel's pipe */
@@ -385,7 +388,7 @@ static void plane_show(struct pipe *p, const struct drm_fb *fb, uint32_t x, uint
 	wr(PLANE_POS(p->n, 1), 0);
 	wr(PLANE_OFFSET(p->n, 1), y << 16 | x);
 	wr(PLANE_SIZE(p->n, 1), (uint32_t)(m->vdisplay - 1) << 16 | (m->hdisplay - 1));
-	gem_flush(fb->bo);
+	gem_show(fb->bo);
 	wr(PLANE_SURF(p->n, 1), ((struct gem *)fb->bo->priv)->gtt);      /* (last: it counts) */
 }
 

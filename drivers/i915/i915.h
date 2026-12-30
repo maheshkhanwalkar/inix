@@ -140,6 +140,8 @@ void gtt_unmap(uint32_t addr, uint64_t size);
 struct gem {
 	uint32_t gtt;                   /* its address in the global GTT (0: none yet) */
 	bool wc;                        /* write-combining: a dumb buffer */
+	bool scanout;                   /* shown: the GPU writes it to memory (gem_scanout) */
+	bool cpu;                       /* the client asked to map it (MMAP_OFFSET) */
 	void *map;                      /* (not wc) ours, to write its lines back */
 	uint32_t tiling, stride;        /* as the client said (GEM_SET_TILING) */
 	uint32_t caching;               /* likewise (GEM_SET_CACHING) */
@@ -151,6 +153,8 @@ extern const struct drm_driver_ioctl i915_gem_ioctls[];
 extern const unsigned i915_gem_nioctls;
 uint32_t gem_gtt(struct drm_bo *bo);    /* its GTT address, given one if need be (0: no room) */
 void gem_flush(struct drm_bo *bo);      /* written back to memory, for the display to read */
+void gem_scanout(struct drm_bo *bo);    /* it is a framebuffer's: uncached for the GPU */
+void gem_show(struct drm_bo *bo);       /* it is to be shown: in memory, if it was not */
 void gem_free(struct drm_bo *bo);       /* (the buffer goes: what gem.c had of it) */
 
 /*
@@ -167,6 +171,7 @@ void vm_put(struct vm *vm);
 uint64_t vm_pml4(struct vm *vm);
 int vm_bind(struct vm *vm, struct drm_bo *bo, uint64_t addr);
 void vm_close(void *owner, struct drm_bo *bo);
+void vm_remap(struct drm_bo *bo);       /* its entries again, in every VM (its caching changed) */
 void vm_retired(void);
 
 /*

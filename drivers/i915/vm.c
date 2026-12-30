@@ -21,8 +21,9 @@
  * faulting (which hangs a Gen 9 engine).  The scratch page and its
  * tables are shared by all.
  *
- * Entries are cached (PPAT index 0: write-back, in the LLC), and are
- * written back from the CPU's caches when written, as Linux does.
+ * A buffer's entries are write-back (PPAT index 0: in the LLC), but a
+ * framebuffer's, which are uncached (gem.c).  Entries are cached, and
+ * are written back from the CPU's caches when written, as Linux does.
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -35,7 +36,8 @@
 #define PAGE            4096
 #define ENTRIES         512
 #define PTE_PRESENT     (1ull << 0)
-#define PTE_RW          (1ull << 1)     /* (PWT, PCD, PAT 0: PPAT entry 0) */
+#define PTE_RW          (1ull << 1)     /* (PWT, PCD, PAT 0: PPAT entry 0, write-back) */
+#define PTE_UC          (3ull << 3)     /* PWT, PCD: PPAT entry 3, uncached (a framebuffer's) */
 #define LEVELS          4               /* PT, PD, PDP, PML4 */
 #define ADDR_BITS       48
 #define CACHE_LINE      64
@@ -286,6 +288,7 @@ static void unmap(struct vm *vm, uint64_t addr, uint64_t size)
 static int map(struct vm *vm, struct drm_bo *bo, uint64_t addr)
 {
 	uint64_t dma[ENTRIES];
+	uint64_t bits = PTE_PRESENT | PTE_RW | (((struct gem *)bo->priv)->scanout ? PTE_UC : 0);
 	for (uint64_t off = 0; off < bo->size; ) {
 		struct pt *t = pt_get(vm, addr + off);
 		if (!t)
@@ -296,7 +299,7 @@ static int map(struct vm *vm, struct drm_bo *bo, uint64_t addr)
 		if (sys_memobj_pages(bo->memobj, off / PAGE, dma, n, i915_dma_res) != n)
 			return -EIO;
 		for (unsigned j = 0; j < n; j++)
-			t->va[i + j] = dma[j] | PTE_PRESENT | PTE_RW;
+			t->va[i + j] = dma[j] | bits;
 		flush(&t->va[i], n * sizeof(uint64_t));
 		off += (uint64_t)n * PAGE;
 	}
@@ -356,6 +359,13 @@ void vm_close(void *owner, struct drm_bo *bo)
 		unmap(v->vm, v->addr, v->size);
 		vma_free(v);
 	}
+}
+
+/* (The next request invalidates the GPU's TLBs: it sees them then.) */
+void vm_remap(struct drm_bo *bo)
+{
+	for (struct vma *v = ((struct gem *)bo->priv)->vmas; v; v = v->bo_next)
+		map(v->vm, bo, v->addr);        /* (its tables are there: it cannot fail) */
 }
 
 void vm_retired(void)

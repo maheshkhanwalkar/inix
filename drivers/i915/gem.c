@@ -11,14 +11,18 @@
  * They are cached as any memory is (write-back), in the clients'
  * mappings too: Gen 9's GPU reaches memory through the CPUs' last
  * level cache (LLC), so what either writes the other sees.  The display
- * does not look in that cache, though: a buffer of these that is shown
- * has its lines written back to memory first (gem_flush), as Linux's
- * i915 does for a framebuffer the CPU or the GPU wrote through it.
+ * does not look in that cache, though.  A buffer made a framebuffer is
+ * uncached for the GPU from then on, as Linux's i915 makes it (the
+ * entries of its pages in the clients' address spaces: iris draws a
+ * buffer it shares, as a framebuffer's is, by what they say), and its
+ * lines are written back then, once (gem_scanout): what the GPU draws
+ * in it goes to memory.  One the client may map, whose lines the CPU
+ * may write, is written back again each time it is shown (gem_show).
  * Dumb buffers (i915.c) are write-combining instead, and never in it.
  *
  * Every mapping is write-back, whatever the client asked for
  * (MMAP_OFFSET's WC, UC): on a GPU with an LLC that only makes it
- * faster, but for what is shown, which is flushed.  A buffer has an
+ * faster, but for what is shown, which is written back.  A buffer has an
  * address in the global GTT only once it is shown (gem_gtt); the GPU's
  * engines reach buffers through a client's own address space (its
  * PPGTT), where the client puts them.
@@ -84,6 +88,7 @@ static long gem_mmap_offset(struct drm_req *r)
 		return -EINVAL;
 	if (m->flags == I915_MMAP_OFFSET_GTT)
 		return -ENODEV;         /* (through the aperture: Gen 9 does not need it) */
+	g->cpu = true;
 	m->offset = bo->offset;
 	return 0;
 }
@@ -222,6 +227,29 @@ void gem_flush(struct drm_bo *bo)
 	for (char *p = g->map, *end = p + bo->size; p < end; p += CACHE_LINE)
 		__builtin_ia32_clflush(p);
 	__builtin_ia32_mfence();
+}
+
+/*
+ * The buffer is a framebuffer's: the GPU writes it to memory from now
+ * on (its entries uncached: vm.c), and what is in the caches of it now
+ * is written back.
+ */
+void gem_scanout(struct drm_bo *bo)
+{
+	struct gem *g = bo->priv;
+	if (g->wc || g->scanout)
+		return;
+	g->scanout = true;
+	vm_remap(bo);
+	gem_flush(bo);
+}
+
+/* The display is to read the buffer: its lines written back, if the CPU or the GPU may have cached them. */
+void gem_show(struct drm_bo *bo)
+{
+	struct gem *g = bo->priv;
+	if (!g->scanout || g->cpu)
+		gem_flush(bo);
 }
 
 /*
