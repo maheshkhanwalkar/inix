@@ -1,5 +1,5 @@
 /*
- * Memory: mmap, munmap, mprotect, brk, mremap, madvise, memfd_create.
+ * Memory: mmap, munmap, mremap, mprotect, brk, madvise, memfd_create.
  *
  * Anonymous memory and memfds (memory objects, shared) map directly,
  * and a private mapping of a memfd is the kernel's copy on write; a
@@ -145,6 +145,20 @@ long lx_munmap(void *addr, size_t len)
 	if ((uintptr_t)addr % PAGE || !len)
 		return -EINVAL;
 	return sys_vm_free(addr, (len + PAGE - 1) & ~(PAGE - 1));
+}
+
+/*
+ * mremap: shorter, or longer by moving (MREMAP_MAYMOVE), which only a
+ * shared mapping of a memfd may (Wayland's pools); anything else fails
+ * to grow (ENOMEM), and the caller copies (musl's realloc does).
+ */
+long lx_mremap(void *old, size_t oldlen, size_t newlen, int flags, void *new)
+{
+	if (flags & ~MREMAP_MAYMOVE)
+		return -EINVAL;         /* (MREMAP_FIXED, MREMAP_DONTUNMAP: not) */
+	if (newlen > oldlen && !(flags & MREMAP_MAYMOVE))
+		return -ENOMEM;         /* (in place: not) */
+	return sys_vm_remap(old, oldlen, newlen);
 }
 
 long lx_mprotect(void *addr, size_t len, int prot)

@@ -18,8 +18,8 @@
  * mapped twice for the cost of once, written privately, and a write to
  * the file seen by the next mapping but not by those before.  And
  * memfds as Wayland uses them: written like files, sealed, passed over
- * a socket and mapped there, shared and privately.  Prints
- * "memtest: N failed".
+ * a socket and mapped there, shared and privately, and a mapping of one
+ * made longer when it is (mremap).  Prints "memtest: N failed".
  */
 #define _GNU_SOURCE             /* (memfd_create) */
 #include <errno.h>
@@ -260,6 +260,32 @@ static void growing(void)
 	char *anon = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	check("anonymous memory", anon != MAP_FAILED && anon[2 * PAGE] == 0 &&
 				  munmap(anon, 3 * PAGE) == 0);
+
+	/* mremap, as Wayland's pools grow: the memfd longer, then its mapping. */
+	fd = memfd_create("pool", MFD_CLOEXEC);
+	ftruncate(fd, PAGE);
+	p = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	strcpy(p, "kept");
+	ftruncate(fd, 3 * PAGE);
+	check("a mapping does not grow in place",
+	      mremap(p, PAGE, 3 * PAGE, 0) == MAP_FAILED && errno == ENOMEM);
+	q = mremap(p, PAGE, 3 * PAGE, MREMAP_MAYMOVE);
+	check("but moved", q != MAP_FAILED && strcmp(q, "kept") == 0);
+	if (q != MAP_FAILED) {
+		strcpy(q + 2 * PAGE, "grown");
+		char got[8] = "";
+		check("its new part is the memfd's", pread(fd, got, 6, 2 * PAGE) == 6 &&
+						     strcmp(got, "grown") == 0);
+		check("nor past its end", mremap(q, 3 * PAGE, 4 * PAGE, MREMAP_MAYMOVE) == MAP_FAILED &&
+					  errno == EINVAL);
+		check("and shorter, in place", mremap(q, 3 * PAGE, PAGE, 0) == q &&
+					       munmap(q, PAGE) == 0);
+	}
+	close(fd);
+	anon = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	check("anonymous memory does not grow (it is copied)",
+	      mremap(anon, PAGE, 2 * PAGE, MREMAP_MAYMOVE) == MAP_FAILED && errno == ENOMEM &&
+	      munmap(anon, PAGE) == 0);
 }
 
 /* Send fd over a local socket (SCM_RIGHTS), with a byte. */

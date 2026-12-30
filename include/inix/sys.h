@@ -100,6 +100,10 @@ static inline long sys_vm_map_obj(int h, uint64_t offset, size_t size, int prot)
  */
 static inline long sys_vm_map_copy(int h, uint64_t offset, size_t size, int prot, void *addr)
 { return __inix_syscall6(SYS_vm_map_copy, h, offset, size, prot, (long)addr, 0); }
+
+/* Make a mapping longer (a memory object's: moved) or shorter -> where it is now. */
+static inline long sys_vm_remap(void *addr, size_t oldsize, size_t newsize)
+{ return __inix_syscall3(SYS_vm_remap, (long)addr, oldsize, newsize); }
 static inline long sys_core(int op, int h, void *p, size_t n, uint64_t addr)
 { return __inix_syscall6(SYS_core, op, h, (long)p, n, addr, 0); }
 

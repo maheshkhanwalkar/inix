@@ -271,6 +271,7 @@ int vm_map_obj(struct vmspace *vs, vaddr_t *addr, struct memobj *m, size_t first
 	r->r_prot = prot;
 	r->r_maxprot = maxprot;
 	r->r_obj = m;
+	r->r_objpage = first;
 	kobj_ref(&m->mo_kobj);
 	vs->vs_size += size;
 	for (size_t off = 0; off < size; off += PAGE_SIZE) {
@@ -299,8 +300,8 @@ static int region_split(struct vmspace *vs, struct vm_region *r, vaddr_t at)
 	r->r_end = at;
 	if (r->r_type == VMR_PHYS)
 		n->r_phys += at - r->r_start;
-	if (r->r_type == VMR_ANON)
-		n->r_objpage += (at - r->r_start) / PAGE_SIZE;     /* (a copy's) */
+	if (r->r_type == VMR_ANON || r->r_type == VMR_SHARED)
+		n->r_objpage += (at - r->r_start) / PAGE_SIZE;     /* (an object's) */
 	if (r->r_obj)
 		kobj_ref(&r->r_obj->mo_kobj);
 	TAILQ_INSERT_AFTER(&vs->vs_regions, r, n, r_link);
@@ -350,6 +351,33 @@ int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size)
 		if (r->r_start >= addr)
 			region_release(vs, r);
 	}
+	return 0;
+}
+
+int vm_remap(struct vmspace *vs, vaddr_t addr, size_t oldsize, size_t newsize, vaddr_t *out)
+{
+	oldsize = ALIGN_UP(oldsize, PAGE_SIZE);
+	newsize = ALIGN_UP(newsize, PAGE_SIZE);
+	if (!IS_ALIGNED(addr, PAGE_SIZE) || !oldsize || !newsize || !range_ok(addr, oldsize))
+		return -EINVAL;
+	struct vm_region *r = region_find(vs, addr);
+	if (!r || r->r_end < addr + oldsize)
+		return -EFAULT;                 /* (not all mapped, or not one mapping) */
+	*out = addr;
+	if (newsize <= oldsize)
+		return newsize < oldsize ? vm_unmap(vs, addr + newsize, oldsize - newsize) : 0;
+	if (r->r_type != VMR_SHARED)
+		return -ENOMEM;
+	struct memobj *m = r->r_obj;
+	size_t first = r->r_objpage + (addr - r->r_start) / PAGE_SIZE;
+	if (first + newsize / PAGE_SIZE > m->mo_npages)
+		return -EINVAL;                 /* (past the object's end) */
+	vaddr_t to = 0;
+	int err = vm_map_obj(vs, &to, m, first, newsize, r->r_prot, r->r_maxprot);
+	if (err)
+		return err;
+	vm_unmap(vs, addr, oldsize);            /* (the new mapping holds the object) */
+	*out = to;
 	return 0;
 }
 

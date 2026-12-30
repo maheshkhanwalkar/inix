@@ -30,6 +30,15 @@ long sys_vm_free(struct trap_frame *f)
 	return vm_unmap(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1));
 }
 
+/* (addr, oldsize, newsize) -> where it is now: as mremap with MREMAP_MAYMOVE. */
+long sys_vm_remap(struct trap_frame *f)
+{
+	vaddr_t to;
+	int err = vm_remap(curproc->p_vmspace, frame_arg(f, 0), frame_arg(f, 1), frame_arg(f, 2),
+			   &to);
+	return err ? err : (long)to;
+}
+
 /* (addr, size, prot): as mprotect. */
 long sys_vm_protect(struct trap_frame *f)
 {

@@ -363,6 +363,10 @@ is no frequency to discipline.
 
 - anonymous mappings and memfds map directly, and a private mapping of
   a memfd is the kernel's copy on write;
+- `mremap` makes a mapping shorter, in place, or a memory object's (a
+  memfd's, say) longer, moving it (`MREMAP_MAYMOVE`), as Wayland's
+  compositors grow a client's pool; anonymous memory is not grown
+  (`ENOMEM`: malloc then copies);
 - a memfd is read and written like a file too, and grows by `ftruncate`,
   `fallocate` or writing past its end.  It never shrinks, so
   `F_SEAL_SHRINK` is always in force; `F_SEAL_GROW` and `F_SEAL_SEAL`

@@ -100,7 +100,8 @@
 #define SYS_timer_take      89   /* (id): a SIGEV_COUNT timer's expirations, taken */
 #define SYS_timer_watch     90   /* (id, endpoint, bits): its expirations, or notify at the next */
 #define SYS_sig_watch       91   /* (set, setsize, endpoint, bits): pending, or notify when one is */
-#define SYS_MAXSYSCALL      92
+#define SYS_vm_remap        92   /* (addr, oldsize, newsize) -> addr: longer or shorter */
+#define SYS_MAXSYSCALL      93
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

@@ -93,6 +93,7 @@ long lx_truncate(const char *path, off_t len);
 long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 long lx_munmap(void *addr, size_t len);
 long lx_mprotect(void *addr, size_t len, int prot);
+long lx_mremap(void *old, size_t oldlen, size_t newlen, int flags, void *new);
 long lx_brk(void *end);
 long lx_madvise(void *addr, size_t len, int advice);
 long lx_memfd_create(const char *name, unsigned flags);

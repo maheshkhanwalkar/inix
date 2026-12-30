@@ -230,6 +230,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_mmap:          return lx_mmap(P(a), b, c, d, e, f);
 	case SYS_munmap:        return lx_munmap(P(a), b);
 	case SYS_mprotect:      return lx_mprotect(P(a), b, c);
+	case SYS_mremap:        return lx_mremap(P(a), b, c, d, P(e));
 	case SYS_brk:           return lx_brk(P(a));
 	case SYS_madvise:       return lx_madvise(P(a), b, c);
 	case SYS_memfd_create:  return lx_memfd_create(P(a), b);

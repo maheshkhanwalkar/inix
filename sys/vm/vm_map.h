@@ -57,7 +57,7 @@ struct vm_region {
 	paddr_t r_phys;          /* VMR_DMA: first page; VMR_PHYS: base */
 	unsigned r_order;        /* VMR_DMA: buddy order */
 	struct memobj *r_obj;    /* VMR_SHARED, and VMR_ANON copied: the object (a reference) */
-	size_t r_objpage;        /* VMR_ANON copied: the object's page at r_start */
+	size_t r_objpage;        /* VMR_SHARED, VMR_ANON copied: the object's page at r_start */
 	bool r_charged;          /* VMR_ANON: charged to the domain (writable once) */
 	uint32_t r_dev;          /* VMR_DMA: the device it is for (<sys/iommu.h>) */
 };
@@ -132,6 +132,16 @@ int vm_unmap(struct vmspace *vs, vaddr_t addr, size_t size);
  * throughout (-ENOMEM), within each region's r_maxprot (-EACCES).
  */
 int vm_protect(struct vmspace *vs, vaddr_t addr, size_t size, int prot);
+
+/*
+ * Make the mapping at [addr, addr + oldsize), one region's, newsize
+ * long, as mremap with MREMAP_MAYMOVE: shorter, by unmapping its end;
+ * longer, if it is a memory object's (a memfd made longer), by mapping
+ * the object again from the same page, where there is room, and
+ * unmapping the old.  Nothing else grows (-ENOMEM: the caller copies,
+ * as it would on Linux with no room).  *out: where it is now.
+ */
+int vm_remap(struct vmspace *vs, vaddr_t addr, size_t oldsize, size_t newsize, vaddr_t *out);
 
 /*
  * The page at va is not present: if it is anonymous memory not touched
