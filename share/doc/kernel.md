@@ -192,7 +192,11 @@ they are freed.  A DMA object does not grow.  With `MEMOBJ_WC` too
 (`memobj_create_wc`), every mapping of it is write-combining, and its
 pages are in no CPU cache when made, nor after `memobj_read` and
 `memobj_write`: for a device that reads memory without looking in the
-CPUs' caches, as a display does its framebuffers.
+CPUs' caches, as a display does its framebuffers.  The kernel copies
+to and from user memory through the direct map, which is cached: a
+user page mapped write-combining or uncached has its lines flushed
+before the copy (the CPU may have fetched them ahead of the page's
+writers) and, written to, after it.
 
 A *discardable* object (`MEMOBJ_DISCARDABLE`) holds a cache: memory
 the kernel may take back rather than fail an allocation.  It starts

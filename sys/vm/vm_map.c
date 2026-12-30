@@ -634,10 +634,12 @@ int vm_fault(struct vmspace *vs, vaddr_t va, int access)
 /*
  * Translate a user address for access, filling in a page not touched
  * yet.  force: write even to read-only memory.  Gives a kernel (direct
- * map) pointer and how many bytes are contiguous from there.
+ * map) pointer and how many bytes are contiguous from there, and
+ * whether the page is mapped other than cached (cache, if not NULL:
+ * write-combining or uncached).
  */
 static int translate(struct vmspace *vs, vaddr_t va, bool write, bool force,
-		     char **kva, size_t *avail)
+		     char **kva, size_t *avail, bool *cache)
 {
 	paddr_t pa;
 	int prot, err;
@@ -654,22 +656,39 @@ static int translate(struct vmspace *vs, vaddr_t va, bool write, bool force,
 	}
 	*avail = PAGE_SIZE - (va & (PAGE_SIZE - 1));
 	*kva = phys_to_virt(pa);
+	if (cache)
+		*cache = pmap_cache(vs->vs_pmap, va) != 0;
 	return 0;
 }
 
+/*
+ * The copy goes through the direct map, which is cached.  A user page
+ * mapped write-combining or uncached (a framebuffer, a cursor's image:
+ * what a device reads from memory, not the caches) has its lines
+ * flushed: a source's before, as the CPU may have fetched them ahead of
+ * its writers; a destination's before too (lest stale bytes be written
+ * back with the new) and after, so that the copy is in memory.
+ */
 static int copy(struct vmspace *dst, vaddr_t dva, struct vmspace *src, vaddr_t sva,
 		size_t len, bool check_write)
 {
 	while (len) {
 		size_t davail = len, savail = len;
 		char *d = (char *)dva, *s = (char *)sva;
+		bool dflush = false, sflush = false;
 		int err;
-		if (dst && (err = translate(dst, dva, true, !check_write, &d, &davail)))
+		if (dst && (err = translate(dst, dva, true, !check_write, &d, &davail, &dflush)))
 			return err;
-		if (src && (err = translate(src, sva, false, false, &s, &savail)))
+		if (src && (err = translate(src, sva, false, false, &s, &savail, &sflush)))
 			return err;
 		size_t n = MIN(len, MIN(davail, savail));
+		if (sflush)
+			pmap_flush_phys(virt_to_phys(s), n);
+		if (dflush)
+			pmap_flush_phys(virt_to_phys(d), n);
 		memcpy(d, s, n);
+		if (dflush)
+			pmap_flush_phys(virt_to_phys(d), n);
 		dva += n;
 		sva += n;
 		len -= n;
@@ -730,7 +749,7 @@ int copyinstr(const void *uaddr, char *kaddr, size_t len)
 	for (size_t i = 0; i < len; ) {
 		size_t avail;
 		char *s;
-		int err = translate(curproc->p_vmspace, va + i, false, false, &s, &avail);
+		int err = translate(curproc->p_vmspace, va + i, false, false, &s, &avail, NULL);
 		if (err)
 			return err;
 		for (; avail && i < len; avail--, i++, s++) {

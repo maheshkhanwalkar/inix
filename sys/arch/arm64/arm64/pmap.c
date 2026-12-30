@@ -254,6 +254,12 @@ bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot)
 	return true;
 }
 
+int pmap_cache(struct pmap *pm, vaddr_t va)
+{
+	uint64_t *pte = pte_lookup(pm, va, false);
+	return pte && (*pte & PTE_VALID) ? pte_flags(*pte) : 0;
+}
+
 struct pmap *pmap_create(void)
 {
 	paddr_t root = vm_phys_alloc_zeroed(0);

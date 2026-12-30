@@ -306,6 +306,16 @@ static long memobj_copy(struct memobj *m, uint64_t off, char *buf, size_t len, b
 		size_t i = off / PAGE_SIZE, in = off % PAGE_SIZE;
 		size_t n = MIN(len, PAGE_SIZE - in);
 		char *page = phys_to_virt(m->mo_pages[i] & ~(paddr_t)MO_REF);
+		/*
+		 * A write-combining object's pages are copied through the
+		 * direct map, which is cached: its lines are flushed first
+		 * (the CPU may have fetched them ahead, before the object's
+		 * mappings or a device last wrote them: stale, to be read,
+		 * or written back over theirs) and afterwards (written to
+		 * memory, where the others read).
+		 */
+		if (m->mo_wc)
+			pmap_flush_phys(m->mo_pages[i] + in, n);
 		if (out) {
 			/*
 			 * Marked read for the clock, a discardable one's only:
@@ -318,7 +328,7 @@ static long memobj_copy(struct memobj *m, uint64_t off, char *buf, size_t len, b
 		} else {
 			err = copyin(buf, page + in, n);
 		}
-		if (m->mo_wc)           /* (copied through the direct map, cached) */
+		if (m->mo_wc)
 			pmap_flush_phys(m->mo_pages[i] + in, n);
 		off += n;
 		buf += n;

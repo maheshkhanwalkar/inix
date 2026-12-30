@@ -69,6 +69,9 @@ void pmap_update(struct pmap *pm);
 /* Look up a mapping; fills in *pa and *prot (either may be NULL). */
 bool pmap_extract(struct pmap *pm, vaddr_t va, paddr_t *pa, int *prot);
 
+/* How a mapped page is cached: 0 (as the direct map), PMAP_NOCACHE or PMAP_WRITE_COMBINE. */
+int pmap_cache(struct pmap *pm, vaddr_t va);
+
 /* Load this pmap on the current CPU. */
 void pmap_activate(struct pmap *pm);
 
