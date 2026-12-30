@@ -572,6 +572,9 @@ firmware's OpRegion (`PCI_VBT`):
 - the cursor is the pipe's: two 64 by 64 ARGB images in turn, with the
   8 blocks of the display's buffer after the plane's (the firmware
   gave it none) and its watermark;
+- a pipe whose display buffer runs dry (a plane's or the cursor's
+  pixels late from memory: a FIFO underrun) says so in the log, the
+  first time and then at most every 10 s, with how many since;
 - shown nothing, and when told to end (SIGTERM), the plane shows the
   firmware's framebuffer again, where the console drew before it had
   the card.

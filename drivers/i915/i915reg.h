@@ -180,6 +180,7 @@
 #define DE_PIPE_IIR(p)          (0x44408 + (p) * 0x10)  /* what came: written to clear */
 #define DE_PIPE_IER(p)          (0x4440c + (p) * 0x10)
 #define  DE_PIPE_VBLANK         (1u << 0)
+#define  DE_PIPE_UNDERRUN       (1u << 31)      /* a plane's or the cursor's fetch was late */
 
 /* The GPU's TLBs of the global GTT, emptied after its entries change. */
 #define GFX_FLSH_CNTL           0x101008

@@ -81,6 +81,8 @@ struct pipe {
 	struct drm_mode_modeinfo sent;  /* the timings it sends */
 	uint32_t shown_w, shown_h;      /* its picture (PIPESRC), scaled to them if smaller */
 	uint32_t ddb_first, ddb_last;   /* its part of the display's buffer */
+	unsigned underruns;             /* since the last said (underrun) */
+	uint64_t underrun_said;
 	bool live;                      /* (HDMI) plugged in, as the PCH said last */
 	unsigned tries;                 /* (HDMI) looks at the display left, plugged in */
 	uint32_t *cursor_pixels;        /* two images, shown in turn (mapped) */
@@ -635,6 +637,8 @@ static int cursor_set(struct drm_crtc *c, struct drm_bo *bo, uint32_t w, uint32_
 		if (err < 0)
 			return err;
 	}
+	/* (The image's write-combined stores out before CURBASE's, which may pass them.) */
+	__builtin_ia32_sfence();
 	p->cursor_base = p->cursor_gtt + p->cursor_next * CURSOR_BYTES;
 	p->cursor_next ^= 1;
 	cursor_arm(p);
@@ -661,6 +665,22 @@ static volatile bool replug;            /* an HDMI port's live state changed */
  * The pipes' interrupts: the master switch off while their causes are
  * cleared, so that the next is a new message (MSI).
  */
+/*
+ * The pipe's display buffer ran dry: a plane's or the cursor's pixels
+ * came from memory too late, and what it showed was wrong for a moment.
+ * Said in the log, the first and then at most every 10 s (with how many
+ * since), as they may come each frame.
+ */
+static void underrun(struct pipe *p, uint64_t now)
+{
+	p->underruns++;
+	if (p->underrun_said && now - p->underrun_said < 10000000000ull)
+		return;
+	syslog(LOG_WARNING, "card0: pipe %c: FIFO underrun (%u)", 'A' + p->n, p->underruns);
+	p->underrun_said = now;
+	p->underruns = 0;
+}
+
 static void interrupts(void *arg)
 {
 	(void)arg;
@@ -678,6 +698,8 @@ static void interrupts(void *arg)
 				continue;
 			uint32_t iir = rd(DE_PIPE_IIR(pipes[i].n));
 			wr(DE_PIPE_IIR(pipes[i].n), iir);
+			if (iir & DE_PIPE_UNDERRUN)
+				underrun(&pipes[i], now);
 			if (iir & DE_PIPE_VBLANK) {
 				__atomic_store_n(&pipes[i].blank_at, now, __ATOMIC_RELAXED);
 				__atomic_add_fetch(&pipes[i].blanks, 1, __ATOMIC_RELEASE);
@@ -752,11 +774,11 @@ static void blanks_pipe(struct pipe *p, bool on)
 {
 	wr(MASTER_IRQ, 0);
 	wr(DE_PIPE_IMR(p->n), ~0u);
-	wr(DE_PIPE_IER(p->n), on ? DE_PIPE_VBLANK : 0);
+	wr(DE_PIPE_IER(p->n), on ? DE_PIPE_VBLANK | DE_PIPE_UNDERRUN : 0);
 	wr(DE_PIPE_IIR(p->n), ~0u);
 	wr(DE_PIPE_IIR(p->n), ~0u);     /* (it may hold two: Intel's advice) */
 	if (on)
-		wr(DE_PIPE_IMR(p->n), ~DE_PIPE_VBLANK);
+		wr(DE_PIPE_IMR(p->n), ~(DE_PIPE_VBLANK | DE_PIPE_UNDERRUN));
 	wr(MASTER_IRQ, MASTER_IRQ_ENABLE);
 }
 
