@@ -24,6 +24,9 @@
  * its number (seqno) in the engine's status page (HWSP) and
  * interrupts; and says what it did in the context status buffer (CSB).
  *
+ * The GT's clock is ours to ask for too (rps_update), as Linux's i915
+ * does without GuC.
+ *
  * Every object here (status page, context, ring) is a DMA memory object
  * of ours in the global GTT, cached: the GT reaches the GTT through the
  * LLC (PPAT entry 0), as the CPU does its mapping.
@@ -435,6 +438,59 @@ static bool irqs;                       /* the engine's interrupts come (engine_
 
 #define WATCHDOG_NS     5000000000ull   /* a request running this long is logged */
 
+/* ------------------------------------------------- the GT's frequency */
+
+/*
+ * The frequency the GT runs at is the one we ask for (RPNSWREQ), from
+ * RPn, the least it runs at, to RP0, the most (RP_STATE_CAP's): the
+ * firmware leaves what it booted with, on the laptop 100 MHz, where a
+ * frame of kmscube takes 25 ms (2.3 ms at RP0's 1150 MHz).
+ *
+ * Each window (RPS_WINDOW_NS) we see how much of it the engine was busy
+ * (had requests), and ask for the frequency that would have made it
+ * busy RPS_TARGET of it, as Linux's schedutil governor does for a CPU:
+ * a busy GPU rises at once, an idle one falls to RPn.  It is looked at
+ * as requests come and go (no timer: an idle GT stays where it was, and
+ * falls with the next request).
+ */
+#define RPS_WINDOW_NS   16000000ull
+#define RPS_TARGET      75              /* percent */
+
+static uint32_t rps_min, rps_max, rps_cur;      /* (in 50/3 MHz) */
+static uint64_t window_at;              /* when the window began */
+static uint64_t busy_ns, busy_since;    /* busy in it, and since when (0: idle) */
+
+static void rps_set(uint32_t f)
+{
+	f = f < rps_min ? rps_min : f > rps_max ? rps_max : f;
+	if (f != rps_cur) {
+		rps_cur = f;
+		wr(RPNSWREQ, RPNSWREQ_FREQ(f));
+	}
+}
+
+static void rps_update(uint64_t now)
+{
+	if (now - window_at < RPS_WINDOW_NS)
+		return;
+	uint64_t busy = busy_ns + (queue ? now - busy_since : 0);
+	rps_set(rps_cur * busy * 100 / (RPS_TARGET * (now - window_at)));
+	window_at = now;
+	busy_ns = 0;
+	busy_since = queue ? now : 0;
+}
+
+/* RP_STATE_CAP's are in 50 MHz, a request in 50/3 MHz (Gen 9's Core GPUs'); from RP1. */
+static void rps_init(void)
+{
+	uint32_t cap = rd(RP_STATE_CAP);
+	rps_max = (cap & 0xff) * 3;
+	rps_min = (cap >> 16 & 0xff) * 3;
+	rps_set((cap >> 8 & 0xff) * 3);
+	window_at = sys_clock();
+	syslog(LOG_INFO, "card0: GT clock: %u to %u MHz", rps_min * 50 / 3, rps_max * 50 / 3);
+}
+
 /* Write commands into c's ring (at its tail), which has room (ring_room). */
 static void emit(struct engine_ctx *c, const uint32_t *cmds, unsigned n)
 {
@@ -572,13 +628,17 @@ static long request_add(struct engine_ctx *c, struct drm_bo **bos, unsigned nbos
 		r->bos[i] = bos[i];
 		bos[i]->refs++;
 	}
+	uint64_t now = sys_clock();
+	if (!queue)
+		busy_since = now;
 	*queue_end = r;
 	queue_end = &r->next;
 	if (!unsubmitted)
 		unsubmitted = r;
 	submit();
+	rps_update(now);
 	if (!irqs)
-		engine_timer(sys_clock() + 1000000);
+		engine_timer(now + 1000000);
 	return s;
 }
 
@@ -634,7 +694,12 @@ void engine_retire(void)
 		}
 		free(r);
 	}
+	if (!queue && busy_since) {
+		busy_ns += now - busy_since;
+		busy_since = 0;
+	}
 	submit();
+	rps_update(now);
 	if (queue && queue->at && !queue->told && now > queue->at + WATCHDOG_NS) {
 		engine_state("a request has run for 5 s");
 		queue->told = true;
@@ -765,6 +830,7 @@ int engine_init(void)
 		timer_ep = -1;
 		return -ENOMEM;
 	}
+	rps_init();
 	if ((err = first_request()) < 0)
 		return err;
 	syslog(LOG_INFO, "card0: render engine: runs (execlists)");
@@ -778,6 +844,7 @@ void engine_stop(void)
 	wr(RING_MI_MODE(RCS_BASE), MASKED_ON(STOP_RING));
 	wait_for(RING_MI_MODE(RCS_BASE), MODE_IDLE, MODE_IDLE, 100);
 	wr(RING_HWS_PGA(RCS_BASE), 0);
+	rps_set(rps_min);
 	wr(FORCEWAKE_GT, MASKED_OFF(FORCEWAKE_KERNEL));
 	wr(FORCEWAKE_RENDER, MASKED_OFF(FORCEWAKE_KERNEL));
 }

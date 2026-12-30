@@ -233,6 +233,10 @@
 #define GT_IER(n)               (0x4430c + (n) * 0x10)
 #define  GT_RENDER_USER         (1u << 0)       /* (bank 0) MI_USER_INTERRUPT */
 
+#define RPNSWREQ                0xa008          /* the GT's frequency we ask for */
+#define  RPNSWREQ_FREQ(f)       ((uint32_t)(f) << 23)   /* (in 50/3 MHz) */
+#define RP_STATE_CAP            0x145998        /* (MCHBAR's) RP0, RP1, RPn: bits 0, 8, 16, in 50 MHz */
+
 #define FORCEWAKE_RENDER        0xa278          /* keep the render domain awake (masked) */
 #define FORCEWAKE_ACK_RENDER    0x0d84
 #define FORCEWAKE_GT            0xa188          /* ... the GT's common one ("blitter") */
