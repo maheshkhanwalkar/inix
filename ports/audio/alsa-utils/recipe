@@ -1,0 +1,18 @@
+# alsa-utils: ALSA's programs: aplay and arecord (playing and recording
+# WAV files), amixer and alsamixer (the card's volume, on the command
+# line and full screen), speaker-test.
+name=alsa-utils
+version=1.2.16
+comment="ALSA's utilities: aplay, amixer, alsamixer, speaker-test"
+license=GPL-2.0-or-later
+www=https://www.alsa-project.org/
+distfiles="https://www.alsa-project.org/files/pub/utils/alsa-utils-$version.tar.bz2"
+depends="audio/alsa-lib devel/ncurses"
+run_depends="audio/alsa-lib"
+
+# Not the tests of the card's quality (bat: FFTW), alsaconf (ISA
+# cards'), alsaloop and the man pages (xmlto); no udev or systemd to
+# restore the volume at boot.
+configure_args="--disable-bat --disable-alsaconf --disable-alsaloop --disable-xmlto \
+	--disable-rst2man --disable-nls --with-udev-rules-dir=no \
+	--with-systemdsystemunitdir=no --with-curses=ncursesw"

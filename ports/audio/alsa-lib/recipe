@@ -1,0 +1,32 @@
+# alsa-lib: ALSA's library (libasound), how programs play and record
+# sound on the sound card's devices (/dev/snd: drivers/hda), and its
+# configuration (the "default" device, the plug and dmix plugins, ...).
+name=alsa-lib
+version=1.2.16.1
+comment="ALSA library: the interface to the sound card"
+license=LGPL-2.1-or-later
+www=https://www.alsa-project.org/
+distfiles="https://www.alsa-project.org/files/pub/lib/alsa-lib-$version.tar.bz2"
+libraries=shared
+
+# Its configuration in /local/share/alsa, plugins (PipeWire's, later)
+# in /local/lib/alsa-lib.  No Python (the smixer modules), no topology
+# (DSP firmware's), no old symbols.
+configure_args="--disable-python --disable-topology --disable-old-symbols \
+	--disable-aload --disable-resmgr --with-versioned=no"
+
+
+# The ports' configuration directory, /local/etc/alsa/conf.d, is read
+# first, before /etc/alsa/conf.d (the system's own, which may override
+# it): in it, "default" without dmix (files/50-inix.conf).
+post_patch() {
+	sed -i "s|^\t\t\t\"/var/lib/alsa/conf.d\"|\t\t\t\"$PREFIX/etc/alsa/conf.d\"\n&|" \
+	    src/conf/alsa.conf
+	grep -q "$PREFIX/etc/alsa/conf.d" src/conf/alsa.conf
+}
+
+post_install() {
+	mkdir -p "$stagedir$PREFIX/etc/alsa/conf.d"
+	install -m 644 "$portdir/files/50-inix.conf" "$stagedir$PREFIX/etc/alsa/conf.d/"
+	rm -f "$stagedir$PREFIX/bin/aserver"   # (its server for remote PCMs: not used)
+}

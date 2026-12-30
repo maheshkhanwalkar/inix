@@ -46,6 +46,8 @@ it never becomes part of the base tree.
 | `archivers/xz` | XZ Utils: xz, unxz, xzcat and liblzma |
 | `archivers/zlib` | the zlib compression library |
 | `archivers/zstd` | Zstandard: zstd and libzstd |
+| `audio/alsa-lib` | ALSA's library, `libasound`: the sound card (`/dev/snd`), its "default" device through the plug plugin |
+| `audio/alsa-utils` | `aplay`, `arecord`, `amixer`, `alsamixer`, `speaker-test` |
 | `audio/libcanberra` | event sounds (none played yet: its null backend), for Muffin |
 | `audio/libogg` | the Ogg container, for libvorbis |
 | `audio/libvorbis` | the Vorbis audio codec, for libcanberra |

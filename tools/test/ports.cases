@@ -3,6 +3,8 @@
 
 == the ports: packages in /local, their commands in /bin
 $ ls /local/var/db/pkg | cat
+^alsa-lib$
+^alsa-utils$
 ^bash$
 ^bmake$
 ^bzip2$
@@ -484,6 +486,26 @@ $ kill %3; pkill -x muffin; wait %3 %2; sleep 2; ls /var/run/systemd/sessions | 
 $ kill %1; pkill -x dbus-daemon; wait; rm -f /tmp/gtk.log /tmp/muffin.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
+
+== ALSA (audio/alsa-lib, audio/alsa-utils): aplay, amixer, speaker-test (120 s)
+# alsa-lib on init's driver (hda, /dev/snd).  The tones are what QEMU's
+# sound card plays: a square wave, unsigned bytes at 8 kHz, mono, that
+# the plug plugin (plughw) makes the card's 48 kHz stereo; and
+# speaker-test's sine.  (Not "default": that is PipeWire's.)
+$ aplay -l
+^card 0: Intel \[HDA Intel\], device 0: QEMU 0012 Analog
+$ amixer -q sset Master 50%; amixer sget Master | grep 'Front Left:'
+^  Front Left: Playback 37 \[50%\] \[-37.00dB\] \[on\]
+$ printf '\340\340\340\340\040\040\040\040' > /tmp/sq; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do cat /tmp/sq /tmp/sq > /tmp/sq2; mv /tmp/sq2 /tmp/sq; done; wc -c < /tmp/sq
+^ *32768 *$
+$ aplay -q -D plughw:0 -t raw -f U8 -r 8000 -c 1 /tmp/sq & sleep 2
+@ audio 1000
+$ wait; echo aplay $?; rm /tmp/sq
+^aplay 0$
+$ speaker-test -D plughw:0 -t sine -f 440 -c 1 -l 1 > /tmp/st 2>&1 & sleep 1.5
+@ audio 440
+$ wait; grep -c -e 'Rate set to 48000Hz' -e '0 - Front Left' /tmp/st
+^2$
 
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
 $ pkg-config --version; pkg-config --cflags --libs zlib

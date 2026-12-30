@@ -1,7 +1,9 @@
 /*
  * <linux/types.h>, for headers written for Linux's (DRM's, contrib/drm):
  * the fixed-size integer names they use, the kernel's longs and times
- * (a futex's timeout, as GLib passes it), and the size of a long.
+ * (a futex's timeout, as GLib passes it), the size of a long, and the
+ * markings of a type for Linux's checker (sparse), which mean nothing
+ * to a compiler.
  */
 #ifndef _LINUX_TYPES_H
 #define _LINUX_TYPES_H
@@ -33,6 +35,14 @@ typedef long __kernel_time_t;
 typedef long __kernel_old_time_t;
 typedef long __kernel_off_t;
 typedef int __kernel_pid_t;
+
+/* (Values of a type not to be mixed with others': ALSA's.) */
+#ifndef __bitwise
+#define __bitwise
+#endif
+#ifndef __force
+#define __force
+#endif
 
 /* (<asm/bitsperlong.h>'s, on Linux, which its headers test.) */
 #ifndef __BITS_PER_LONG
