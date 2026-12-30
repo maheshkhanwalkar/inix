@@ -30,7 +30,15 @@
  * A thread of their own commits them (ops->sync) COMMIT_SECONDS after
  * the first, running alone, so a commit holds whole requests; so do one
  * asked for by the file system (ops->sync_due), and fsync and sync,
- * which also flush the disk's cache (bsync).
+ * which also flush the disk's cache (bsync).  A file system that can
+ * (ops->sync_prepare) has the commit thread's, fsync's and sync's go
+ * beside reads: alone only while it prepares, then writing to the disk
+ * with looking requests let in again (fs_lock's 'committing'),
+ * modifying ones not.
+ * A commit that writes the journal, flushes the disk's cache, writes
+ * the blocks in place and flushes again takes a good part of a second
+ * on a real disk; a program reading meanwhile (a sound file, as it
+ * plays) is not stopped for it.
  */
 #include <errno.h>
 #include <sys/epoll.h>
@@ -87,6 +95,7 @@ static struct {
 	pthread_cond_t cv;
 	int readers;                    /* requests running together */
 	bool writer;                    /* one running alone */
+	bool committing;                /* a commit, beside readers (no writer) */
 	int writers_waiting;
 } fs_lock = { .m = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 
@@ -95,12 +104,13 @@ static void rw_enter(bool alone)
 	pthread_mutex_lock(&fs_lock.m);
 	if (alone) {
 		fs_lock.writers_waiting++;
-		while (fs_lock.writer || fs_lock.readers)
+		while (fs_lock.writer || fs_lock.readers || fs_lock.committing)
 			pthread_cond_wait(&fs_lock.cv, &fs_lock.m);
 		fs_lock.writers_waiting--;
 		fs_lock.writer = true;
 	} else {
-		while (fs_lock.writer || fs_lock.writers_waiting)
+		/* (A writer waiting goes first, but not while a commit holds it up too.) */
+		while (fs_lock.writer || (fs_lock.writers_waiting && !fs_lock.committing))
 			pthread_cond_wait(&fs_lock.cv, &fs_lock.m);
 		fs_lock.readers++;
 	}
@@ -114,6 +124,24 @@ static void rw_exit(bool alone)
 		fs_lock.writer = false;
 	if (alone || --fs_lock.readers == 0)
 		pthread_cond_broadcast(&fs_lock.cv);
+	pthread_mutex_unlock(&fs_lock.m);
+}
+
+/* Running alone, let readers in again, but no writer, until rw_commit_exit. */
+static void rw_commit_enter(void)
+{
+	pthread_mutex_lock(&fs_lock.m);
+	fs_lock.writer = false;
+	fs_lock.committing = true;
+	pthread_cond_broadcast(&fs_lock.cv);
+	pthread_mutex_unlock(&fs_lock.m);
+}
+
+static void rw_commit_exit(void)
+{
+	pthread_mutex_lock(&fs_lock.m);
+	fs_lock.committing = false;
+	pthread_cond_broadcast(&fs_lock.cv);
 	pthread_mutex_unlock(&fs_lock.m);
 }
 
@@ -141,9 +169,41 @@ static int commit_now(void)
 	if (!ops->sync)
 		return 0;
 	set_dirty(false);
-	int r = ops->sync();
+	int r = ops->sync_prepare ? ops->sync_prepare() : 0;
+	if (r == 0)
+		r = ops->sync();
 	if (r < 0)
 		set_dirty(true);        /* (try again later) */
+	return r;
+}
+
+static int sync_all(void);
+
+/*
+ * A commit (and with 'all', the disk's cache flushed too: fsync, sync),
+ * entered alone and leaving fs_lock: prepared alone, then written
+ * beside readers, if the file system can (ops->sync_prepare).
+ */
+static int commit_beside_readers(bool all)
+{
+	if (!ops->sync || !ops->sync_prepare || !ops->concurrent) {
+		int r = all ? sync_all() : commit_now();
+		rw_exit(true);
+		return r;
+	}
+	set_dirty(false);
+	int r = ops->sync_prepare();
+	if (r < 0) {
+		set_dirty(true);
+		rw_exit(true);
+		return r;
+	}
+	rw_commit_enter();
+	if ((r = ops->sync()) < 0)
+		set_dirty(true);
+	else if (all)
+		r = bsync();
+	rw_commit_exit();
 	return r;
 }
 
@@ -186,8 +246,11 @@ static void committer(void *arg)
 		pthread_mutex_lock(&commit.m);
 		bool dirty = commit.dirty;
 		pthread_mutex_unlock(&commit.m);
-		int r = dirty ? commit_now() : 0;
-		rw_exit(true);
+		int r = 0;
+		if (dirty)
+			r = commit_beside_readers(false);
+		else
+			rw_exit(true);
 		if (r < 0)
 			fprintf(stderr, "fs: commit: %s\n", strerror(-r));
 	}
@@ -1054,6 +1117,15 @@ static void add_worker(void)
 	}
 }
 
+/* fsync (of an open file), or the VFS's sync, of a file system that commits beside readers. */
+static bool is_sync(const struct ipc_msg *req)
+{
+	struct open_file f;
+	return ops->sync_prepare && IPC_LABEL(req->tag) == FILE_SYNC &&
+	       !(req->tag & IPC_TAG_HANDLE) &&
+	       (req->badge == BADGE_SERVICE || file_get(req->badge, &f, false));
+}
+
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
 	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE && !ops->request)
@@ -1069,8 +1141,14 @@ static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 	 */
 	if (alone && ops->concurrent && IPC_LABEL(req->tag) != IPC_LABEL_NOTIFY)
 		released();
-	long r = serve(req, buf, reply);
-	rw_exit(alone);
+	long r;
+	if (alone && is_sync(req)) {
+		/* (A program's fsync, say a settings file saved, holds no reads up.) */
+		r = commit_beside_readers(true);
+	} else {
+		r = serve(req, buf, reply);
+		rw_exit(alone);
+	}
 	if (ops->concurrent)
 		__atomic_add_fetch(&idle, 1, __ATOMIC_SEQ_CST);
 	return r;

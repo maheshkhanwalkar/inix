@@ -13,9 +13,11 @@
  * a thread wanting the same block waits for it rather than reading it
  * again, and those wanting others are not held up by the read.  Writing
  * a dirty buffer out to reuse it is done with the lock held, which only
- * happens without a journal (whose dirty blocks stay) and is rare.
- * What a buffer holds is the file system's to keep consistent: only
- * modifying requests change blocks, and they run alone.
+ * happens without a journal (whose dirty blocks stay) and is rare;
+ * bflush writes without it, each buffer held meanwhile, so that readers
+ * go on beside a commit (see <inix/fs.h>, sync_prepare).  What a buffer
+ * holds is the file system's to keep consistent: only modifying
+ * requests change blocks, and they run alone.
  *
  * File data has a cache of its own (below), so that a big file read
  * again and again (the compiler, at each run) comes from memory.
@@ -757,18 +759,31 @@ int bdirect_io(uint64_t off, void *buf, size_t len, bool write)
 	return 0;
 }
 
-/* (Called by modifying requests and commits, which run alone.) */
+/*
+ * Write every dirty buffer.  (By modifying requests and commits, which
+ * no modifying request runs beside: readers may.)  Each is held while
+ * it is written without the lock, so that it stays that block; 'all'
+ * only ever grows at its head, so the walk goes on from it.
+ */
 int bflush(void)
 {
 	int err = 0;
 
 	pthread_mutex_lock(&cache_lock);
 	for (struct buf *b = all; b; b = b->anext) {
-		if (b->dirty) {
-			int r = write_buf(b);
-			if (r < 0)
-				err = r;
-		}
+		if (!b->dirty)
+			continue;
+		if (b->refs++ == 0)
+			lru_remove(b);
+		pthread_mutex_unlock(&cache_lock);
+		int r = bdev_write(dev, b->blkno * spb, spb, b->data);
+		pthread_mutex_lock(&cache_lock);
+		if (r == 0)
+			b->dirty = false;
+		else
+			err = r;
+		if (--b->refs == 0)
+			lru_append(b);
 	}
 	pthread_mutex_unlock(&cache_lock);
 	return err;

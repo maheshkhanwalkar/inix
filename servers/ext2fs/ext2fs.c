@@ -105,7 +105,7 @@ int damaged(const char *fmt, ...)
 	return -EIO;
 }
 
-static int e_sync(void);
+static int e_commit(void);
 static void e_put(struct fs_node *n);
 
 /*
@@ -119,7 +119,7 @@ static void e_put(struct fs_node *n);
 
 static int make_room(void)
 {
-	return blocks_freed() && free_blocks_count() < LOW_SPACE ? e_sync() : 0;
+	return blocks_freed() && free_blocks_count() < LOW_SPACE ? e_commit() : 0;
 }
 
 /* ------------------------------------------------------------- paths */
@@ -676,13 +676,28 @@ static int e_statfs(struct statvfs *sv)
 	return 0;
 }
 
-/* Write back what changed: through the journal, if there is one. */
+/*
+ * A commit: first what changes in memory (the blocks freed by this
+ * transaction released, the group descriptors and superblock into their
+ * blocks), alone; then (e_sync) the blocks written, through the journal
+ * if there is one, which changes nothing a reader looks at, so readers
+ * may go on meanwhile (libfs).
+ */
+static int e_sync_prepare(void)
+{
+	return groups_write();
+}
+
 static int e_sync(void)
 {
-	int r = groups_write();
-	if (r < 0)
-		return r;
 	return journaling ? journal_commit() : bflush();
+}
+
+/* Both, from within a request or at mount (alone). */
+static int e_commit(void)
+{
+	int r = e_sync_prepare();
+	return r < 0 ? r : e_sync();
 }
 
 /* A transaction about to outgrow the journal is committed at once. */
@@ -803,7 +818,7 @@ static int make_writable(void)
 	sb.mnt_count++;
 	if ((r = super_write()) < 0 || (r = bflush()) < 0 || (r = bdev_sync(&dev)) < 0)
 		return r;
-	if (sb.last_orphan && ((r = orphans()) < 0 || (r = e_sync()) < 0))
+	if (sb.last_orphan && ((r = orphans()) < 0 || (r = e_commit()) < 0))
 		return r;
 	return 0;
 }
@@ -922,7 +937,7 @@ static struct fs_ops ext2fs_ops = {
 	.create = e_create, .mkdir = e_mkdir, .unlink = e_unlink, .rmdir = e_rmdir,
 	.rename = e_rename, .symlink = e_symlink, .link = e_link, .statfs = e_statfs,
 	.chmod = e_chmod, .chown = e_chown, .utimes = e_utimes, .sync = e_sync,
-	.sync_due = e_sync_due, .unmount = e_unmount,
+	.sync_prepare = e_sync_prepare, .sync_due = e_sync_due, .unmount = e_unmount,
 };
 
 int main(int argc, char **argv)
@@ -954,7 +969,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "ext2fs: %s: cannot be written\n", device);
 			return 1;
 		}
-		if ((r = e_unmount()) < 0 || (r = e_sync()) < 0 || (r = bsync()) < 0) {
+		if ((r = e_unmount()) < 0 || (r = e_commit()) < 0 || (r = bsync()) < 0) {
 			fprintf(stderr, "ext2fs: %s: %s\n", device, strerror(-r));
 			return 1;
 		}
@@ -976,6 +991,7 @@ int main(int argc, char **argv)
 		ext2fs_ops.chown = NULL;
 		ext2fs_ops.utimes = NULL;
 		ext2fs_ops.sync = NULL;
+		ext2fs_ops.sync_prepare = NULL;
 		ext2fs_ops.sync_due = NULL;
 		ext2fs_ops.unmount = NULL;
 	}

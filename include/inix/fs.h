@@ -102,6 +102,16 @@ struct fs_ops {
 	 * only, as on other systems.
 	 */
 	int (*sync)(void);
+	/*
+	 * Optional, with 'concurrent': the part of a commit that changes
+	 * what the looking requests see (tables in memory, blocks in the
+	 * cache), called first, alone.  Then the commit libfs makes on its
+	 * own, a few seconds after a change, calls sync beside looking
+	 * requests (never beside a modifying one), so that its writes to the
+	 * disk, and their waits for it, do not hold reads up.  sync must
+	 * then change nothing they look at.
+	 */
+	int (*sync_prepare)(void);
 	/* Optional: is a commit due now, after a modifying request? (a journal filling up) */
 	bool (*sync_due)(void);
 	/*
