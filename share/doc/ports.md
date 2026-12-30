@@ -46,11 +46,15 @@ it never becomes part of the base tree.
 | `archivers/xz` | XZ Utils: xz, unxz, xzcat and liblzma |
 | `archivers/zlib` | the zlib compression library |
 | `archivers/zstd` | Zstandard: zstd and libzstd |
-| `audio/alsa-lib` | ALSA's library, `libasound`: the sound card (`/dev/snd`), its "default" device through the plug plugin |
+| `audio/alsa-lib` | ALSA's library, `libasound`: the sound card (`/dev/snd`); its "default" device is PipeWire's when that is installed, else the card through the plug plugin |
 | `audio/alsa-utils` | `aplay`, `arecord`, `amixer`, `alsamixer`, `speaker-test` |
 | `audio/libcanberra` | event sounds (none played yet: its null backend), for Muffin |
 | `audio/libogg` | the Ogg container, for libvorbis |
+| `audio/libpulse` | PulseAudio's client library and `pactl`, `pacat`, `paplay`, for PipeWire's `pipewire-pulse` |
+| `audio/libsndfile` | reading and writing sound files (WAV, AIFF, ...), for libpulse |
 | `audio/libvorbis` | the Vorbis audio codec, for libcanberra |
+| `audio/pipewire` | the sound server: `pipewire`, `pipewire-pulse` (PulseAudio's clients), `pw-cli`, `pw-top`; ALSA's "default" device through it |
+| `audio/wireplumber` | PipeWire's session manager: finds the cards (libudev) and makes their sinks; `wpctl` |
 | `databases/sqlite` | SQLite and its shell |
 | `devel/bmake` | NetBSD's make |
 | `devel/dbus` | D-Bus: `dbus-daemon`, the desktop's message bus, and libdbus |
@@ -91,7 +95,7 @@ it never becomes part of the base tree.
 | `graphics/png` | libpng |
 | `graphics/wayland` | Wayland's libraries and wayland-scanner |
 | `graphics/wayland-protocols` | Wayland's protocols beyond the core one |
-| `lang/lua` | Lua |
+| `lang/lua` | Lua (and `liblua`, for WirePlumber) |
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
@@ -198,6 +202,20 @@ Its clients find it as `wayland-0`, in the session's runtime directory
 (`XDG_RUNTIME_DIR=/var/run/user/0`), and X programs as `DISPLAY=:0`, the
 Xwayland it starts.  It draws with desktop OpenGL (Mesa); until
 Cinnamon runs on it, windows are shown on black.
+
+Sound: with `audio/alsa-utils` alone, programs play to the card itself
+(`aplay -D plughw:0`), one at a time.  PipeWire mixes them; it,
+WirePlumber, and pipewire-pulse for PulseAudio's clients, run as the
+user, on a session bus:
+
+    $ export XDG_RUNTIME_DIR=/tmp/xdg; mkdir -p -m 700 $XDG_RUNTIME_DIR
+    $ eval $(dbus-launch --sh-syntax)
+    $ pipewire & wireplumber & pipewire-pulse &
+    $ wpctl status                   # the card's sink, the streams
+    $ aplay sound.wav                # ALSA's "default" is PipeWire now
+
+PipeWire runs without real-time priority (Inix has none) and without
+inotify: a card is found when WirePlumber starts, not when plugged in.
 
 ## 9.4. Ports on the disk image
 

@@ -1,0 +1,15 @@
+SPA's tests (each header compiled, as C++) only with -Dtests, as the
+rest of the tests are: without them, no C++ (libc++) is needed.
+
+--- a/spa/meson.build	2026-12-30 16:28:11.751385411 -0500
++++ b/spa/meson.build	2026-12-30 16:28:11.758177342 -0500
+@@ -162,6 +162,8 @@
+ endif
+ 
+ subdir('tools')
+-subdir('tests')
++if get_option('tests').allowed()
++  subdir('tests')
++endif
+ subdir('examples')
+ subdir('lib')

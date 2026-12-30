@@ -1,0 +1,20 @@
+# WirePlumber: PipeWire's session manager.  It finds the sound cards
+# (through libudev) and makes their devices, chooses each card's
+# profile and the default output, links each program's stream to it,
+# and keeps the volumes, by its Lua scripts and its configuration.
+name=wireplumber
+version=0.5.21
+comment="Session and policy manager for PipeWire"
+license=MIT
+www=https://pipewire.pages.freedesktop.org/wireplumber/
+distfiles="https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/$version/wireplumber-$version.tar.bz2"
+style=meson
+depends="audio/pipewire devel/glib lang/lua"
+run_depends="audio/pipewire devel/glib"
+libraries=shared
+
+# The system's Lua (lang/lua), not one it would fetch; no systemd or
+# elogind, GObject introspection, documentation or tests.
+meson_args="-Dsystem-lua=true -Dsystem-lua-version=5.4 -Delogind=disabled \
+	-Dsystemd=disabled -Dsystemd-system-service=false -Dsystemd-user-service=false \
+	-Dintrospection=disabled -Ddoc=disabled -Dtests=false -Ddbus-tests=false"

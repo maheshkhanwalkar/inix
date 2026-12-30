@@ -1,0 +1,14 @@
+Inix: no <linux/ethtool.h> (network clocks' timestamps, PTP), which the
+code using it already does without (ETHTOOL_GET_TS_INFO).
+
+--- a/spa/plugins/support/node-driver.c	2026-12-30 16:27:47.705452889 -0500
++++ b/spa/plugins/support/node-driver.c	2026-12-30 16:27:47.712479454 -0500
+@@ -8,7 +8,7 @@
+ #include <string.h>
+ #include <stdio.h>
+ #include <fcntl.h>
+-#ifdef __linux__
++#if defined(__linux__) && __has_include(<linux/ethtool.h>)
+ #include <linux/ethtool.h>
+ #include <linux/sockios.h>
+ #endif

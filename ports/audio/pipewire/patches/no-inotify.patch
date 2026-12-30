@@ -1,0 +1,21 @@
+Inix has no inotify (ENOSYS): the ALSA monitor goes on without it, the
+cards as it finds them, rather than finding none.
+
+--- a/spa/plugins/alsa/alsa-udev.c	2026-12-30 16:36:24.543315263 -0500
++++ b/spa/plugins/alsa/alsa-udev.c	2026-12-30 16:36:24.548995260 -0500
+@@ -866,8 +866,14 @@
+ 	if (this->notify.fd != -1)
+ 		return 0;
+ 
+-	if ((notify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK)) < 0)
++	if ((notify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK)) < 0) {
++		/* (None: the cards are as they are found, without changes of access.) */
++		if (errno == ENOSYS) {
++			spa_log_info(this->log, "no inotify: changes in /dev/snd go unseen");
++			return 0;
++		}
+ 		return -errno;
++	}
+ 
+ 	res = inotify_add_watch(notify_fd, "/dev/snd",
+ 			IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVE_SELF);

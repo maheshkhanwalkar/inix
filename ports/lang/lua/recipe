@@ -8,14 +8,31 @@ distfiles="https://www.lua.org/ftp/lua-$version.tar.gz"
 style=make
 make_target=posix
 
-# (Lua's makefiles take the tools on the command line.)
-make_args="CC='$CC -std=gnu99' AR='$AR rcu' RANLIB=$RANLIB MYCFLAGS='$CFLAGS'"
+# (Lua's makefiles take the tools on the command line.)  Position
+# independent, as the shared libraries that embed it need it
+# (WirePlumber's).
+make_args="CC='$CC -std=gnu99' AR='$AR rcu' RANLIB=$RANLIB MYCFLAGS='$CFLAGS -fPIC'"
 
 do_build() {
 	eval "$MAKE -j$JOBS $make_args posix"
 }
 
+# With a pkg-config file, lua.pc (and lua5.4.pc), as Linux's
+# distributions have them: Lua's own makefile makes none.
 do_install() {
 	eval "$MAKE $make_args INSTALL_TOP=$stagedir$PREFIX \
 		INSTALL_MAN=$stagedir$PREFIX/share/man/man1 install"
+	mkdir -p "$stagedir$PREFIX/lib/pkgconfig"
+	cat > "$stagedir$PREFIX/lib/pkgconfig/lua.pc" <<-PC
+	prefix=$PREFIX
+	libdir=\${prefix}/lib
+	includedir=\${prefix}/include
+
+	Name: Lua
+	Description: An embeddable scripting language
+	Version: $version
+	Libs: -L\${libdir} -llua -lm
+	Cflags: -I\${includedir}
+	PC
+	ln -s lua.pc "$stagedir$PREFIX/lib/pkgconfig/lua5.4.pc"
 }

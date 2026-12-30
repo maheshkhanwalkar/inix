@@ -1,0 +1,50 @@
+# PipeWire: the sound server.  It plays every program's sound, mixed,
+# on the card (through alsa-lib), at a latency of its choosing.  Its
+# clients speak its own protocol (libpipewire), PulseAudio's
+# (pipewire-pulse, for libpulse's programs: the desktop's) or ALSA's
+# (its plugin, which "default" names once it is installed).  Its
+# session manager, which decides what plays where, is WirePlumber's
+# (audio/wireplumber).
+name=pipewire
+version=1.6.12
+comment="Multimedia server: sound mixed for every program, PulseAudio's server too"
+license="MIT AND LGPL-2.1-or-later"
+www=https://pipewire.org/
+distfiles="https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/$version/pipewire-$version.tar.gz"
+style=meson
+depends="audio/alsa-lib devel/dbus"
+run_depends="audio/alsa-lib devel/dbus"
+libraries=shared
+
+# Sound only: no video (V4L2, libcamera, Vulkan), Bluetooth, JACK,
+# GStreamer, network audio (ROC, RAOP, AVB, Avahi), filters wanting
+# other libraries (WebRTC's echo cancelling, LV2, FFTW, ...), systemd,
+# SELinux or Flatpak.  Its sound cards are found through the system's
+# libudev (lib/libudev).  Not the session manager it would fetch and
+# build (WirePlumber: a port of its own).
+meson_args="-Dexamples=disabled -Dtests=disabled -Dman=disabled -Ddocdir= \
+	-Dsession-managers=[] -Dalsa=enabled -Dpipewire-alsa=enabled -Dudev=enabled \
+	-Ddbus=enabled -Daudiomixer=enabled -Daudioconvert=enabled -Dcontrol=enabled \
+	-Daudiotestsrc=enabled -Dsupport=enabled \
+	-Dgstreamer=disabled -Dgstreamer-device-provider=disabled -Dlibsystemd=disabled \
+	-Dlogind=disabled -Dsystemd-system-service=disabled -Dsystemd-user-service=disabled \
+	-Dselinux=disabled -Dpipewire-jack=disabled -Dpipewire-v4l2=disabled -Djack=disabled \
+	-Dbluez5=disabled -Dv4l2=disabled -Dlibcamera=disabled -Dvulkan=disabled \
+	-Dvideoconvert=disabled -Dvideotestsrc=disabled -Dpw-cat=disabled -Dsndfile=disabled \
+	-Dlibmysofa=disabled -Dlibpulse=disabled -Droc=disabled -Davahi=disabled \
+	-Decho-cancel-webrtc=disabled -Dlibusb=disabled -Draop=disabled -Dlv2=disabled \
+	-Dx11=disabled -Dx11-xfixes=disabled -Dlibcanberra=disabled -Dreadline=disabled \
+	-Dgsettings=disabled -Dgsettings-pulse-schema=disabled -Dcompress-offload=disabled \
+	-Dopus=disabled -Dlibffado=disabled -Dsnap=disabled -Debur128=disabled \
+	-Dfftw=disabled -Donnxruntime=disabled -Davb=disabled -Dflatpak=disabled \
+	-Dffmpeg=disabled -Devl=disabled -Dlegacy-rtkit=false -Drlimits-install=false \
+	-Dudevrulesdir=$PREFIX/lib/udev/rules.d"
+
+# ALSA's "default" is PipeWire's (as Linux's distributions make it), by
+# its files in alsa-lib's configuration directory (audio/alsa-lib).
+post_install() {
+	mkdir -p "$stagedir$PREFIX/etc/alsa/conf.d"
+	for f in 50-pipewire.conf 99-pipewire-default.conf; do
+		ln -s "../../../share/alsa/alsa.conf.d/$f" "$stagedir$PREFIX/etc/alsa/conf.d/$f"
+	done
+}

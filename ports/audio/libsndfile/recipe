@@ -1,0 +1,15 @@
+# libsndfile: reading and writing sound files (WAV, AIFF, AU, ...), for
+# PulseAudio's paplay and pacat (audio/libpulse).
+name=libsndfile
+version=1.2.2
+comment="Library for reading and writing sound files"
+license=LGPL-2.1-or-later
+www=https://libsndfile.github.io/libsndfile/
+distfiles="https://github.com/libsndfile/libsndfile/releases/download/$version/libsndfile-$version.tar.xz"
+libraries=shared
+
+# The formats it reads itself: not those of other libraries (FLAC, Ogg
+# Vorbis and Opus, MP3), nor its programs' (sndfile-play: ALSA's) or
+# SQLite's (its regression tests).
+configure_args="--disable-external-libs --disable-mpeg --disable-alsa --disable-sqlite \
+	--disable-full-suite"

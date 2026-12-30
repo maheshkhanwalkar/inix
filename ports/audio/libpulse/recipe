@@ -1,0 +1,46 @@
+# libpulse: PulseAudio's client library, which the desktop's programs
+# play and set volumes with (libcanberra's event sounds, Cinnamon's
+# sound settings and applet), and pactl, paplay and pacat.  Its server
+# is PipeWire's (pipewire-pulse, audio/pipewire): PulseAudio's own is
+# not built.
+name=libpulse
+version=17.0
+comment="PulseAudio's client library and tools (pactl, paplay)"
+license=LGPL-2.1-or-later
+www=https://www.freedesktop.org/wiki/Software/PulseAudio/
+distfiles="https://www.freedesktop.org/software/pulseaudio/releases/pulseaudio-$version.tar.xz"
+wrksrc=pulseaudio-$version
+style=meson
+depends="audio/libsndfile devel/glib"
+run_depends="audio/libsndfile devel/glib"
+libraries=shared
+
+# The client alone, with GLib's main loop (libpulse-mainloop-glib).  No
+# D-Bus (it finds its server by XDG_RUNTIME_DIR), X11 (the server's
+# address as a root window property), or anything of the server's.
+# (Its one version script names the symbols of all its libraries, each
+# of which has some: lld wants to be told that will do.)
+meson_args="-Dc_link_args=-Wl,--undefined-version -Ddaemon=false -Dclient=true -Ddoxygen=false -Dgcov=false -Dman=false \
+	-Dtests=false -Ddatabase=simple -Dglib=enabled -Ddbus=disabled -Dx11=disabled \
+	-Dalsa=disabled -Dasyncns=disabled -Davahi=disabled -Dbluez5=disabled \
+	-Dbluez5-gstreamer=disabled -Dbluez5-native-headset=false -Dbluez5-ofono-headset=false \
+	-Dconsolekit=disabled -Delogind=disabled -Dfftw=disabled -Dgsettings=disabled \
+	-Dgstreamer=disabled -Dgtk=disabled -Dhal-compat=false -Djack=disabled \
+	-Dlirc=disabled -Dopenssl=disabled -Dorc=disabled -Doss-output=disabled \
+	-Dsamplerate=disabled -Dsoxr=disabled -Dspeex=disabled -Dsystemd=disabled \
+	-Dtcpwrap=disabled -Dudev=disabled -Dvalgrind=disabled -Dadrian-aec=false \
+	-Dwebrtc-aec=disabled -Dbashcompletiondir=no -Dzshcompletiondir=no"
+
+# libpulsecommon, libpulse's own, is in lib/pulseaudio, where libpulse's
+# run path (/local/lib/pulseaudio) finds it, installed: but not in the
+# SDK, where a program the build runs (cinnamon-desktop's introspection,
+# in the runner VM) has only its lib.  A link to it there does for both.
+# The .pc files name it for linking libpulse statically, which the ports'
+# pkg-config always asks for (--static): clients would need it
+# themselves, a library private to libpulse.  libpulse is shared only,
+# so the line goes.
+post_install() {
+	ln -s pulseaudio/libpulsecommon-$version.so "$stagedir$PREFIX/lib/libpulsecommon-$version.so"
+	sed -i '/^Libs.private:.*pulsecommon/d' "$stagedir$PREFIX"/lib/pkgconfig/libpulse*.pc
+	! grep -q pulsecommon "$stagedir$PREFIX"/lib/pkgconfig/libpulse*.pc
+}
