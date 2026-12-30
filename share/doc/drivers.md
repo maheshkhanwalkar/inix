@@ -576,10 +576,41 @@ firmware's OpRegion (`PCI_VBT`):
   firmware's framebuffer again, where the console drew before it had
   the card.
 
+**Drawing.**  The GPU's render engine runs Mesa's iris through Linux's
+i915 requests (`gem.c`, `vm.c`, `exec.c`, `engine.c`).  Buffers are
+DMA memory objects, mapped cached for the CPU (the GPU snoops its
+caches) and uncached for the GPU once shown (the display does not
+snoop); each context has an address space (a PPGTT of four levels),
+shared or its own, where iris puts its buffers itself.  Batches run by
+execlists, a context's requests at a time, each writing its number in
+the engine's status page as it ends, with an interrupt; a buffer, a
+context and its address space stay while a request uses them, and a
+page flip waits for what the GPU draws in the buffer.  The GT's clock
+follows its work (from 300 MHz up to its most, aiming at 75% busy),
+and the GT sleeps when idle (RC6: forcewake is held only while the
+engine has requests, as Linux's i915 parks it).  A request that runs
+for 5 s has hung: the engine is reset (Linux's reset of one engine on
+Gen 8 and 9) and set up again, and the context whose request hung is
+banned (EXECBUFFER2 says EIO, GET_RESET_STATS why; iris makes
+another); the others' requests run on.  `gputest` (`bo`, `exec`,
+`hang`, `show`) tries all this without Mesa.
+
+**The display's power.**  Power well 2 (the pipes but A, the DDIs but
+A, and their AUX channels) is on only while an HDMI or DisplayPort
+output is lit, or its AUX used (`power.c`).  The display's C states
+(DC5, DC6), in which even the panel's pipe loses its power, its
+registers kept by the display's own controller (the DMC), are allowed
+when nothing needs them off (power well 2, AUX A, a mode set, the GT
+awake), 100 ms after the last lets go.  The DMC's program is Intel's,
+from the `graphics/i915-firmware` port; without it there are no DC
+states.  The hardware enters them only when the display does nothing,
+which with the panel lit needs the panel to refresh itself (PSR).
+
 `i915 -i` says what the GPU is and what is on the display (the stolen
 memory, the pipes, the plane's format, tiling, stride and surface, the
-display buffer's parts, the panel's power and backlight, its DPCD and
-EDID, and the VBT's ports), writing nothing; `i915 -m dir` starts the
+display buffer's parts, the panel's power and backlight, the power
+wells, the GT's time in RC6, the DC states entered, the panel's DPCD
+and EDID, and the VBT's ports), writing nothing; `i915 -m dir` starts the
 driver by hand and mounts it.  What differs between generations
 (registers, the GTT's entries, the planes) is to be a row of its table
 of platforms, not code apart; QEMU has no Intel GPU, so each
@@ -588,7 +619,8 @@ laptop's UHD Graphics 620, with an HDMI monitor, and a DisplayPort
 one on its USB-C port).  Not yet: the panel's other refresh rates
 (which need its link set again), DisplayPort's dual mode (HDMI through
 a passive adapter), MST, audio, raising the display's clock (CDCLK)
-for modes above 300 MHz, and the GPU's engines (3D, Mesa's iris).
+for modes above 300 MHz, the panel's self-refresh (PSR) and turning
+it off (DPMS), and the GPU's other engines (video, copy).
 
 ## 17.10. Writing a driver
 

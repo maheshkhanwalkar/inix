@@ -57,9 +57,10 @@ it never becomes part of the base tree.
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
+| `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
-| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL and GBM, drawn by the host's GPU (virgl) |
+| `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL and GBM, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `lang/lua` | Lua |
 | `lang/onetrue-awk` | the One True AWK |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
