@@ -5,13 +5,21 @@
  *   Master Playback Volume  the outputs' volume amplifiers, left and
  *                           right (with their dB scale, as TLV data)
  *   Master Playback Switch  ... on or muted
+ *   Speaker Playback Switch, Headphone ..., Line Out ...
+ *                           each output's pin driven or not
  *   Headphone Jack, ...     whether something is plugged in (read only),
  *                           one for each output's jack that can tell
+ *   Speaker Phantom Jack, ...  the others' (always plugged in)
  *
  * Every output plays the same: a speaker is switched off while
  * headphones are plugged in (as Linux's generic driver does: its
  * "auto-mute").  A program that subscribes is told of changes (an
  * element's value: a write, a jack) as events it reads.
+ *
+ * The names are Linux's, which PipeWire's card profiles look for: a
+ * port for each output it finds a switch or jack of, and available
+ * unless its jack says it is unplugged.  (With only a headphone jack,
+ * unplugged, there would be no output at all.)
  */
 #include <errno.h>
 #include <stdio.h>
@@ -28,10 +36,10 @@
 #include <sound/tlv.h>
 #include "hda.h"
 
-#define MAX_ELEMS  (2 + MAX_CODECS)
+#define MAX_ELEMS  (2 + 4 * MAX_PATHS)    /* (two codecs' outputs: a switch and a jack each) */
 #define MAX_EVENTS 32
 
-enum { EL_VOLUME, EL_SWITCH, EL_JACK };
+enum { EL_VOLUME, EL_SWITCH, EL_OUT, EL_JACK, EL_PHANTOM };
 
 struct elem {
 	struct snd_ctl_elem_id id;
@@ -41,7 +49,7 @@ struct elem {
 	unsigned count;                 /* values */
 	long min, max;
 	long value[2];
-	struct codec *c;                /* (a jack's) */
+	struct codec *c;                /* (an output's, a jack's) */
 	struct path *p;
 	int db_min, db_step;            /* (the volume's: 0.01 dB) */
 };
@@ -157,18 +165,21 @@ static void apply_volume(void)
 	}
 }
 
-/* Speakers (and line outs) off while headphones are plugged in. */
-static void auto_mute(void)
+/*
+ * Each output's pin, driven if its switch is on, unless it is a speaker
+ * (or line out) and headphones are plugged in.
+ */
+static void apply_pins(void)
 {
 	bool hp = false;
 	for (unsigned i = 0; i < nelems; i++)
 		if (elems[i].kind == EL_JACK && codec_pin_device(elems[i].c, elems[i].p) == DEV_HP_OUT)
 			hp |= elems[i].p->present;
-	for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
-		struct codec *c = &h->codecs[cad];
-		for (unsigned i = 0; c->afg && i < c->nout; i++)
-			if (codec_pin_device(c, &c->out[i]) != DEV_HP_OUT)
-				codec_pin_out(h, c, &c->out[i], !hp);
+	for (unsigned i = 0; i < nelems; i++) {
+		struct elem *e = &elems[i];
+		if (e->kind == EL_OUT)
+			codec_pin_out(h, e->c, e->p, e->value[0] &&
+			    !(hp && codec_pin_device(e->c, e->p) != DEV_HP_OUT));
 	}
 }
 
@@ -220,17 +231,34 @@ void ctl_unsol(unsigned cad, uint32_t resp)
 	bool was = e->p->present;
 	if (codec_jack_sense(h, e->c, e->p) != was) {
 		e->value[0] = e->p->present;
-		auto_mute();
+		apply_pins();
 		event(e, SNDRV_CTL_EVENT_MASK_VALUE);
 	}
 }
 
 /* ----------------------------------------------------------- setup */
 
-static const char *jack_name(unsigned dev)
+/* An output's name, as Linux has it (and its elements': "Speaker Playback Switch"). */
+static const char *out_name(unsigned dev)
 {
-	return dev == DEV_HP_OUT ? "Headphone Jack" : dev == DEV_SPEAKER ? "Speaker Jack" :
-	       "Line Out Jack";
+	return dev == DEV_HP_OUT ? "Headphone" : dev == DEV_SPEAKER ? "Speaker" : "Line Out";
+}
+
+/* A switch, or a jack, of one value: on. */
+static struct elem *add_bool(snd_ctl_elem_iface_t iface, const char *name, const char *what,
+			     int kind, unsigned access, struct codec *c, struct path *p)
+{
+	char full[sizeof(((struct snd_ctl_elem_id *)0)->name)];
+	snprintf(full, sizeof(full), "%s %s", name, what);
+	struct elem *e = add(iface, full, kind);
+	e->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
+	e->access = access;
+	e->count = 1;
+	e->max = 1;
+	e->value[0] = 1;
+	e->c = c;
+	e->p = p;
+	return e;
 }
 
 int ctl_init(struct hda *hda)
@@ -272,23 +300,27 @@ int ctl_init(struct hda *hda)
 	apply_volume();
 	for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
 		struct codec *c = &h->codecs[cad];
+		for (unsigned i = 0; c->afg && i < c->nout && nelems < MAX_ELEMS; i++)
+			add_bool(SNDRV_CTL_ELEM_IFACE_MIXER, out_name(codec_pin_device(c, &c->out[i])),
+			    "Playback Switch", EL_OUT, SNDRV_CTL_ELEM_ACCESS_READWRITE, c, &c->out[i]);
+	}
+	for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
+		struct codec *c = &h->codecs[cad];
 		for (unsigned i = 0; c->afg && i < c->nout && nelems < MAX_ELEMS; i++) {
 			struct path *p = &c->out[i];
-			if (!p->jack)
+			const char *name = out_name(codec_pin_device(c, p));
+			if (!p->jack) {
+				add_bool(SNDRV_CTL_ELEM_IFACE_CARD, name, "Phantom Jack", EL_PHANTOM,
+				    SNDRV_CTL_ELEM_ACCESS_READ, c, p);
 				continue;
-			struct elem *e = add(SNDRV_CTL_ELEM_IFACE_CARD,
-					     jack_name(codec_pin_device(c, p)), EL_JACK);
-			e->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
-			e->access = SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE;
-			e->count = 1;
-			e->max = 1;
-			e->c = c;
-			e->p = p;
+			}
+			struct elem *e = add_bool(SNDRV_CTL_ELEM_IFACE_CARD, name, "Jack", EL_JACK,
+			    SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE, c, p);
 			codec_jack_enable(h, c, p, e->id.numid);        /* (its number, its tag) */
 			e->value[0] = p->present;
 		}
 	}
-	auto_mute();
+	apply_pins();
 	return 0;
 }
 
@@ -355,7 +387,10 @@ static long elem_write(struct snd_ctl_elem_value *v)
 	}
 	v->id = e->id;
 	if (changed) {
-		apply_volume();
+		if (e->kind == EL_OUT)
+			apply_pins();
+		else
+			apply_volume();
 		event(e, SNDRV_CTL_EVENT_MASK_VALUE);
 	}
 	return 0;

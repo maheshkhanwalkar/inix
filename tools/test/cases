@@ -74,6 +74,8 @@ $ ls /dev/snd
 $ /tests/alsatest | grep -v '^ok'
 ^card: HDA Intel, mixer QEMU 
 ^element: Master Playback Volume$
+^element: Line Out Playback Switch$
+^element: Line Out Phantom Jack$
 ^udev: card0 pci-0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7], HDA Intel$
 ^alsatest: 0 failed$
 $ /tests/alsatest play 4 > /tmp/a.out & sleep 2
