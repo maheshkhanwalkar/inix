@@ -1,0 +1,21 @@
+# Wayland: the protocol between a display server (a compositor) and its
+# clients, its libraries (libwayland-client, libwayland-server, the
+# cursor and EGL helpers) and wayland-scanner, which makes C of its XML.
+name=wayland
+version=1.26.0
+comment="Wayland: the display protocol's libraries and scanner"
+license=MIT
+www=https://wayland.freedesktop.org/
+distfiles="https://gitlab.freedesktop.org/wayland/wayland/-/releases/$version/downloads/wayland-$version.tar.xz"
+style=meson
+depends="devel/libffi textproc/expat"
+
+# The libraries are shared: their interfaces (wl_surface_interface and
+# the rest) are compared by address, so a process must have one copy,
+# whoever links it (Mesa's EGL, the toolkit, the program).  Built on
+# the host, the protocol's code is made by the host's wayland-scanner
+# (Fedora's wayland-devel); the package's is Inix's.  No documentation,
+# no tests, no DTD validation (libxml2).
+libraries=shared
+meson_args="-Dlibraries=true -Dscanner=true -Dtests=false -Ddocumentation=false \
+	-Ddtd_validation=false"

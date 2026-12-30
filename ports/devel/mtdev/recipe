@@ -1,0 +1,9 @@
+# mtdev: multitouch devices' protocol A made protocol B (slots), for
+# libinput.
+name=mtdev
+version=1.1.7
+comment="Multitouch protocol translation library"
+license=MIT
+www=https://bitmath.org/code/mtdev/
+distfiles="https://bitmath.org/code/mtdev/mtdev-$version.tar.bz2"
+configure_args="--disable-shared --with-pic"

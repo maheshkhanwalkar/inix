@@ -1,0 +1,10 @@
+# The keyboards' layouts, models and options (XKB's data), which
+# libxkbcommon reads: as X has them, for Wayland too.
+name=xkeyboard-config
+version=2.48
+comment="XKB's keyboard layouts and options"
+license=MIT
+www=https://www.freedesktop.org/wiki/Software/XKeyboardConfig/
+distfiles="https://www.x.org/releases/individual/data/xkeyboard-config/xkeyboard-config-$version.tar.xz"
+style=meson
+meson_args="-Dxorg-rules-symlinks=false -Dcompat-rules=true"

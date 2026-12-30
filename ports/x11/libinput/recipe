@@ -1,0 +1,19 @@
+# libinput: the input devices (evdev's, /dev/input) made what a desktop
+# wants: keyboards, pointers with acceleration, touchpads' gestures and
+# taps, for Wayland compositors.  Its devices are found through the
+# system's libudev (lib/libudev); libinput(1) shows them
+# (libinput list-devices, libinput debug-events, as root).
+name=libinput
+version=1.33.1
+comment="Input device handling for Wayland compositors"
+license=MIT
+www=https://www.freedesktop.org/wiki/Software/libinput/
+distfiles="https://gitlab.freedesktop.org/libinput/libinput/-/archive/$version/libinput-$version.tar.gz"
+style=meson
+depends="devel/libcxx devel/libevdev devel/mtdev"
+
+# libinput.so is shared whatever is asked.  (libc++: a check that its
+# header is C++ too, test-build-cxx, built whatever is asked.)  Without libwacom (tablets),
+# Lua plugins, the GTK debugging tool, tests or documentation.
+meson_args="-Dlibwacom=false -Dlua-plugins=disabled -Ddebug-gui=false -Dtests=false \
+	-Ddocumentation=false -Dzshcompletiondir=no -Dudev-dir=$PREFIX/lib/udev"

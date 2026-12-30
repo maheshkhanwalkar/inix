@@ -1,0 +1,12 @@
+# Pixman: the pixel arithmetic (compositing, scaling, filling) that
+# Wayland compositors draw with in software, and cairo beneath.
+name=pixman
+version=0.46.4
+comment="Pixman: low-level pixel manipulation"
+license=MIT
+www=https://pixman.org/
+distfiles="https://www.cairographics.org/releases/pixman-$version.tar.gz"
+style=meson
+
+# The library alone: no tests, no demos (GTK), no libpng.
+meson_args="-Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled"

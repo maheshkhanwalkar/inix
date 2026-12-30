@@ -1,0 +1,10 @@
+# libdisplay-info: what a display's EDID (and DisplayID) says, parsed,
+# for compositors.
+name=libdisplay-info
+version=0.4.0
+comment="EDID and DisplayID parsing library"
+license=MIT
+www=https://gitlab.freedesktop.org/emersion/libdisplay-info
+distfiles="https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/$version/downloads/libdisplay-info-$version.tar.xz"
+style=meson
+# (The makers' names are compiled in, from the host's hwdata, pnp.ids.)

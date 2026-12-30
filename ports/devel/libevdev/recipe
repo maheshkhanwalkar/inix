@@ -1,0 +1,10 @@
+# libevdev: the evdev interface (/dev/input/eventN, which servers/evdev
+# serves) as a library, beneath libinput.
+name=libevdev
+version=1.14.0
+comment="A wrapper library for evdev devices"
+license=MIT
+www=https://www.freedesktop.org/wiki/Software/libevdev/
+distfiles="https://www.freedesktop.org/software/libevdev/libevdev-$version.tar.xz"
+style=meson
+meson_args="-Dtests=disabled -Ddocumentation=disabled"

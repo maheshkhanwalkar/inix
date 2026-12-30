@@ -1,0 +1,16 @@
+# libffi: calls to C functions whose types are known only as a program
+# runs, which Wayland dispatches its messages with (and GLib its
+# signals, later).
+name=libffi
+version=3.8.3
+comment="A portable foreign function interface library"
+license=MIT
+www=https://sourceware.org/libffi/
+distfiles="https://github.com/libffi/libffi/releases/download/v$version/libffi-$version.tar.gz"
+
+# Static but position independent, as the shared libraries that use it
+# link it in.  No static trampolines (closures in pages mapped from the
+# library's own file, found through /proc/self/maps): the calls are what
+# its users need, not closures.
+configure_args="--disable-shared --with-pic --disable-docs --disable-multi-os-directory \
+	--disable-exec-static-tramp"

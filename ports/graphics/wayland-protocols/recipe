@@ -1,0 +1,11 @@
+# The Wayland protocols beyond the core one (xdg-shell's windows,
+# linux-dmabuf's buffers, presentation time and the rest): XML, which
+# compositors and toolkits make their code of.
+name=wayland-protocols
+version=1.50
+comment="Wayland's protocols beyond the core one, as XML"
+license=MIT
+www=https://gitlab.freedesktop.org/wayland/wayland-protocols
+distfiles="https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/$version/downloads/wayland-protocols-$version.tar.xz"
+style=meson
+meson_args="-Dtests=false"
