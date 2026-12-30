@@ -25,6 +25,8 @@ A cases file is a list of cases:
     ! command               a QEMU monitor command (mouse_move 10 5, ...)
     @ device x,y=rrggbb ... what QEMU's display device (its id) shows:
                             those pixels of a screendump of it
+    @ device > FILE         a screendump of it, kept in FILE (a PPM), to
+                            look at when writing a case
     @ cursor WxH hx,hy x,y=rrggbb ...
                             the cursor the VNC server has (--vnc): its
                             size, hotspot and pixels (none: clear)
@@ -413,6 +415,14 @@ class Console:
         device, *pixels = spec.split()
         if device == 'cursor':
             return self.cursor(' '.join(pixels))
+        if len(pixels) == 2 and pixels[0] == '>':
+            image = self.image(device)
+            if isinstance(image, str):
+                return image
+            w, h, data = image
+            with open(pixels[1], 'wb') as f:
+                f.write(b'P6 %d %d 255\n' % (w, h) + data[:3 * w * h])
+            return None
         for _ in range(10):
             wrong = self.screen_once(device, pixels)
             if not wrong:

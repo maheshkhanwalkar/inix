@@ -162,6 +162,7 @@ $ sleep 1; cat /tmp/input
 | `! command` | a QEMU monitor command (`mouse_move 10 5`) |
 | `@ device x,y=rrggbb ...` | what a QEMU display device (its `id`) shows: those pixels, of a screendump of it (or, drawn with GL, which QEMU cannot dump, of what its VNC server shows) |
 | `@ cursor WxH hx,hy x,y=rrggbb ...` | the cursor QEMU's VNC server has (the last shown): its size, hotspot and pixels (`none`: clear) |
+| `@ device > FILE` | saves what the display shows, as a PPM picture, to look at by hand while writing a case |
 | `~ WxH` | the size a VNC client asks the virtio GPU's display to be (a window resized) |
 | anything else | a regular expression, which must match a line of the command's output |
 | `# ...` | a comment |
