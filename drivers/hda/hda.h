@@ -31,12 +31,18 @@ struct widget {
 /*
  * How a pin is reached from a converter: node[0] the pin, node[n - 1]
  * the DAC, each taking its input from the next, through its
- * connection index sel[i] (of node[i]'s list).
+ * connection index sel[i] (of node[i]'s list).  Its volume is the
+ * output amplifier nearest the DAC that has steps, its mute the
+ * nearest that can mute (0: none).
  */
 struct path {
 	unsigned n;
 	uint8_t node[MAX_PATH];
 	uint8_t sel[MAX_PATH];
+	uint8_t vol, mute;
+	uint32_t vol_caps, mute_caps;   /* their amplifiers' capabilities */
+	bool jack;                      /* a jack that says when something is plugged in */
+	bool present;                   /* ... and something is */
 };
 
 struct codec {
@@ -51,16 +57,16 @@ struct codec {
 	struct path out[MAX_PATHS];     /* the outputs: speakers, headphones, line out */
 };
 
-/* A stream: a descriptor of the controller's, its BDL and its cyclic buffer. */
+/* A stream: a descriptor of the controller's, and its BDL (the caller's buffer, in pieces). */
+#define MAX_BDL 256
 struct stream {
-	unsigned sd;                    /* the descriptor's registers (offset) */
+	unsigned index;                 /* the descriptor's number (its bit in INTCTL) */
+	unsigned sd;                    /* its registers (offset) */
 	unsigned tag;                   /* its number on the link (1-15) */
 	struct bdl_entry *bdl;
 	uint64_t bdl_pa;
-	uint8_t *buf;
-	uint64_t buf_pa;
+	unsigned nbdl;                  /* entries */
 	size_t size;                    /* the buffer's bytes */
-	unsigned nfrags;                /* BDL entries: the buffer in equal pieces */
 };
 
 struct hda {
@@ -77,6 +83,11 @@ struct hda {
 	unsigned nstreams;
 	uint16_t codecs_present;        /* STATESTS after the reset */
 	struct codec codecs[MAX_CODECS];
+	struct {                        /* unsolicited responses, to be seen to */
+		uint32_t resp;
+		uint8_t cad;
+	} unsol[16];
+	unsigned nunsol;
 };
 #define RIRB_UNSOL (1u << 4)
 
@@ -90,6 +101,8 @@ static inline void wr32(struct hda *h, unsigned r, uint32_t v) { *(volatile uint
 /* hda.c */
 #define MS 1000000ull                   /* (sys_clock and sys_sleep count nanoseconds) */
 int hda_cmd(struct hda *h, uint32_t cmd, uint32_t *resp);
+void hda_rirb_poll(struct hda *h);
+bool intel_skl_plus(const struct pci_dev *d);
 uint32_t hda_get(struct hda *h, unsigned cad, unsigned nid, uint32_t verb);
 void hda_set(struct hda *h, unsigned cad, unsigned nid, uint32_t verb);
 bool hda_wait8(struct hda *h, unsigned r, uint8_t mask, uint8_t want, uint64_t timeout);
@@ -102,12 +115,48 @@ void codec_find_outputs(struct codec *c);
 void codec_enable_output(struct hda *h, struct codec *c, const struct path *p);
 void codec_attach(struct hda *h, struct codec *c, const struct path *p, unsigned tag, uint16_t fmt);
 void codec_detach(struct hda *h, struct codec *c, const struct path *p);
+void codec_set_volume(struct hda *h, struct codec *c, const struct path *p,
+		      const long gain[2], const bool on[2]);
+void codec_pin_out(struct hda *h, struct codec *c, const struct path *p, bool on);
+void codec_jack_enable(struct hda *h, struct codec *c, struct path *p, unsigned tag);
+bool codec_jack_sense(struct hda *h, struct codec *c, struct path *p);
+const char *codec_device(const struct codec *c, const struct path *p);
+unsigned codec_pin_device(const struct codec *c, const struct path *p);
+uint32_t codec_dac_pcm(const struct codec *c, const struct path *p);
 
 /* stream.c */
-bool stream_init(struct hda *h, struct stream *s, unsigned index, unsigned tag,
-		 size_t size, unsigned nfrags);
+bool stream_init(struct hda *h, struct stream *s, unsigned index, unsigned tag);
+bool stream_set_buffer(struct stream *s, const uint64_t *pages, size_t size, size_t period);
+void stream_reset(struct hda *h, struct stream *s);
 void stream_start(struct hda *h, struct stream *s, uint16_t fmt);
+void stream_run(struct hda *h, struct stream *s, bool run);
 void stream_stop(struct hda *h, struct stream *s);
 uint32_t stream_position(struct hda *h, struct stream *s);
+uint8_t stream_status(struct hda *h, struct stream *s);
+
+/*
+ * The card the driver serves, /dev/snd: the first controller with an
+ * output (snd.c), its control device (ctl.c), and its playback PCM
+ * device (pcm.c).
+ */
+struct ipc_msg;
+extern struct hda *card;
+void snd_serve(struct hda *h, int irq) __attribute__((noreturn));
+
+int ctl_init(struct hda *h);
+int ctl_open(void **file);
+void ctl_release(void *file);
+long ctl_request(void *file, struct ipc_msg *req, void *buf, struct ipc_msg *reply);
+void ctl_unsol(unsigned cad, uint32_t resp);
+void ctl_card_name(char *id, size_t idlen, char *name, size_t namelen);
+
+bool pcm_init(struct hda *h, unsigned index);
+int pcm_open(void **file);
+void pcm_release(void *file);
+long pcm_request(void *file, struct ipc_msg *req, void *buf, struct ipc_msg *reply);
+void pcm_interrupt(void);
+uint64_t pcm_tick(void);
+struct snd_pcm_info;
+int pcm_info(struct snd_pcm_info *info);
 
 #endif

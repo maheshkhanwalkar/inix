@@ -11,11 +11,15 @@
  * speakers, the headphone jack and the microphone, the firmware's
  * configuration defaults tell (see codec.c).
  *
- * So far this resets each controller, sets up the rings, and finds its
- * codecs, their widgets and the paths to their outputs: "hda -d" prints
- * them.  "hda -t secs" plays a tone of 1 kHz on every output, through
- * the first output stream (stream.c).  Serving them to programs is
- * still to come.
+ * Started by init (with no arguments), the driver serves the first
+ * controller with outputs as the system's sound card, /dev/snd, as
+ * Linux's ALSA devices (snd.c): its control device (the mixer, the
+ * jacks: ctl.c) and a playback PCM device (pcm.c), playing on every
+ * output at once.  Its interrupts (MSI) come to a thread of its own.
+ *
+ * By hand, on a controller no driver has: "hda -d" prints the codecs,
+ * their widgets and the paths to their outputs, and "hda -t secs" plays
+ * a tone of 1 kHz on every output, through the first output stream.
  */
 #include <errno.h>
 #include <math.h>
@@ -23,6 +27,7 @@
 #include <string.h>
 #include <syslog.h>
 #include <unistd.h>
+#include <inix/fs.h>
 #include <inix/pci.h>
 #include <inix/sys.h>
 #include "hda.h"
@@ -64,6 +69,33 @@ bool hda_wait8(struct hda *h, unsigned r, uint8_t mask, uint8_t want, uint64_t t
 	return true;
 }
 
+/* An unsolicited response (a jack's), kept to be seen to (snd.c). */
+static void unsol_keep(struct hda *h, uint32_t resp, uint32_t ext)
+{
+	if (h->nunsol == sizeof(h->unsol) / sizeof(h->unsol[0]))
+		return;                 /* (dropped: the jack is sensed again next time) */
+	h->unsol[h->nunsol].resp = resp;
+	h->unsol[h->nunsol++].cad = ext & 0xf;
+	fs_notify();
+}
+
+/*
+ * Responses that came with no command waiting: unsolicited ones are
+ * kept; others (late ones, of commands that timed out) are dropped.
+ */
+void hda_rirb_poll(struct hda *h)
+{
+	wr8(h, RIRBSTS, RIRBSTS_INTFL | RIRBSTS_OIS);
+	unsigned wp = rd16(h, RIRBWP) % h->rirb_n;
+	while (h->rirb_rp != wp) {
+		h->rirb_rp = (h->rirb_rp + 1) % h->rirb_n;
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		uint32_t r = h->rirb[h->rirb_rp].resp, ext = h->rirb[h->rirb_rp].ext;
+		if (ext & RIRB_UNSOL)
+			unsol_keep(h, r, ext);
+	}
+}
+
 /*
  * Send a command and wait for its response, into *resp: 0, or -ETIMEDOUT
  * if none came (no codec at that address, or a node it has not).
@@ -84,8 +116,10 @@ int hda_cmd(struct hda *h, uint32_t cmd, uint32_t *resp)
 			h->rirb_rp = (h->rirb_rp + 1) % h->rirb_n;
 			__atomic_thread_fence(__ATOMIC_SEQ_CST);
 			uint32_t r = h->rirb[h->rirb_rp].resp, ext = h->rirb[h->rirb_rp].ext;
-			if (ext & RIRB_UNSOL)
-				continue;       /* (not asked for yet) */
+			if (ext & RIRB_UNSOL) {
+				unsol_keep(h, r, ext);
+				continue;
+			}
 			*resp = r;
 			return 0;
 		}
@@ -128,7 +162,7 @@ static void pci_power_on(struct pci_dev *d)
 }
 
 /* Intel's controllers from Skylake's on, which gate their clock while resetting. */
-static bool intel_skl_plus(const struct pci_dev *d)
+bool intel_skl_plus(const struct pci_dev *d)
 {
 	static const uint16_t ids[] = {
 		0x9d70, 0xa170,                 /* Skylake (Sunrise Point) */
@@ -216,9 +250,10 @@ static bool rings_init(struct hda *h)
 	wr16(h, RIRBWP, RIRBWP_RST);
 	h->rirb_rp = 0;
 	/*
-	 * A response interrupt (to come: no global enable yet) at each
-	 * response.  QEMU's controller stops after RINTCNT responses
-	 * until RIRBSTS is cleared, and says so there only with it on.
+	 * A response interrupt at each response (for unsolicited ones,
+	 * when the driver enables interrupts).  QEMU's controller stops
+	 * after RINTCNT responses until RIRBSTS is cleared, and says so
+	 * there only with it on.
 	 */
 	wr16(h, RINTCNT, 1);
 	wr8(h, RIRBCTL, RIRBCTL_DMA | RIRBCTL_INT);
@@ -235,8 +270,13 @@ static bool hda_init(struct hda *h)
 	}
 	pci_power_on(d);
 	pci_write16(d, PCI_COMMAND, pci_read16(d, PCI_COMMAND) | PCI_CMD_MEMORY | PCI_CMD_MASTER);
-	if (d->vendor == 0x8086)        /* traffic class 0 (TCSEL), as Intel's must be */
+	if (d->vendor == 0x8086) {
+		/* Traffic class 0 (TCSEL), as Intel's must be, and DMA snooped: cached memory. */
 		pci_write32(d, PCI_TCSEL, pci_read32(d, PCI_TCSEL) & ~7u);
+		uint16_t devc = pci_read16(d, PCI_DEVC);
+		if (devc != 0xffff && (devc & DEVC_NOSNOOP))
+			pci_write16(d, PCI_DEVC, devc & ~DEVC_NOSNOOP);
+	}
 
 	uint16_t gcap = rd16(h, GCAP);
 	h->nstreams = GCAP_ISS(gcap) + GCAP_OSS(gcap) + GCAP_BSS(gcap);
@@ -256,6 +296,7 @@ static bool hda_init(struct hda *h)
 		syslog(LOG_ERR, "hda%d: the controller stays in reset", h->index);
 		return false;
 	}
+	wr32(h, GCTL, rd32(h, GCTL) | GCTL_UNSOL);
 	return rings_init(h);
 }
 
@@ -270,12 +311,17 @@ static bool tone(struct hda *h, int secs)
 {
 	uint16_t fmt = FMT_BITS_16 | FMT_CHANNELS(2);   /* (48 kHz: base, no multiple) */
 	unsigned frames = TONE_RATE / 10;
+	size_t size = frames * 4;
+	uint64_t pa, pages[(TONE_RATE / 10 * 4 + 4095) / 4096];
 	struct stream s;
 
-	if (GCAP_OSS(rd16(h, GCAP)) == 0 ||
-	    !stream_init(h, &s, GCAP_ISS(rd16(h, GCAP)), 1, frames * 4, 2))
+	int16_t *out = pci_dma_alloc(&h->pci, size, &pa);
+	if (GCAP_OSS(rd16(h, GCAP)) == 0 || !out ||
+	    !stream_init(h, &s, GCAP_ISS(rd16(h, GCAP)), 1))
 		return false;
-	int16_t *out = (int16_t *)s.buf;
+	for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++)
+		pages[i] = pa + i * 4096;
+	stream_set_buffer(&s, pages, size, size / 2);
 	for (unsigned i = 0; i < frames; i++)
 		out[2 * i] = out[2 * i + 1] = 8000 * sin(2 * M_PI * TONE_HZ * i / TONE_RATE);
 
@@ -299,6 +345,7 @@ static bool tone(struct hda *h, int secs)
 	for (unsigned cad = 0; cad < MAX_CODECS; cad++)
 		for (unsigned i = 0; h->codecs[cad].afg && i < h->codecs[cad].nout; i++)
 			codec_detach(h, &h->codecs[cad], &h->codecs[cad].out[i]);
+	pci_dma_free(out, size);
 	printf("hda%d: played %d s on %u outputs%s\n", h->index, secs, n,
 	    moved ? "" : ", but the stream did not move");
 	return moved;
@@ -310,12 +357,92 @@ static void usage(void)
 	exit(2);
 }
 
+/* Find h's codecs (and print them, if dump; else log them): how many outputs they have. */
+static unsigned probe(struct hda *h, bool dump)
+{
+	struct pci_dev *d = &h->pci;
+	uint16_t gcap = rd16(h, GCAP);
+	unsigned nout = 0;
+
+	if (dump)
+		printf("hda%d: %04x:%04x at %02x:%02x.%x, %u output, %u input, %u bidirectional streams, codecs %#x\n",
+		    h->index, d->vendor, d->device, d->bus, d->dev, d->fn, GCAP_OSS(gcap),
+		    GCAP_ISS(gcap), GCAP_BSS(gcap), h->codecs_present);
+	for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
+		struct codec *c = &h->codecs[cad];
+		if (!(h->codecs_present & (1u << cad)))
+			continue;
+		c->cad = cad;
+		if (!codec_probe(h, c)) {
+			syslog(LOG_WARNING, "hda%d: codec %u does not answer", h->index, cad);
+			continue;
+		}
+		if (dump)
+			codec_dump(c, stdout);
+		else
+			syslog(LOG_INFO, "hda%d: codec %u: %s (%08x), %u output%s", h->index, cad,
+			    codec_name(c), c->vendor, c->nout, c->nout == 1 ? "" : "s");
+		nout += c->afg ? c->nout : 0;
+	}
+	return nout;
+}
+
+/* The next controller no driver has, set up (index n), or NULL if there is none. */
+static struct hda *next_controller(int n)
+{
+	struct pci_dev d = { 0 };
+	while (pci_find_class(4, 3, -1, &d)) {  /* multimedia: HD Audio */
+		struct hda *h = calloc(1, sizeof(*h));
+		if (!h) {
+			pci_release(&d);
+			return NULL;
+		}
+		h->pci = d;
+		h->index = n;
+		if (hda_init(h))
+			return h;
+		pci_release(&h->pci);
+		free(h);
+		d = (struct pci_dev){ 0 };
+	}
+	return NULL;
+}
+
+/*
+ * As init starts it: the first controller with outputs is the card,
+ * served at /dev/snd; the others are given back.  Exits at once if
+ * there is none.
+ */
+static int serve(void)
+{
+	openlog("hda", 0, LOG_DAEMON);
+	for (int n = 0; n < MAX_CONTROLLERS; n++) {
+		struct hda *h = next_controller(n);
+		if (!h)
+			break;
+		if (probe(h, false) == 0) {
+			syslog(LOG_INFO, "hda%d: no outputs: not a sound card", h->index);
+			pci_release(&h->pci);   /* (its memory goes with the process) */
+			continue;
+		}
+		int irq = sys_endpoint_create();
+		if (irq >= 0 && pci_enable_msi(&h->pci, irq, 1) < 0) {
+			sys_handle_close(irq);
+			irq = -1;
+		}
+		snd_serve(h, irq);
+	}
+	return 0;               /* (nothing to drive) */
+}
+
 int main(int argc, char **argv)
 {
 	bool dump = false;
 	int secs = 0;
 	int ch;
 
+	if (argc == 1)
+		return serve();
 	while ((ch = getopt(argc, argv, "dt:")) != -1) {
 		switch (ch) {
 		case 'd':
@@ -329,48 +456,21 @@ int main(int argc, char **argv)
 			usage();
 		}
 	}
+	if (optind != argc)
+		usage();
 	openlog("hda", isatty(2) ? LOG_PERROR : 0, LOG_DAEMON);    /* (by hand: errors said) */
 
-	struct pci_dev d = { 0 };
 	int n = 0;
 	bool ok = true;
-	while (n < MAX_CONTROLLERS && pci_find_class(4, 3, -1, &d)) {   /* multimedia: HD Audio */
-		struct hda *h = calloc(1, sizeof(*h));
-		if (!h)
-			break;
-		h->pci = d;
-		h->index = n;
-		if (!hda_init(h)) {
-			pci_release(&h->pci);
-			free(h);
-			continue;
-		}
+	struct hda *h;
+	while (n < MAX_CONTROLLERS && (h = next_controller(n))) {
 		n++;
-		uint16_t gcap = rd16(h, GCAP);
-		if (dump)
-			printf("hda%d: %04x:%04x at %02x:%02x.%x, %u output, %u input, %u bidirectional streams, codecs %#x\n",
-			    h->index, d.vendor, d.device, d.bus, d.dev, d.fn, GCAP_OSS(gcap),
-			    GCAP_ISS(gcap), GCAP_BSS(gcap), h->codecs_present);
-		for (unsigned cad = 0; cad < MAX_CODECS; cad++) {
-			struct codec *c = &h->codecs[cad];
-			if (!(h->codecs_present & (1u << cad)))
-				continue;
-			c->cad = cad;
-			if (!codec_probe(h, c)) {
-				syslog(LOG_WARNING, "hda%d: codec %u does not answer", h->index, cad);
-				continue;
-			}
-			if (dump)
-				codec_dump(c, stdout);
-			else
-				syslog(LOG_INFO, "hda%d: codec %u: %s (%08x)", h->index, cad,
-				    codec_name(c), c->vendor);
-		}
+		probe(h, dump);
 		if (secs)
 			ok &= tone(h, secs);
 	}
 	if (n == 0) {
-		fprintf(stderr, "hda: no HD Audio controller\n");
+		fprintf(stderr, "hda: no HD Audio controller (another driver may have it)\n");
 		return 1;
 	}
 	return ok ? 0 : 1;

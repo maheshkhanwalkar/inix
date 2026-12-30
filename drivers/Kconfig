@@ -100,6 +100,7 @@ config DRV_HDA
 	default y
 	help
 	  Intel High Definition Audio controllers (QEMU's intel-hda and
-	  ich9-intel-hda) and their codecs.  So far only "hda -d", which
-	  prints the codecs and how their pins are wired, and "hda -t",
-	  which plays a tone on their outputs.
+	  ich9-intel-hda) and their codecs: the sound card, served at
+	  /dev/snd as Linux's ALSA devices (a mixer and a playback
+	  stream).  By hand, "hda -d" prints the codecs and how their
+	  pins are wired, and "hda -t" plays a tone on their outputs.

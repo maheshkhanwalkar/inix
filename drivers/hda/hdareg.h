@@ -95,6 +95,8 @@ struct bdl_entry {
 #define PCI_TCSEL       0x44            /* traffic class: bits 2:0 (0: TC0) */
 #define PCI_CGCTL       0x48            /* clock gating (Skylake on) */
 #define  CGCTL_MISCBDCGE (1u << 6)      /* backbone clock gating: off while resetting */
+#define PCI_DEVC        0x78            /* 16: Intel PCH's device control */
+#define  DEVC_NOSNOOP   (1u << 11)      /* DMA not snooped: memory must be uncached */
 #define PCI_CAP_PM      0x01
 #define PCI_PM_CSR      0x04            /* power state in bits 1:0 (0: D0) */
 
@@ -111,6 +113,8 @@ struct bdl_entry {
 #define V_GET_POWER     0xf0500
 #define V_GET_PIN_CTL   0xf0700
 #define V_GET_EAPD      0xf0c00
+#define V_GET_PIN_SENSE 0xf0900         /* -> SENSE_PRESENT */
+#define  SENSE_PRESENT  (1u << 31)      /* something is plugged in */
 #define V_GET_CONFIG    0xf1c00         /* the pin's configuration default */
 #define V_GET_SUBSYSTEM 0xf2000
 #define V_GET_AMP       0xb0000         /* | AMP_GET_* | index */
@@ -132,8 +136,14 @@ struct bdl_entry {
 #define  PIN_IN_EN      (1u << 5)
 #define  PIN_OUT_EN     (1u << 6)
 #define  PIN_HP_EN      (1u << 7)       /* the headphone amplifier */
+#define V_SET_UNSOL     0x70800         /* | UNSOL_EN | tag: say when the pin's jack changes */
+#define  UNSOL_EN       (1u << 7)
+#define V_SET_PIN_SENSE 0x70900         /* start sensing (pins with PC_TRIGGER) */
 #define V_SET_EAPD      0x70c00
 #define  EAPD_ON        (1u << 1)
+
+/* An unsolicited response: its tag (the one V_SET_UNSOL gave). */
+#define UNSOL_TAG(r)    ((r) >> 26)
 
 /* Parameters (V_GET_PARAM). */
 #define P_VENDOR        0x00            /* vendor in 31:16, device in 15:0 */
@@ -177,6 +187,7 @@ struct bdl_entry {
 #define WC_POWER        (1u << 10)
 
 /* Pin capabilities. */
+#define PC_TRIGGER      (1u << 1)       /* sensing must be started (V_SET_PIN_SENSE) */
 #define PC_PRESENCE     (1u << 2)       /* can tell whether something is plugged in */
 #define PC_HP_DRIVE     (1u << 3)
 #define PC_OUT          (1u << 4)

@@ -11,6 +11,7 @@
  *   dri/      an empty directory, where init mounts the graphics
  *             driver's devices (card0: share/doc/drivers.md, 17.9)
  *   input/    another, for the input devices (event0...: evdev(4))
+ *   snd/      another, for the sound card's (controlC0, pcmC0D0p: hda)
  *
  * /dev/tty is each session's own because each login has a namespace of
  * its own (share/doc/namespaces.md): login mounts its terminal there,
@@ -40,7 +41,7 @@ static struct fs_node root = { "", K_DIR };
 static struct fs_node devices[] = {
 	{ "null", K_NULL }, { "zero", K_ZERO }, { "full", K_FULL },
 	{ "random", K_RANDOM }, { "urandom", K_RANDOM }, { "tty", K_TTY },
-	{ "dri", K_MOUNT }, { "input", K_MOUNT },
+	{ "dri", K_MOUNT }, { "input", K_MOUNT }, { "snd", K_MOUNT },
 };
 #define NDEVICES (sizeof(devices) / sizeof(devices[0]))
 

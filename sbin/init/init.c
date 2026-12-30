@@ -26,6 +26,7 @@
  *   e1000     Ethernet controllers, registered as nic/...
  *   virtio-gpu, i915  the graphics card (a virtual machine's, Intel's),
  *             mounted at /dev/dri: the console draws its terminals on it
+ *   hda       the sound card (Intel HD Audio), mounted at /dev/snd
  *   evdev     the input devices as Linux has them, mounted at /dev/input
  *             (a monitor session of the seat: it sees every event)
  *   switch    a virtual switch on each, its port for us registered as
@@ -618,6 +619,16 @@ static void boot(void *arg)
 			mount_fs(what, n, gpu, 0);
 			console_display(console);
 			break;
+		}
+	}
+	/* The sound card, as ALSA's devices, at /dev/snd (if there is one: else it ends at once). */
+	if (have("sbin/hda")) {
+		int snd;
+		to_pci.handle = sys_handle_dup(pci, 0);
+		if ((proc = start_driver("sbin/hda", SPAWN_DRIVER, &to_pci, 1, &snd)) >= 0) {
+			static const char what[] = "/dev/snd\0hda";
+			watch("sbin/hda", NULL, proc);
+			mount_fs(what, sizeof(what) - 1, snd, 0);
 		}
 	}
 	start_evdev();

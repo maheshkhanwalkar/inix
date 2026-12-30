@@ -5,6 +5,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <inix/sys.h>
 #include "hda.h"
 #include "hdareg.h"
 
@@ -278,10 +279,45 @@ void codec_find_outputs(struct codec *c)
 				continue;
 			struct path *p = &c->out[c->nout];
 			*p = (struct path){ .n = 1, .node = { w->nid } };
-			if (find_dac(c, p))
-				c->nout++;
+			if (!find_dac(c, p))
+				continue;
+			c->nout++;
+			/* Its volume and mute: the output amplifiers nearest the DAC. */
+			for (unsigned j = p->n; j-- > 0;) {
+				struct widget *a = widget(c, p->node[j]);
+				if (!(a->caps & WC_OUT_AMP))
+					continue;
+				if (!p->vol && AMP_STEPS(a->outamp)) {
+					p->vol = a->nid;
+					p->vol_caps = a->outamp;
+				}
+				if (!p->mute && (a->outamp & AMP_MUTE)) {
+					p->mute = a->nid;
+					p->mute_caps = a->outamp;
+				}
+			}
+			/* A jack that tells (not one the firmware says cannot). */
+			p->jack = (w->pincaps & PC_PRESENCE) && (w->caps & WC_UNSOL) &&
+				  CFG_PORT(w->config) == 0 && !(CFG_MISC(w->config) & 1);
 		}
 	}
+}
+
+/* The output's kind (DEV_*), and its name. */
+unsigned codec_pin_device(const struct codec *c, const struct path *p)
+{
+	return CFG_DEVICE(c->w[p->node[0] - c->start].config);
+}
+
+const char *codec_device(const struct codec *c, const struct path *p)
+{
+	return devices[codec_pin_device(c, p)];
+}
+
+/* The sizes and rates the output's DAC takes (P_PCM). */
+uint32_t codec_dac_pcm(const struct codec *c, const struct path *p)
+{
+	return c->w[p->node[p->n - 1] - c->start].pcm;
 }
 
 /* An amplifier unmuted, at 0 dB (or its loudest, if it cannot be 0 dB). */
@@ -331,4 +367,57 @@ void codec_attach(struct hda *h, struct codec *c, const struct path *p, unsigned
 void codec_detach(struct hda *h, struct codec *c, const struct path *p)
 {
 	hda_set(h, c->cad, p->node[p->n - 1], V_SET_STREAM | 0);
+}
+
+/*
+ * The output's volume: gain[] steps of its volume amplifier, left and
+ * right, and on[] (false: muted).  A volume amplifier that cannot mute
+ * goes to its lowest step instead, unless another one mutes.
+ */
+void codec_set_volume(struct hda *h, struct codec *c, const struct path *p,
+		      const long gain[2], const bool on[2])
+{
+	static const uint32_t sides[2] = { AMP_SET_LEFT, AMP_SET_RIGHT };
+	for (int i = 0; i < 2; i++) {
+		if (p->vol) {
+			long g = gain[i] > (long)AMP_STEPS(p->vol_caps) ? AMP_STEPS(p->vol_caps) : gain[i];
+			bool mute = !on[i] && (p->mute == p->vol || !p->mute);
+			if (mute && p->mute != p->vol)
+				g = 0;
+			hda_set(h, c->cad, p->vol, V_SET_AMP | AMP_SET_OUT | sides[i] |
+			    (mute && p->mute == p->vol ? AMP_MUTED : 0) | (uint32_t)g);
+		}
+		if (p->mute && p->mute != p->vol) {
+			unsigned g = AMP_OFFSET(p->mute_caps) <= AMP_STEPS(p->mute_caps) ?
+				     AMP_OFFSET(p->mute_caps) : AMP_STEPS(p->mute_caps);
+			hda_set(h, c->cad, p->mute, V_SET_AMP | AMP_SET_OUT | sides[i] |
+			    (on[i] ? 0 : AMP_MUTED) | g);
+		}
+	}
+}
+
+/* The pin driving its output or not (a speaker, while headphones are plugged in). */
+void codec_pin_out(struct hda *h, struct codec *c, const struct path *p, bool on)
+{
+	struct widget *pin = widget(c, p->node[0]);
+	bool hp = CFG_DEVICE(pin->config) == DEV_HP_OUT && (pin->pincaps & PC_HP_DRIVE);
+	hda_set(h, c->cad, pin->nid, V_SET_PIN_CTL | (on ? PIN_OUT_EN | (hp ? PIN_HP_EN : 0) : 0));
+}
+
+/* Have the jack's changes come as unsolicited responses with this tag (UNSOL_TAG). */
+void codec_jack_enable(struct hda *h, struct codec *c, struct path *p, unsigned tag)
+{
+	hda_set(h, c->cad, p->node[0], V_SET_UNSOL | UNSOL_EN | tag);
+	codec_jack_sense(h, c, p);
+}
+
+/* Whether something is plugged into the jack now (into p->present too). */
+bool codec_jack_sense(struct hda *h, struct codec *c, struct path *p)
+{
+	struct widget *pin = widget(c, p->node[0]);
+	if (pin->pincaps & PC_TRIGGER) {
+		hda_set(h, c->cad, pin->nid, V_SET_PIN_SENSE);
+		sys_sleep(MS);          /* (sensing takes a moment) */
+	}
+	return p->present = hda_get(h, c->cad, pin->nid, V_GET_PIN_SENSE) & SENSE_PRESENT;
 }

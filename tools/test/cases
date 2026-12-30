@@ -64,19 +64,25 @@ $ i915 -i; echo "exit $?"
 ^i915: no Intel graphics of Gen 9 to drive
 ^exit 1$
 
-== HD Audio (hda): QEMU's codec, and a tone played on it [amd64] (60 s)
-# The codec's line out is reached from its DAC; the tone is what QEMU's
-# sound card plays (the run's WAV file) while it plays.  (Run by hand,
-# a driver is given only a function an IOMMU confines: arm64's machine
-# has none.)
-$ hda -d | grep -e '^hda0' -e '^codec' -e '^  output'
-^hda0: 8086:2668 at .*, codecs 0x1$
-^codec 0: QEMU
-^  output line out: 0x[0-9a-f]+ <- 0x[0-9a-f]+$
-$ hda -t 4 > /tmp/hda.out & sleep 2
+== the sound card, /dev/snd: QEMU's HD Audio as ALSA's devices (alsatest) (120 s)
+# init's driver (hda) serves QEMU's sound card, its codec's line out
+# reached from its DAC.  The tones are what the card plays (the run's
+# WAV file) while they play: written, as aplay plays, and through the
+# mapped buffer, as PipeWire does.
+$ ls /dev/snd
+^controlC0 +pcmC0D0p$
+$ /tests/alsatest | grep -v '^ok'
+^card: HDA Intel, mixer QEMU 
+^element: Master Playback Volume$
+^alsatest: 0 failed$
+$ /tests/alsatest play 4 > /tmp/a.out & sleep 2
 @ audio 1000
-$ wait; cat /tmp/hda.out; rm /tmp/hda.out
-^hda0: played 4 s on 1 outputs$
+$ wait; cat /tmp/a.out
+^alsatest: played 4 s, in time$
+$ /tests/alsatest play 4 mmap > /tmp/a.out & sleep 2
+@ audio 1000
+$ wait; cat /tmp/a.out; rm /tmp/a.out
+^alsatest: played 4 s \(mmap\), in time$
 
 == the input devices as Linux has them, /dev/input (evdevtest)
 $ ls /dev/input
@@ -139,7 +145,7 @@ $ rm /tmp/killed
 
 == /dev (devfs)
 $ ls /dev | wc -l
-^ *8 *$
+^ *9 *$
 $ echo hello > /dev/null && cat /dev/null | wc -c
 ^ *0 *$
 

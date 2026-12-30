@@ -17,6 +17,7 @@ After reading this chapter, you will know:
 - how libblk turns a disk driver into block devices;
 - how the AHCI, NVMe, USB, e1000, Intel Wi-Fi and PS/2 drivers work;
 - how graphics drivers serve Linux's DRM interface, and the virtio GPU's;
+- how the sound driver serves Linux's ALSA interface;
 - how to start on a new driver.
 
 Before reading this chapter, you should have read Chapter 11, Section
@@ -626,7 +627,66 @@ a passive adapter), MST, audio, raising the display's clock (CDCLK)
 for modes above 300 MHz, the panel's self-refresh (PSR) and turning
 it off (DPMS), and the GPU's other engines (video, copy).
 
-## 17.10. Writing a driver
+## 17.10. Sound: ALSA over IPC
+
+The sound card is served as Linux's are, by ALSA's interface
+(`<sound/asound.h>`), so that alsa-lib and the programs on it work
+unchanged.  `hda` drives Intel High Definition Audio controllers, the
+sound of nearly every PC since 2004, and QEMU's (`intel-hda`); its
+ioctls travel as the graphics drivers' do (Section 17.9).
+
+**The controller.**  An HD Audio controller is a DMA engine on a serial
+link to up to 15 codecs: the chips (Realtek's, the GPU's for HDMI)
+that turn samples into sound.  Software talks to a codec through two
+rings in memory, CORB (commands: a verb addressed to a node of a codec)
+and RIRB (their responses, and unsolicited ones: a jack's change).  A
+codec is a tree of widgets (converters, mixers, selectors, pins), and
+which pin is the speaker, the headphone jack or the microphone, the
+firmware's configuration defaults say.  `codec.c` reads them, and
+finds a path from a DAC to each output: its volume is the output
+amplifier nearest the DAC.  A stream descriptor plays a cyclic buffer,
+in pieces described by a buffer descriptor list (BDL), sending its
+samples on the link under a tag the DACs are set to; an interrupt (MSI)
+at the end of each period tells the driver.
+
+**The devices.**  Started by init, `hda` takes the first controller
+with outputs as the card and serves it, with libfs's device
+operations, as a directory init mounts at `/dev/snd`:
+
+- `controlC0`: what the card is, and its elements (alsamixer's): the
+  outputs' volume, with its dB scale, and a switch; a read-only
+  element for each output's jack that can tell whether something is
+  plugged in.  Every output plays the same, but a speaker is switched
+  off while headphones are plugged in.  A subscriber reads changes as
+  events (and polls for them).
+- `pcmC0D0p`: the playback stream, one opener at a time.  Its
+  hardware parameters are narrowed with the program (`HW_REFINE`), the
+  formats the DACs take (S16_LE, and S32_LE for 20 to 32 bits), their
+  rates, stereo, and periods and buffers whose sizes, in frames, bytes
+  and time, are each tied to the others, as Linux's rules tie them.
+  The buffer is a DMA memory object, which a program may map
+  (PipeWire does: offset 0) or write to (`WRITEI_FRAMES`: aplay).  A
+  write with no room waits, unless the file is `O_NONBLOCK`.  What has
+  played is silenced at once, and a stream that runs dry stops (an
+  underrun, `XRUN`), as on Linux.  The status and control pages Linux
+  lets programs map are not there: alsa-lib then asks with `SYNC_PTR`.
+
+Frames are an element of their own in the ioctl table (Section 17.9):
+their size is the file's, which the driver says when the format is
+set (`HW_PARAMS`), and as many go in one request as fit in it (a
+transfer done in part, as ALSA's may be).  The devices are 116:0 and
+116:16, mode 0666.
+
+`tools/test/alsatest` tries the devices without alsa-lib, and the
+tests' machines have a sound card playing into a WAV file, which
+`run.py` checks for the tone played.  By hand, on a controller no
+driver has, `hda -d` describes the codecs and `hda -t secs` plays a
+tone.  Not yet: capture (the microphones), more than one card or
+stream, HDMI's codec, codecs' quirks (pins the firmware leaves
+unconfigured, as on Dell's headset jacks), and the controller's power
+saving.
+
+## 17.11. Writing a driver
 
 The shape of a new PCI driver:
 
