@@ -4,27 +4,9 @@
  * driver, a process (share/doc/drivers.md, 17.9).
  *
  * A program opens /dev/dri/card0, which the driver serves, and makes
- * its ioctls as on Linux.  Each is a FILE_IOCTL with the request in w0
- * and the argument, a struct, as bulk data (if _IOC_WRITE); the reply's
- * bulk data is the struct back (if _IOC_READ).  Many of the structs
- * point at arrays: the resources' ids, a connector's modes, a
- * property's values.  A pointer means nothing in the driver, so the
- * arrays travel too, after the struct, as the table below says for
- * each request:
- *
- *  - an array going to the driver (DRM_IPC_IN), its length taken from
- *    the struct, follows the struct in the request;
- *  - an array coming back (DRM_IPC_OUT) has its length in the struct
- *    say how much room there is.  The driver sets the length to how
- *    many it has, as Linux's does, and puts as many as there is room
- *    for, the lesser of the two, after the struct in the reply.  The
- *    library copies them to where the pointer points (not if it is 0:
- *    a program asking only how many).
- *
- * Arrays follow in the table's order, the struct before them and each
- * of them padded to 8 bytes (so that each is aligned).  The
- * pointers themselves are left as they are; the driver ignores them.
- * Everything must fit in IPC_MAX_BULK each way (else E2BIG).
+ * its ioctls as on Linux, carried as <inix/ioctl.h> says: the struct,
+ * and the arrays it points at (the resources' ids, a connector's modes,
+ * a property's values), as lib/libc/syscall/ioctl.c's table has them.
  *
  * The table has the drivers' own requests too: virtio-gpu's
  * (<drm/virtgpu_drm.h>).
@@ -99,42 +81,5 @@ struct drm_inix_event_master {
 	__u32 master;           /* 1: a program is the master now, 0: none is */
 	__u32 pad;
 };
-
-#define DRM_IPC_IN      0x01    /* to the driver */
-#define DRM_IPC_OUT     0x02    /* back from it */
-#define DRM_IPC_SIZE_T  0x04    /* the length is a size_t (else a __u32) */
-#define DRM_IPC_SUM     0x08    /* the length is the sum of the __u32s of array 'count' */
-#define DRM_IPC_FIXED   0x10    /* the length is 'count' itself (a pointer to one value) */
-
-struct drm_ipc_array {
-	uint16_t ptr;           /* offset of its pointer (a __u64) in the struct */
-	uint16_t count;         /* offset of its length, in elements (or see SUM, FIXED) */
-	uint16_t size;          /* of an element, in bytes */
-	uint16_t flags;
-};
-
-#define DRM_IPC_MAX_ARRAYS 4
-
-struct drm_ipc_ioctl {
-	unsigned long request;
-	unsigned narrays;
-	struct drm_ipc_array a[DRM_IPC_MAX_ARRAYS];
-};
-
-/* The arrays a request carries; NULL if none. */
-const struct drm_ipc_ioctl *drm_ipc_find(unsigned long request);
-
-/*
- * How many elements array i of the struct arg has: its length, or for
- * DRM_IPC_SUM the sum of the elements of the array it names, an earlier
- * one, which is at data[count].  -1 if more than could be sent.
- */
-long drm_ipc_count(const struct drm_ipc_ioctl *d, unsigned i, const void *arg,
-		   const void *const data[]);
-
-/* Set array i's length in the struct. */
-void drm_ipc_set_count(const struct drm_ipc_ioctl *d, unsigned i, void *arg, size_t n);
-
-#define DRM_IPC_ALIGN(n) (((n) + 7) & ~(size_t)7)
 
 #endif

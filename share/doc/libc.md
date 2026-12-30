@@ -343,10 +343,12 @@ process's group in its foreground: programs in a terminal
 multiplexer's pane find their own pane at `/dev/tty`, and a shell
 there has job control.
 
-**Graphics.**  The ioctls of Linux's DRM interface (type `'d'`) go to
-the file's server as `FILE_IOCTL`, with the struct and the arrays it
-points at as bulk data, as `drm.c`'s table says for each request
-(Chapter 17, Section 17.9).  Input devices' (evdev's, type `'E'`,
+**Devices.**  The ioctls of the device interfaces drivers serve (DRM's,
+type `'d'`; dma-buf's) go to the file's server as `FILE_IOCTL`, with
+the struct and the arrays it points at as bulk data, as `ioctl.c`'s
+table says for each request (`<inix/ioctl.h>`; Chapter 17, Section
+17.9).  Drivers take them apart with the same table (`ioc_unpack`,
+`ioc_pack`).  Input devices' (evdev's, type `'E'`,
 `<linux/input.h>`) go the same way, as the struct or bytes their number
 says; `EVIOCGRAB` and `EVIOCREVOKE`, whose int is the argument itself,
 as on Linux, are sent it so (Chapter 18, Section 18.3).

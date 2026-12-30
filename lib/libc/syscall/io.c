@@ -1,7 +1,7 @@
 /*
  * I/O on descriptors: read, write and their variants, lseek, fstat,
- * ftruncate, fsync, getdents64, ioctl (terminals; graphics drivers' in
- * drm.c), pipe2 and eventfd.  Reads and
+ * ftruncate, fsync, getdents64, ioctl (terminals; devices' in
+ * ioctl.c), pipe2 and eventfd.  Reads and
  * writes on served files are IPC calls with the data as bulk; the
  * offset lives here, in the open file object.
  */
@@ -21,6 +21,7 @@
 #include <drm/drm.h>
 #include <linux/dma-buf.h>
 #include <linux/input.h>
+#include <sound/asound.h>
 #include <inix/ipc.h>
 #include <inix/proto.h>
 #include <inix/server.h>
@@ -743,12 +744,15 @@ long lx_ioctl(int fd, unsigned long req, long arg)
 		break;
 	case EVIOCGRAB:
 	case EVIOCREVOKE:
+	case SNDRV_PCM_IOCTL_PAUSE:
 		/* (Their int is the argument itself, as on Linux: sent as an _IO's.) */
-		r = drm_ioctl(of, _IO('E', _IOC_NR(req)), (void *)arg);
+		r = ioc_ioctl(of, _IO(_IOC_TYPE(req), _IOC_NR(req)), (void *)arg);
+		break;
+	case SNDRV_PCM_IOCTL_LINK:
+		r = -ENOSYS;            /* (no streams started together) */
 		break;
 	default:
-		r = _IOC_TYPE(req) == DRM_IOCTL_BASE || _IOC_TYPE(req) == DMA_BUF_BASE ||
-		    _IOC_TYPE(req) == 'E' ? drm_ioctl(of, req, (void *)arg) : -ENOTTY;
+		r = ioc_device(req) ? ioc_ioctl(of, req, (void *)arg) : -ENOTTY;
 	}
 	of_put(of);
 	return r;

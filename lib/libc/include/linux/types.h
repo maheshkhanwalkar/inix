@@ -31,6 +31,8 @@ typedef long __kernel_long_t;
 typedef unsigned long __kernel_ulong_t;
 typedef long __kernel_time_t;
 typedef long __kernel_old_time_t;
+typedef long __kernel_off_t;
+typedef int __kernel_pid_t;
 
 /* (<asm/bitsperlong.h>'s, on Linux, which its headers test.) */
 #ifndef __BITS_PER_LONG

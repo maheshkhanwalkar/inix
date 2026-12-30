@@ -2,7 +2,7 @@
 # functions (lib/libc/inix), for $(O)/lib/libc.a.
 libc-syscall-y := \
 	lib/libc/syscall/dispatch.c \
-	lib/libc/syscall/drm.c \
+	lib/libc/syscall/ioctl.c \
 	lib/libc/syscall/epoll.c \
 	lib/libc/syscall/fdobj.c \
 	lib/libc/syscall/fd.c \

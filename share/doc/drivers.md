@@ -315,7 +315,8 @@ data, going as far as the request's direction says (`_IOC_WRITE`,
 ids, a connector's modes, a property's values), and a pointer means
 nothing in another process, so the arrays travel after the struct,
 each padded to 8 bytes, as a table in the C library says for each
-request (`lib/libc/syscall/drm.c`, `<inix/drm.h>`):
+request (`lib/libc/syscall/ioctl.c`, `<inix/ioctl.h>`, which other
+device interfaces share):
 
 - an array going to the driver is sent whole, its length taken from
   the struct;

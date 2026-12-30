@@ -52,6 +52,7 @@ struct ofile {
 	int family;             /* a socket's AF_* (socket.c), 0: not known yet */
 	int regular;            /* OF_FILE: 1 a regular file, -1 not, 0 not known yet (io.c) */
 	unsigned seals;         /* OF_MEMOBJ: F_SEAL_* (mem.c) */
+	size_t ioc_unit;        /* OF_FILE: a device's unit (an audio frame's bytes; ioctl.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
 	struct fdobj *obj;      /* OF_TIMER, OF_SIGNAL */
 	int pri;                /* OF_KLOG: the lines' LOG_* facility and level */
@@ -135,6 +136,7 @@ long memfd_truncate(struct ofile *of, off_t len);
 long memfd_allocate(struct ofile *of, int mode, off_t off, off_t len);
 long memfd_rw(struct ofile *of, void *buf, size_t n, off_t *off, bool writing);
 long memfd_seals(struct ofile *of, int cmd, unsigned seals);
-long drm_ioctl(struct ofile *of, unsigned long req, void *arg);   /* drm.c */
+long ioc_ioctl(struct ofile *of, unsigned long req, void *arg);   /* ioctl.c */
+bool ioc_device(unsigned long req);    /* ... one of the interfaces drivers serve */
 
 #endif

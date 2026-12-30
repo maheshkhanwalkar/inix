@@ -41,6 +41,7 @@
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 #include <inix/drm.h>
+#include <inix/ioctl.h>
 
 #define DRM_MAX_MODES   64              /* a connector's */
 
@@ -109,7 +110,7 @@ struct drm_connector {
 
 /*
  * A request, as its function sees it: the struct (arg), and the arrays
- * the C library's table says it has (<inix/drm.h>): those given (in[i],
+ * the C library's table says it has (<inix/ioctl.h>): those given (in[i],
  * len[i] elements), and room for those given back (out[i], len[i]
  * elements; see drm_req_put).
  */
@@ -119,10 +120,10 @@ struct drm_req {
 	void *arg;
 	int handle;                     /* the handle the request carried (-1: none) */
 	int reply_handle;               /* one for the reply to move to the client (-1) */
-	const struct drm_ipc_ioctl *d;
-	const void *in[DRM_IPC_MAX_ARRAYS];
-	void *out[DRM_IPC_MAX_ARRAYS];
-	long len[DRM_IPC_MAX_ARRAYS];
+	const struct ioc_desc *d;       /* (as io->d of <inix/ioctl.h>: these are its) */
+	const void *in[IOC_MAX_ARRAYS];
+	void *out[IOC_MAX_ARRAYS];
+	long len[IOC_MAX_ARRAYS];
 };
 
 /* Give array i back: n elements, as many as there is room for, and the length n. */

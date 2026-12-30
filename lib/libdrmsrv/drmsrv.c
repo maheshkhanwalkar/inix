@@ -47,7 +47,6 @@
 
 #define MAX_OUTPUTS     4               /* CRTCs, encoders, connectors */
 #define EVENTS_MAX      4096            /* bytes of events a file keeps unread */
-#define MAX_ARG         512             /* the largest request struct */
 
 static const struct drm_driver *drv;
 
@@ -782,7 +781,7 @@ void drm_req_put(struct drm_req *io, unsigned i, const void *elems, size_t n)
 {
 	size_t room = (size_t)io->len[i] < n ? (size_t)io->len[i] : n;
 	memcpy(io->out[i], elems, room * io->d->a[i].size);
-	drm_ipc_set_count(io->d, i, io->arg, n);
+	ioc_set_count(io->d, i, io->arg, n);
 }
 
 static void put_string(struct drm_req *io, unsigned i, const char *s)
@@ -957,7 +956,7 @@ static long get_resources(struct drm_req *io)
 			n++;
 		}
 	}
-	drm_ipc_set_count(io->d, 0, r, n);
+	ioc_set_count(io->d, 0, r, n);
 	for (n = 0; n < ncrtcs; n++)
 		ids[n] = crtcs[n]->id;
 	drm_req_put(io, 1, ids, n);
@@ -1671,7 +1670,7 @@ static const struct {
  */
 static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct ipc_msg *reply)
 {
-	static uint64_t arg[MAX_ARG / 8];
+	static struct ioc_req ioc;
 	static char out[IPC_MAX_BULK];
 	uint32_t request = req->w[0];
 	size_t size = _IOC_SIZE(request);
@@ -1691,68 +1690,36 @@ static long do_ioctl(struct drm_file *f, struct ipc_msg *req, char *buf, struct 
 			fn = drv->ioctls[i].fn;
 			flags = drv->ioctls[i].flags;
 		}
-	if (!fn || size > sizeof(arg))
+	if (!fn || size > sizeof(ioc.arg))
 		return -EINVAL;
 	if ((flags & DRM_REQ_MASTER) && f != master && !(f->console && !master))
 		return -EACCES;
 	if (f->render && !(flags & DRM_REQ_RENDER))
 		return -EACCES;
 
-	struct drm_req io = { .file = f, .token = req->token, .arg = arg,
-			      .d = drm_ipc_find(request),
+	long r = ioc_unpack(&ioc, req, buf, 0, out, sizeof(out));
+	if (r < 0)
+		return r;
+	struct drm_req io = { .file = f, .token = req->token, .arg = ioc.arg, .d = ioc.d,
 			      .handle = req->tag & IPC_TAG_HANDLE ? (int)req->w[3] : -1,
 			      .reply_handle = -1 };
-	size_t head = io.d ? DRM_IPC_ALIGN(size) : size, at = head, out_at = head;
-	memset(arg, 0, sizeof(arg));
-	if (_IOC_DIR(request) & _IOC_WRITE) {
-		if (req->rlen < size)
-			return -EINVAL;
-		memcpy(arg, buf, size);
+	for (unsigned a = 0; ioc.d && a < ioc.d->narrays; a++) {
+		io.in[a] = ioc.in[a];
+		io.out[a] = ioc.out[a];
+		io.len[a] = ioc.len[a];
 	}
-	for (unsigned a = 0; io.d && a < io.d->narrays; a++) {
-		long n = drm_ipc_count(io.d, a, arg, io.in);
-		if (n < 0)
-			return -E2BIG;
-		size_t len = DRM_IPC_ALIGN(n * io.d->a[a].size);
-		io.len[a] = n;
-		if (io.d->a[a].flags & DRM_IPC_IN) {
-			if (at + len > req->rlen)
-				return -EINVAL;
-			io.in[a] = buf + at;
-			at += len;
-		} else {
-			if (out_at + len > sizeof(out))
-				return -E2BIG;
-			io.out[a] = out + out_at;
-			out_at += len;
-		}
-	}
-	long r = fn(&io);
+	r = fn(&io);
 	if (r == SERVER_DEFER)
 		return r;               /* (answered later, by the request itself) */
 	if (r >= 0 && io.reply_handle >= 0) {
 		reply->tag = IPC_TAG_HANDLE;
 		reply->w[3] = io.reply_handle;
 	}
-	if (r < 0 || !(_IOC_DIR(request) & _IOC_READ))
+	if (r < 0)
 		return r;
-
 	/* The struct, then each array back where the client will look for it. */
-	memcpy(out, arg, size);
-	memset(out + size, 0, head - size);
-	out_at = head;
-	for (unsigned a = 0; io.d && a < io.d->narrays; a++) {
-		if (!(io.d->a[a].flags & DRM_IPC_OUT))
-			continue;
-		long now = drm_ipc_count(io.d, a, arg, io.in);
-		size_t n = now < 0 || now > io.len[a] ? (size_t)io.len[a] : (size_t)now;
-		size_t len = n * io.d->a[a].size;
-		memmove(out + out_at, io.out[a], len);
-		memset(out + out_at + len, 0, DRM_IPC_ALIGN(len) - len);
-		out_at += DRM_IPC_ALIGN(len);
-	}
 	reply->sbuf = out;
-	reply->slen = out_at;
+	reply->slen = ioc_pack(&ioc);
 	return r;
 }
 
