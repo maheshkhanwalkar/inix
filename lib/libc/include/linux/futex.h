@@ -7,6 +7,7 @@
 #ifndef _LINUX_FUTEX_H
 #define _LINUX_FUTEX_H
 
+#include <linux/types.h>
 #include <inix/sys/futex.h>
 
 #define FUTEX_WAIT_PRIVATE          (FUTEX_WAIT | FUTEX_PRIVATE_FLAG)
