@@ -37,15 +37,13 @@ static bool wait_for(uint32_t reg, uint32_t bits, uint32_t want, unsigned ms)
 }
 
 /*
- * The power the port needs: power well 2 (the pipes but A, and the
- * DDIs but A) and the DDI's IO.  The driver's requests, kept while it
- * runs (the firmware's are its own).
+ * The power the port needs besides power well 2 (the caller's, with
+ * pw2_get): its DDI's IO, asked for and kept while the driver runs.
  */
 static int ddi_power(int ddi)
 {
-	uint32_t want = PWR_WELL_REQ(PWR_WELL_2) | PWR_WELL_REQ(PWR_WELL_DDI(ddi));
-	wr(PWR_WELL_CTL2, rd(PWR_WELL_CTL2) | want);
-	uint32_t state = PWR_WELL_STATE(PWR_WELL_2) | PWR_WELL_STATE(PWR_WELL_DDI(ddi));
+	wr(PWR_WELL_CTL2, rd(PWR_WELL_CTL2) | PWR_WELL_REQ(PWR_WELL_DDI(ddi)));
+	uint32_t state = PWR_WELL_STATE(PWR_WELL_DDI(ddi));
 	return wait_for(PWR_WELL_CTL2, state, state, 20) ? 0 : -ETIMEDOUT;
 }
 

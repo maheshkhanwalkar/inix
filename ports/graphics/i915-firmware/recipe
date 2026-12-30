@@ -1,0 +1,21 @@
+# The firmware of Intel's display controllers (the DMC: the display's
+# power states), for i915: Kaby Lake's.  A binary from Intel, from
+# linux-firmware: redistributable unmodified, with its licence, which
+# is installed with it.
+name=i915-firmware
+version=1.04
+comment="Intel Kaby Lake display (DMC) firmware, for i915"
+license=LicenseRef-i915-firmware
+www=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+# (At one commit of linux-firmware, so that the files do not change.)
+commit=6569e83cfaab540272bc7ae4a28957a00e9f8d1a
+distfiles="$www/plain/i915/kbl_dmc_ver1_04.bin?id=$commit
+	$www/plain/LICENSES/LICENSE.i915?id=$commit"
+style=none
+wrksrc=.
+
+do_install() {
+	mkdir -p "$stagedir$PREFIX/lib/firmware/i915" "$stagedir$PREFIX/share/doc/i915-firmware"
+	cp kbl_dmc_ver1_04.bin "$stagedir$PREFIX/lib/firmware/i915/"
+	cp LICENSE.i915 "$stagedir$PREFIX/share/doc/i915-firmware/"
+}

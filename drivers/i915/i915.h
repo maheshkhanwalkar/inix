@@ -196,6 +196,17 @@ unsigned ctx_hangs(const struct engine_ctx *c);
 unsigned engine_resets(void);
 long engine_exec(struct engine_ctx *c, uint64_t batch, struct drm_bo **bos, unsigned nbos);
 bool engine_done(uint32_t s);
+/* power.c: the display's power (power well 2, DC states, the DMC). */
+void power_init(void);
+void power_ready(void);
+void power_stop(void);
+void power_info(void);
+void power_tick(void);
+void pw2_get(void);                     /* power well 2 on until pw2_put */
+void pw2_put(void);
+void dc_off_get(void);                  /* no DC state until dc_off_put */
+void dc_off_put(void);
+
 void gt_get(void);                      /* the GT awake (its registers read) until gt_put */
 void gt_put(void);
 void engine_retire(void);

@@ -174,6 +174,7 @@
 /* Interrupts: the master switch, and each pipe's (the vertical blank). */
 #define MASTER_IRQ              0x44200
 #define  MASTER_IRQ_ENABLE      (1u << 31)
+#define  MASTER_IRQ_PIPE(p)     (1u << (16 + (p)))      /* a pipe's interrupt came */
 #define DE_PIPE_ISR(p)          (0x44400 + (p) * 0x10)
 #define DE_PIPE_IMR(p)          (0x44404 + (p) * 0x10)  /* masked: set */
 #define DE_PIPE_IIR(p)          (0x44408 + (p) * 0x10)  /* what came: written to clear */
@@ -184,7 +185,10 @@
 #define GFX_FLSH_CNTL           0x101008
 
 /* Power, the ports and the panel. */
+#define PWR_WELL_CTL1           0x45400         /* the firmware's (BIOS's) requests */
 #define PWR_WELL_CTL2           0x45404         /* the driver's requests, and the wells' state */
+#define PWR_WELL_CTL4           0x4540c         /* (the debug requests) */
+#define  PWR_WELL_REQ_ALL       0xaaaaaaaau
 #define  PWR_WELL_REQ(w)        (1u << ((w) * 2 + 1))
 #define  PWR_WELL_STATE(w)      (1u << ((w) * 2))
 #define  PWR_WELL_2             15
@@ -232,6 +236,24 @@
 #define GT_IIR(n)               (0x44308 + (n) * 0x10)
 #define GT_IER(n)               (0x4430c + (n) * 0x10)
 #define  GT_RENDER_USER         (1u << 0)       /* (bank 0) MI_USER_INTERRUPT */
+
+#define FUSE_STATUS             0x42000
+#define  FUSE_PG_DIST(pg)       (1u << (27 - (pg)))     /* a power well's fuses are in */
+#define VGACNTRL                0x41000
+#define  VGA_DISP_DISABLE       (1u << 31)
+#define DC_STATE_EN             0x45504         /* the display's C states allowed */
+#define  DC_STATE_UPTO_MASK     3u
+#define  DC_STATE_UPTO_DC6      2u
+#define DC_STATE_DEBUG          0x45520
+#define  DC_DEBUG_MASK_CORES    (1u << 0)
+#define  DC_DEBUG_MASK_MEMORY_UP (1u << 1)
+#define CHICKEN_DCPR_1          0x46430
+#define  DCPR_ALT_DC_EXIT       (1u << 30)
+#define DMC_PROGRAM(i)          (0x80000 + (i) * 4)     /* the DMC's program */
+#define DMC_MMIO_FIRST          0x80000         /* (its registers: what its file may set) */
+#define DMC_MMIO_LAST           0x8ffff
+#define DMC_DC5_DC6_COUNT       0x8002c
+#define DMC_DC3_DC5_COUNT       0x80030
 
 #define GDRST                   0x941c          /* reset a domain: set, until it clears */
 #define  GDRST_RENDER           (1u << 1)

@@ -62,6 +62,18 @@ static int xfer(int port, const uint8_t *req, int len, uint8_t *reply, int max)
 	return n;
 }
 
+/*
+ * AUX A works in power well 1, but not in a DC state; the others need
+ * power well 2 (Linux's AUX domains).
+ */
+static void aux_power(int port, bool on)
+{
+	if (port == 0)
+		on ? dc_off_get() : dc_off_put();
+	else
+		on ? pw2_get() : pw2_put();
+}
+
 int dp_aux(int port, unsigned cmd, uint32_t addr, void *buf, size_t len)
 {
 	uint8_t req[20], reply[20];
@@ -78,6 +90,7 @@ int dp_aux(int port, unsigned cmd, uint32_t addr, void *buf, size_t len)
 		rlen += len;
 	}
 	/* Asked again while it defers (DisplayPort allows it 7 times; more is kind), or on errors. */
+	aux_power(port, true);
 	int err = -EIO;
 	for (int tries = 0; tries < 32; tries++) {
 		int n = xfer(port, req, rlen, reply, sizeof(reply));
@@ -93,15 +106,19 @@ int dp_aux(int port, unsigned cmd, uint32_t addr, void *buf, size_t len)
 			usleep(500);    /* DEFER (of the AUX, or of the I2C bus behind it) */
 			continue;
 		}
-		if (ack != 0)
-			return -ENXIO;          /* NACK */
-		if (write)
-			return len;
-		if ((size_t)(n - 1) > len)
-			n = len + 1;
-		memcpy(buf, reply + 1, n - 1);
-		return n - 1;           /* (an I2C read may give fewer) */
+		if (ack != 0) {
+			err = -ENXIO;           /* NACK */
+		} else if (write) {
+			err = len;
+		} else {
+			if ((size_t)(n - 1) > len)
+				n = len + 1;
+			memcpy(buf, reply + 1, n - 1);
+			err = n - 1;            /* (an I2C read may give fewer) */
+		}
+		break;
 	}
+	aux_power(port, false);
 	return err;
 }
 

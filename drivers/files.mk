@@ -33,7 +33,8 @@ drivers/iwm_DEST := sbin/iwm
 drivers/iwm_LIBS := libpci
 
 drivers/i915_SRCS := drivers/i915/i915.c drivers/i915/info.c drivers/i915/aux.c drivers/i915/vbt.c drivers/i915/gmbus.c drivers/i915/modeset.c \
-	drivers/i915/gem.c drivers/i915/engine.c drivers/i915/vm.c drivers/i915/exec.c
+	drivers/i915/gem.c drivers/i915/engine.c drivers/i915/vm.c drivers/i915/exec.c \
+	drivers/i915/power.c
 drivers/i915_DEST := sbin/i915
 drivers/i915_LIBS := libdrmsrv libfs libpci
 

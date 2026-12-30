@@ -443,6 +443,7 @@ static void blanks_pipe(struct pipe *p, bool on);
 /* Light an HDMI or DisplayPort pipe in mode m (its timings). */
 static int pipe_light(struct pipe *p, const struct drm_mode_modeinfo *m)
 {
+	pw2_get();                      /* (its pipe, transcoder and DDI: until it is dark) */
 	int err = p->dp ? dp_on(p->n, p->ddi, p->pll, p->lanes, p->link_khz, p->enhanced, m) :
 		  hdmi_on(p->n, p->ddi, p->pll, p->port, m);
 	if (err < 0) {
@@ -450,6 +451,7 @@ static int pipe_light(struct pipe *p, const struct drm_mode_modeinfo *m)
 			dp_off(p->n, p->ddi, p->pll);
 		else
 			hdmi_off(p->n, p->ddi, p->pll);
+		pw2_put();
 		return err;
 	}
 	plane_buffer(p, m);
@@ -481,6 +483,7 @@ static void pipe_dark(struct pipe *p)
 		hdmi_off(p->n, p->ddi, p->pll);
 	p->lit = false;
 	p->cursor_base = 0;
+	pw2_put();
 }
 
 /*
@@ -503,11 +506,9 @@ static bool same_timings(const struct drm_mode_modeinfo *a, const struct drm_mod
 	       a->flags == b->flags;
 }
 
-static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t y,
-		    const struct drm_mode_modeinfo *mode, struct drm_connector *connector)
+static int crtc_set(struct pipe *p, struct drm_crtc *c, struct drm_fb *fb, uint32_t x,
+		    uint32_t y, const struct drm_mode_modeinfo *mode)
 {
-	struct pipe *p = c->priv;
-	(void)connector;
 	p->flip = NULL;                 /* (a flip put off is not shown) */
 	if (!fb) {
 		if (p->panel)
@@ -546,6 +547,16 @@ static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t 
 	c->mode = *mode;
 	plane_show(p, fb, x, y);
 	return 0;
+}
+
+static int set_crtc(struct drm_crtc *c, struct drm_fb *fb, uint32_t x, uint32_t y,
+		    const struct drm_mode_modeinfo *mode, struct drm_connector *connector)
+{
+	(void)connector;
+	dc_off_get();                   /* (a mode set: as Linux's MODESET domain) */
+	int err = crtc_set(c->priv, c, fb, x, y, mode);
+	dc_off_put();
+	return err;
 }
 
 /* The GPU is still drawing in fb: a request that uses its buffer is not done. */
@@ -659,8 +670,12 @@ static void interrupts(void *arg)
 			continue;
 		uint64_t now = sys_clock();
 		bool any = false;
+		uint32_t master = rd(MASTER_IRQ);
 		wr(MASTER_IRQ, 0);
 		for (unsigned i = 0; i < npipes; i++) {
+			/* (Only those it names: a pipe's registers may have no power.) */
+			if (!(master & MASTER_IRQ_PIPE(pipes[i].n)))
+				continue;
 			uint32_t iir = rd(DE_PIPE_IIR(pipes[i].n));
 			wr(DE_PIPE_IIR(pipes[i].n), iir);
 			if (iir & DE_PIPE_VBLANK) {
@@ -717,6 +732,7 @@ static void detect(void);
 static void notify(void)
 {
 	engine_retire();
+	power_tick();
 	for (unsigned i = 0; i < npipes; i++) {
 		unsigned n = __atomic_exchange_n(&pipes[i].blanks, 0, __ATOMIC_ACQUIRE);
 		uint64_t at = __atomic_load_n(&pipes[i].blank_at, __ATOMIC_RELAXED);
@@ -763,7 +779,8 @@ static bool blanks_on(void)
 static void blanks_off(void)
 {
 	for (unsigned i = 0; i < npipes; i++)
-		blanks_pipe(&pipes[i], false);
+		if (pipes[i].panel || pipes[i].lit)     /* (the others may have no power) */
+			blanks_pipe(&pipes[i], false);
 	wr(MASTER_IRQ, 0);
 }
 
@@ -903,9 +920,11 @@ static void dp_detect(struct pipe *p)
 	uint8_t edid[256];
 	struct drm_connector *c = p->conn;
 	bool was = c->connected;
+	pw2_get();                      /* (its AUX: for all of it, not each transfer) */
 	int n = !p->live ? -ENXIO : dp_caps(p->ddi, &p->lanes, &p->link_khz, &p->enhanced);
 	if (n == 0)
 		n = dp_edid(p->ddi, edid, sizeof(edid));
+	pw2_put();
 	c->connected = n >= 128 && drm_connector_edid(c, edid, n) == 0;
 	if (!c->connected) {
 		drm_connector_edid(c, NULL, 0);
@@ -944,6 +963,7 @@ static void ended(int sig)
 	(void)sig;
 	blanks_off();
 	engine_stop();
+	dc_off_get();
 	for (unsigned i = 0; i < npipes; i++) {
 		pipes[i].cursor_base = 0;
 		if (pipes[i].panel)
@@ -955,6 +975,7 @@ static void ended(int sig)
 	/* (Before our memory goes with us: the firmware's surface shown.) */
 	for (int i = 0; i < 100 && (rd(PLANE_SURFLIVE(panel->n, 1)) & ~0xfffu) != (fw.surf & ~0xfffu); i++)
 		usleep(1000);
+	power_stop();
 	_exit(0);
 }
 
@@ -1105,6 +1126,7 @@ static int serve(void)
 		return 1;
 	}
 	gtt_init();
+	power_init();
 	engine_init();
 
 	/* The panel, on the firmware's pipe. */
@@ -1187,6 +1209,7 @@ static int serve(void)
 	       native.vdisplay, native.vrefresh, 'A' + pn,
 	       vblank_irqs ? "" : " (no vertical blank interrupts)");
 	engine_irqs(vblank_irqs);
+	power_ready();
 	add_ioctls(i915_gem_ioctls, i915_gem_nioctls);
 	add_ioctls(i915_exec_ioctls, i915_exec_nioctls);
 	drm_serve(&driver);

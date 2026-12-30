@@ -156,6 +156,7 @@ void gt_get(void)
 {
 	if (gt_refs++ > 0)
 		return;
+	dc_off_get();                   /* (its interrupts, as Linux's GT_IRQ domain) */
 	if (!forcewake(FORCEWAKE_RENDER, FORCEWAKE_ACK_RENDER) ||
 	    !forcewake(FORCEWAKE_GT, FORCEWAKE_ACK_GT))
 		syslog(LOG_ERR, "card0: the GT does not wake (forcewake)");
@@ -167,6 +168,7 @@ void gt_put(void)
 {
 	if (--gt_refs > 0)
 		return;
+	dc_off_put();
 	if (rc6 && !rd(RC6_CTX_INFO)) {
 		syslog(LOG_ERR, "card0: RC6's context is not sound: the GT stays awake");
 		rc6 = false;
@@ -975,6 +977,7 @@ int engine_init(void)
 		return -EIO;
 	}
 	gt_refs = 1;                    /* (ours, until it is set up) */
+	dc_off_get();
 	int err = gobj_new(&hws, PAGE);
 	if (err)
 		return err;
