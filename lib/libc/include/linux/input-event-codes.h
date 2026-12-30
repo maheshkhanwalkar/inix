@@ -1,8 +1,9 @@
 /*
  * <linux/input-event-codes.h>: the types and codes of Linux's input
  * events (evdev), with Linux's numbers: what /dev/input/eventN gives
- * (servers/evdev).  The keys are those a PC or USB keyboard has, and
- * the buttons and axes are those of mice, touchpads and tablets; the
+ * (servers/evdev).  The keys are those a PC or USB keyboard has, with
+ * the media and desktop keys of more, and laptops' (brightness, Wi-Fi);
+ * the buttons and axes are those of mice, touchpads and tablets.  The
  * programs that need every code Linux names (libevdev, libinput) bring
  * their own copy of this header.
  */
@@ -158,6 +159,7 @@
 #define KEY_DELETE              111
 #define KEY_MACRO               112
 #define KEY_MUTE                113
+#define KEY_MIN_INTERESTING     KEY_MUTE        /* (the first a program may want to watch) */
 #define KEY_VOLUMEDOWN          114
 #define KEY_VOLUMEUP            115
 #define KEY_POWER               116
@@ -172,6 +174,51 @@
 #define KEY_LEFTMETA            125
 #define KEY_RIGHTMETA           126
 #define KEY_COMPOSE             127     /* the menu key */
+
+/* Keys of more than a PC's 104: media, the desktop's, laptops' Fn keys. */
+#define KEY_STOP                128
+#define KEY_AGAIN               129
+#define KEY_PROPS               130
+#define KEY_UNDO                131
+#define KEY_FRONT               132
+#define KEY_COPY                133
+#define KEY_OPEN                134
+#define KEY_PASTE               135
+#define KEY_FIND                136
+#define KEY_CUT                 137
+#define KEY_HELP                138
+#define KEY_MENU                139
+#define KEY_CALC                140
+#define KEY_SETUP               141
+#define KEY_SLEEP               142
+#define KEY_WAKEUP              143
+#define KEY_FILE                144
+#define KEY_WWW                 150
+#define KEY_SCREENLOCK          152
+#define KEY_CYCLEWINDOWS        154
+#define KEY_MAIL                155
+#define KEY_BOOKMARKS           156
+#define KEY_COMPUTER            157
+#define KEY_BACK                158
+#define KEY_FORWARD             159
+#define KEY_EJECTCD             161
+#define KEY_NEXTSONG            163
+#define KEY_PLAYPAUSE           164
+#define KEY_PREVIOUSSONG        165
+#define KEY_STOPCD              166
+#define KEY_RECORD              167
+#define KEY_REWIND              168
+#define KEY_PHONE               169
+#define KEY_CONFIG              171
+#define KEY_HOMEPAGE            172
+#define KEY_REFRESH             173
+#define KEY_EXIT                174
+#define KEY_SCROLLUP            177
+#define KEY_SCROLLDOWN          178
+#define KEY_KPLEFTPAREN         179
+#define KEY_KPRIGHTPAREN        180
+#define KEY_NEW                 181
+#define KEY_REDO                182
 #define KEY_F13                 183
 #define KEY_F14                 184
 #define KEY_F15                 185
@@ -184,7 +231,35 @@
 #define KEY_F22                 192
 #define KEY_F23                 193
 #define KEY_F24                 194
+#define KEY_PLAYCD              200
+#define KEY_PAUSECD             201
+#define KEY_SUSPEND             205
+#define KEY_CLOSE               206
+#define KEY_PLAY                207
+#define KEY_FASTFORWARD         208
+#define KEY_PRINT               210
+#define KEY_CAMERA              212
+#define KEY_SOUND               213
+#define KEY_EMAIL               215
+#define KEY_SEARCH              217
+#define KEY_CANCEL              223
+#define KEY_BRIGHTNESSDOWN      224
+#define KEY_BRIGHTNESSUP        225
+#define KEY_MEDIA               226
+#define KEY_SWITCHVIDEOMODE     227     /* the display (Fn-F8 and the like) */
+#define KEY_KBDILLUMTOGGLE      228
+#define KEY_KBDILLUMDOWN        229
+#define KEY_KBDILLUMUP          230
+#define KEY_SAVE                234
+#define KEY_DOCUMENTS           235
+#define KEY_BATTERY             236
+#define KEY_BLUETOOTH           237
+#define KEY_WLAN                238
 #define KEY_UNKNOWN             240
+#define KEY_BRIGHTNESS_CYCLE    243
+#define KEY_DISPLAY_OFF         245
+#define KEY_RFKILL              247
+#define KEY_MICMUTE             248
 
 /* Buttons. */
 #define BTN_MISC                0x100
