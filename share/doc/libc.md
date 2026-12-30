@@ -407,6 +407,11 @@ is no frequency to discipline.
   libraries); otherwise the file is read in.  A shared, writable mapping
   of a file whose server does not answer `FILE_MAP` fails with
   `ENODEV`;
+- a fixed mapping (`MAP_FIXED`) replaces what is mapped there in the
+  same system call (`VM_REPLACE`), so that no other thread's `mmap`
+  takes the place in between.  A kernel from before that refuses it, as
+  the old one does after `sysupgrade`, until the reboot: the C library
+  then unmaps first, the old way, rather than fail;
 - there is no program break: `brk` says the break is at 0 and never
   moves it, so malloc maps what it needs;
 - a shared, anonymous mapping is a memory object, so that it stays

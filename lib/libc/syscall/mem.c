@@ -30,16 +30,51 @@
  * mapping came, which would then fail; the dynamic linker, mapping a
  * library's segments into the room it reserved, would give that room
  * back, the other thread's memory with it.
+ *
+ * A kernel from before VM_REPLACE refuses it (EINVAL): one still
+ * running after sysupgrade put this libc in, until the reboot.  Then it
+ * is done the old way, unmapped first, from then on.
  */
+static bool no_replace;
+
 static int replace(void *at)
 {
-	return at ? VM_REPLACE : 0;
+	return at && !no_replace ? VM_REPLACE : 0;
+}
+
+/* Was r a refusal of VM_REPLACE, perhaps?  Then 'at' is unmapped, to try again without. */
+static bool refused(long r, void *at, size_t len)
+{
+	if (r != -EINVAL || !at || no_replace)
+		return false;
+	sys_vm_free(at, len);
+	return true;
+}
+
+/* (... and if that worked, it was.) */
+static long without(long r)
+{
+	if (r >= 0)
+		no_replace = true;
+	return r;
 }
 
 /* Anonymous memory, at 'at' if not NULL (MAP_FIXED: replacing what is there). */
 static long alloc_at(void *at, size_t len, int prot)
 {
-	return sys_vm_alloc(at, len, prot | replace(at));
+	long r = sys_vm_alloc(at, len, prot | replace(at));
+	if (refused(r, at, len))
+		r = without(sys_vm_alloc(at, len, prot));
+	return r;
+}
+
+/* A copy of [off, off + len) of object h, copy on write, at 'at' if not NULL (as alloc_at). */
+static long copy_at(int h, off_t off, size_t len, int prot, void *at)
+{
+	long r = sys_vm_map_copy(h, off, len, prot | replace(at), at);
+	if (refused(r, at, len))
+		r = without(sys_vm_map_copy(h, off, len, prot, at));
+	return r;
 }
 
 /* Map [off, off + len) of a served file, if its server keeps it in memory (FILE_MAP). */
@@ -69,7 +104,7 @@ static long file_copy(struct ofile *of, void *at, off_t off, size_t len, int pro
 		return r;
 	if (!(m.tag & IPC_TAG_HANDLE))
 		return -EIO;
-	r = sys_vm_map_copy(m.w[3], m.w[1], len, prot | replace(at), at);
+	r = copy_at(m.w[3], m.w[1], len, prot, at);
 	sys_handle_close(m.w[3]);       /* (the mapping keeps it) */
 	return r;
 }
@@ -106,7 +141,7 @@ long lx_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 		if (!of->handle)
 			r = -ENXIO;     /* empty: no ftruncate yet */
 		else if (type == MAP_PRIVATE)
-			r = sys_vm_map_copy(of->handle, off, len, prot | replace(at), at);
+			r = copy_at(of->handle, off, len, prot, at);
 		else if (at)
 			r = -EINVAL;    /* (shared, no fixed address) */
 		else if ((prot & PROT_WRITE) && (of_flags(of) & O_ACCMODE) == O_RDONLY)
