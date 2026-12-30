@@ -78,6 +78,8 @@ static int class_of(unsigned type)
 	switch (type) {
 	case VIRTIO_ID_GPU:
 		return 0x03;            /* display */
+	case VIRTIO_ID_9P:
+		return 0x00;            /* (QEMU's: 0x0002, "unclassified") */
 	default:
 		return -1;
 	}
@@ -87,7 +89,15 @@ bool virtio_find(unsigned type, struct virtio_dev *v)
 {
 	int class = class_of(type);
 	while (class >= 0 && pci_find_class(class, -1, -1, &v->pci)) {
-		if (v->pci.vendor == VIRTIO_VENDOR && v->pci.device == 0x1040 + type)
+		/*
+		 * A modern device's ID says its type; a transitional one's
+		 * (0x1000 to 0x103f, legacy and modern both: QEMU's
+		 * virtio-9p-pci) is its subsystem's.
+		 */
+		uint16_t d = v->pci.device;
+		if (v->pci.vendor == VIRTIO_VENDOR &&
+		    (d == 0x1040 + type ||
+		     (d >= 0x1000 && d <= 0x103f && pci_read16(&v->pci, 0x2e) == type)))
 			return true;
 		pci_release(&v->pci);
 	}

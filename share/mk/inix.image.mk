@@ -66,6 +66,11 @@ $(TEST_DISK): tools/mkimage.sh
 	$(Q)echo "the test disk" > $(O)/test-disk/hello.txt
 	$(Q)tools/mkimage.sh $@ 33 $(O)/test-disk
 
+# And a directory of the host's, shared (QEMU's -virtfs, mount -t 9p):
+# made afresh for each run, since the tests write in it.
+TEST_SHARE := $(O)/test-share
+QEMU_SHARE_TEST_DEVICES = -virtfs local,path=$(abspath $(TEST_SHARE)),mount_tag=share,security_model=none,id=share
+
 # And a third, on USB behind a hub (the tests plug a keyboard and a
 # mouse in as well, from QEMU's monitor).
 USB_TEST_DISK := $(O)/usb-disk.img
@@ -133,10 +138,11 @@ $(TEST_TLS)/server.pem: tools/test/mkcerts.sh
 
 CASES ?= tools/test/cases
 test: $(IMAGE) $(TEST_DISK) $(USB_TEST_DISK) $(QEMU_DEPS) $(TEST_TLS)/server.pem
+	$(Q)rm -rf $(TEST_SHARE) && mkdir -p $(TEST_SHARE)/dir && echo "the host's" > $(TEST_SHARE)/hello.txt
 	$(Q)python3 tools/test/run.py --log $(O)/test.log --monitor $(O)/test.monitor \
 		--vnc $(O)/test.vnc --machine $(MACHINE) \
 		--distfiles $(abspath $(PORTS_DISTDIR)) --tls $(abspath $(TEST_TLS)) \
 		$(foreach f,$(TEST_FEATURES),--feature $(f)) \
 		$(CASES) -- $(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB_TEST_DEVICES) \
-		$(QEMU_GPU_TEST_DEVICES) $(QEMU_TEST_DISPLAY) \
+		$(QEMU_GPU_TEST_DEVICES) $(QEMU_SHARE_TEST_DEVICES) $(QEMU_TEST_DISPLAY) \
 		-snapshot -no-reboot

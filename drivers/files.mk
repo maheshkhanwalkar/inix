@@ -7,6 +7,7 @@ PROGS-$(CONFIG_DRV_USB) += drivers/usb
 PROGS-$(CONFIG_DRV_IWM) += drivers/iwm
 PROGS-$(CONFIG_DRV_VIRTIO_GPU) += drivers/virtio-gpu
 PROGS-$(CONFIG_DRV_I915) += drivers/i915
+PROGS-$(CONFIG_DRV_9P) += drivers/9p
 
 drivers/i8042_SRCS := drivers/i8042/i8042.c
 drivers/i8042_DEST := sbin/i8042
@@ -41,3 +42,7 @@ drivers/i915_LIBS := libdrmsrv libfs libpci
 drivers/virtio-gpu_SRCS := drivers/virtio-gpu/virtio-gpu.c
 drivers/virtio-gpu_DEST := sbin/virtio-gpu
 drivers/virtio-gpu_LIBS := libdrmsrv libfs libvirtio libpci
+
+drivers/9p_SRCS := drivers/9p/9p.c
+drivers/9p_DEST := sbin/9p
+drivers/9p_LIBS := libfs libvirtio libpci

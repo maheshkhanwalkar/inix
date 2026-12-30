@@ -8,6 +8,9 @@
  *   mount [-r] [-t type] device dir     mount 'device' (a block device
  *                                       such as blk/sd0p1, LABEL=name
  *                                       or UUID=id) at 'dir'
+ *   mount [-r] -t 9p tag dir            mount the host's directory
+ *                                       shared with this virtual
+ *                                       machine as 'tag' at 'dir'
  *   mount [-r] dir|device               as /etc/fstab says
  *   mount -u dir                        make the file system mounted
  *                                       read-only at 'dir' writable
@@ -17,7 +20,7 @@
  *   mount -p olddir dir                 shows and 'olddir', after it
  *                                       (-a) or in front (-p)
  *
- * The file system server is /sbin/<type> (msdosfs, ext2fs), the type
+ * The file system server is /sbin/<type> (msdosfs, ext2fs, 9p), the type
  * the superblock says if none is given; it runs until the file system
  * is unmounted.  A file system with errors noted on it (by a check
  * that left some, or by its server) is mounted read-only.
@@ -71,12 +74,17 @@ static int mount_device(const char *spec, const char *dir, const char *type, boo
 	char dev[64], server[64], what[128];
 	struct blk_fs fs;
 	struct stat st;
+	bool known = false;
 
-	if (blk_find(spec, dev, sizeof(dev)) < 0) {
+	/* A 9P share is named by its tag, which its server finds; the rest are on disks. */
+	if (type && strcmp(type, "9p") == 0) {
+		snprintf(dev, sizeof(dev), "%s", spec);
+	} else if (blk_find(spec, dev, sizeof(dev)) < 0) {
 		warnx("%s: no such device", spec);
 		return -1;
+	} else {
+		known = blk_probe(dev, &fs) == 0;
 	}
-	bool known = blk_probe(dev, &fs) == 0;
 	if (!type || strcmp(type, "auto") == 0) {
 		if (!known) {
 			warnx("%s: no file system it knows (give its type: -t)", dev);

@@ -68,6 +68,14 @@ config WPA_SUPPLICANT
 	  joins WPA2 networks with the keys in /etc/wpa_supplicant.conf
 	  (/etc/rc starts it): built from source with the image.
 
+config DRV_9P
+	bool "9P file system (9p: the host's directories, in a virtual machine)"
+	default y
+	help
+	  A directory of the host shared with the virtual machine (QEMU's
+	  -virtfs, virtio-9p-pci), as a file system: mount -t 9p tag dir.
+	  The ports' runner (make runner) shares the build with it.
+
 config DRV_I915
 	bool "Intel graphics driver (i915: Gen 9 and 9.5)"
 	default y

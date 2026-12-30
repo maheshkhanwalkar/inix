@@ -21,9 +21,11 @@ Both are in the caller's namespace (see ns(1)): only root may change the
 system's, and anyone their own.  A login session has a namespace of its
 own, so what root mounts there only that session sees; sudo mount
 mounts in the system's, for everyone.
-.opt -t msdosfs|ext2fs|auto
+.opt -t msdosfs|ext2fs|9p|auto
 The kind of file system; without it, or with auto, what its superblock
-says.
+says.  9p is a directory of the host's, shared with a virtual machine
+(QEMU's -virtfs): the device is its mount tag.
+	mount -t 9p share /mnt
 .opt -r
 Read-only.
 .opt -u

@@ -341,6 +341,27 @@ $ echo two > /boot/test.txt && cat /boot/test.txt
 $ rm /boot/test.txt && cat /boot/test.txt
 No such file
 
+== 9P (9p): a directory of the host's, shared (QEMU's -virtfs) [amd64]
+# (Not on arm64: there the pci server gives root by hand only devices an
+# IOMMU confines, and Inix drives none of arm64's.)
+$ mount -t 9p share /mnt && cat /mnt/hello.txt && ls -1 /mnt
+^the host's$
+^dir$
+^hello.txt$
+$ echo written here > /mnt/dir/new.txt && mv /mnt/dir/new.txt /mnt/dir/moved.txt && ln -s moved.txt /mnt/dir/link && cat /mnt/dir/link && ls -l /mnt/dir/link
+^written here$
+link -> moved.txt$
+$ dd if=/dev/zero of=/mnt/big bs=65536 count=40 2>/dev/null; cksum < /mnt/big; truncate -s 3 /mnt/big; wc -c < /mnt/big
+^1104454823 2621440$
+^ *3 *$
+$ mkdir /mnt/d2 && rmdir /mnt/d2 && rm /mnt/big /mnt/dir/link && ls -1 /mnt/dir && umount /mnt
+^moved.txt$
+$ mount -r -t 9p share /mnt && cat /mnt/dir/moved.txt; touch /mnt/x; umount /mnt
+^written here$
+Read-only file system
+$ mount -t 9p nothere /mnt
+no such share|cannot start
+
 == signals
 $ sleep 30 &
 $ kill $!; sleep 1

@@ -17,8 +17,8 @@ After reading this chapter, you will know:
   threads and locks;
 - how the block cache and the file data cache work, and how they stay
   consistent with the disk;
-- how tarfs, msdosfs and ext2fs are built, and how ext2fs's journal
-  works.
+- how tarfs, msdosfs, ext2fs and 9p are built, and how ext2fs's
+  journal works.
 
 ## 15.2. Paths in the C library
 
@@ -392,3 +392,36 @@ a block the journal holds gives the journal's copy.  The disk keeps its
 journal for the next writable mount to replay.  So a read-only mount
 works on a write-protected disk, and on one mounted writable elsewhere
 (whose journal always says it needs recovery), without touching it.
+
+## 15.11. 9p: the host's directories
+
+9p (`drivers/9p`) serves a directory of the host's, which a virtual
+machine shares with QEMU's `-virtfs` (the virtio 9P device), as a file
+system: `mount -t 9p tag dir`, the tag being the share's
+`mount_tag`.  It speaks 9P2000.L, Plan 9's file protocol in the dialect
+Linux's v9fs speaks (Linux's open flags, errors and attributes), over
+the device's one virtio queue, through libvirtio: one request at a
+time, a reply waited for before the next, as libfs serves it.
+
+- **Fids.**  9P names files by numbers the client chooses: the share's
+  root has one (`Tattach`), and each node libfs looks up another,
+  walked to from the root by its path (`Twalk`) and given back when the
+  node is put (`Tclunk`).  An opened fid can no longer be walked from,
+  so reading and writing go through fids of their own, made from the
+  node's when first wanted and kept while it is.
+- **Owners.**  libfs checks permissions against what the host says of
+  each file (`Tgetattr`).  On the host, everything is done as QEMU's
+  user; with `security_model=none` files keep their host owners, and a
+  `chown` the host does not allow fails.
+- **No cache.**  Data goes to the host as it is written, and is read
+  from it each time, so what the host changes is seen at once; there
+  is nothing to commit.  (Programs mapped from it are kept, as from any
+  file system, while their size and times are unchanged: Section
+  15.5.3.)
+
+The tests share a directory of the build's with the machine (`share`);
+the ports' runner (Chapter 9) shares the build directory itself.  The
+server is started by `mount`, as root, so it is given only a device
+whose DMA an IOMMU confines (Section 17.3): on amd64's QEMU machines,
+but not on arm64's, where Inix drives no IOMMU, so there is no 9p
+there yet.

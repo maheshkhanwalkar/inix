@@ -31,7 +31,8 @@
 #include <inix/pci.h>
 
 #define VIRTIO_VENDOR           0x1af4
-#define VIRTIO_ID_GPU           16      /* device types (PCI device 0x1040 + type) */
+#define VIRTIO_ID_9P            9       /* device types (PCI device 0x1040 + type) */
+#define VIRTIO_ID_GPU           16
 
 /* Features every device may offer (the device's own are below 24). */
 #define VIRTIO_F_VERSION_1      (1ull << 32)    /* the modern interface: required */
