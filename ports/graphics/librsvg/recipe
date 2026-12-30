@@ -1,0 +1,45 @@
+# librsvg: draws SVG pictures with cairo (Rust's), for GTK's icons
+# (Adwaita's symbolic ones), as gdk-pixbuf's SVG loader; and
+# rsvg-convert, which makes PNGs of them.
+name=librsvg
+version=2.62.4
+comment="SVG rendering library"
+license=LGPL-2.1-or-later
+www=https://gitlab.gnome.org/GNOME/librsvg
+distfiles="https://download.gnome.org/sources/librsvg/${version%.*}/librsvg-$version.tar.xz"
+style=meson
+rust=yes
+depends="devel/glib graphics/cairo graphics/gdk-pixbuf graphics/png print/freetype print/harfbuzz textproc/libxml2 x11-toolkits/pango"
+run_depends="devel/glib graphics/cairo graphics/gdk-pixbuf print/harfbuzz textproc/libxml2 x11-fonts/fontconfig x11-toolkits/pango"
+
+# Shared, as the libraries it is built on.  Meson has Cargo build the
+# Rust for Inix's machine (triplet: Linux with musl, as port.sh's Cargo
+# settings).  The pixbuf loader, which gdk-pixbuf finds through its
+# loaders.cache: SVG's alone (its own loaders are built in), so the file
+# is this package's, written as gdk-pixbuf-query-loaders would (which is
+# Inix's, and does not run where this is built), with what the loader's
+# fill_info says.  No AVIF, introspection, Vala, documents, tests or
+# thumbnailer.
+libraries=shared
+meson_args="-Dtriplet=$ARCH-unknown-linux-musl -Dpixbuf=enabled -Dpixbuf-loader=enabled \
+	-Drsvg-convert=enabled -Davif=disabled -Dintrospection=disabled -Dvala=disabled \
+	-Ddocs=disabled -Dtests=false"
+
+post_install() {
+	d=$stagedir$PREFIX/lib/gdk-pixbuf-2.0/2.10.0
+	cat > "$d/loaders.cache" <<-EOF
+	# GdkPixbuf Image Loader Modules file (graphics/librsvg's)
+	#
+	# LoaderDir = $PREFIX/lib/gdk-pixbuf-2.0/2.10.0/loaders
+	#
+	"$PREFIX/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so"
+	"svg" 6 "gdk-pixbuf" "Scalable Vector Graphics" "LGPL"
+	"image/svg+xml" "image/svg" "image/svg-xml" "image/vnd.adobe.svg+xml" "text/xml-svg" "image/svg+xml-compressed" ""
+	"svg" "svgz" "svg.gz" ""
+	" <svg" "*    " 100
+	" <!DOCTYPE svg" "*             " 100
+
+
+	EOF
+	rm -rf "$stagedir$PREFIX/share/thumbnailers"
+}

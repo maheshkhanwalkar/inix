@@ -2,6 +2,7 @@
 # with gtk3-widget-factory and gtk3-demo to try it.
 name=gtk3
 version=3.24.52
+revision=1
 comment="GTK 3: a toolkit for graphical user interfaces"
 license=LGPL-2.1-or-later
 www=https://www.gtk.org/
@@ -9,7 +10,7 @@ distfiles="https://download.gnome.org/sources/gtk/${version%.*}/gtk-$version.tar
 wrksrc=gtk-$version
 style=meson
 depends="accessibility/at-spi2-core devel/fribidi devel/glib graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/wayland graphics/wayland-protocols print/harfbuzz x11/libxkbcommon x11-fonts/fontconfig x11-toolkits/pango"
-run_depends="accessibility/at-spi2-core devel/glib graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/wayland print/harfbuzz x11/libxkbcommon x11-fonts/fontconfig x11-themes/hicolor-icon-theme x11-toolkits/pango"
+run_depends="accessibility/at-spi2-core devel/glib graphics/cairo graphics/gdk-pixbuf graphics/libepoxy graphics/librsvg graphics/wayland print/harfbuzz x11/libxkbcommon x11-fonts/fontconfig x11-themes/hicolor-icon-theme x11-toolkits/pango"
 
 # Shared, as GLib's libraries are.  The Wayland backend (X11's comes
 # with Muffin); input methods built in; printing to files only; no

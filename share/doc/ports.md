@@ -67,12 +67,13 @@ it never becomes part of the base tree.
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
 | `graphics/cairo` | 2D drawing to images and PNG files, with text (FreeType and fontconfig) |
-| `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; no SVG yet) |
+| `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; SVG with `graphics/librsvg`) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdisplay-info` | reads what a display says it is (EDID) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
 | `graphics/libepoxy` | OpenGL's and EGL's functions, for GTK |
+| `graphics/librsvg` | SVG pictures drawn with cairo, for GTK's icons, and `rsvg-convert` (Rust) |
 | `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL on GBM and on Wayland, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
@@ -140,9 +141,6 @@ window be larger than the screen, as `gtk3-widget-factory`'s is:
 
     # weston --shell=desktop &
     # WAYLAND_DISPLAY=wayland-1 dbus-run-session gtk3-widget-factory
-
-Icons drawn as SVG (Adwaita's symbolic ones) do not show yet: SVG is
-librsvg's, which is Rust's.
 
 ## 9.4. Ports on the disk image
 
@@ -240,7 +238,8 @@ scripts work with `--host`.  What to watch for:
   libc.so; Cargo fetches their crates, by `Cargo.lock`, while the port
   is configured.  `style=cargo` builds a Rust program
   (`textproc/ripgrep`); `rust=yes` gives Cargo's settings to a port
-  that runs it some other way.  There is no Rust on Inix itself yet.
+  that runs it some other way (`graphics/librsvg`, through Meson).
+  There is no Rust on Inix itself yet.
 - **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
   `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
   tells configure scripts so.

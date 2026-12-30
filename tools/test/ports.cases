@@ -19,6 +19,7 @@ $ ls /local/var/db/pkg | cat
 ^libdrm$
 ^libedit$
 ^libinput$
+^librsvg$
 ^llvm$
 ^lua$
 ^mesa$
@@ -370,6 +371,20 @@ $ pango-view -q --font="DejaVu Sans 24" --text="Inix: héllo, мир, שלום" 
 $ fc-cache /local/share/fonts; echo $?; ls /local/var/cache/fontconfig | grep -c cache
 ^0$
 ^[1-9][0-9]*$
+
+== SVG (graphics/librsvg): Rust's, a library for C (120 s)
+# rsvg-convert drawing a PNG; gdk-pixbuf finding the SVG loader (a Rust
+# library it opens) by the loaders.cache the package has, which is what
+# gdk-pixbuf-query-loaders makes of it on Inix; and loading a picture.
+$ printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#ff0000"/></svg>\n' > /tmp/t.svg; rsvg-convert -o /tmp/t.png /tmp/t.svg; echo $?; dd if=/tmp/t.png bs=1 skip=1 count=3 2>/dev/null; echo
+^0$
+^PNG$
+$ gdk-pixbuf-query-loaders | grep -v '^#' > /tmp/q; grep -v '^#' /local/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache | cmp - /tmp/q && echo same
+^same$
+$ gdk-pixbuf-csource --struct /tmp/t.svg | sed -n '8,10p'; rm /tmp/t.svg /tmp/t.png /tmp/q
+^  40, /\* width \*/$
+^  20, /\* height \*/$
+^  /\* pixel_data: \*/$
 
 == GTK 3 (x11-toolkits/gtk3) on Weston, with a session bus (240 s) [gl]
 # The widget factory, on Weston's desktop shell (its window is larger
