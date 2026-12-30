@@ -5,8 +5,11 @@
 #
 #   make port P=lang/lua        lang/lua's package, in $(O)/packages
 #   make host-tools             CMake, Meson and Ninja, for the ports that
-#                               build with them, and Python's Mako, PyYAML
-#                               and packaging (Mesa's generators), in
+#                               build with them, Python's Mako, PyYAML
+#                               and packaging (Mesa's generators), and
+#                               GLib's tools (glib-compile-resources, ...,
+#                               for the ports built on GLib) and gperf
+#                               (for fontconfig), in
 #                               build/host-tools (made when such a port is
 #                               built, if not there)
 #
@@ -17,14 +20,19 @@
 PORTS_DISTDIR ?= build/distfiles
 PORTS_PKGDIR  := $(O)/packages
 # (Not our MAKEFLAGS: its variables, O= say, would be the ports' makes'.)
+# Meson finds the host's GLib (build/host-tools) for what it runs as it
+# builds: PKG_CONFIG_PATH_FOR_BUILD is for the build machine alone.
 PORTS_ENV      = MAKEFLAGS= MFLAGS= \
 	SDK=$(abspath $(SDK)) DISTDIR=$(abspath $(PORTS_DISTDIR)) \
 	WRKDIRPREFIX=$(abspath $(O))/ports PKGDIR=$(abspath $(PORTS_PKGDIR)) \
-	PATH="$(CURDIR)/build/host-tools/bin:$$PATH"
+	PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+	PKG_CONFIG_PATH_FOR_BUILD="$(CURDIR)/build/host-tools/lib/pkgconfig"
 PORT_SH        = $(PORTS_ENV) sh ports/Mk/port.sh $(PORT_FLAGS)
 HOST_CMAKE    := build/host-tools/bin/cmake
 HOST_MESON    := build/host-tools/bin/meson
 HOST_MAKO     := build/host-tools/bin/mako-render
+HOST_GLIB     := build/host-tools/bin/glib-compile-resources
+HOST_GPERF    := build/host-tools/bin/gperf
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -50,7 +58,9 @@ port-sdk-stamp = $(O)/ports/$(1)/.in-sdk
 port-deps      = $(shell sed -n 's/^depends=//p' ports/$(1)/recipe | tr -d '"')
 port-closure   = $(foreach d,$(call port-deps,$(1)),$(call port-closure,$(d)) $(d))
 port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_CMAKE)) \
-		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON) $(HOST_MAKO))
+		 $(if $(shell grep -l '^style=meson' ports/$(1)/recipe),$(HOST_MESON) $(HOST_MAKO)) \
+		 $(if $(filter devel/glib,$(call port-closure,$(1))),$(HOST_GLIB)) \
+		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
 		ports/Mk/config.site $(foreach d,$(call port-deps,$(1)),$(call port-sdk-stamp,$(d))) \
@@ -72,7 +82,7 @@ $(call port-stamp,devel/sysroot): PORT_FLAGS = -f
 port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
-host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO)
+host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -83,3 +93,38 @@ $(HOST_MESON): | $(HOST_CMAKE)
 $(HOST_MAKO): | $(HOST_CMAKE)
 	@echo "  GEN     build/host-tools (Mako, PyYAML and packaging)"
 	$(Q)build/host-tools/bin/pip install -q mako pyyaml packaging
+
+# GLib's tools that are programs (glib-compile-resources and
+# glib-compile-schemas: the ports above GLib run them as they build),
+# from devel/glib's distfile, built for the host and linked statically
+# (the host's own GLib, if any, may be older).  Its regular expressions
+# are PCRE2's, which Meson fetches if the host has not.  (The tools that
+# are Python, glib-mkenums and the rest, are found the same way.)
+HOST_GLIB_VERSION = $(shell sed -n 's/^version=//p' ports/devel/glib/recipe)
+$(HOST_GLIB): ports/devel/glib/recipe ports/devel/glib/distinfo | $(HOST_MESON)
+	@echo "  GEN     build/host-tools (GLib's tools)"
+	$(Q)$(PORT_SH) fetch devel/glib && $(PORT_SH) checksum devel/glib
+	$(Q)rm -rf build/host-tools/glib && mkdir -p build/host-tools/glib
+	$(Q)tar -xJf $(PORTS_DISTDIR)/glib-$(HOST_GLIB_VERSION).tar.xz \
+		-C build/host-tools/glib --strip-components=1
+	$(Q)cd build/host-tools/glib && PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		meson setup _build --prefix=$(CURDIR)/build/host-tools --libdir=lib \
+		--buildtype=release --default-library=static -Dforce_fallback_for=pcre2 \
+		-Dtests=false -Dnls=disabled -Dselinux=disabled -Dxattr=false \
+		-Dlibmount=disabled -Dman-pages=disabled -Ddocumentation=false \
+		-Dintrospection=disabled -Dsysprof=disabled -Dlibelf=disabled > /dev/null
+	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
+		meson install --quiet -C build/host-tools/glib/_build > /dev/null
+	$(Q)touch $@
+
+# gperf, for fontconfig's build, from devel/gperf's distfile.
+HOST_GPERF_VERSION = $(shell sed -n 's/^version=//p' ports/devel/gperf/recipe)
+$(HOST_GPERF): ports/devel/gperf/recipe ports/devel/gperf/distinfo | $(HOST_CMAKE)
+	@echo "  GEN     build/host-tools (gperf)"
+	$(Q)$(PORT_SH) fetch devel/gperf && $(PORT_SH) checksum devel/gperf
+	$(Q)rm -rf build/host-tools/gperf && mkdir -p build/host-tools/gperf
+	$(Q)tar -xzf $(PORTS_DISTDIR)/gperf-$(HOST_GPERF_VERSION).tar.gz \
+		-C build/host-tools/gperf --strip-components=1
+	$(Q)cd build/host-tools/gperf && ./configure -q --prefix=$(CURDIR)/build/host-tools && \
+		env MAKEFLAGS= MFLAGS= make -s && env MAKEFLAGS= MFLAGS= make -s install > /dev/null
+	$(Q)touch $@

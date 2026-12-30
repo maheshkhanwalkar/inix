@@ -130,6 +130,7 @@ load() {
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
 	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
+	meson_properties=
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -282,7 +283,11 @@ pkg_config_wrapper() {
 	chmod +x "$wrkdir/pkg-config"
 }
 
-# A Meson cross file: the SDK's tools, and the machine they build for.
+# A Meson cross file: the SDK's tools, the machine they build for, and
+# the recipe's answers for what Meson cannot run to find out
+# (meson_properties: key=value ..., values as Meson's: true, 'text').
+# Inix's programs never run on the host, though it is Linux on the same
+# CPU, as Meson would otherwise think (needs_exe_wrapper).
 meson_cross() {
 	pkg_config_wrapper
 	cat > "$wrkdir/cross.ini" <<-EOF
@@ -300,7 +305,13 @@ meson_cross() {
 	cpu_family = '$ARCH'
 	cpu = '$ARCH'
 	endian = 'little'
+
+	[properties]
+	needs_exe_wrapper = true
 	EOF
+	for p in $meson_properties; do
+		echo "${p%%=*} = ${p#*=}"
+	done >> "$wrkdir/cross.ini"
 }
 
 default_configure() {
@@ -480,6 +491,22 @@ as_dest() {
 
 # Remove the installed package of the name (any version): its files and
 # links, then the directories they leave empty.
+# GLib's settings schemas, compiled together for the programs to read
+# (share/glib-2.0/schemas/gschemas.compiled), when a package with any
+# comes or goes: by the glib-compile-schemas on the PATH (devel/glib's
+# on Inix; the host's, of make host-tools, for an image), if there is
+# one.  (The file is no package's.)
+schemas_changed() {
+	grep -q ' share/glib-2.0/schemas/' "$1" || return 0
+	s=$DESTBASE/share/glib-2.0/schemas
+	if ! ls "$s"/*.gschema.xml > /dev/null 2>&1; then
+		rm -f "$s/gschemas.compiled"
+		rmdir "$s" 2>/dev/null || true
+	elif command -v glib-compile-schemas > /dev/null; then
+		glib-compile-schemas "$s" || msg "warning: $s: not compiled"
+	fi
+}
+
 pkg_delete() {
 	db=$DESTBASE/var/db/pkg/$1
 	[ -f "$db/+CONTENTS" ] || return 0
@@ -491,24 +518,32 @@ pkg_delete() {
 			d=$(dirname "$d")
 		done
 	done
+	schemas_changed "$db/+CONTENTS"
 	rm -rf "$db"
 }
 
 # Install a package file, in place of the one of its name before, and
 # register it in $DESTBASE/var/db/pkg/<name>.
+# (Packages may be added side by side, as make adds a port's depends:
+# each one's +MANIFEST and +CONTENTS go by way of a directory of its own,
+# and only its files, by their top directories, into $DESTBASE.)
 pkg_add() {
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/port.XXXXXX")
-	gzip -dc "$1" | (cd "$tmp" && tar xf - +MANIFEST)
+	gzip -dc "$1" | (cd "$tmp" && tar xf - +MANIFEST +CONTENTS)
 	n=$(sed -n 's/^name //p' "$tmp/+MANIFEST")
-	rm -rf "$tmp"
-	[ -n "$n" ] || die "$1: not a package"
+	[ -n "$n" ] || { rm -rf "$tmp"; die "$1: not a package"; }
 	pkg_delete "$n"
 	msg "installing $(basename "$1" .tgz) into $DESTBASE"
 	db=$DESTBASE/var/db/pkg/$n
 	mkdir -p "$DESTBASE" "$db"
-	gzip -dc "$1" | (cd "$DESTBASE" && tar xf -)
-	mv "$DESTBASE/+MANIFEST" "$DESTBASE/+CONTENTS" "$db/"
+	top=$(gzip -dc "$1" | tar tf - | sed 's|/.*||' | grep -v '^+' | sort -u)
+	if [ -n "$top" ]; then
+		gzip -dc "$1" | (cd "$DESTBASE" && tar xf - $top)
+	fi
+	mv "$tmp/+MANIFEST" "$tmp/+CONTENTS" "$db/"
+	rm -rf "$tmp"
 	touch "$db/+MANIFEST"           # (when: a package made again since is not installed)
+	schemas_changed "$db/+CONTENTS"
 }
 
 phase_deinstall() {

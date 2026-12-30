@@ -23,13 +23,19 @@ Ports are built on the host with the SDK, `make sdk`: clang and lld
 from the host, and Inix's headers, C library and compiler runtime.  The
 SDK's compiler is `$(O)/sdk/bin/<arch>-inix-linux-musl-clang`.  Clang
 sees Inix as Linux with musl: programs are linked against libc.so (the
-ports' own libraries are static), and configure scripts work with
+ports' own libraries are mostly static), and configure scripts work with
 `--host`.
 
     make port P=lang/lua        lang/lua's package, in $(O)/packages
-    make host-tools             CMake, Meson and Ninja, and Python's Mako,
-                                PyYAML and packaging (for ports that use them;
-                                made when such a port is built, if not there)
+    make host-tools             CMake, Meson and Ninja, Python's Mako,
+                                PyYAML and packaging, GLib's tools and
+                                gperf (for ports that use them; made when
+                                such a port is built, if not there)
+
+The host's GLib tools (`glib-compile-resources`, `glib-compile-schemas`,
+`glib-mkenums`, ...) are built from `devel/glib`'s distfile, as the ports
+above GLib run them while they build; Meson finds that GLib for the
+build machine (`PKG_CONFIG_PATH_FOR_BUILD`), and the SDK's for Inix.
 
 The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
 (`category/name`, separated by spaces) into `/local`.  Their tests
@@ -111,6 +117,7 @@ Its variables:
 | `libraries` | `static` (the default) or `shared`: a Meson port's libraries |
 | `cmake_args` | for `cmake` |
 | `meson_args` | for `meson setup` (with the SDK only: Meson is not ported) |
+| `meson_properties` | `key=value ...` for the cross file's `[properties]`: what a Meson build would run a test program to learn |
 | `make_args`, `make_target`, `install_target` | for `make` |
 | `depends` | ports it is built with, installed first into the SDK (on one line: make reads it) |
 | `run_depends` | ports it needs installed to run |
@@ -138,7 +145,12 @@ A package is a gzipped tar of what the port installs, relative to
   `link <target> <path>`.
 
 Installed, these are kept in `/local/var/db/pkg/<name>/`.  Installing a
-package removes the one of its name installed before.
+package removes the one of its name installed before.  Packages may be
+installed side by side (make installs a port's depends so, in the SDK).
+When one with GLib settings schemas comes or goes, the schemas are
+compiled again (`share/glib-2.0/schemas/gschemas.compiled`, which
+GSettings reads) by the `glib-compile-schemas` on the `PATH`: Inix's,
+or for a disk image the host's.
 
 ## The tree and the system
 
@@ -155,16 +167,29 @@ raises it, and `port sync` refuses the tree on an older system.
 - Programs are position independent and linked against libc.so, which
   is the dynamic linker too (`/lib/ld-musl-<arch>.so.1`); `-static`
   links one statically (`devel/llvm` is).  The ports' libraries are
-  static (`--disable-shared` and the like), so `devel/pkgconf`'s
+  static (`--disable-shared` and the like) unless they must be one in a
+  process however many others use them, so `devel/pkgconf`'s
   `pkg-config` gives the flags for linking statically (with a library's
-  own libraries) without `--static`.  But for `devel/libcxx`'s
-  `libc++.so.1` and `graphics/mesa`'s libraries (`libEGL`, `libGLESv2`
-  and `libgbm`, and the `libgallium` they share), which are shared, as
-  are the libraries that must be one in a process however many others
-  use them (`graphics/wayland`'s interfaces, which are compared by
-  address; `libraries=shared`): a static library linked into one must
-  be position independent (`--with-pic`, as `textproc/expat`'s is).  `libgbm` opens its backend,
-  `/local/lib/gbm/dri_gbm.so`, with `dlopen`.
+  own libraries) without `--static`.  Shared are `devel/libcxx`'s
+  `libc++.so.1`, `graphics/mesa`'s libraries (`libEGL`, `libGLESv2`
+  and `libgbm`, and the `libgallium` they share), and those of
+  `libraries=shared`: `graphics/wayland`'s (its interfaces are compared
+  by address), GLib's and every library built on GObject (types are
+  registered once in a process), and those whose objects the others
+  hand each other (FreeType's faces, fontconfig's patterns, cairo's
+  surfaces).  A static library linked into a shared one must be position
+  independent (`--with-pic`, as `textproc/expat`'s is).  A port whose
+  package has shared libraries of another's names that port in
+  `run_depends`, so that installing it installs them.  `libgbm` opens
+  its backend, `/local/lib/gbm/dri_gbm.so`, with `dlopen`.
+- Meson cannot run a test program for Inix while it builds, as Inix's
+  programs never run on the host (the cross file says so:
+  `needs_exe_wrapper`); a build that would run one asks the cross file's
+  properties instead (`meson_properties`, as `devel/glib`'s recipe).
+- GLib's programs find their data in `/local/share` and then `/share`,
+  and their configuration in `/local/etc/xdg` and then `/etc/xdg`, when
+  `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` are not set
+  (`devel/glib/patches/xdg-dirs.patch`).
 - Graphics: `graphics/libdrm` finds the virtio GPU without Linux's
   `/sys` (`patches/inix-devices.patch`: the driver says where it is on
   PCI, `DRM_IOCTL_INIX_PCIINFO`), and `graphics/mesa` draws with the
@@ -172,7 +197,8 @@ raises it, and `port sync` refuses the tree on an older system.
   It needs QEMU's `virtio-gpu-gl-pci` (`make run` and `make test` use it
   when the host has a render node, `/dev/dri/renderD128`).
 - musl has Linux's `inotify`, which Inix has not (`Mk/config.site` says
-  so to configure scripts); `epoll`, `eventfd`, `signalfd` and `timerfd`
+  so to configure scripts; GIO's file monitors find no backend, and
+  warn); `epoll`, `eventfd`, `signalfd` and `timerfd`
   work, but each of the last three is the process's own: a forked child
   has a copy of an eventfd's count, and a timerfd that fails.
 - The console's terminal type is `inix` (`devel/ncurses` has its
