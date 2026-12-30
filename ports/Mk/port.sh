@@ -129,7 +129,7 @@ load() {
 	portdir=$PORTSDIR/$origin
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
-	depends= run_depends= style=configure configure_args= cmake_args= meson_args=
+	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -262,7 +262,8 @@ cmake_toolchain() {
 	EOF
 }
 
-# pkg-config for cross builds: the SDK's .pc files alone, whose /local
+# pkg-config for cross builds: the SDK's .pc files alone (the ports',
+# and the system's own in the sysroot: libudev, libseat), whose /local
 # paths are where they sit in the SDK (--define-prefix: the prefix from
 # where the file is).  The SDK's lib, which its compiler searches anyway,
 # is a system directory: left out of -L (whatever Meson asks: it sets
@@ -273,7 +274,7 @@ cmake_toolchain() {
 pkg_config_wrapper() {
 	cat > "$wrkdir/pkg-config" <<-EOF
 	#!/bin/sh
-	PKG_CONFIG_LIBDIR=$LOCALBASE/lib/pkgconfig:$LOCALBASE/share/pkgconfig \\
+	PKG_CONFIG_LIBDIR=$LOCALBASE/lib/pkgconfig:$LOCALBASE/share/pkgconfig:$LOCALBASE/sysroot/usr/lib/pkgconfig \\
 	PKG_CONFIG_SYSTEM_LIBRARY_PATH=$LOCALBASE/lib \\
 	PKG_CONFIG_PATH= exec env -u PKG_CONFIG_ALLOW_SYSTEM_LIBS \\
 	    pkg-config --define-prefix --static "\$@"
@@ -318,13 +319,13 @@ default_configure() {
 		cmake -S "$wrksrc" -B "$builddir" -G Ninja $tc -DCMAKE_BUILD_TYPE=Release \
 			-DCMAKE_INSTALL_PREFIX=$PREFIX $cmake_args ;;
 	meson)
-		# (Static libraries, as the ports' are: programs link
-		# libc.so alone.)
+		# (Static libraries, as the ports' are, unless the
+		# recipe says libraries=shared: programs link libc.so alone.)
 		[ $MODE = cross ] || die "$origin: Meson ports are built with the SDK"
 		meson_cross
 		env CFLAGS="$CFLAGS" CXXFLAGS="$CXXFLAGS" meson setup "$builddir" "$wrksrc" \
 			--cross-file "$wrkdir/cross.ini" --prefix=$PREFIX --buildtype=release \
-			--default-library=static $meson_args ;;
+			--default-library=$libraries $meson_args ;;
 	make|none) ;;
 	*) die "$origin: no such style: $style" ;;
 	esac
@@ -407,6 +408,14 @@ phase_package() {
 		return
 	fi
 	[ "$force" = no ] || rm -f "$wrkdir/.build_done" "$wrkdir/.stage_done"
+	# A recipe changed since it was configured is configured again (its
+	# arguments may be what changed: Meson and CMake in a new build
+	# directory, as they will not set one up twice), and built again.
+	if done_ configure &&
+	   [ -n "$(find "$portdir/recipe" -newer "$wrkdir/.configure_done")" ]; then
+		rm -f "$wrkdir/.configure_done" "$wrkdir/.build_done" "$wrkdir/.stage_done"
+		rm -rf "$builddir"
+	fi
 	# A port changed since it was staged is staged again (its install
 	# may be what changed); one whose build changed wants -f.
 	if done_ stage && port_newer "$wrkdir/.stage_done"; then

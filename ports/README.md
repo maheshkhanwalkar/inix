@@ -108,6 +108,7 @@ Its variables:
 | `wrksrc` | the directory they unpack to, if not `name-version` |
 | `style` | `configure` (the default), `cmake`, `meson`, `make` or `none` |
 | `configure_args`, `configure_env` | for `./configure` |
+| `libraries` | `static` (the default) or `shared`: a Meson port's libraries |
 | `cmake_args` | for `cmake` |
 | `meson_args` | for `meson setup` (with the SDK only: Meson is not ported) |
 | `make_args`, `make_target`, `install_target` | for `make` |
@@ -158,9 +159,11 @@ raises it, and `port sync` refuses the tree on an older system.
   `pkg-config` gives the flags for linking statically (with a library's
   own libraries) without `--static`.  But for `devel/libcxx`'s
   `libc++.so.1` and `graphics/mesa`'s libraries (`libEGL`, `libGLESv2`
-  and `libgbm`, and the `libgallium` they share), which are shared: a
-  static library linked into one must be position independent
-  (`--with-pic`, as `textproc/expat`'s is).  `libgbm` opens its backend,
+  and `libgbm`, and the `libgallium` they share), which are shared, as
+  are the libraries that must be one in a process however many others
+  use them (`graphics/wayland`'s interfaces, which are compared by
+  address; `libraries=shared`): a static library linked into one must
+  be position independent (`--with-pic`, as `textproc/expat`'s is).  `libgbm` opens its backend,
   `/local/lib/gbm/dri_gbm.so`, with `dlopen`.
 - Graphics: `graphics/libdrm` finds the virtio GPU without Linux's
   `/sys` (`patches/inix-devices.patch`: the driver says where it is on

@@ -2,6 +2,7 @@
 # with a library.
 name=pkgconf
 version=3.0.11
+revision=1
 comment="pkg-config: compiler and linker flags for installed libraries"
 license=ISC
 www=https://github.com/pkgconf/pkgconf
@@ -10,7 +11,7 @@ distfiles="https://distfiles.ariadne.space/pkgconf/pkgconf-$version.tar.xz"
 # Static; the packages' .pc files are in /local; it is pkg-config too.
 # What it answers is for linking statically (patches/static.patch).
 configure_args="--disable-shared \
-	--with-pkg-config-dir=$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig \
+	--with-pkg-config-dir=$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig:$PREFIX/sysroot/usr/lib/pkgconfig \
 	--with-system-libdir=$PREFIX/sysroot/usr/lib \
 	--with-system-includedir=$PREFIX/sysroot/usr/include"
 
