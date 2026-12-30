@@ -1,0 +1,10 @@
+# libfontenc: X's font encodings, for libXfont2.
+name=libfontenc
+version=1.1.10
+comment="Font encoding library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libfontenc-$version.tar.xz"
+depends="archivers/zlib x11/xorgproto"
+
+libraries=shared

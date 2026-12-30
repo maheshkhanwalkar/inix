@@ -1,0 +1,11 @@
+# libXinerama: Xlib's side of Xinerama (the screens' monitors).
+name=libXinerama
+version=1.1.6
+comment="X Xinerama extension library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXinerama-$version.tar.xz"
+depends="x11/libXext x11/xorgproto"
+run_depends="x11/libXext"
+
+libraries=shared

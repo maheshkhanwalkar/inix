@@ -1,0 +1,8 @@
+# xtrans: the X libraries' and servers' connection code, as C sources
+# they include (no library of its own).
+name=xtrans
+version=1.6.0
+comment="X transport library (sources, for the X libraries)"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/xtrans-$version.tar.xz"

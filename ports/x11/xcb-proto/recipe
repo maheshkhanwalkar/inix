@@ -1,0 +1,8 @@
+# xcb-proto: the X protocol described in XML, and the Python that
+# libxcb's build makes its C from (the host's Python runs it).
+name=xcb-proto
+version=1.17.0
+comment="XML descriptions of the X protocol, for libxcb"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/proto/xcb-proto-$version.tar.xz"

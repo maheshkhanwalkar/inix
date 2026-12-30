@@ -1,0 +1,11 @@
+# xorgproto: the X protocol's and its extensions' headers (and their
+# .pc files), for the X libraries and servers.
+name=xorgproto
+version=2026.1
+comment="X Window System unified protocol headers"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/proto/xorgproto-$version.tar.xz"
+style=meson
+
+meson_args="-Dlegacy=false"

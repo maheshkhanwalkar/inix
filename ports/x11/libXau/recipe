@@ -1,0 +1,11 @@
+# libXau: reads and writes X authority files (~/.Xauthority), for
+# libxcb.
+name=libXau
+version=1.0.12
+comment="X authorization file library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXau-$version.tar.xz"
+depends="x11/xorgproto"
+
+libraries=shared

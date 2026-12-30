@@ -69,13 +69,13 @@ it never becomes part of the base tree.
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `ftp/curl` | curl and libcurl, with HTTPS |
-| `graphics/cairo` | 2D drawing to images and PNG files, with text (FreeType and fontconfig) |
+| `graphics/cairo` | 2D drawing to images, PNG files and X11 windows, with text (FreeType and fontconfig) |
 | `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; SVG with `graphics/librsvg`) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdisplay-info` | reads what a display says it is (EDID) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
-| `graphics/libepoxy` | OpenGL's and EGL's functions, for GTK |
+| `graphics/libepoxy` | OpenGL's, EGL's and GLX's functions, for GTK |
 | `graphics/librsvg` | SVG pictures drawn with cairo, for GTK's icons, and `rsvg-convert` (Rust) |
 | `graphics/mesa` | Mesa: OpenGL ES 2 and 3, EGL on GBM and on Wayland, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
@@ -97,13 +97,39 @@ it never becomes part of the base tree.
 | `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
+| `x11-fonts/libfontenc` | font encodings, for libXfont2 |
+| `x11-fonts/libXfont2` | the X server's font library |
+| `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (`Xwayland -glamor es`; drawn with OpenGL ES) |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
-| `x11-toolkits/gtk3` | GTK 3 (Wayland), with `gtk3-widget-factory` and `gtk3-demo` |
+| `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
+| `x11/libICE` | the Inter-Client Exchange protocol, for session management |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
+| `x11/libSM` | X session management |
+| `x11/libX11` | Xlib |
+| `x11/libXau` | X authorization (`.Xauthority`) |
+| `x11/libxcb` | XCB, the X protocol's C binding, with its extensions |
+| `x11/libXcomposite` | the Composite extension |
+| `x11/libXcursor` | X cursors from themes and files |
+| `x11/libxcvt` | VESA CVT modes, for Xwayland's RandR |
+| `x11/libXdamage` | the DAMAGE extension |
+| `x11/libXext` | Xlib's common extensions (MIT-SHM, SHAPE, ...) |
+| `x11/libXfixes` | the XFIXES extension |
+| `x11/libXi` | the X Input extension |
+| `x11/libXinerama` | the Xinerama extension |
 | `x11/libxkbcommon` | keymaps as X11 and Wayland have them |
+| `x11/libxkbfile` | XKB keymap files, for xkbcomp and the X server |
+| `x11/libXrandr` | the RandR extension: screens and their modes |
+| `x11/libXrender` | the RENDER extension |
+| `x11/libxshmfence` | shared-memory fences, for DRI3 and Present |
+| `x11/libXtst` | the XTEST and RECORD extensions |
 | `x11/weston` | Weston, a Wayland compositor, with its kiosk and desktop shells and simple clients |
+| `x11/xcb-proto` | XCB's protocol descriptions, for libxcb (Python, at build time) |
+| `x11/xdpyinfo` | `xdpyinfo`: what an X server says of itself |
+| `x11/xkbcomp` | the XKB keymap compiler the X server runs |
 | `x11/xkeyboard-config` | the keymaps libxkbcommon reads |
+| `x11/xorgproto` | X11's protocol headers |
+| `x11/xtrans` | the X transport code the X libraries and server compile in |
 
 On a running system, `port list` shows them, with a star by those
 installed, and `port installed` the installed packages and versions.

@@ -1,0 +1,14 @@
+# xdpyinfo: what an X server says of itself (its screens, visuals and
+# extensions); the tests ask Xwayland.
+name=xdpyinfo
+version=1.4.0
+comment="Display information utility for X"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/app/xdpyinfo-$version.tar.xz"
+depends="x11/libX11 x11/libXext x11/libXtst x11/libXi x11/libXrender x11/libXcomposite x11/libXinerama x11/libXrandr x11/libxcb x11/xorgproto"
+run_depends="x11/libX11 x11/libXext x11/libXtst x11/libXi x11/libXrender x11/libXcomposite x11/libXinerama x11/libXrandr x11/libxcb"
+
+# Without the extensions it would ask of an X server's own drivers'
+# (XFree86's, DMX, XKB's file library).
+configure_args="--without-dga --without-xf86misc --without-xxf86vm --without-dmx --without-xkb"

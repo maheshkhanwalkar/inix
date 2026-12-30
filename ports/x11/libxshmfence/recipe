@@ -1,0 +1,12 @@
+# libxshmfence: fences in shared memory (a memfd, futexes) between
+# an X server and its clients' GPU drivers (DRI3).
+name=libxshmfence
+version=1.3.3
+comment="Shared memory fences for X (DRI3)"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libxshmfence-$version.tar.xz"
+depends="x11/xorgproto"
+
+libraries=shared
+configure_args="--enable-futex --with-shared-memory-dir=/tmp"

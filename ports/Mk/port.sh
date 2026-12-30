@@ -421,10 +421,18 @@ g-ir-compiler = '$wrkdir/gi-bin/g-ir-compiler'"
 default_configure() {
 	case $style in
 	configure)
-		# (Natively too: config.guess does not know Inix.)
-		(cd "$wrksrc" && env CONFIG_SITE="$PORTSDIR/Mk/config.site" $configure_env \
+		# (Natively too: config.guess does not know Inix.)  With the
+		# SDK, our pkg-config, for the SDK's .pc files, not the host's.
+		# A libtool library shared, if the recipe says so.
+		pc= shared=
+		if [ $MODE = cross ]; then
+			pkg_config_wrapper
+			pc=PKG_CONFIG=$wrkdir/pkg-config
+		fi
+		[ "$libraries" = shared ] && shared="--enable-shared --disable-static"
+		(cd "$wrksrc" && env CONFIG_SITE="$PORTSDIR/Mk/config.site" $pc $configure_env \
 			./configure --build=$BUILD_TRIPLE --host=$TRIPLE --prefix=$PREFIX \
-			$configure_args) ;;
+			$shared $configure_args) ;;
 	cmake)
 		tc=
 		if [ $MODE = cross ]; then

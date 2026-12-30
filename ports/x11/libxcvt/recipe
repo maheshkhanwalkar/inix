@@ -1,0 +1,11 @@
+# libxcvt: VESA's Coordinated Video Timings, the modes Xwayland offers
+# its clients.
+name=libxcvt
+version=0.1.3
+comment="VESA CVT mode timings library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libxcvt-$version.tar.xz"
+style=meson
+
+libraries=shared

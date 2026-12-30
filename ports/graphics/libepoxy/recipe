@@ -2,16 +2,18 @@
 # called (GTK draws with it).
 name=libepoxy
 version=1.5.10
+revision=1
 comment="OpenGL function pointer management"
 license=MIT
 www=https://github.com/anholt/libepoxy
 distfiles="https://github.com/anholt/libepoxy/archive/$version/libepoxy-$version.tar.gz"
 style=meson
-depends="graphics/mesa"
-run_depends="graphics/mesa"
+depends="graphics/mesa x11/libX11"
+run_depends="graphics/mesa x11/libX11"
 
 # Shared: the functions it finds are a process's, whoever calls them.
-# It opens Mesa's libEGL and libGLESv2 when first asked.  EGL only: no
-# GLX or X11.
+# It opens Mesa's libEGL and libGLESv2 when first asked; GLX's too, for
+# GTK's X11 backend, though there is no libGL (Mesa is built for
+# Wayland), so there is no GLX: GTK asks, and draws without it.
 libraries=shared
-meson_args="-Degl=yes -Dglx=no -Dx11=false -Ddocs=false -Dtests=false"
+meson_args="-Degl=yes -Dglx=yes -Dx11=true -Ddocs=false -Dtests=false"

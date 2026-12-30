@@ -1,0 +1,11 @@
+# libXcursor: loads cursor themes (Xcursor files) for X clients.
+name=libXcursor
+version=1.2.3
+comment="X cursor management library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXcursor-$version.tar.xz"
+depends="x11/libXrender x11/libXfixes"
+run_depends="x11/libXrender x11/libXfixes"
+
+libraries=shared

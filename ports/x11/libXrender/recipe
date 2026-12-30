@@ -1,0 +1,11 @@
+# libXrender: Xlib's side of RENDER (Porter-Duff compositing, glyphs).
+name=libXrender
+version=0.9.13
+comment="X Render extension library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXrender-$version.tar.xz"
+depends="x11/libX11 x11/xorgproto"
+run_depends="x11/libX11"
+
+libraries=shared

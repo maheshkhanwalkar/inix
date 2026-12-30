@@ -1,0 +1,12 @@
+# libXtst: Xlib's side of XTEST and RECORD (synthetic input).
+name=libXtst
+version=1.2.6
+comment="X Test extension library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXtst-$version.tar.xz"
+depends="x11/libXi x11/libXext x11/xorgproto"
+run_depends="x11/libXi x11/libXext"
+
+libraries=shared
+configure_args="--disable-specs --without-xmlto --without-fop --without-xsltproc"

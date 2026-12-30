@@ -114,7 +114,7 @@ Its variables:
 | `wrksrc` | the directory they unpack to, if not `name-version` |
 | `style` | `configure` (the default), `cmake`, `meson`, `cargo` (Rust's), `make` or `none` |
 | `configure_args`, `configure_env` | for `./configure` |
-| `libraries` | `static` (the default) or `shared`: a Meson port's libraries |
+| `libraries` | `static` (the default) or `shared`: the port's libraries (Meson's `--default-library`; configure's `--enable-shared --disable-static`) |
 | `cmake_args` | for `cmake` |
 | `meson_args` | for `meson setup` (with the SDK only: Meson is not ported) |
 | `meson_properties` | `key=value ...` for the cross file's `[properties]`: what a Meson build would run a test program to learn |

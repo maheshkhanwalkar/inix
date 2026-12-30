@@ -36,6 +36,8 @@ $ ls /local/var/db/pkg | cat
 ^tmux$
 ^wayland$
 ^weston$
+^xdpyinfo$
+^xwayland$
 ^xz$
 ^zlib$
 ^zstd$
@@ -419,6 +421,30 @@ $ sleep 10; jobs %2
 ^\[2\].*Running
 @ gpu 600,600=f6f5f4 300,600=f6f5f4 700,20=2e2c2b
 $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== Xwayland (x11-servers/xwayland), GTK's X11 backend on it (240 s) [gl]
+# Xwayland as Weston's client, its root a window of its own, the size of
+# the screen (there is no X window manager: Weston's, its Xwayland
+# module, is not built), what xdpyinfo says of it, and the widget
+# factory drawn there by GTK's X11 backend.  glamor draws with GLES:
+# Mesa has no libGL for desktop GL.  The factory's spinners keep glamor
+# uploading masks through the GPU server, which must keep up (and free
+# them); and Xwayland must go when told.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=desktop --log=/tmp/weston.log > /dev/null 2>&1 &
+$ sleep 4; WAYLAND_DISPLAY=wayland-1 Xwayland -glamor es -geometry 1024x768 :1 > /tmp/xw.log 2>&1 &
+$ sleep 4; DISPLAY=:1 xdpyinfo | grep -e '^name of display' -e DRI3 -e Present -e dimensions
+^name of display:    :1$
+^    DRI3$
+^    Present$
+dimensions:    1024x768 pixels
+$ DISPLAY=:1 GDK_BACKEND=x11 dbus-run-session gtk3-widget-factory > /tmp/gtk.log 2>&1 &
+$ sleep 15; jobs %3
+^\[3\].*Running
+@ gpu 600,600=f6f5f4 463,417=3168a0 700,20=2e2c2b
+$ kill %3 %2 %1; wait; jobs; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log /tmp/xw.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

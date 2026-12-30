@@ -1,0 +1,13 @@
+# libXfont2: the X server's fonts (core fonts, with FreeType), for
+# Xwayland.
+name=libXfont2
+version=2.0.10
+comment="X font rasterisation library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXfont2-$version.tar.xz"
+depends="archivers/zlib print/freetype x11-fonts/libfontenc x11/xorgproto x11/xtrans"
+run_depends="print/freetype x11-fonts/libfontenc"
+
+libraries=shared
+configure_args="--disable-devel-docs --without-xmlto --without-fop --disable-fc --disable-bdfformat --disable-pcfformat --disable-snfformat"

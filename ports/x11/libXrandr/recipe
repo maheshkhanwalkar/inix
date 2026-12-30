@@ -1,0 +1,11 @@
+# libXrandr: Xlib's side of RandR (outputs, modes, monitors).
+name=libXrandr
+version=1.5.5
+comment="X Resize, Rotate and Reflect extension library"
+license=MIT
+www=https://www.x.org/
+distfiles="https://www.x.org/archive/individual/lib/libXrandr-$version.tar.xz"
+depends="x11/libXext x11/libXrender x11/xorgproto"
+run_depends="x11/libXext x11/libXrender"
+
+libraries=shared
