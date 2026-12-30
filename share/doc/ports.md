@@ -48,7 +48,7 @@ it never becomes part of the base tree.
 | `archivers/zstd` | Zstandard: zstd and libzstd |
 | `audio/alsa-lib` | ALSA's library, `libasound`: the sound card (`/dev/snd`); its "default" device is PipeWire's when that is installed, else the card through the plug plugin |
 | `audio/alsa-utils` | `aplay`, `arecord`, `amixer`, `alsamixer`, `speaker-test` |
-| `audio/libcanberra` | event sounds (none played yet: its null backend), for Muffin |
+| `audio/libcanberra` | event sounds, played through PipeWire's PulseAudio server (or not at all, with none running), for Muffin |
 | `audio/libogg` | the Ogg container, for libvorbis |
 | `audio/libpulse` | PulseAudio's client library and `pactl`, `pacat`, `paplay`, for PipeWire's `pipewire-pulse` |
 | `audio/libsndfile` | reading and writing sound files (WAV, AIFF, ...), for libpulse |

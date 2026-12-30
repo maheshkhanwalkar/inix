@@ -439,23 +439,27 @@ class Console:
 
     def audio(self, hz):
         """Check that the last 0.5 s of --wav is a tone of hz: None, or what is wrong.
-        (QEMU writes 16-bit samples, at the rate the header says, as it plays them;
-        the header's lengths are written only at the end.)"""
+        (QEMU writes the samples as the card plays them, 16 or 32 bits, at the
+        rate the header says; the header's lengths are written only at the end.)"""
         if not self.wav:
             return 'no sound card (--wav)'
         with open(self.wav, 'rb') as f:
             head = f.read(44)
-            if len(head) < 44 or head[:4] != b'RIFF' or head[34:36] != b'\x10\x00':
-                return '%s is not 16-bit WAV' % self.wav
+            bits = struct.unpack('<H', head[34:36])[0] if len(head) == 44 else 0
+            if head[:4] != b'RIFF' or bits not in (16, 32):
+                return '%s is not 16- or 32-bit WAV' % self.wav
             channels, rate = struct.unpack('<HI', head[22:28])
-            frame = 2 * channels
+            frame = bits // 8 * channels
             n = rate // 2
             size = os.fstat(f.fileno()).st_size
             if size - 44 < n * frame:
                 return 'the sound card has played %.2f s, not 0.5' % ((size - 44) / frame / rate)
             f.seek(44 + ((size - 44) // frame - n) * frame)
             data = f.read(n * frame)
-        left = struct.unpack('<%dh' % (n * channels), data)[::channels]
+        # (The left channel's, as 16-bit samples.)
+        left = struct.unpack('<%d%s' % (n * channels, 'h' if bits == 16 else 'i'), data)[::channels]
+        if bits == 32:
+            left = [x >> 16 for x in left]
         power = sum(x * x for x in left) / n
         if power < 100 ** 2:
             return 'the sound card plays silence (RMS %.0f)' % power ** 0.5

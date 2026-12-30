@@ -24,7 +24,9 @@ $ ls /local/var/db/pkg | cat
 ^libdrm$
 ^libedit$
 ^libinput$
+^libpulse$
 ^librsvg$
+^libsndfile$
 ^llvm$
 ^logind$
 ^lua$
@@ -34,12 +36,14 @@ $ ls /local/var/db/pkg | cat
 ^onetrue-awk$
 ^openssh$
 ^pango$
+^pipewire$
 ^pkgconf$
 ^ripgrep$
 ^sqlite$
 ^tmux$
 ^wayland$
 ^weston$
+^wireplumber$
 ^xdpyinfo$
 ^xwayland$
 ^xz$
@@ -491,10 +495,10 @@ $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 # alsa-lib on init's driver (hda, /dev/snd).  The tones are what QEMU's
 # sound card plays: a square wave, unsigned bytes at 8 kHz, mono, that
 # the plug plugin (plughw) makes the card's 48 kHz stereo; and
-# speaker-test's sine.  (Not "default": that is PipeWire's.)
+# speaker-test's sine.  (The card by name: "default" is PipeWire's, below.)
 $ aplay -l
 ^card 0: Intel \[HDA Intel\], device 0: QEMU 0012 Analog
-$ amixer -q sset Master 50%; amixer sget Master | grep 'Front Left:'
+$ amixer -c 0 -q sset Master 50%; amixer -c 0 sget Master | grep 'Front Left:'
 ^  Front Left: Playback 37 \[50%\] \[-37.00dB\] \[on\]
 $ printf '\340\340\340\340\040\040\040\040' > /tmp/sq; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do cat /tmp/sq /tmp/sq > /tmp/sq2; mv /tmp/sq2 /tmp/sq; done; wc -c < /tmp/sq
 ^ *32768 *$
@@ -506,6 +510,41 @@ $ speaker-test -D plughw:0 -t sine -f 440 -c 1 -l 1 > /tmp/st 2>&1 & sleep 1.5
 @ audio 440
 $ wait; grep -c -e 'Rate set to 48000Hz' -e '0 - Front Left' /tmp/st
 ^2$
+
+== PipeWire (audio/pipewire, audio/wireplumber), PulseAudio's clients (audio/libpulse, audio/libcanberra) (180 s)
+# PipeWire, WirePlumber as its session manager, and pipewire-pulse for
+# PulseAudio's clients, on a session bus.  WirePlumber finds the card
+# through libudev and makes its sink, which ALSA's "default" (PipeWire's
+# plugin), pacat (libpulse) and libcanberra (its pulse backend, as
+# Muffin's event sounds) play to: square waves at 1 kHz, 500 Hz, 2 kHz,
+# the last a WAV file.
+$ export XDG_RUNTIME_DIR=/tmp/xdg; mkdir -p -m 700 $XDG_RUNTIME_DIR; eval $(dbus-launch --sh-syntax)
+$ pipewire > /tmp/pw.log 2>&1 & sleep 2; wireplumber > /tmp/wp.log 2>&1 & sleep 4; pipewire-pulse > /tmp/pp.log 2>&1 & sleep 3; jobs > /tmp/jobs; grep -c Running /tmp/jobs; rm /tmp/jobs
+^3$
+$ wpctl status 2>/dev/null | grep -e 'HDA Intel'
+^.*[0-9]+\. HDA Intel +\[alsa\]
+^.*\* +[0-9]+\. HDA Intel .*Stereo
+$ printf '\340\340\340\340\040\040\040\040' > /tmp/sq; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do cat /tmp/sq /tmp/sq > /tmp/sq2; mv /tmp/sq2 /tmp/sq; done; aplay -q -t raw -f U8 -r 8000 -c 1 /tmp/sq & sleep 2.5
+@ audio 1000
+$ wait %4; echo aplay $?; pactl info | grep -e 'Server Name' -e 'Default Sink'
+^aplay 0$
+^Server Name: PulseAudio \(on PipeWire 1\.6\.12\)$
+^Default Sink: alsa_output\.pci-0000_00_[0-9a-f]{2}\.0\.
+$ printf '\340\340\340\340\340\340\340\340\040\040\040\040\040\040\040\040' > /tmp/sq; for i in 1 2 3 4 5 6 7 8 9 10 11; do cat /tmp/sq /tmp/sq > /tmp/sq2; mv /tmp/sq2 /tmp/sq; done; pacat --raw --format=u8 --rate=8000 --channels=1 /tmp/sq & sleep 2.5
+@ audio 500
+$ wait %4; echo pacat $?
+^pacat 0$
+$ printf 'RIFF\044\100\000\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\100\000\000' > /tmp/tone.wav; printf '\340\340\040\040' > /tmp/sq; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do cat /tmp/sq /tmp/sq > /tmp/sq2; mv /tmp/sq2 /tmp/sq; done; cat /tmp/sq >> /tmp/tone.wav; wc -c < /tmp/tone.wav
+^ *16428 *$
+$ printf '%s\n' '#include <stdio.h>' '#include <unistd.h>' '#include <canberra.h>' > /tmp/ca.c
+$ echo 'int main(int argc, char **argv) { ca_context *c; int r, p = 1; if ((r = ca_context_create(&c)) == 0 && (r = ca_context_set_driver(c, "pulse")) == 0 && (r = ca_context_play(c, 1, CA_PROP_MEDIA_FILENAME, argv[1], NULL)) == 0) while (p && ca_context_playing(c, 1, &p) == 0) usleep(100000); printf("canberra: %s\n", ca_strerror(r)); return r != 0; }' >> /tmp/ca.c
+$ cc -o /tmp/ca /tmp/ca.c $(pkg-config --cflags --libs libcanberra) && echo built
+^built$
+$ /tmp/ca /tmp/tone.wav > /tmp/ca.out 2>&1 & sleep 1.5
+@ audio 2000
+$ wait %4; cat /tmp/ca.out
+^canberra: Success$
+$ kill %3 %2 %1; wait; kill $DBUS_SESSION_BUS_PID; rm -rf /tmp/sq /tmp/tone.wav /tmp/ca /tmp/ca.c /tmp/ca.out /tmp/pw.log /tmp/wp.log /tmp/pp.log /tmp/xdg; unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 
 == libraries built against on Inix: zlib, ncurses, libedit (devel/pkgconf) (120 s)
 $ pkg-config --version; pkg-config --cflags --libs zlib

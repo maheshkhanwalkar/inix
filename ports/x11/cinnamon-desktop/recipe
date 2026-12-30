@@ -1,8 +1,8 @@
 # cinnamon-desktop: Cinnamon's desktop library (libcinnamon-desktop:
 # the monitors' layout, keyboard layouts and languages, thumbnails,
 # the wall clock), its settings' schemas, and its introspection data
-# (CinnamonDesktop-3.0), for Muffin and Cinnamon.  Without PulseAudio
-# there is no Cvc (the sound applet's library): patches/no-pulse.patch.
+# (CinnamonDesktop-3.0), for Muffin and Cinnamon; and Cvc, the sound
+# applet's library, a PulseAudio client (of PipeWire's server).
 name=cinnamon-desktop
 version=6.8.4
 comment="Cinnamon's desktop library"
@@ -10,8 +10,8 @@ license=GPL-2.0-or-later
 www=https://github.com/linuxmint/cinnamon-desktop
 distfiles="https://github.com/linuxmint/cinnamon-desktop/archive/$version/cinnamon-desktop-$version.tar.gz"
 style=meson
-depends="devel/glib devel/glib-gir devel/gobject-introspection devel/gsettings-desktop-schemas graphics/gdk-pixbuf textproc/iso-codes x11-toolkits/gtk3 x11/libX11 x11/libXext x11/libXrandr x11/libxkbfile x11/xkeyboard-config"
-run_depends="devel/glib devel/gsettings-desktop-schemas graphics/gdk-pixbuf textproc/iso-codes x11-toolkits/gtk3 x11/libX11 x11/libXext x11/libXrandr x11/libxkbfile x11/xkeyboard-config"
+depends="audio/libpulse devel/glib devel/glib-gir devel/gobject-introspection devel/gsettings-desktop-schemas graphics/gdk-pixbuf textproc/iso-codes x11-toolkits/gtk3 x11/libX11 x11/libXext x11/libXrandr x11/libxkbfile x11/xkeyboard-config"
+run_depends="audio/libpulse devel/glib devel/gsettings-desktop-schemas graphics/gdk-pixbuf textproc/iso-codes x11-toolkits/gtk3 x11/libX11 x11/libXext x11/libXrandr x11/libxkbfile x11/xkeyboard-config"
 libraries=shared
 vm=yes
 meson_args="-Dsystemd=disabled -Dalsa=false -Dbubblewrap=disabled"
