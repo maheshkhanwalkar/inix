@@ -5,13 +5,23 @@
  * wakeup if that comes sooner, so that sleeps end when they should and
  * not at the next tick.
  *
- * Both are calibrated at boot against the legacy PIT (channel 2, the PC
- * speaker channel, which can be polled without interrupts), for 20 ms.
- * Under a hypervisor, whose PIT is slow to read, that leaves the TSC's
- * rate off by as much as 0.1%: 100 s a day, and more than slewing can
- * make up.  So, as Linux does, the clock interrupt measures it again at
- * REFINE_NS, since boot, against the ACPI power management timer, whose
- * rate is exact; from then on nanouptime() goes at the new rate.
+ * The TSC's rate is the CPU's own word for it where it gives one
+ * (CPUID leaf 0x15: the crystal's rate times a ratio; Intel's since
+ * Skylake), as Linux's native_calibrate_tsc has it; else it is measured
+ * against the legacy PIT (channel 2, the PC speaker channel, which can
+ * be polled without interrupts), for 20 ms.  The APIC timer is measured
+ * against the TSC, over the same 20 ms.
+ *
+ * Neither is exact.  Under a hypervisor, whose PIT is slow to read, the
+ * PIT's leaves the TSC's rate off by as much as 0.1%, and on some
+ * laptops (a Kaby Lake's) the PIT itself is 1% fast; the CPU may not
+ * say its crystal's rate, which is then guessed from its base
+ * frequency (CPUID leaf 0x16), as Linux does, to 0.5%.  1% is 15
+ * minutes a day, and more than slewing can make up.  So, as Linux
+ * does, the clock interrupt measures the TSC's rate again at REFINE_NS,
+ * since boot, against the ACPI power management timer, whose rate is
+ * exact; from then on nanouptime() goes at the new rate, and the APIC
+ * timer's is corrected as much.
  *
  * The time of day is the loader's, from the firmware, which is whole
  * seconds: up to one behind, and more by the time the TSC is counted
@@ -117,14 +127,44 @@ static void tsc_refine(void)
 	if (!counts)
 		return;
 	uint64_t hz = (t0 / 2 + t1 / 2 - tsc_boot) * PMTMR_HZ / counts;
-	if (hz < tsc_hz - tsc_hz / 100 || hz > tsc_hz + tsc_hz / 100)
-		return;                         /* (not believable) */
+	if (hz < tsc_hz - tsc_hz / 100 || hz > tsc_hz + tsc_hz / 100) {
+		log(LOG_WARNING, "clock: the power management timer says the TSC runs at "
+		    "%lu.%03lu MHz: not believed\n", hz / 1000000, (hz / 1000) % 1000);
+		return;
+	}
 
 	uint64_t now = rdtsc();
 	ns_base += (uint64_t)(((unsigned __int128)(now - tsc_base) * ns_mult) >> 32);
 	tsc_base = now;
 	ns_mult = (1000000000ull << 32) / hz;
-	tsc_hz = hz;            /* (not printed: the console is the servers' by now) */
+	lapic_ticks_per_hz = (uint32_t)((uint64_t)lapic_ticks_per_hz * hz / tsc_hz);
+	/* (Logged, not printed: the console is the servers' by now.) */
+	log(LOG_INFO, "clock: TSC %lu.%03lu MHz, by the power management timer\n",
+	    hz / 1000000, (hz / 1000) % 1000);
+	tsc_hz = hz;
+}
+
+/*
+ * The TSC's rate as the CPU says it (CPUID leaf 0x15), its crystal's
+ * from its base frequency (leaf 0x16) if it does not say that: 0 if it
+ * says neither.
+ */
+static uint64_t tsc_cpuid_hz(void)
+{
+	uint32_t r[4];
+	cpuid(0, 0, r);
+	uint32_t max = r[0];
+	if (max < 0x15)
+		return 0;
+	cpuid(0x15, 0, r);
+	uint64_t den = r[0], num = r[1], crystal = r[2];
+	if (!den || !num)
+		return 0;
+	if (!crystal && max >= 0x16) {
+		cpuid(0x16, 0, r);
+		crystal = (uint64_t)(r[0] & 0xffff) * 1000000 * den / num;
+	}
+	return crystal * num / den;
 }
 
 /* Set this CPU's timer to go off at deadline (or now, if that has gone). */
@@ -290,14 +330,15 @@ void clock_init(void)
 	if (!ok)
 		panic("clock: no PIT to calibrate the timers against");
 
-	tsc_hz = (t1 - t0) * 1000 / CALIBRATE_MS;
-	lapic_ticks_per_hz = (uint64_t)elapsed * 1000 / CALIBRATE_MS / hz;
+	uint64_t said = tsc_cpuid_hz();
+	tsc_hz = said ? said : (t1 - t0) * 1000 / CALIBRATE_MS;
+	lapic_ticks_per_hz = (uint32_t)((uint64_t)elapsed * tsc_hz / (t1 - t0) / hz);
 	tick_ns = 1000000000ull / hz;
 	ns_mult = (1000000000ull << 32) / tsc_hz;
 	tsc_boot = tsc_base = t0;
-	printf("clock: TSC %lu.%03lu MHz%s, APIC timer %u ticks per %u Hz tick\n",
+	printf("clock: TSC %lu.%03lu MHz (%s%s), APIC timer %u ticks per %u Hz tick\n",
 	       tsc_hz / 1000000, (tsc_hz / 1000) % 1000,
-	       cpu_features.invariant_tsc ? " (invariant)" : "",
+	       cpu_features.invariant_tsc ? "invariant, " : "", said ? "the CPU's" : "by the PIT",
 	       lapic_ticks_per_hz, hz);
 	if (!cpu_features.invariant_tsc)
 		log(LOG_WARNING, "clock: TSC may drift with CPU power states\n");

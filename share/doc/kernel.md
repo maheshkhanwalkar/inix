@@ -371,11 +371,15 @@ told apart.
 
 On amd64 the TSC gives the time since boot (`nanouptime`), and each
 CPU's local APIC timer the clock interrupt
-(`sys/arch/amd64/amd64/clock.c`).  Both are calibrated against the PIT
-at boot, for 20 ms.  Under a hypervisor that leaves the TSC's rate off
-by as much as 0.1%, so after two seconds the kernel measures it again
-against the ACPI power management timer, as Linux does, and goes on at
-that rate.  On arm64 the generic timer does both: its counter is the
+(`sys/arch/amd64/amd64/clock.c`).  The TSC's rate is the CPU's own
+(CPUID leaf 0x15, as Linux's `native_calibrate_tsc`: Intel's since
+Skylake), else measured against the PIT at boot, for 20 ms; the APIC
+timer is measured against the TSC.  Neither is exact: a hypervisor's
+PIT leaves the rate off by as much as 0.1%, some laptops' PIT is 1%
+fast, and a CPU that does not say its crystal's rate has it guessed
+from its base frequency.  So after two seconds the kernel measures the
+TSC again against the ACPI power management timer, as Linux does, and
+goes on at that rate (the log says it).  On arm64 the generic timer does both: its counter is the
 time, and each CPU's virtual timer the clock interrupt
 (`sys/arch/arm64/arm64/clock.c`).
 
