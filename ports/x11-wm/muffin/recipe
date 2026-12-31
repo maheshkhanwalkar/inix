@@ -3,20 +3,22 @@
 # programs, and its libraries' introspection data (Meta, Clutter, Cogl)
 # for Cinnamon.  Drawn with desktop OpenGL, through EGL (GLX when it is
 # X's compositor).
-# Its session and devices come from logind (sysutils/logind).
+# Its session and devices come from logind (sysutils/logind); it joins
+# the desktop session over XSMP (libSM), as cinnamon-session expects.
 name=muffin
 version=6.8.9
+revision=1
 comment="Cinnamon's window manager and compositor"
 license=GPL-2.0-or-later
 www=https://github.com/linuxmint/muffin
 distfiles="https://github.com/linuxmint/muffin/archive/$version/muffin-$version.tar.gz"
 style=meson
-depends="accessibility/at-spi2-core audio/libcanberra devel/fribidi devel/glib devel/glib-gir devel/gobject-introspection devel/json-glib devel/libgudev graphics/cairo graphics/gdk-pixbuf graphics/graphene graphics/libdrm graphics/mesa graphics/wayland graphics/wayland-protocols sysutils/logind x11-servers/xwayland x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libICE x11/libX11 x11/libXau x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXrender x11/libXtst x11/libinput x11/libxcb x11/libxkbcommon x11/libxkbfile x11/xkeyboard-config"
-run_depends="accessibility/at-spi2-core audio/libcanberra devel/glib devel/json-glib devel/libgudev graphics/cairo graphics/graphene graphics/libdrm graphics/mesa graphics/wayland sysutils/logind x11-servers/xwayland x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libX11 x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXtst x11/libinput x11/libxcb x11/libxkbcommon x11/xkeyboard-config"
+depends="accessibility/at-spi2-core audio/libcanberra devel/fribidi devel/glib devel/glib-gir devel/gobject-introspection devel/json-glib devel/libgudev graphics/cairo graphics/gdk-pixbuf graphics/graphene graphics/libdrm graphics/mesa graphics/wayland graphics/wayland-protocols sysutils/logind x11-servers/xwayland x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libICE x11/libSM x11/libX11 x11/libXau x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXrender x11/libXtst x11/libinput x11/libxcb x11/libxkbcommon x11/libxkbfile x11/xkeyboard-config"
+run_depends="accessibility/at-spi2-core audio/libcanberra devel/glib devel/json-glib devel/libgudev graphics/cairo graphics/graphene graphics/libdrm graphics/mesa graphics/wayland sysutils/logind x11-servers/xwayland x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libICE x11/libSM x11/libX11 x11/libXcomposite x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libXtst x11/libinput x11/libxcb x11/libxkbcommon x11/xkeyboard-config"
 libraries=shared
 vm=yes
 meson_args="-Dopengl=true -Dgles2=true -Degl=true -Dglx=true -Dwayland=true \
 	-Dnative_backend=true -Dremote_desktop=false -Degl_device=false -Dwayland_eglstream=false \
-	-Dudev=true -Dlibwacom=false -Dstartup_notification=false -Dsm=false -Dintrospection=true \
+	-Dudev=true -Dlibwacom=false -Dstartup_notification=false -Dsm=true -Dintrospection=true \
 	-Dprofiler=false -Dtests=false -Dcogl_tests=false -Dclutter_tests=false -Dcore_tests=false \
 	-Dinstalled_tests=false -Dxwayland_path=/local/bin/Xwayland"
