@@ -5,7 +5,7 @@
 # EGL for Wayland's and X's clients too.
 name=mesa
 version=26.3.3
-revision=3
+revision=4
 comment="Mesa: OpenGL, OpenGL ES, EGL, GLX and GBM, with the iris and virgl drivers"
 license=MIT
 www=https://mesa3d.org/
@@ -16,16 +16,19 @@ run_depends="devel/libcxx graphics/wayland x11/libX11 x11/libXext x11/libXfixes 
 
 # iris and virgl, for EGL on GBM, Wayland and X, and GLX (libGL, for X
 # programs and for libepoxy: desktop OpenGL, which Muffin and Xwayland's
-# glamor draw with); OpenGL ES 2 and 3 too.  No LLVM in the drivers:
+# glamor draw with); OpenGL ES 1, 2 and 3 too.  (ES 1 for EGL's configs:
+# without its API none matches EGL's default criteria, which ask for it,
+# and GTK 4 chooses its config by those.)  No LLVM in the drivers:
 # iris has Intel's own compiler (not ELK's, which is Gen 8's and
 # before), and the host compiles virgl's shaders.  The libraries are
 # shared, as a driver is opened (dlopen) by EGL and GBM; libdrm, expat
 # and zlib (Intel's register descriptions are kept compressed) are
 # linked in.  (Wayland's code is made by the host's wayland-scanner.)
-# No shader cache, no udev.
+# No shader cache, no udev.  (patches/: virgl's command buffers fit in
+# an ioctl's arguments.)
 meson_args="-Dplatforms=x11,wayland -Dgallium-drivers=iris,virgl -Dvulkan-drivers= \
 	-Dintel-elk=false -Dintel-rt=disabled -Dmesa-clc=system \
-	-Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
+	-Degl=enabled -Dgbm=enabled -Dgles1=enabled -Dgles2=enabled -Dopengl=true \
 	-Dglx=dri -Dglvnd=disabled -Dllvm=disabled -Dshader-cache=disabled \
 	-Dzlib=enabled -Dzstd=disabled -Dexpat=enabled -Dxmlconfig=enabled \
 	-Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \

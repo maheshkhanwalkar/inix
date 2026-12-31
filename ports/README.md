@@ -221,7 +221,9 @@ raises it, and `port sync` refuses the tree on an older system.
   PCI, `DRM_IOCTL_INIX_PCIINFO`), and `graphics/mesa` draws with the
   host's GPU (virgl) through EGL and GBM, as `graphics/kmscube` shows.
   It needs QEMU's `virtio-gpu-gl-pci` (`make run` and `make test` use it
-  when the host has a render node, `/dev/dri/renderD128`).
+  when the host has a render node, `/dev/dri/renderD128`).  An ioctl's
+  arguments are at most 64 KiB on Inix, so virgl's command buffers are
+  smaller than Linux's (`graphics/mesa/patches/virgl-cmdbuf-size.patch`).
 - musl has Linux's `inotify`, which Inix has not (`Mk/config.site` says
   so to configure scripts; GIO's file monitors find no backend, and
   warn); `epoll`, `eventfd`, `signalfd` and `timerfd`

@@ -1,0 +1,16 @@
+virgl's command buffers no larger than an ioctl's arguments may be on
+Inix (64 KiB, with the buffers' handles): it flushes them sooner.
+
+--- a/src/gallium/drivers/virgl/virgl_winsys.h
++++ b/src/gallium/drivers/virgl/virgl_winsys.h
+@@ -33,7 +33,9 @@
+ struct virgl_hw_res;
+ 
+ #define VIRGL_MAX_TBUF_DWORDS 1024
+-#define VIRGL_MAX_CMDBUF_DWORDS ((64 * 1024) + VIRGL_MAX_TBUF_DWORDS)
++/* (Inix: a submission, its commands and its buffers' handles, is one
++ * ioctl, whose arguments are at most 64 KiB: 52 KiB of commands.) */
++#define VIRGL_MAX_CMDBUF_DWORDS ((12 * 1024) + VIRGL_MAX_TBUF_DWORDS)
+ #define VIRGL_MAX_PLANE_COUNT 3
+ 
+ struct virgl_drm_caps {

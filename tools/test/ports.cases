@@ -498,9 +498,10 @@ $ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
 $ weston --backend=drm --shell=desktop --log=/tmp/weston.log > /dev/null 2>&1 &
 $ sleep 4; grep -c 'Using GL renderer' /tmp/weston.log
 ^1$
-$ WAYLAND_DISPLAY=wayland-1 dbus-run-session cjs -c 'imports.gi.versions.Gtk = "4.0"; const Gtk = imports.gi.Gtk; const app = new Gtk.Application(); app.connect("activate", () => { const css = new Gtk.CssProvider(); css.load_from_string("window { background: #2a5d8f; }"); Gtk.StyleContext.add_provider_for_display(imports.gi.Gdk.Display.get_default(), css, 800); const w = new Gtk.ApplicationWindow({ application: app }); w.set_child(new Gtk.Label({ label: "GTK 4" })); w.maximize(); w.present(); }); app.run([]);' > /tmp/gtk4.log 2>&1 &
-$ sleep 10; jobs %2; cat /tmp/gtk4.log
+$ WAYLAND_DISPLAY=wayland-1 GSK_DEBUG=renderer dbus-run-session cjs -c 'imports.gi.versions.Gtk = "4.0"; const Gtk = imports.gi.Gtk; const app = new Gtk.Application(); app.connect("activate", () => { const css = new Gtk.CssProvider(); css.load_from_string("window { background: #2a5d8f; }"); Gtk.StyleContext.add_provider_for_display(imports.gi.Gdk.Display.get_default(), css, 800); const w = new Gtk.ApplicationWindow({ application: app }); w.set_child(new Gtk.Label({ label: "GTK 4" })); w.maximize(); w.present(); }); app.run([]);' > /tmp/gtk4.log 2>&1 &
+$ sleep 10; jobs %2; grep -e '^Using renderer' -e 'error' /tmp/gtk4.log
 ^\[2\].*Running
+^Using renderer 'GskGLRenderer' for surface 'GdkWaylandToplevel'$
 @ gpu 600,600=2a5d8f 300,600=2a5d8f
 $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gtk4.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'

@@ -92,7 +92,7 @@ it never becomes part of the base tree.
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
 | `graphics/libepoxy` | OpenGL's, EGL's and GLX's functions, for GTK |
 | `graphics/librsvg` | SVG pictures drawn with cairo, for GTK's icons, and `rsvg-convert` (Rust) |
-| `graphics/mesa` | Mesa: OpenGL, OpenGL ES 2 and 3, EGL on GBM, Wayland and X, and GLX, drawn by the host's GPU (virgl) or Intel's (iris) |
+| `graphics/mesa` | Mesa: OpenGL, OpenGL ES 1, 2 and 3, EGL on GBM, Wayland and X, and GLX, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
 | `graphics/tiff` | TIFF images (libtiff), for GTK 4 |
