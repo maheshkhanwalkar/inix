@@ -1,0 +1,18 @@
+# OpenPAM: the PAM interface (pam_start, pam_authenticate, ...), as
+# FreeBSD has it, for programs that authenticate through it (Cinnamon's
+# screen locker), with its policies in /etc/pam.d.
+name=openpam
+version=20230627
+comment="Pluggable authentication modules (OpenPAM)"
+license=BSD-3-Clause
+www=https://www.openpam.org/
+distfiles="https://download.sourceforge.net/openpam/openpam-$version.tar.gz"
+
+# Shared, as modules are loaded from $PREFIX/lib/security; with
+# pam_permit, pam_deny and pam_return only.  Not its pam_unix: Inix's
+# passwords are authd's to check, not crypt's against /etc/passwd.
+# (musl has fpurge, which configure finds, but declares only __fpurge.)
+libraries=shared
+configure_env="ac_cv_func_fpurge=no"
+configure_args="--with-modules-dir=$PREFIX/lib/security --without-pam-unix --without-pamtest \
+	--without-su"

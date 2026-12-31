@@ -1,0 +1,13 @@
+The marshaller exported is the one the library has (ENUM), not the
+one it had (FLAGS): lld will not export a symbol not defined.
+
+--- a/libxklavier/libxklavier.public
++++ b/libxklavier/libxklavier.public
+@@ -83,7 +83,6 @@
+ xkl_engine_state_change_get_type
+ xkl_engine_stop_listen
+ xkl_engine_ungrab_key
+-xkl_engine_VOID__FLAGS_INT_BOOLEAN
+ xkl_engine_VOID__ENUM_INT_BOOLEAN
+ xkl_get_country_name
+ xkl_get_language_name

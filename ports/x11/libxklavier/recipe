@@ -1,0 +1,17 @@
+# libxklavier: X's keyboard layouts (XKB), listed from
+# xkeyboard-config's rules and switched, for libgnomekbd.
+name=libxklavier
+version=5.4
+comment="Library for X keyboard layouts"
+license=LGPL-2.0-or-later
+www=https://www.freedesktop.org/wiki/Software/LibXklavier/
+distfiles="https://people.freedesktop.org/~svu/libxklavier-$version.tar.bz2"
+depends="devel/glib textproc/iso-codes textproc/libxml2 x11/libX11 x11/libXi x11/libxkbfile x11/xkbcomp x11/xkeyboard-config"
+run_depends="devel/glib textproc/iso-codes textproc/libxml2 x11/libX11 x11/libXi x11/libxkbfile x11/xkbcomp x11/xkeyboard-config"
+
+# Shared (libgnomekbd and xapp are), finding xkeyboard-config's files
+# and xkbcomp where Inix's packages put them; no introspection data,
+# Vala bindings or documents.
+libraries=shared
+configure_args="--with-xkb-base=$PREFIX/share/X11/xkb --with-xkb-bin-base=$PREFIX/bin \
+	--disable-introspection --disable-vala --disable-gtk-doc --disable-nls"

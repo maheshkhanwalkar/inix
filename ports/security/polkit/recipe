@@ -1,0 +1,21 @@
+# polkit's libraries: authorization asked of polkitd (libpolkit-gobject)
+# and the authentication agent's side (libpolkit-agent), for Cinnamon's
+# own agent, which asks for a password when a program needs one.
+name=polkit
+version=127
+comment="polkit's libraries: authorization and authentication agents"
+license=LGPL-2.0-or-later
+www=https://github.com/polkit-org/polkit
+distfiles="https://github.com/polkit-org/polkit/archive/$version/polkit-$version.tar.gz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection security/openpam sysutils/logind"
+run_depends="devel/glib sysutils/logind"
+
+# Shared, with their introspection data; sessions by logind's sd-login.
+# (Its build looks for PAM, OpenPAM here, though the libraries do not use it.)
+# The libraries only: not yet polkitd (whose rules are JavaScript, and
+# which wants PAM), its helpers, examples or tests.
+libraries=shared
+vm=yes
+meson_args="-Dlibs-only=true -Dsession_tracking=logind -Dintrospection=true -Dexamples=false \
+	-Dtests=false -Dgtk_doc=false -Dman=false -Dgettext=false"

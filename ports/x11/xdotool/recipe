@@ -1,0 +1,29 @@
+# xdotool: X input and windows driven from programs (libxdo), as
+# Cinnamon breaks another program's keyboard grab with it, and the
+# xdotool command.
+name=xdotool
+version=4.20260303.1
+comment="X input and window automation (libxdo and xdotool)"
+license=BSD-3-Clause
+www=https://github.com/jordansissel/xdotool
+distfiles="https://github.com/jordansissel/xdotool/releases/download/v$version/xdotool-$version.tar.gz"
+style=make
+depends="x11/libX11 x11/libXinerama x11/libXtst x11/libxkbcommon"
+run_depends="x11/libX11 x11/libXinerama x11/libXtst x11/libxkbcommon"
+
+# Its own makefile, with our compiler and pkg-config (patches/); the
+# shared library (position independent), the program, header and .pc
+# file, but not the manual page (pod2man) or the host's ldconfig.  Our
+# LDFLAGS, not its own for xdotool's rpath, which libxdo.so (built for
+# it) would take as well: "-Xlinker -rpath /local/lib", a stray path.
+libraries=shared
+
+do_build() {
+	pkg_config_wrapper
+	CFLAGS="$CFLAGS -fPIC" $MAKE -j$JOBS PREFIX=$PREFIX PKG_CONFIG="$wrkdir/pkg-config" \
+		LDFLAGS="${LDFLAGS:-}" libxdo.so xdotool libxdo.pc
+}
+
+do_install() {
+	$MAKE PREFIX=$PREFIX DESTDIR="$stagedir" installlib installprog installheader installpc
+}

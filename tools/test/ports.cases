@@ -47,6 +47,7 @@ $ ls /local/var/db/pkg | cat
 ^wayland$
 ^weston$
 ^wireplumber$
+^xapp$
 ^xdpyinfo$
 ^xwayland$
 ^xz$
@@ -471,6 +472,24 @@ $ sleep 10; jobs %2
 $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/cjs.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
+
+# Cinnamon's libraries, as its JavaScript loads them (their
+# introspection data), each asked something of; and xdotool.
+== Cinnamon's libraries, from JavaScript (120 s)
+$ cjs -c 'for (const [n, v] of [["CMenu", "3.0"], ["XApp", "1.0"], ["Gcr", "3"], ["Polkit", "1.0"], ["PolkitAgent", "1.0"], ["Notify", "0.7"], ["UPowerGlib", "1.0"]]) { imports.gi.versions[n] = v; print(n, typeof imports.gi[n]); }'
+^CMenu object$
+^XApp object$
+^Gcr object$
+^Polkit object$
+^PolkitAgent object$
+^Notify object$
+^UPowerGlib object$
+$ cjs -c 'const { Polkit, CMenu, XApp } = imports.gi; print(Polkit.UnixProcess.new_for_owner(1234, 0, 0).get_pid(), new CMenu.Tree({ menu_basename: "applications.menu" }).menu_basename, typeof XApp.Favorites.get_default)'
+^1234 applications\.menu function$
+$ cjs -c 'imports.gi.versions.Gtk = "4.0"; const L = imports.gi.Gtk4LayerShell; print("layer shell", L.get_major_version())'
+^layer shell 1$
+$ xdotool version
+^xdotool version 4
 
 # A GTK 4 window, from JavaScript, maximised on Weston's desktop shell
 # and painted by CSS: drawn by GSK's OpenGL renderer.

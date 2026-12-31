@@ -1,0 +1,21 @@
+# xapp: Linux Mint's cross-desktop library (favourites, status icons,
+# GPU offloading, the keyboard layout controller, icon chooser), for
+# Cinnamon and its programs, by its introspection data (XApp).
+name=xapp
+version=3.2.2
+comment="Linux Mint's cross-desktop library"
+license=LGPL-3.0-or-later
+www=https://github.com/linuxmint/xapp
+distfiles="https://github.com/linuxmint/xapp/archive/$version/xapp-$version.tar.gz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/gdk-pixbuf x11-toolkits/gtk3 x11/libX11 x11/libgnomekbd"
+run_depends="devel/glib graphics/cairo graphics/gdk-pixbuf x11-toolkits/gtk3 x11/libX11 x11/libgnomekbd"
+
+# Shared, with its introspection data.  Not yet its status notifier
+# watcher (which wants libdbusmenu, whose build wants intltool) or its
+# Python overrides (no Python yet: patches/python-optional.patch); not
+# MATE's or Xfce's parts, Vala bindings or documents.
+libraries=shared
+vm=yes
+meson_args="-Dintrospection=true -Dvapi=false -Dstatus-notifier=false -Dmate=false -Dxfce=false \
+	-Ddocs=false"

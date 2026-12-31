@@ -1,0 +1,18 @@
+# libnotify: desktop notifications, sent over D-Bus to the notification
+# daemon (Cinnamon's own), with notify-send.
+name=libnotify
+version=0.8.9
+comment="Desktop notifications over D-Bus, with notify-send"
+license=LGPL-2.1-or-later
+www=https://gitlab.gnome.org/GNOME/libnotify
+distfiles="https://download.gnome.org/sources/libnotify/${version%.*}/libnotify-$version.tar.xz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection graphics/gdk-pixbuf"
+run_depends="devel/glib graphics/gdk-pixbuf"
+
+# Shared, with its introspection data (Cinnamon's JavaScript uses it);
+# no tests (GTK 4's), manual pages or documents.
+libraries=shared
+vm=yes
+meson_args="-Dintrospection=enabled -Dtests=false -Dman=false -Dgtk_doc=false \
+	-Ddocbook_docs=disabled"

@@ -1,0 +1,21 @@
+# UPower: the machine's power sources (batteries, the mains) over D-Bus,
+# upowerd and libupower-glib, for Cinnamon's power plugin and applet.
+name=upower
+version=1.91.6
+comment="Power sources over D-Bus: upowerd and libupower-glib"
+license="GPL-2.0-or-later AND LGPL-2.1-or-later"
+www=https://upower.freedesktop.org/
+distfiles="https://gitlab.freedesktop.org/upower/upower/-/archive/v$version/upower-v$version.tar.bz2"
+wrksrc=upower-v$version
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection"
+run_depends="devel/dbus devel/glib"
+
+# Shared, with its introspection data (UPowerGlib: Cinnamon's JavaScript
+# uses it).  Its dummy backend for now, a machine on the mains with no
+# battery: Inix has no ACPI battery driver yet.  No polkit, systemd unit,
+# completions, manual pages, documents or tests.
+libraries=shared
+vm=yes
+meson_args="-Dos_backend=dummy -Dintrospection=enabled -Dpolkit=disabled -Didevice=disabled \
+	-Dsystemdsystemunitdir=no -Dman=false -Dgtk-doc=false -Dinstalled_tests=false"

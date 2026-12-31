@@ -1,0 +1,17 @@
+# cinnamon-menus: the applications menu, as freedesktop.org's menu
+# specification lays it out from the installed .desktop files, for
+# Cinnamon's menu applet (by its introspection data: CMenu).
+name=cinnamon-menus
+version=6.8.0
+comment="Cinnamon's library for the applications menu"
+license=LGPL-2.0-or-later
+www=https://github.com/linuxmint/cinnamon-menus
+distfiles="https://github.com/linuxmint/cinnamon-menus/archive/$version/cinnamon-menus-$version.tar.gz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection"
+run_depends="devel/glib"
+
+# Shared, with its introspection data; without its debugging messages.
+libraries=shared
+vm=yes
+meson_args="-Denable_debug=false -Denable_docs=false -Ddeprecated_warnings=false"

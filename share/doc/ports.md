@@ -74,6 +74,7 @@ it never becomes part of the base tree.
 | `devel/libffi` | calls to functions known only when running, for Wayland |
 | `devel/libgudev` | GObject's view of the devices (libudev), for Muffin |
 | `devel/libltdl` | libtool's module loading, for libcanberra |
+| `devel/libnotify` | desktop notifications over D-Bus, and `notify-send` |
 | `devel/llvm` | clang and lld, the C and C++ compiler and linker, for Inix |
 | `devel/mtdev` | multi-touch events made one kind, for libinput |
 | `devel/ncurses` | curses, terminfo, and the terminal database |
@@ -108,12 +109,15 @@ it never becomes part of the base tree.
 | `security/gcr3` | certificates, keys and system prompts (gcr-base 3), for Cinnamon's keyring prompt |
 | `security/libgcrypt` | GnuPG's cryptography, for gcr |
 | `security/libgpg-error` | GnuPG's error codes and run-time library, for libgcrypt |
+| `security/openpam` | PAM (OpenPAM), for programs that authenticate through it; with `pam_permit` and `pam_deny` only |
 | `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
 | `security/p11-kit` | PKCS#11 modules loaded as configured, for gcr |
+| `security/polkit` | polkit's libraries (authorization, authentication agents), for Cinnamon's agent; not yet `polkitd` |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
+| `sysutils/upower` | power sources over D-Bus (`upowerd`, libupower-glib), with its dummy backend for now |
 | `textproc/expat` | the Expat XML parser (a library) |
 | `textproc/iso-codes` | ISO's lists of countries, languages and currencies |
 | `textproc/libxml2` | the XML library, and `xmllint` |
@@ -130,6 +134,8 @@ it never becomes part of the base tree.
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
 | `x11-wm/muffin` | Muffin, Cinnamon's window manager and compositor (Wayland, with Xwayland) |
 | `x11/cinnamon-desktop` | Cinnamon's desktop library: its settings' schemas, monitors, backgrounds, thumbnails |
+| `x11/cinnamon-menus` | the applications menu from the installed .desktop files, for Cinnamon's menu |
+| `x11/libgnomekbd` | GNOME's keyboard layout library, for xapp |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
 | `x11/libSM` | X session management |
@@ -146,13 +152,16 @@ it never becomes part of the base tree.
 | `x11/libXinerama` | the Xinerama extension |
 | `x11/libxkbcommon` | keymaps as X11 and Wayland have them |
 | `x11/libxkbfile` | XKB keymap files, for xkbcomp and the X server |
+| `x11/libxklavier` | X keyboard layouts (XKB), for libgnomekbd |
 | `x11/libXrandr` | the RandR extension: screens and their modes |
 | `x11/libXrender` | the RENDER extension |
 | `x11/libxshmfence` | shared-memory fences, for DRI3 and Present |
 | `x11/libXtst` | the XTEST and RECORD extensions |
 | `x11/libXxf86vm` | the XFree86-VidModeExtension, for Mesa's GLX |
 | `x11/weston` | Weston, a Wayland compositor, with its kiosk and desktop shells and simple clients |
+| `x11/xapp` | Linux Mint's cross-desktop library, for Cinnamon and its programs |
 | `x11/xcb-proto` | XCB's protocol descriptions, for libxcb (Python, at build time) |
+| `x11/xdotool` | X input and windows driven from programs: libxdo and `xdotool` |
 | `x11/xdpyinfo` | `xdpyinfo`: what an X server says of itself |
 | `x11/xkbcomp` | the XKB keymap compiler the X server runs |
 | `x11/xkeyboard-config` | the keymaps libxkbcommon reads |

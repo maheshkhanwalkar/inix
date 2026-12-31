@@ -1,0 +1,14 @@
+Python's overrides for XApp only where there is PyGObject to install
+them for: Inix has no Python yet.
+
+--- a/meson.build
++++ b/meson.build
+@@ -48,7 +48,7 @@
+ subdir('po')
+ subdir('schemas')
+ 
+-if get_option('introspection')
++if get_option('introspection') and dependency('pygobject-3.0', required: false).found()
+     subdir('pygobject')
+ endif
+ 

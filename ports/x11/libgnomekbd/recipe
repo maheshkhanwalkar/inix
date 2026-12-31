@@ -1,0 +1,16 @@
+# libgnomekbd: GNOME's keyboard layout indicator and its preview, on
+# libxklavier, for xapp's layout controller (Cinnamon's keyboard applet).
+name=libgnomekbd
+version=3.28.1
+comment="GNOME's keyboard layout library"
+license=LGPL-2.0-or-later
+www=https://gitlab.gnome.org/GNOME/libgnomekbd
+distfiles="https://download.gnome.org/sources/libgnomekbd/${version%.*}/libgnomekbd-$version.tar.xz"
+style=meson
+depends="devel/glib x11-toolkits/gtk3 x11/libX11 x11/libxklavier"
+run_depends="devel/glib x11-toolkits/gtk3 x11/libX11 x11/libxklavier"
+
+# Shared; no introspection data, Vala bindings or tests.  (Its settings
+# schemas are compiled as it is added, as every package's: port.sh.)
+libraries=shared
+meson_args="-Dintrospection=false -Dvapi=false -Dtests=false"
