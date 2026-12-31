@@ -179,6 +179,7 @@ int main(int argc, char **argv)
 		die("%s: %s", "memory");
 	size_t ofill = 0;
 	double last_progress = 0;
+	int status = 0;                 /* 1 after a read error (with noerror too, as GNU dd) */
 	for (long long blk = 0; count < 0 || blk < count; blk++) {
 		ssize_t n = read(in, ibuf, ibs);
 		if (n < 0 && errno == EINTR) {
@@ -187,6 +188,7 @@ int main(int argc, char **argv)
 		}
 		if (n < 0) {
 			fprintf(stderr, "dd: read: %s\n", strerror(errno));
+			status = 1;
 			if (!noerror)
 				break;
 			/* Past the bad block; with sync, zeros in its place. */
@@ -232,5 +234,5 @@ int main(int argc, char **argv)
 	if (progress)
 		fputc('\n', stderr);
 	report();
-	return 0;
+	return status;
 }
