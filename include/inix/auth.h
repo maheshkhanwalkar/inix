@@ -45,4 +45,11 @@ ssize_t auth_sudo_list(char *buf, size_t len);
 /* Change a password; root may pass NULL for the old one. */
 int auth_passwd(const char *user, const char *old, const char *new);
 
+/*
+ * Is password user's?  0 if so; else -1 with errno EACCES (a wrong one,
+ * answered after a second, as auth_become's), or EPERM (only root and
+ * the user may ask).  Nothing changes: for PAM's checks (pam_inix).
+ */
+int auth_check(const char *user, const char *password);
+
 #endif

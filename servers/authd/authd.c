@@ -10,6 +10,9 @@
  *   AUTH_BECOME  "user[\0password]"    the caller becomes user, in a
  *                                      fresh namespace
  *   AUTH_PASSWD  "user\0new[\0old]"    change user's password
+ *   AUTH_CHECK   "user\0password"     is it user's password?  For PAM
+ *                                      (a screen locker, a login screen):
+ *                                      root may ask, and the user
  *   AUTH_SUDO_*                        see sudo.c
  *
  * A password sent is always checked, even for root: login runs as root.
@@ -268,6 +271,17 @@ static long check(const struct ipc_msg *req, char *buf, uint64_t token, struct i
 		explicit_bzero(hash, sizeof(hash));
 		return r;
 	}
+	case AUTH_CHECK:
+		/* Root's question, or the user's own (EPERM: not ours to ask). */
+		if (n < 2)
+			return -EINVAL;
+		if (!(pw = getpwnam(f[0])))
+			return -EACCES;
+		if (!cred_is_root(&cr) && cr.uid != pw->pw_uid)
+			return -EPERM;
+		if (guess_barred(cr.uid, f[0]) || !password_ok(f[0], f[1]))
+			return refuse(token, cr.uid, f[0]);
+		return 0;
 	default:
 		return -ENOSYS;
 	}

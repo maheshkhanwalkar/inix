@@ -348,6 +348,13 @@ static void auth_checks(void)
 	      wrong_errno == EACCES && wrong_ms >= 900 && wrong_ms < 3000);
 	check("a guess meanwhile is not checked, even a right one", right_errno == EACCES);
 	check("after it, the right password is taken", auth_become("user", "user") == 0);
+
+	/* Checking a password (PAM's): our own only, and as slow when wrong. */
+	check("our password checked", auth_check("user", "user") == 0);
+	check("not root's", auth_check("root", "root") < 0 && errno == EPERM);
+	uint64_t t = sys_clock();
+	check("a wrong one refused after a second",
+	      auth_check("user", "wrong") < 0 && errno == EACCES && ms_since(t) >= 900);
 }
 
 int main(int argc, char **argv)

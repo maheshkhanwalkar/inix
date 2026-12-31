@@ -270,6 +270,7 @@ struct io_dirent {
  */
 #define AUTH_BECOME     0x0700  /* bulk: "user[\0password]": the caller becomes user */
 #define AUTH_PASSWD     0x0701  /* bulk: "user\0new[\0old]": change a password */
+#define AUTH_CHECK      0x0705  /* bulk: "user\0password": is it theirs? (root's, or theirs) */
 /*
  * sudo (servers/authd/sudo.c).  The caller's descriptors 0-2 come first,
  * one each (a message carries one handle); then AUTH_SUDO_RUN, answered

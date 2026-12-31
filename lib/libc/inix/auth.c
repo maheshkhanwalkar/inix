@@ -316,3 +316,8 @@ int auth_passwd(const char *user, const char *old, const char *new)
 {
 	return __seterr(call(AUTH_PASSWD, user, new, old, NULL));
 }
+
+int auth_check(const char *user, const char *password)
+{
+	return __seterr(call(AUTH_CHECK, user, password, NULL, NULL));
+}
