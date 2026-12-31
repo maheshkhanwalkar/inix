@@ -1,0 +1,15 @@
+# libgcrypt: GnuPG's cryptography (ciphers, hashes, public keys), for
+# gcr's certificates and keys.
+name=libgcrypt
+version=1.12.5
+comment="GnuPG's cryptographic library"
+license=LGPL-2.1-or-later
+www=https://gnupg.org/software/libgcrypt/
+distfiles="https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-$version.tar.bz2"
+depends="security/libgpg-error"
+
+# The static library, position independent, with its assembly; no
+# documents or tests.  libgpg-error's flags are the SDK's gpgrt-config's
+# (not gpg-error-config, which it does not install).
+configure_args="--disable-shared --with-pic --disable-doc"
+configure_env="GPGRT_CONFIG=$LOCALBASE/bin/gpgrt-config"

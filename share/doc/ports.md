@@ -105,7 +105,11 @@ it never becomes part of the base tree.
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
 | `print/freetype` | FreeType: fonts' glyphs |
 | `print/harfbuzz` | HarfBuzz: text shaping |
+| `security/gcr3` | certificates, keys and system prompts (gcr-base 3), for Cinnamon's keyring prompt |
+| `security/libgcrypt` | GnuPG's cryptography, for gcr |
+| `security/libgpg-error` | GnuPG's error codes and run-time library, for libgcrypt |
 | `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
+| `security/p11-kit` | PKCS#11 modules loaded as configured, for gcr |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/less` | less |
 | `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |

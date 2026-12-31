@@ -1,0 +1,14 @@
+# libgpg-error: GnuPG's error codes and run-time support (gpgrt), for
+# libgcrypt.
+name=libgpg-error
+version=1.62
+comment="GnuPG's error codes and run-time library"
+license=LGPL-2.1-or-later
+www=https://gnupg.org/software/libgpg-error/
+distfiles="https://gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-$version.tar.bz2"
+
+# The static library, position independent; no translations, other
+# languages' bindings (Common Lisp's), documents or tests.  Its locks'
+# layout for a cross build is generated from the compiler's objects.
+configure_args="--disable-shared --with-pic --disable-nls --disable-languages --disable-doc \
+	--disable-tests"

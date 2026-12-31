@@ -1,0 +1,17 @@
+# p11-kit: PKCS#11 modules (smart cards, keyrings, the trust store)
+# found and loaded as the system configures them, for gcr.
+name=p11-kit
+version=0.26.6
+comment="Loading and sharing PKCS#11 modules"
+license=BSD-3-Clause
+www=https://p11-glue.github.io/p11-glue/p11-kit.html
+distfiles="https://github.com/p11-glue/p11-kit/releases/download/$version/p11-kit-$version.tar.xz"
+style=meson
+
+# Shared: modules are loaded into it.  Not yet its trust module (which
+# wants libtasn1) or libffi's closures; no systemd units, completions,
+# translations, manual pages, documents or tests.
+libraries=shared
+meson_args="-Dtrust_module=disabled -Dlibffi=disabled -Dsystemd=disabled \
+	-Dbash_completion=disabled -Dzsh_completion=disabled -Dnls=false -Dman=false \
+	-Dgtk_doc=false -Dtest=false"

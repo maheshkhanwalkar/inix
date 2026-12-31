@@ -1,0 +1,21 @@
+# gcr 3: GNOME's certificates, keys and system prompts (gcr-base-3), as
+# Cinnamon asks for the keyring's passwords with it.
+name=gcr3
+version=3.41.2
+comment="GNOME's crypto library: certificates, keys and prompts"
+license=LGPL-2.0-or-later
+www=https://gitlab.gnome.org/GNOME/gcr
+distfiles="https://download.gnome.org/sources/gcr/${version%.*}/gcr-$version.tar.xz"
+wrksrc=gcr-$version
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection security/libgcrypt security/libgpg-error security/p11-kit"
+run_depends="devel/glib security/p11-kit"
+
+# Shared, with its introspection data (Gcr: Cinnamon's JavaScript uses
+# it).  gcr-base only, not its GTK widgets (gcr-ui); not its SSH agent
+# or systemd units; GnuPG, which it runs to read keys, where a port
+# would put it.
+libraries=shared
+vm=yes
+meson_args="-Dintrospection=true -Dgtk=false -Dssh_agent=false -Dsystemd=disabled \
+	-Dgtk_doc=false -Dgpg_path=$PREFIX/bin/gpg"
