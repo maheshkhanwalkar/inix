@@ -1,0 +1,20 @@
+# cinnamon-settings-daemon: the session's settings put into effect, a
+# plugin each: X settings (fonts, themes, scaling) for GTK, the
+# keyboard, media keys (volume, brightness), power (idle, the lid,
+# the backlight), the clipboard, the time, housekeeping, automounting.
+name=cinnamon-settings-daemon
+version=6.8.5
+comment="Cinnamon's settings daemon"
+license=GPL-2.0-or-later
+www=https://github.com/linuxmint/cinnamon-settings-daemon
+distfiles="https://github.com/linuxmint/cinnamon-settings-daemon/archive/$version/cinnamon-settings-daemon-$version.tar.gz"
+style=meson
+depends="audio/libcanberra devel/glib devel/libgudev devel/libnotify security/polkit sysutils/logind sysutils/upower x11-fonts/fontconfig x11-toolkits/gtk3 x11/cinnamon-desktop x11/libX11 x11/libXext x11/libXi"
+run_depends="audio/libcanberra devel/dbus devel/glib devel/libgudev devel/libnotify security/polkit sysutils/logind sysutils/upower x11-fonts/fontconfig x11-toolkits/gtk3 x11/cinnamon-desktop x11/libX11 x11/libXext x11/libXi"
+
+# Sessions by logind (its state where Inix keeps it: patches/), devices
+# by libgudev, power by UPower, privileges by polkit.  Not the plugins
+# with nothing under them yet: colour (colord), printing (CUPS), smart
+# cards (NSS), Wacom tablets.
+meson_args="-Duse_logind=enabled -Duse_gudev=enabled -Duse_polkit=enabled \
+	-Duse_color=disabled -Duse_cups=disabled -Duse_smartcard=disabled -Duse_wacom=disabled"

@@ -562,7 +562,38 @@ $ sleep 20; jobs %3; jobs %3 | grep -q Running || cat /tmp/gtk.log /tmp/muffin.l
 @ gpu 512,384=f6f5f4 276,399=3168a0 100,760=000000
 $ kill %3; pkill -x muffin; wait %3 %2; sleep 2; ls /var/run/systemd/sessions | wc -l
 ^\s*0\s*$
-$ kill %1; pkill -x dbus-daemon; wait; rm -f /tmp/gtk.log /tmp/muffin.log
+$ kill %1; pkill -x dbus-daemon; wait; while pgrep -x dbus-daemon > /dev/null; do sleep 1; done; rm -f /var/run/dbus/pid /tmp/gtk.log /tmp/muffin.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== Cinnamon (x11/cinnamon): its session, panel and menu (300 s) [gl]
+# cinnamon-session (x11/cinnamon-session) starts Cinnamon, Muffin with
+# its panel in JavaScript (cjs), which joins the session over XSMP; then
+# the settings daemons (x11/cinnamon-settings-daemon), UPower's client
+# among them.  The panel lies along the screen's foot; a click on the
+# menu's button, in its corner, opens the menu.  Logging out (what
+# cinnamon-session-quit asks for, without asking) ends them, and
+# logind's session.
+$ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind & /local/libexec/upowerd &
+$ sleep 2; logind-run dbus-run-session sh -c 'echo $DBUS_SESSION_BUS_ADDRESS > /tmp/cin.bus; exec cinnamon-session-cinnamon --wayland' > /tmp/cin.log 2>&1 &
+$ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x csd-$d > /dev/null && echo csd-$d; done; grep -e CRITICAL -e 'Error importing' /tmp/cin.log
+^\[3\].*Running
+^csd-power$
+^csd-keyboard$
+^csd-media-keys$
+^csd-xsettings$
+@ gpu 500,750=1a1a1f 400,500=000000
+! mouse_move -2000 2000
+! mouse_move -2000 2000
+! mouse_move 9 -9
+! mouse_button 1
+! mouse_button 0
+$ sleep 3
+@ gpu 400,500=242428 300,700=39393c
+$ DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/cin.bus) gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager --method org.gnome.SessionManager.Logout 1; wait %3; sleep 2; ls /var/run/systemd/sessions | wc -l; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x cinnamon > /dev/null || pgrep -x csd-power > /dev/null || break; sleep 1; done; pgrep -x cinnamon || pgrep -x csd-power || echo gone
+^\s*0\s*$
+^gone$
+$ kill %1 %2; pkill -x dbus-daemon; wait; while pgrep -x dbus-daemon > /dev/null; do sleep 1; done; rm -f /var/run/dbus/pid /tmp/cin.log /tmp/cin.bus
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

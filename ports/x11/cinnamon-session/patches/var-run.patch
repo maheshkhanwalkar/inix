@@ -1,0 +1,13 @@
+logind's state is in /var/run/systemd on Inix, which has no /run.
+
+--- a/cinnamon-session/csm-systemd.c
++++ b/cinnamon-session/csm-systemd.c
+@@ -884,7 +884,7 @@
+         CsmSystemd *manager;
+ 
+         /* logind is not running ? */
+-        if (access("/run/systemd/seats/", F_OK) < 0) // sd_booted ()
++        if (access("/var/run/systemd/seats/", F_OK) < 0) // sd_booted ()
+                 return NULL;
+ 
+         manager = g_object_new (CSM_TYPE_SYSTEMD, NULL);

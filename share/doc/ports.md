@@ -48,7 +48,7 @@ it never becomes part of the base tree.
 | `archivers/zstd` | Zstandard: zstd and libzstd |
 | `audio/alsa-lib` | ALSA's library, `libasound`: the sound card (`/dev/snd`); its "default" device is PipeWire's when that is installed, else the card through the plug plugin |
 | `audio/alsa-utils` | `aplay`, `arecord`, `amixer`, `alsamixer`, `speaker-test` |
-| `audio/libcanberra` | event sounds, played through PipeWire's PulseAudio server (or not at all, with none running), for Muffin |
+| `audio/libcanberra` | event sounds, played through PipeWire's PulseAudio server (or not at all, with none running), for Muffin and Cinnamon (with GTK 3's) |
 | `audio/libogg` | the Ogg container, for libvorbis |
 | `audio/libpulse` | PulseAudio's client library and `pactl`, `pacat`, `paplay`, for PipeWire's `pipewire-pulse` |
 | `audio/libsndfile` | reading and writing sound files (WAV, AIFF, ...), for libpulse |
@@ -138,8 +138,11 @@ it never becomes part of the base tree.
 | `x11-toolkits/gtk4-layer-shell` | GTK 4 windows as Wayland layer surfaces, for Cinnamon's background daemon |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
 | `x11-wm/muffin` | Muffin, Cinnamon's window manager and compositor (Wayland, with Xwayland) |
+| `x11/cinnamon` | Cinnamon: the desktop's shell on Muffin, its panel, applets and menu (JavaScript, cjs) |
 | `x11/cinnamon-desktop` | Cinnamon's desktop library: its settings' schemas, monitors, backgrounds, thumbnails |
 | `x11/cinnamon-menus` | the applications menu from the installed .desktop files, for Cinnamon's menu |
+| `x11/cinnamon-session` | Cinnamon's session manager: starts the desktop and its daemons, and logs out |
+| `x11/cinnamon-settings-daemon` | Cinnamon's settings daemons (`csd-*`): power, keyboard, media keys, XSettings, ... |
 | `x11/libgnomekbd` | GNOME's keyboard layout library, for xapp |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |

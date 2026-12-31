@@ -1,0 +1,16 @@
+# cinnamon-session: Cinnamon's session manager, which starts the
+# session's programs (the settings daemon, Cinnamon, autostarted ones),
+# restarts what fails, and logs out, through logind.
+name=cinnamon-session
+version=6.8.1
+comment="Cinnamon's session manager"
+license=GPL-2.0-or-later
+www=https://github.com/linuxmint/cinnamon-session
+distfiles="https://github.com/linuxmint/cinnamon-session/archive/$version/cinnamon-session-$version.tar.gz"
+style=meson
+depends="audio/libcanberra devel/glib graphics/mesa sysutils/logind x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libICE x11/libSM x11/libX11 x11/libXau x11/libXcomposite x11/libXext x11/libXrender x11/libXtst x11/xapp x11/xtrans"
+run_depends="audio/libcanberra devel/dbus devel/glib graphics/mesa sysutils/logind x11-toolkits/gtk3 x11-toolkits/pango x11/cinnamon-desktop x11/libICE x11/libSM x11/libX11 x11/libXau x11/libXcomposite x11/libXext x11/libXrender x11/libXtst x11/xapp"
+
+# Sessions by logind (sd-login, logind's state where Inix keeps it:
+# patches/), X session management over ICE; no systemd units.
+meson_args="-Dsystemd=disabled -Dxtrans=true -Dipv6=true"

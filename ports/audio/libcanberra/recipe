@@ -1,16 +1,18 @@
 # libcanberra: event sounds (a window closing, a bell) from the sound
 # theme, for Muffin and Cinnamon.  Played to PipeWire through its
 # PulseAudio server (the pulse backend), or with none running, not at
-# all (the null backend: the calls succeed, silently).
+# all (the null backend: the calls succeed, silently).  With its GTK 3
+# part, libcanberra-gtk3 (sounds for widgets: the settings daemon's).
 name=libcanberra
 version=0.30
+revision=1
 comment="Event sound library (XDG sound theme)"
 license=LGPL-2.1-or-later
 www=http://0pointer.de/lennart/projects/libcanberra/
 distfiles="http://0pointer.de/lennart/projects/libcanberra/libcanberra-$version.tar.xz"
-depends="audio/libpulse audio/libvorbis devel/libltdl"
-run_depends="audio/libpulse audio/libvorbis devel/libltdl"
+depends="audio/libpulse audio/libvorbis devel/libltdl x11-toolkits/gtk3"
+run_depends="audio/libpulse audio/libvorbis devel/libltdl x11-toolkits/gtk3"
 libraries=shared
 configure_args="--disable-alsa --disable-oss --enable-pulse --disable-gstreamer \
-	--disable-udev --disable-tdb --disable-lynx --disable-gtk --disable-gtk3 \
+	--disable-udev --disable-tdb --disable-lynx --disable-gtk --enable-gtk3 \
 	--enable-null --disable-gtk-doc"

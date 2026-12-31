@@ -1,0 +1,48 @@
+Muffin's directory as installed for running (its run path, the typelibs
+found from it), not as pkg-config finds it for building: the SDK's, when
+building for Inix.
+
+--- a/meson.build
++++ b/meson.build
+@@ -57,6 +57,10 @@
+ gtk = dependency('gtk+-3.0', version: '>= 3.12.0')
+ muffin = dependency('libmuffin-0', version: '>= 5.2.0')
+ muffin_typelibdir = muffin.get_variable(pkgconfig: 'typelibdir')
++# Where Muffin's private libraries and typelibs are installed, for running
++# (muffin_typelibdir is where they are now, for building: not the same when
++# building for another system).
++muffin_installed_libdir = join_paths(libdir, 'muffin')
+ pango = dependency('muffin-cogl-pango-0')
+ xapp = dependency('xapp', version: '>= 2.6.0')
+ X11 = dependency('x11')
+@@ -200,7 +204,7 @@
+     '-DBINDIR="@0@"'.format(join_paths(prefix, bindir)),
+     '-DCINNAMON_DATADIR="@0@"'.format(join_paths(prefix, pkgdatadir)),
+     '-DJSDIR="@0@/js"'.format(join_paths(prefix, pkgdatadir)),
+-    '-DMUFFIN_TYPELIB_DIR="@0@"'.format(muffin_typelibdir),
++    '-DMUFFIN_TYPELIB_DIR="@0@"'.format(muffin_installed_libdir),
+     '-DPOLKIT_VERSION=@0@'.format(pkv),
+ ]
+ 
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -154,7 +154,7 @@
+     ]
+ endif
+ 
+-install_rpath = ':'.join([muffin_typelibdir, pkglibdir])
++install_rpath = ':'.join([muffin_installed_libdir, pkglibdir])
+ 
+ 
+ libcinnamon = library(
+--- a/src/st/meson.build
++++ b/src/st/meson.build
+@@ -198,7 +198,7 @@
+         '-DG_LOG_DOMAIN="St"'
+     ],
+     build_rpath: muffin_typelibdir,
+-    install_rpath: muffin_typelibdir,
++    install_rpath: muffin_installed_libdir,
+     include_directories: include_root,
+     dependencies: libst_deps,
+     install: true,

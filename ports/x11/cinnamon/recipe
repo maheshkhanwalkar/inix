@@ -1,0 +1,26 @@
+# Cinnamon: the desktop's shell, a Muffin plugin written mostly in
+# JavaScript (cjs): the panel, menu, window list, applets, desklets,
+# notifications, the overview, the screen locker, and its background
+# daemon (GTK 4); with cinnamon-session and its settings daemon.
+name=cinnamon
+version=6.8.7
+comment="The Cinnamon desktop's shell"
+license=GPL-2.0-or-later
+www=https://github.com/linuxmint/cinnamon
+distfiles="https://github.com/linuxmint/cinnamon/archive/$version/cinnamon-$version.tar.gz"
+style=meson
+depends="accessibility/at-spi2-core devel/dbus devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-menus x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool"
+run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-introspection devel/libnotify textproc/ibus sysutils/accountsservice x11-themes/adwaita-icon-theme graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit sysutils/upower x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-desktop x11/cinnamon-menus x11/cinnamon-session x11/cinnamon-settings-daemon x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool"
+
+# Its libraries shared (St, libcinnamon), their introspection data
+# made in the runner (vm=yes), for its JavaScript.  Wayland's session
+# and X11's; no NetworkManager agent (no NetworkManager yet), screen
+# recorder (GStreamer) or documents.  Its theme is compiled by the host's
+# sassc (make host-tools).  Its settings (cinnamon-settings) and a few
+# helpers are Python, which Inix has not got yet: installed, they do not
+# run.  patches/: its files (applets, the menu's layout) under the
+# prefix; Muffin's libraries found in /local/lib/muffin, not the SDK;
+# the session without Nemo, the file manager, until it has a port.
+libraries=shared
+vm=yes
+meson_args="-Dnm_agent=disabled -Dbuild_recorder=false -Dwayland=true -Ddocs=false"
