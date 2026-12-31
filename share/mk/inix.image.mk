@@ -58,13 +58,14 @@ endif
 		$(or $(call unquote,$(CONFIG_IMAGE_ROOT_FS)),ext4)
 
 # A second disk for the tests, on the machine's other kind of controller
-# (QEMU_TEST_DEVICES): a FAT partition of its own, with a file on it.
+# (QEMU_TEST_DEVICES): a FAT partition of its own, with a file on it,
+# and room after it to install the system on (installtest).
 TEST_DISK := $(O)/test-disk.img
 $(TEST_DISK): tools/mkimage.sh
 	@echo "  IMAGE   $@"
 	$(Q)mkdir -p $(O)/test-disk
 	$(Q)echo "the test disk" > $(O)/test-disk/hello.txt
-	$(Q)tools/mkimage.sh $@ 33 $(O)/test-disk
+	$(Q)DISK_MIB=1024 tools/mkimage.sh $@ 33 $(O)/test-disk
 
 # And a directory of the host's, shared (QEMU's -virtfs, mount -t 9p):
 # made afresh for each run, since the tests write in it.

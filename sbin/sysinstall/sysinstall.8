@@ -1,0 +1,39 @@
+.brief install the running system on a disk
+.usage sysinstall [-y] disk
+.args disk
+sysinstall copies the running system, as it is, onto another disk, which
+it makes over: a new GPT with an EFI system partition (256 MiB, FAT32)
+and a root (ext4, the rest of the disk).  The disk is named as lsblk(1)
+lists it: sd0, nvme0n1.  Run from a USB stick, it installs what the
+stick runs, packages and all, on the machine's own disk.
+	# sysinstall sd0
+	sd0            488386    512  Micron 1100 SATA 512GB
+	sd0p1             512    512  efi
+	sd0p2          487873    512  linux
+	Everything on sd0 will be lost.
+	Type its name (sd0) to make it over: sd0
+	===> partitioning sd0
+	===> making the file systems
+	===> copying the system
+	===> copying the loader and kernel
+	===> installed on sd0: remove the USB stick (or choose sd0 in the
+	     firmware's boot menu) and restart
+The root's files are copied with their owners and modes: the system,
+/etc, the packages in /local, the homes, /src and /var; so the disk
+starts the same system, with its users, settings and keys.  /boot's
+are copied to the new EFI system partition: the loader is in \EFI\BOOT,
+where firmware looks on a disk that has no boot entry of its own.
+Nothing names the disk: /etc/fstab names the disk the system booted
+from (blk/boot), whichever it is.
+
+Not copied: /dev, /proc and /srv, which are made as the system runs;
+/tmp's files; and /var/run's.  The copy is made in a namespace of its
+own (ns(1)), without the unions mounted on the root's directories, so
+that /bin is copied as it is, not with /local/bin's commands in it.
+
+The disk the system runs from cannot be given: its root is mounted,
+so writing to it is refused, and sysinstall stops before changing it.
+Root's.
+.opt -y
+Do not ask before making the disk over.
+.see gpt(8) lsblk(1) mkfs.ext2(8) mkfs.fat(8) sysupgrade(8)

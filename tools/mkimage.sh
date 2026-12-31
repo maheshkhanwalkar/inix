@@ -4,6 +4,8 @@
 #
 #   mkimage.sh OUT ESP_MIB ESP_DIR [ROOT_MIB ROOT_DIR [OWNERS [FS]]]
 #
+# With DISK_MIB in the environment, the disk is that big, if that is
+# bigger than its partitions need: the rest is left free.
 # Partition 1 is a FAT32 EFI system partition filled from ESP_DIR.
 # Partition 2 (optional), the root, is an ext2, ext3 or ext4 (FS, the
 # default) file system filled from ROOT_DIR.
@@ -20,6 +22,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # 1 MiB in front for the GPT, 1 MiB at the end for the backup GPT.
 total=$((1 + esp_mib + root_mib + 1))
+[ "${DISK_MIB:-0}" -gt $total ] && total=$DISK_MIB
 rm -f "$out"
 truncate -s ${total}M "$out"
 

@@ -255,14 +255,14 @@ parts() {
 gpt create -f /srv/blk/$disk
 gpt add -t efi -s 8M /srv/blk/$disk > /dev/null
 gpt add /srv/blk/$disk > /dev/null
-check 'gpt: partitions read again' "${disk}p1 8|${disk}p2 25|" "$(parts)"
+check 'gpt: partitions read again' "${disk}p1 8|${disk}p2 1014|" "$(parts)"
 check 'gpt: a new partition' 0 "$(status mkfs.ext2 -q -F /srv/blk/${disk}p2)"
 gpt remove -i 2 /srv/blk/$disk
 check 'gpt: a partition gone' "${disk}p1 8|" "$(parts)"
 check 'gpt: its name fails' 1 "$(status dd if=/srv/blk/${disk}p2 of=/dev/null count=1)"
 gpt create -f /srv/blk/$disk
 gpt add /srv/blk/$disk > /dev/null
-check 'gpt: one again' "${disk}p1 33|" "$(parts)"
+check 'gpt: one again' "${disk}p1 1022|" "$(parts)"
 
 # ext4:
 # made, used, and checked; files in extents; then a crash, after which

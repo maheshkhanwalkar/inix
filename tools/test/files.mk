@@ -7,7 +7,7 @@ tools/test/alsatest_LIBS := libudev
 tools/test/alsatest_CFLAGS := -Ilib/libudev
 
 # Scripts for make test, installed in /tests as they are (tools/test/NAME/NAME.sh).
-TEST_SCRIPTS := shtest texttest disktest admintest
+TEST_SCRIPTS := shtest texttest disktest admintest installtest
 define test-script
 $(DESTDIR)/tests/$(1): tools/test/$(1)/$(1).sh
 	@mkdir -p $$(dir $$@)

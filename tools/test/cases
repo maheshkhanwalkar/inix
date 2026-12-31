@@ -260,7 +260,7 @@ $ fsck -p; echo status $?
 == the boot disk on SATA (ahci), the test disk on NVMe (nvme) [amd64]
 $ lsblk
 ^boot +322 .* QEMU HARDDISK
-^nvme0n1 +35 .* QEMU NVMe Ctrl
+^nvme0n1 +1024 .* QEMU NVMe Ctrl
 ^sd0 +322 .* QEMU HARDDISK
 $ mount -t msdosfs blk/nvme0n1p1 /mnt && cat /mnt/hello.txt && echo on nvme > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
@@ -270,7 +270,7 @@ $ mount -t msdosfs blk/nvme0n1p1 /mnt && cat /mnt/hello.txt && echo on nvme > /m
 $ lsblk
 ^boot +322 .* QEMU NVMe Ctrl
 ^nvme0n1 +322 .* QEMU NVMe Ctrl
-^sd0 +35 .* QEMU HARDDISK
+^sd0 +1024 .* QEMU HARDDISK
 $ mount -t msdosfs blk/sd0p1 /mnt && cat /mnt/hello.txt && echo on sata > /mnt/new.txt && sync && cat /mnt/new.txt && umount /mnt
 ^the test disk$
 ^on sata$
@@ -341,6 +341,14 @@ $ sh /tests/disktest nvme0n1
 == the disk tools: dd, du, truncate, gpt, mkfs and fsck on the test disk (disktest) [arm64]
 $ sh /tests/disktest sd0
 ^disktest: 0 failed$
+
+== sysinstall: the running system onto the test disk (installtest) [amd64] (300 s)
+$ sh /tests/installtest nvme0n1 sd0
+^installtest: 0 failed$
+
+== sysinstall: the running system onto the test disk (installtest) [arm64] (300 s)
+$ sh /tests/installtest sd0 nvme0n1
+^installtest: 0 failed$
 
 == archives and administration: gzip, tar, accounts, pgrep, nice, nohup, time, hostname, top (admintest)
 $ sh /tests/admintest
