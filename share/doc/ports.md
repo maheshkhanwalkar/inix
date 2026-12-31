@@ -95,6 +95,7 @@ it never becomes part of the base tree.
 | `graphics/png` | libpng |
 | `graphics/wayland` | Wayland's libraries and wayland-scanner |
 | `graphics/wayland-protocols` | Wayland's protocols beyond the core one |
+| `lang/cjs` | cjs, Cinnamon's GJS: JavaScript for GObject libraries, on SpiderMonkey |
 | `lang/lua` | Lua (and `liblua`, for WirePlumber) |
 | `lang/onetrue-awk` | the One True AWK |
 | `lang/spidermonkey` | SpiderMonkey, Firefox's JavaScript engine, as a library (`libmozjs-140`, for cjs), and its shell, `js140` |

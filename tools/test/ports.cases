@@ -8,6 +8,7 @@ $ ls /local/var/db/pkg | cat
 ^bash$
 ^bmake$
 ^bzip2$
+^cjs$
 ^curl$
 ^dbus$
 ^dejavu$
@@ -446,6 +447,27 @@ $ sleep 10; jobs %2
 ^\[2\].*Running
 @ gpu 600,600=f6f5f4 300,600=f6f5f4 700,20=2e2c2b
 $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== cjs (lang/cjs): JavaScript on GLib and GTK, through GObject introspection (240 s) [gl]
+$ cjs -c 'const GLib = imports.gi.GLib; print(GLib.uri_escape_string("a b/c", null, false), GLib.get_home_dir())'
+^a%20b%2Fc /root$
+# (A module, importing GLib's; a GLib main loop, run from JavaScript.)
+$ printf '%s\n' 'import GLib from "gi://GLib";' 'const loop = new GLib.MainLoop(null, false);' 'GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => { print("timed out"); loop.quit(); return GLib.SOURCE_REMOVE; });' 'loop.run();' > /tmp/m.js
+$ cjs -m /tmp/m.js; rm /tmp/m.js
+^timed out$
+# A GTK window, maximised on Weston's desktop shell: its background
+# below the shell's panel.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=desktop --log=/tmp/weston.log > /dev/null 2>&1 &
+$ sleep 4; grep -c 'Using GL renderer' /tmp/weston.log
+^1$
+$ WAYLAND_DISPLAY=wayland-1 dbus-run-session cjs -c 'imports.gi.versions.Gtk = "3.0"; const Gtk = imports.gi.Gtk; Gtk.init(null); const w = new Gtk.Window({title: "cjs"}); w.add(new Gtk.Label({label: "Hello from cjs"})); w.connect("destroy", () => Gtk.main_quit()); w.maximize(); w.show_all(); Gtk.main();' > /tmp/cjs.log 2>&1 &
+$ sleep 10; jobs %2
+^\[2\].*Running
+@ gpu 600,600=f6f5f4 300,600=f6f5f4 700,20=2e2c2b
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/cjs.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
