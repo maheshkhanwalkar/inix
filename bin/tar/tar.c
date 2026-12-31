@@ -668,23 +668,37 @@ static void make_parents(const char *name)
 	}
 }
 
-/* Directories' times and modes are set at the end, after what goes in them. */
+/* What set_attrs sets on a file extracted: its mode, owner (root's) and time. */
+struct attrs {
+	mode_t mode;
+	uid_t uid;
+	gid_t gid;
+	time_t mtime;
+};
+/*
+ * Directories' are set at the end, after what goes in them (made 0700
+ * until then, so that we may write in them).
+ */
 struct later {
 	char *name;
-	mode_t mode;
-	time_t mtime;
+	struct attrs a;
 };
 static struct later *laters;
 static size_t nlaters;
 
-static void set_attrs(const char *name, const struct entry *e, bool symlink)
+static struct attrs attrs_of(const struct entry *e)
+{
+	return (struct attrs){ e->mode, e->uid, e->gid, e->mtime };
+}
+
+static void set_attrs(const char *name, const struct attrs *a, bool symlink)
 {
 	if (geteuid() == 0) {
-		if (lchown(name, e->uid, e->gid) < 0 && errno != ENOSYS)
+		if (lchown(name, a->uid, a->gid) < 0 && errno != ENOSYS)
 			warn_(name, strerror(errno));
 	}
 	if (!symlink) {
-		mode_t mode = e->mode;
+		mode_t mode = a->mode;
 		if (!same_perms && geteuid() != 0) {
 			mode_t mask = umask(0);
 			umask(mask);
@@ -693,7 +707,7 @@ static void set_attrs(const char *name, const struct entry *e, bool symlink)
 		chmod(name, mode);
 	}
 	if (!no_mtime) {
-		struct timespec t[2] = { { .tv_nsec = UTIME_OMIT }, { .tv_sec = e->mtime } };
+		struct timespec t[2] = { { .tv_nsec = UTIME_OMIT }, { .tv_sec = a->mtime } };
 		utimensat(AT_FDCWD, name, t, symlink ? AT_SYMLINK_NOFOLLOW : 0);
 	}
 }
@@ -707,6 +721,7 @@ static void extract(const struct entry *e)
 		skip_data(e->size);
 		return;
 	}
+	struct attrs a = attrs_of(e);
 	char clean[PATH_MAX];
 	snprintf(clean, sizeof(clean), "%s", name);
 	size_t n = strlen(clean);
@@ -731,13 +746,13 @@ static void extract(const struct entry *e)
 		if (mkdir(clean, 0700) < 0 && errno != EEXIST)
 			warn_(clean, strerror(errno));
 		laters = realloc(laters, (nlaters + 1) * sizeof(*laters));
-		laters[nlaters++] = (struct later){ strdup(clean), e->mode, e->mtime };
+		laters[nlaters++] = (struct later){ strdup(clean), a };
 		return;
 	case '2':
 		if (symlink(e->link, clean) < 0)
 			warn_(clean, strerror(errno));
 		else
-			set_attrs(clean, e, true);
+			set_attrs(clean, &a, true);
 		return;
 	case '1': {
 		const char *target = safe_name(e->link);
@@ -757,7 +772,7 @@ static void extract(const struct entry *e)
 		if (mknod(clean, type | (e->mode & 0777), e->rdev) < 0)
 			warn_(clean, strerror(errno));
 		else
-			set_attrs(clean, e, false);
+			set_attrs(clean, &a, false);
 		return;
 	}
 	case '0':
@@ -785,7 +800,7 @@ static void extract(const struct entry *e)
 	if (out) {
 		if (fclose(out) == EOF)
 			warn_(clean, strerror(errno));
-		set_attrs(clean, e, false);
+		set_attrs(clean, &a, false);
 	}
 }
 
@@ -814,21 +829,8 @@ static void read_archive(void)
 	char b[BLOCK];
 	while (fread(b, 1, BLOCK, arc) > 0)
 		;
-	for (size_t i = nlaters; i-- > 0;) {
-		struct entry d = { .mode = laters[i].mode, .mtime = laters[i].mtime, .uid = -1,
-				   .gid = -1 };
-		mode_t mode = d.mode;
-		if (!same_perms && geteuid() != 0) {
-			mode_t mask = umask(0);
-			umask(mask);
-			mode &= ~mask;
-		}
-		chmod(laters[i].name, mode);
-		if (!no_mtime) {
-			struct timespec t[2] = { { .tv_nsec = UTIME_OMIT }, { .tv_sec = d.mtime } };
-			utimensat(AT_FDCWD, laters[i].name, t, 0);
-		}
-	}
+	for (size_t i = nlaters; i-- > 0;)
+		set_attrs(laters[i].name, &laters[i].a, false);
 	for (int i = 0; i < npatterns; i++)
 		if (!found[i])
 			warn_(patterns[i], "not found in the archive");

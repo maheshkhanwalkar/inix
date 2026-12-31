@@ -71,6 +71,8 @@ check 'tar absolute refused' 0 "$(cd out2 && tar cf - $dir/plain 2>/dev/null | t
 check 'gzip of tar' "$(tar tf src.tar)" "$(gzip -dc src.tgz | tar tf -)"
 check 'tar --owner --group' 'user/wheel' "$(tar cf - --owner=user --group=wheel src/a/one | tar tvf - | tr -s ' ' | cut -d' ' -f2)"
 check 'tar --numeric-owner' '1000/0' "$(tar cf - --owner=1000 --group=0 --numeric-owner src/a/one | tar tvf - | tr -s ' ' | cut -d' ' -f2)"
+mkdir out4 && tar cf - --owner=1000 --group=0 --numeric-owner src/a | tar xf - -C out4
+check 'tar x: a directory, its owner' '1000 0' "$(stat out4/src/a | sed -n 's/.*Uid: \([0-9]*\).*Gid: \([0-9]*\).*/\1 \2/p')"
 # A link before its target (as packages have unxz before xz): lchown and
 # the times are of the link itself, which leads nowhere yet.
 mkdir ahead && ln -s later ahead/first && echo later > ahead/later
