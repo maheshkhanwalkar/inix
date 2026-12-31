@@ -247,5 +247,37 @@ mount -r -t msdosfs blk/${disk}p1 /mnt && {
 check 'FAT mount -u: clean after' "$part: clean|0" "$(last fsck.fat -p $part)"
 check 'mount -u: not a mount' 1 "$(status mount -u /mnt)"
 
+# ext4 (last: the test disk is left with it, for e2fsck on the host):
+# made, used, and checked; files in extents; then a crash, after which
+# what was synced is kept.
+mkfs.ext2 -q -F -t ext4 $part
+check 'ext4 new' 0 "$(status fsck.ext2 $part)"
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	dd if=/dev/zero of=/mnt/big bs=64K count=256 status=none
+	seq 1 50000 > /mnt/seq.txt
+	mkdir /mnt/many
+	i=0
+	while [ $i -lt 300 ]; do
+		echo $i > /mnt/many/f$i
+		i=$((i + 1))
+	done
+	rm /mnt/many/f1*
+	umount /mnt
+}
+check 'ext4 after use' 0 "$(status fsck.ext2 $part)"
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	check 'ext4 kept it' "$(seq 1 50000 | cksum) 189 16777216" \
+		"$(cksum < /mnt/seq.txt) $(ls /mnt/many | wc -l | tr -d ' ') $(size /mnt/big)"
+	seq 1 20000 > /mnt/synced.txt
+	sync
+	crash ext2fs
+}
+fsck.ext2 -p $part > /dev/null 2>&1
+check 'ext4 after a crash' "$part: clean|0" "$(last fsck.ext2 -p $part)"
+mount -t ext2fs blk/${disk}p1 /mnt && {
+	check 'ext4 kept what was synced' "$(seq 1 20000 | cksum)" "$(cksum < /mnt/synced.txt)"
+	umount /mnt
+}
+
 cd / && rm -r "$dir"
 echo "disktest: $failed failed"

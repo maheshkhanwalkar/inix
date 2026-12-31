@@ -1,8 +1,9 @@
 /*
- * mkfs.ext2: make an ext2 (or with -j ext3) file system.
+ * mkfs.ext2: make an ext2, ext3 (-j, -t ext3) or ext4 (-t ext4) file system.
  *
  *   mkfs.ext2 [-Fjq] [-b block-size] [-i bytes-per-inode] [-I inode-size]
- *             [-L label] [-m reserved-percent] [-N inodes] device [blocks]
+ *             [-L label] [-m reserved-percent] [-N inodes] [-t type]
+ *             device [blocks]
  *
  * The layout is ext2's: groups of 8 * block-size blocks, each with a
  * block bitmap, an inode bitmap and an inode table, and copies of the
@@ -16,6 +17,16 @@
  * blocks) are one run from the end of group 0's inode table, skipping
  * the metadata of the groups it crosses; each group's bitmap is made as
  * the group is written.
+ *
+ * ext4 is ext3 with the features the file system server writes: files
+ * in extents (new ones: what mkfs makes itself is mapped as before, as
+ * an ext4 file may be), huge files, directories of any number of links,
+ * the inodes' large part, and CRC32C checksums on all the metadata
+ * (metadata_csum, in place of uninit_bg's CRC16 on the descriptors):
+ * the superblock, descriptors, bitmaps, inodes and directory blocks,
+ * whose last 12 bytes are then an empty entry holding it.  Not flex_bg
+ * (the layout stays ext2's), nor 64bit, which a disk under 16 TiB of
+ * 4 KiB blocks does not need.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -47,6 +58,15 @@ static uint64_t blocks;                 /* in the file system */
 static uint32_t first_data_block, bpg, ipg, ngroups_, itb, gdt_blocks;
 static uint32_t alloc_start, alloc_next;        /* the run of allocated blocks */
 static bool quiet;
+
+/* The checksum seed and its use (csum.c) take a node: the inode's number alone matters here. */
+static struct fs_node *node(uint32_t ino)
+{
+	static struct fs_node n;
+	n.ino = ino;
+	n.in.generation = 0;
+	return &n;
+}
 
 static void die(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
 static void die(const char *fmt, ...)
@@ -262,6 +282,25 @@ static void put_dirent(uint8_t *block, size_t *at, uint32_t ino, const char *nam
 	*at += d->rec_len;
 }
 
+/* Where a directory block's entries end (with checksums, its tail follows). */
+static size_t dir_end(void)
+{
+	return metadata_csum ? bs - DIR_TAIL_SIZE : bs;
+}
+
+/* Write a directory's block: with checksums, its tail and the checksum first. */
+static void write_dir_block(uint32_t dir, uint32_t b, uint8_t *block)
+{
+	if (metadata_csum) {
+		struct ext2_dirent *t = (void *)(block + bs - DIR_TAIL_SIZE);
+		memset(t, 0, DIR_TAIL_SIZE);
+		t->rec_len = DIR_TAIL_SIZE;
+		t->file_type = DIR_TAIL_FT;
+		dir_block_csum_set(node(dir), block);
+	}
+	write_block(b, block);
+}
+
 static void make_dirs(uint32_t now)
 {
 	uint8_t *block = calloc(1, bs);
@@ -273,8 +312,8 @@ static void make_dirs(uint32_t now)
 	map_blocks(ROOT_INO, 1, &root_blk);
 	put_dirent(block, &at, ROOT_INO, ".", 0);
 	put_dirent(block, &at, ROOT_INO, "..", 0);
-	put_dirent(block, &at, LOST_FOUND_INO, "lost+found", bs - at);
-	write_block(root_blk, block);
+	put_dirent(block, &at, LOST_FOUND_INO, "lost+found", dir_end() - at);
+	write_dir_block(ROOT_INO, root_blk, block);
 
 	/* lost+found: 16 KiB (at most 12 blocks), for fsck to fill without allocating. */
 	uint32_t n = 16384 / bs, lf[12];
@@ -289,11 +328,11 @@ static void make_dirs(uint32_t now)
 		at = 0;
 		if (i == 0) {
 			put_dirent(block, &at, LOST_FOUND_INO, ".", 0);
-			put_dirent(block, &at, ROOT_INO, "..", bs - at);
+			put_dirent(block, &at, ROOT_INO, "..", dir_end() - at);
 		} else {
-			put_dirent(block, &at, 0, "", bs);      /* (an empty entry, the whole block) */
+			put_dirent(block, &at, 0, "", dir_end());       /* (an empty entry, the whole block) */
 		}
-		write_block(lf[i], block);
+		write_dir_block(LOST_FOUND_INO, lf[i], block);
 	}
 	free(block);
 }
@@ -372,19 +411,20 @@ static bool has_file_system(void)
 static void usage(void)
 {
 	fprintf(stderr, "usage: mkfs.ext2 [-Fjq] [-b block-size] [-i bytes-per-inode] [-I inode-size]\n"
-			"                 [-L label] [-m reserved-percent] [-N inodes] device [blocks]\n");
+			"                 [-L label] [-m reserved-percent] [-N inodes] [-t type]\n"
+			"                 device [blocks]\n");
 	exit(2);
 }
 
 int main(int argc, char **argv)
 {
 	int c;
-	bool force = false, journal = false;
+	bool force = false, journal = false, ext4 = false;
 	unsigned long ratio = 0, reserved_pct = 5;
 	uint32_t inodes_wanted = 0;
 	const char *label = "";
 
-	while ((c = getopt(argc, argv, "FjqN:b:i:I:L:m:")) != -1) {
+	while ((c = getopt(argc, argv, "FjqN:b:i:I:L:m:t:")) != -1) {
 		switch (c) {
 		case 'F': force = true; break;
 		case 'j': journal = true; break;
@@ -395,6 +435,14 @@ int main(int argc, char **argv)
 		case 'N': inodes_wanted = strtoul(optarg, NULL, 10); break;
 		case 'L': label = optarg; break;
 		case 'm': reserved_pct = strtoul(optarg, NULL, 10); break;
+		case 't':
+			if (strcmp(optarg, "ext4") == 0)
+				ext4 = journal = true;
+			else if (strcmp(optarg, "ext3") == 0)
+				journal = true;
+			else if (strcmp(optarg, "ext2") != 0)
+				die("%s: the type is ext2, ext3 or ext4", optarg);
+			break;
 		default: usage();
 		}
 	}
@@ -405,6 +453,8 @@ int main(int argc, char **argv)
 		die("the block size is 1024, 2048 or 4096");
 	if (inode_size != 128 && inode_size != 256)
 		die("the inode size is 128 or 256");
+	if (ext4 && inode_size != 256)
+		die("ext4's inodes are 256 bytes");
 	if (reserved_pct > 50)
 		die("at most 50%% reserved");
 
@@ -455,6 +505,13 @@ int main(int argc, char **argv)
 	sb.creator_os = 0;                      /* (Linux's layout) */
 	sb.feature_incompat = INCOMPAT_FILETYPE;
 	sb.feature_ro_compat = RO_COMPAT_SPARSE_SUPER | RO_COMPAT_LARGE_FILE | RO_COMPAT_GDT_CSUM;
+	if (ext4) {
+		sb.feature_incompat |= INCOMPAT_EXTENTS;
+		sb.feature_ro_compat = RO_COMPAT_SPARSE_SUPER | RO_COMPAT_LARGE_FILE |
+				       RO_COMPAT_HUGE_FILE | RO_COMPAT_DIR_NLINK |
+				       RO_COMPAT_EXTRA_ISIZE | RO_COMPAT_METADATA_CSUM;
+		sb.checksum_type = 1;           /* CRC32C */
+	}
 	if (inode_size > 128)
 		sb.min_extra_isize = sb.want_extra_isize = 32;
 	if (getrandom(sb.uuid, 16, 0) != 16 || getrandom(sb.hash_seed, 16, 0) != 16)
@@ -463,6 +520,8 @@ int main(int argc, char **argv)
 	sb.uuid[8] = (sb.uuid[8] & 0x3f) | 0x80;
 	sb.def_hash_version = 1;                /* half MD4, for directory indexes */
 	strncpy(sb.volume_name, label, sizeof(sb.volume_name));
+	metadata_csum = ext4;
+	csum_seed = crc32c(~0u, sb.uuid, 16);
 
 	/* The allocations: directories, then the journal. */
 	alloc_start = alloc_next = group_start(0) + overhead(0);
@@ -492,6 +551,8 @@ int main(int argc, char **argv)
 			}
 		}
 		write_block(block_bitmap(g), bitmap);
+		if (metadata_csum)
+			gd[g].block_bitmap_csum = crc32c(csum_seed, bitmap, bpg / 8);
 		/* The inode bitmap: group 0's first inodes; the padding past ipg. */
 		memset(bitmap, 0, bs);
 		uint32_t inodes_used = g == 0 ? FIRST_INO : 0;
@@ -499,6 +560,8 @@ int main(int argc, char **argv)
 			if (i < inodes_used || i >= ipg)
 				bitmap[i / 8] |= 1 << (i % 8);
 		write_block(inode_bitmap(g), bitmap);
+		if (metadata_csum)
+			gd[g].inode_bitmap_csum = crc32c(csum_seed, bitmap, ipg / 8);
 
 		gd[g].block_bitmap = block_bitmap(g);
 		gd[g].inode_bitmap = inode_bitmap(g);
@@ -516,6 +579,9 @@ int main(int argc, char **argv)
 		gd[g].checksum = gd_csum(g, &gd[g]);
 
 	/* Group 0's inode table, then the superblock and descriptors in their groups. */
+	for (uint32_t ino = 1; ino < FIRST_INO + 1; ino++)
+		if (inode(ino)->mode)
+			inode_csum_set(ino, inode(ino));
 	write_at(inode_table(0) * bs, itable0, (size_t)itb * bs);
 	uint8_t *gdt = calloc(gdt_blocks, bs);
 	for (uint32_t g = 0; g < ngroups_; g++)
@@ -524,6 +590,8 @@ int main(int argc, char **argv)
 		if (!has_super(g))
 			continue;
 		sb.block_group_nr = g;
+		if (metadata_csum)
+			sb.checksum = super_csum(&sb);
 		/* (The primary superblock is at byte 1024, whatever the block size.) */
 		write_at(g == 0 ? 1024 : group_start(g) * bs, &sb, sizeof(sb));
 		write_at((group_start(g) + 1) * bs, gdt, (size_t)gdt_blocks * bs);
@@ -531,8 +599,8 @@ int main(int argc, char **argv)
 	if (fsync(fd) < 0 && errno != EINVAL && errno != ENOSYS)
 		die("%s: %s", device, strerror(errno));
 	if (!quiet)
-		printf("%s: %llu blocks of %u bytes, %u inodes, %u groups%s\n", device,
-		       (unsigned long long)blocks, bs, sb.inodes_count, ngroups_,
-		       jblocks ? ", a journal" : "");
+		printf("%s: %s, %llu blocks of %u bytes, %u inodes, %u groups\n", device,
+		       ext4 ? "ext4" : jblocks ? "ext3" : "ext2", (unsigned long long)blocks, bs,
+		       sb.inodes_count, ngroups_);
 	return 0;
 }
