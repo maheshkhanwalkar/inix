@@ -1,0 +1,27 @@
+# GTK 4: the toolkit's current version, for Cinnamon's background
+# daemon and programs written for it, with gtk4-widget-factory and
+# gtk4-demo to try it.
+name=gtk4
+version=4.24.2
+comment="GTK 4: a toolkit for graphical user interfaces"
+license=LGPL-2.1-or-later
+www=https://www.gtk.org/
+distfiles="https://download.gnome.org/sources/gtk/${version%.*}/gtk-$version.tar.xz"
+wrksrc=gtk-$version
+style=meson
+depends="devel/fribidi devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/gdk-pixbuf graphics/graphene graphics/jpeg-turbo graphics/libdrm graphics/libepoxy graphics/png graphics/tiff graphics/wayland graphics/wayland-protocols print/harfbuzz x11-fonts/fontconfig x11-toolkits/pango x11/libX11 x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libxkbcommon"
+run_depends="devel/fribidi devel/glib graphics/cairo graphics/gdk-pixbuf graphics/graphene graphics/libepoxy graphics/librsvg graphics/wayland print/harfbuzz x11-fonts/fontconfig x11-themes/hicolor-icon-theme x11-toolkits/pango x11/libX11 x11/libXcursor x11/libXdamage x11/libXext x11/libXfixes x11/libXi x11/libXinerama x11/libXrandr x11/libxkbcommon"
+
+# Shared, with its introspection data, as GTK 3's.  The Wayland and X11
+# backends; drawn with OpenGL (GSK's GL renderer: no Vulkan); no
+# GStreamer for its media widgets, no printing but to files, no colord,
+# tracker, cloud providers, sysprof or AccessKit; the demos, not the
+# tests.  The tarball's theme is compiled already (no sassc).
+libraries=shared
+vm=yes
+meson_args="-Dx11-backend=true -Dwayland-backend=true -Dbroadway-backend=false \
+	-Dmedia-gstreamer=disabled -Dprint-cups=disabled -Dprint-cpdb=disabled \
+	-Dvulkan=disabled -Dcloudproviders=disabled -Dsysprof=disabled -Dtracker=disabled \
+	-Dcolord=disabled -Daccesskit=disabled -Dintrospection=enabled -Ddocumentation=false \
+	-Dscreenshots=false -Dman-pages=false -Dbuild-demos=true -Dbuild-testsuite=false \
+	-Dbuild-examples=false -Dbuild-tests=false"

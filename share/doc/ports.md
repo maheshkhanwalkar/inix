@@ -85,6 +85,7 @@ it never becomes part of the base tree.
 | `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; SVG with `graphics/librsvg`) |
 | `graphics/graphene` | vectors and matrices, for Clutter (Muffin) |
 | `graphics/i915-firmware` | the display controller's firmware (DMC) for Intel's Kaby Lake, for i915 |
+| `graphics/jpeg-turbo` | JPEG images (libjpeg-turbo), for GTK 4 |
 | `graphics/kmscube` | a spinning cube: OpenGL ES, EGL and GBM on DRM (`kmscube -D /dev/dri/card0`) |
 | `graphics/libdisplay-info` | reads what a display says it is (EDID) |
 | `graphics/libdrm` | libdrm, with modetest and the other DRM test programs |
@@ -93,6 +94,7 @@ it never becomes part of the base tree.
 | `graphics/mesa` | Mesa: OpenGL, OpenGL ES 2 and 3, EGL on GBM, Wayland and X, and GLX, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
+| `graphics/tiff` | TIFF images (libtiff), for GTK 4 |
 | `graphics/wayland` | Wayland's libraries and wayland-scanner |
 | `graphics/wayland-protocols` | Wayland's protocols beyond the core one |
 | `lang/cjs` | cjs, Cinnamon's GJS: JavaScript for GObject libraries, on SpiderMonkey |
@@ -119,6 +121,8 @@ it never becomes part of the base tree.
 | `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (drawn with OpenGL: glamor), with GLX |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
+| `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |
+| `x11-toolkits/gtk4-layer-shell` | GTK 4 windows as Wayland layer surfaces, for Cinnamon's background daemon |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
 | `x11-wm/muffin` | Muffin, Cinnamon's window manager and compositor (Wayland, with Xwayland) |
 | `x11/cinnamon-desktop` | Cinnamon's desktop library: its settings' schemas, monitors, backgrounds, thumbnails |

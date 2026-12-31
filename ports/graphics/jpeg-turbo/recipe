@@ -1,0 +1,21 @@
+# libjpeg-turbo: JPEG images, read and written, by libjpeg's interface
+# (GTK 4's image loading, libtiff's JPEG compression).
+name=jpeg-turbo
+version=3.2.2
+comment="JPEG image codec (libjpeg-turbo)"
+license="IJG AND BSD-3-Clause AND Zlib"
+www=https://libjpeg-turbo.org/
+distfiles="https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$version/libjpeg-turbo-$version.tar.gz"
+wrksrc=libjpeg-turbo-$version
+style=cmake
+
+# The static library, position independent (GTK's shared library is
+# built on it); no TurboJPEG interface, programs or tests.  Its SIMD
+# code for amd64 is NASM's, which the build machine need not have: plain
+# C there, always, so that the package does not depend on it.  arm64's
+# is the compiler's intrinsics.
+simd=OFF
+[ "$ARCH" = aarch64 ] && simd=ON
+cmake_args="-DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DWITH_SIMD=$simd \
+	-DCMAKE_INSTALL_LIBDIR=lib"

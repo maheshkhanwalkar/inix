@@ -1,0 +1,15 @@
+# libtiff: TIFF images, read and written (GTK 4's image loading).
+name=tiff
+version=4.7.2
+comment="The TIFF library"
+license=libtiff
+www=https://libtiff.gitlab.io/libtiff/
+distfiles="https://download.osgeo.org/libtiff/tiff-$version.tar.xz"
+depends="archivers/zlib graphics/jpeg-turbo"
+
+# The static library, position independent, with zlib's and JPEG's
+# compression; none of the optional codecs' libraries (libdeflate, JBIG,
+# LERC, LZMA, zstd, WebP), no C++ streams, tools, tests or documents.
+configure_args="--disable-shared --with-pic --disable-tools --disable-tests --disable-contrib \
+	--disable-docs --disable-libdeflate --disable-jbig --disable-lerc --disable-lzma \
+	--disable-zstd --disable-webp --disable-cxx --disable-opengl"

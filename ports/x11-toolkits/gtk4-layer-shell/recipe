@@ -1,0 +1,19 @@
+# gtk4-layer-shell: GTK 4 windows as Wayland layer surfaces (panels,
+# backgrounds, under or over the other windows), as Cinnamon's
+# background daemon draws on Wayland.
+name=gtk4-layer-shell
+version=1.3.0
+comment="GTK 4 windows as Wayland layer shell surfaces"
+license=MIT
+www=https://github.com/wmww/gtk4-layer-shell
+distfiles="https://github.com/wmww/gtk4-layer-shell/archive/v$version/gtk4-layer-shell-$version.tar.gz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection graphics/wayland graphics/wayland-protocols x11-toolkits/gtk4"
+run_depends="devel/glib graphics/wayland x11-toolkits/gtk4"
+
+# Shared, with its introspection data (Cinnamon's JavaScript uses it);
+# no Vala bindings, examples, documents or tests.
+libraries=shared
+vm=yes
+meson_args="-Dintrospection=true -Dvapi=false -Dexamples=false -Ddocs=false -Dtests=false \
+	-Dsmoke-tests=false"
