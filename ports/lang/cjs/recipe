@@ -3,13 +3,14 @@
 # its applets and desklets are written in.
 name=cjs
 version=140.3
+revision=1
 comment="JavaScript bindings for GObject libraries (Cinnamon's GJS)"
 license=MIT
 www=https://github.com/linuxmint/cjs
 distfiles="https://github.com/linuxmint/cjs/archive/$version/cjs-$version.tar.gz"
 style=meson
 depends="devel/glib devel/glib-gir devel/gobject-introspection devel/libffi graphics/cairo lang/spidermonkey x11/libX11"
-run_depends="devel/glib devel/gobject-introspection graphics/cairo lang/spidermonkey x11/libX11"
+run_depends="devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo lang/spidermonkey x11/libX11"
 
 # Shared, with its own introspection data (CjsPrivate, which the
 # scanner's program, built for Inix, writes in the runner's virtual
