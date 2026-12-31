@@ -85,11 +85,15 @@ trap 'st=$?; umount $root /mnt/boot /mnt 2> /dev/null; exit $st' EXIT
 
 msg "copying the system"
 mount -b / $root
-# (Each of its names, not ".": /mnt, a mount point, is not to be changed;
-# and not tmp, whose files are not kept.)
+# Each of its names, not ".": /mnt, a mount point, is not to be changed;
+# and not tmp, whose files are not kept.  The tar that reads failing
+# (killed, say) is noted in a file, as only the status of the one that
+# writes is the pipeline's.
 # shellcheck disable=SC2046
-tar -C $root -cf - $(ls -A $root | grep -v '^tmp$') | tar -C /mnt -xpf -
+{ tar -C $root -cf - $(ls -A $root | grep -v '^tmp$') || : > /mnt/.copy-failed; } |
+	tar -C /mnt -xpf -
 umount $root
+[ ! -e /mnt/.copy-failed ] || die "copying the system failed (above, what tar said)"
 mkdir -p /mnt/tmp
 chmod 1777 /mnt/tmp
 rm -rf /mnt/var/run/* /mnt/var/sysupgrade
