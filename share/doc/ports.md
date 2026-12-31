@@ -97,6 +97,7 @@ it never becomes part of the base tree.
 | `graphics/wayland-protocols` | Wayland's protocols beyond the core one |
 | `lang/lua` | Lua (and `liblua`, for WirePlumber) |
 | `lang/onetrue-awk` | the One True AWK |
+| `lang/spidermonkey` | SpiderMonkey, Firefox's JavaScript engine, as a library (`libmozjs-140`, for cjs), and its shell, `js140` |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |
 | `print/freetype` | FreeType: fonts' glyphs |

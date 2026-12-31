@@ -39,6 +39,7 @@ $ ls /local/var/db/pkg | cat
 ^pipewire$
 ^pkgconf$
 ^ripgrep$
+^spidermonkey$
 ^sqlite$
 ^tmux$
 ^wayland$
@@ -66,6 +67,22 @@ $ lua -e 'print(os.execute("true")); print(io.popen("echo spawned"):read("l"))'
 ^spawned$
 $ lua -e 'print(package.path)'
 ^/local/share/lua/5\.4/\?\.lua;
+
+== SpiderMonkey (lang/spidermonkey): its JIT, garbage collector, Intl, WebAssembly (120 s)
+# (inIon: whether the code calling it runs compiled by the optimising JIT.)
+$ js140 -e 'function g(n){let r=false, s=0; for(let i=0;i<n;i++){ s=(s+i*i)%1000003; if(inIon()) r=true; } return [s, r]} print("ion", g(2000000).join(" "))'
+^ion 999912 true$
+$ js140 -e 'let a=[]; for(let i=0;i<200000;i++)a.push({i, s:"x"+i}); gc(); print("gc", a.length, a[123456].s)'
+^gc 200000 x123456$
+$ js140 -e 'print(new Intl.NumberFormat("en-US").format(1234567.891), new Intl.DateTimeFormat("en-US",{timeZone:"UTC"}).format(new Date(0)), "\u00e9".normalize("NFD").length)'
+^1,234,567\.891 1/1/1970 2$
+$ js140 -e 'Promise.resolve(41).then(v=>print("promise", v+1)); print("sync")'
+^sync$
+^promise 42$
+# (A load past a memory's end traps by the fault it takes, caught.)
+$ js140 -e 'let e=new WebAssembly.Instance(new WebAssembly.Module(wasmTextToBinary("(module (memory 1) (func (export \"load\") (param i32) (result i32) local.get 0 i32.load))"))).exports; print("wasm", e.load(8)); try { e.load(100000) } catch (x) { print(x) }'
+^wasm 0$
+^RuntimeError: index out of bounds$
 
 == bmake (devel/bmake): commands spawned, jobs in parallel
 $ mkdir -p /tmp/bm && cd /tmp/bm && printf 'V != echo shell\nall: a b\n\t@echo all $(V) $(.MAKE.OS)\na:\n\t@echo a; echo again\nb:\n\techo b > b.out\n' > Makefile

@@ -1,0 +1,17 @@
+Inix's C++ library is libc++, as FreeBSD's and OpenBSD's are: hide
+symbols by -fvisibility=hidden, as there.  gcc_hidden.h's pragma hides
+what is declared in a header not wrapped, and libc++'s classes, which
+name their visibility, then clash with their earlier declarations
+(<system_error>'s error_condition).
+
+--- a/build/moz.configure/toolchain.configure
++++ b/build/moz.configure/toolchain.configure
+@@ -2443,7 +2443,7 @@
+ @depends(target, build_environment)
+ def visibility_flags(target, env):
+     if target.os != "WINNT":
+-        if target.kernel in ("Darwin", "FreeBSD", "OpenBSD"):
++        if target.kernel in ("Darwin", "FreeBSD", "OpenBSD", "Linux"):
+             return ("-fvisibility=hidden", "-fvisibility-inlines-hidden")
+         return (
+             "-I%s/system_wrappers" % os.path.join(env.dist),

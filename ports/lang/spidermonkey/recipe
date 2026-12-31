@@ -1,0 +1,44 @@
+# SpiderMonkey: Firefox's JavaScript engine, as a library (libmozjs),
+# for cjs, which Cinnamon's shell is written for.  From Debian's tarball
+# of it: Firefox's source with only what the engine needs.
+name=spidermonkey
+version=140.17.0
+comment="Mozilla's JavaScript engine, as a library"
+license=MPL-2.0
+www=https://spidermonkey.dev/
+distfiles="https://deb.debian.org/debian/pool/main/m/mozjs140/mozjs140_$version.orig.tar.xz"
+wrksrc=firefox-$version
+style=none
+rust=yes
+depends="archivers/zlib devel/libcxx"
+run_depends="devel/libcxx"
+
+# Mozilla's own build (configure.py, then make), for Inix's machine as
+# Linux with musl (Rust's target too), the SDK's compilers, and the
+# build machine's for its tools (named as plain Linux: the build knows
+# no distribution's names, Fedora's x86_64-redhat-linux-gnu, say).
+# libmozjs-140.so, with Unicode's tables built in (ICU's, for Intl) and
+# zlib's static library; no jemalloc (the library's callers' malloc),
+# tests or debugging.  And js140, the engine's own shell, with the
+# engine linked in: for trying it out, and the ports suite.
+do_configure() {
+	mkdir -p "$builddir" && cd "$builddir" &&
+	env HOST_CC="$HOST_CC" HOST_CXX="$HOST_CXX" PKG_CONFIG="$wrkdir/pkg-config" \
+	    MOZBUILD_STATE_PATH="$wrkdir/mozbuild" PYTHON3=python3 \
+	    "$wrksrc/js/src/configure" --target=$ARCH-unknown-linux-musl \
+		--host=$(uname -m)-pc-linux-gnu --prefix=$PREFIX --enable-optimize --disable-debug \
+		--disable-jemalloc --disable-tests --enable-shared-js --with-intl-api \
+		--with-system-zlib
+}
+
+do_build() {
+	$MAKE -C "$builddir" -j"$JOBS"
+}
+
+do_install() {
+	$MAKE -C "$builddir" DESTDIR="$stagedir" install
+	# (Without its debugging information, 300 MB of the 330, and without
+	# the engine's static library, which nothing here links.)
+	$STRIP "$stagedir$PREFIX/lib/libmozjs-140.so"
+	rm -f "$stagedir$PREFIX/lib/libjs_static.ajs"
+}

@@ -43,6 +43,7 @@ HOST_GPERF    := build/host-tools/bin/gperf
 HOST_CVT      := build/host-tools/bin/cvt
 HOST_GI       := build/host-tools/bin/g-ir-scanner
 HOST_RUST     := build/host-tools/rust/.installed
+HOST_CBINDGEN := build/host-tools/bin/cbindgen
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -112,6 +113,7 @@ port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_C
 		 $(if $(filter devel/gobject-introspection,$(1) $(call port-closure,$(1))),$(HOST_GI)) \
 		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF)) \
 		 $(if $(filter x11-wm/muffin,$(1)),$(HOST_CVT)) \
+		 $(if $(filter lang/spidermonkey,$(1)),$(HOST_CBINDGEN)) \
 		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST)) \
 		 $(if $(shell grep -l '^vm=yes' ports/$(1)/recipe),$(RUNNER_IMAGE))
 define port-rule
@@ -137,7 +139,7 @@ port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
 host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_CVT) $(HOST_GI) \
-	$(HOST_RUST)
+	$(HOST_RUST) $(HOST_CBINDGEN)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -224,6 +226,18 @@ $(HOST_CVT): ports/x11/libxcvt/recipe ports/x11/libxcvt/distinfo | $(HOST_MESON)
 	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
 		meson install --quiet -C build/host-tools/libxcvt/_build > /dev/null
 	$(Q)touch $@
+
+# cbindgen (C headers for Rust's functions), which SpiderMonkey's build
+# runs, built by Cargo from crates.io: this version, with the crates its
+# Cargo.lock names, by their checksums (cached with the distfiles, as the
+# Rust ports' crates are).
+HOST_CBINDGEN_VERSION = 0.29.4
+$(HOST_CBINDGEN): | $(HOST_RUST)
+	@echo "  GEN     build/host-tools (cbindgen)"
+	$(Q)CARGO_HOME=$(abspath $(PORTS_DISTDIR))/cargo CARGO_TARGET_DIR=$(CURDIR)/build/host-tools/cbindgen \
+		PATH="$(CURDIR)/build/host-tools/bin:$$PATH" cargo install --quiet --locked --no-track \
+		--version $(HOST_CBINDGEN_VERSION) --root $(CURDIR)/build/host-tools cbindgen
+	$(Q)rm -rf build/host-tools/cbindgen
 
 # Rust, for the host, with the standard library for Inix's machines as
 # Linux's with musl (Inix's C library is musl, and takes Linux's system
