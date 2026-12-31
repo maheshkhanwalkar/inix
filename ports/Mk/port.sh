@@ -522,6 +522,19 @@ phase_stage() {
 	[ -d "$stagedir$PREFIX" ] || die "$origin: nothing installed under $PREFIX"
 	find "$stagedir$PREFIX" -name '*.la' -type f -exec rm -f {} +
 	rm -f "$stagedir$PREFIX/share/info/dir"
+	# A link in bin or sbin to elsewhere in the prefix (../libexec/...)
+	# is resolved from /bin or /sbin, where the unions show it: its
+	# target is named from the prefix instead.
+	for d in bin sbin; do
+		[ -d "$stagedir$PREFIX/$d" ] || continue
+		find "$stagedir$PREFIX/$d" -type l | while read -r l; do
+			t=$(readlink "$l")
+			case $t in
+			../../*) ;;
+			../*) ln -sf "$PREFIX/${t#../}" "$l" ;;
+			esac
+		done
+	done
 	for d in bin sbin libexec; do
 		[ -d "$stagedir$PREFIX/$d" ] || continue
 		find "$stagedir$PREFIX/$d" -type f | while read -r f; do

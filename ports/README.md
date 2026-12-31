@@ -236,6 +236,10 @@ raises it, and `port sync` refuses the tree on an older system.
   fails (`ENODEV`).
 - Man pages are installed in `/local/share/man`, but Inix's `man` does
   not read troff.
+- `/local/bin` is seen through `/bin` too, and `/local/sbin` through
+  `/sbin`, where a link's relative target leaves `/local`
+  (`../libexec/x` is `/libexec/x` there): `port.sh` makes such targets
+  absolute (`/local/libexec/x`) when it stages a port.
 - Take a release's tarball where there is one.  GitHub and GitLab make a
   commit's archive when it is asked for, and have changed how (its top
   directory, its compression): its checksum changes with the same files
