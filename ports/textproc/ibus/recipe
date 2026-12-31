@@ -3,6 +3,7 @@
 # and input sources are kept through it.
 name=ibus
 version=1.5.35
+revision=1
 comment="Intelligent Input Bus: the input method framework"
 license=LGPL-2.1-or-later
 www=https://github.com/ibus/ibus

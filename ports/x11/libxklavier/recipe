@@ -2,6 +2,7 @@
 # xkeyboard-config's rules and switched, for libgnomekbd.
 name=libxklavier
 version=5.4
+revision=1
 comment="Library for X keyboard layouts"
 license=LGPL-2.0-or-later
 www=https://www.freedesktop.org/wiki/Software/LibXklavier/

@@ -2,7 +2,7 @@
 # with gtk3-widget-factory and gtk3-demo to try it.
 name=gtk3
 version=3.24.52
-revision=3
+revision=4
 comment="GTK 3: a toolkit for graphical user interfaces"
 license=LGPL-2.1-or-later
 www=https://www.gtk.org/

@@ -5,6 +5,7 @@
 # applet's library, a PulseAudio client (of PipeWire's server).
 name=cinnamon-desktop
 version=6.8.4
+revision=1
 comment="Cinnamon's desktop library"
 license=GPL-2.0-or-later
 www=https://github.com/linuxmint/cinnamon-desktop

@@ -280,6 +280,11 @@ cmake_toolchain() {
 # files, which Meson would give a build rpath for.  (For a machine it
 # cannot run, Meson leaves an empty -rpath instead, which swallows the
 # next argument: Meson 1.13.)
+#
+# A variable of iso-codes or x11, though, names where a program looks
+# when it runs (iso-codes' prefix for its XML, x11's xlocaledir for the
+# Compose tables), never a file the build reads: asked for one, the
+# wrapper gives the /local path of the .pc file itself.
 pkg_config_wrapper() {
 	cat > "$wrkdir/pkg-config" <<-EOF
 	#!/bin/sh
@@ -290,10 +295,18 @@ pkg_config_wrapper() {
 		case \$d in $wrkdir/*) keep=\${keep:+\$keep:}\$d ;; esac
 	done
 	unset IFS
+	var= run= prefix=--define-prefix
+	for a; do
+		case \$a in
+		--variable*) var=1 ;;
+		iso-codes|x11) run=1 ;;
+		esac
+	done
+	[ -n "\$var" ] && [ -n "\$run" ] && prefix=
 	PKG_CONFIG_LIBDIR=$LOCALBASE/lib/pkgconfig:$LOCALBASE/share/pkgconfig:$LOCALBASE/sysroot/usr/lib/pkgconfig \\
 	PKG_CONFIG_SYSTEM_LIBRARY_PATH=$LOCALBASE/lib \\
 	PKG_CONFIG_PATH=\$keep exec env -u PKG_CONFIG_ALLOW_SYSTEM_LIBS \\
-	    pkg-config --define-prefix --static "\$@"
+	    pkg-config \$prefix --static "\$@"
 	EOF
 	chmod +x "$wrkdir/pkg-config"
 }

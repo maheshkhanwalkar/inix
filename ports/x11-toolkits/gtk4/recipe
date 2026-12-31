@@ -3,6 +3,7 @@
 # gtk4-demo to try it.
 name=gtk4
 version=4.24.2
+revision=1
 comment="GTK 4: a toolkit for graphical user interfaces"
 license=LGPL-2.1-or-later
 www=https://www.gtk.org/
