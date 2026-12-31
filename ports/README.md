@@ -114,7 +114,7 @@ Its variables:
 | `name`, `version` | the package is `name-version.tgz` |
 | `revision` | bumped when the port changes but not the program, so that `port outdated` sees it |
 | `comment`, `license`, `www` | for the package's `+MANIFEST` |
-| `distfiles` | URLs, kept in `$DISTDIR` once fetched; none for a port of Inix's own, whose source is its `files/` |
+| `distfiles` | URLs, kept in `$DISTDIR` once fetched (named by the URL's last part, or by what follows a `#`); none for a port of Inix's own, whose source is its `files/` |
 | `wrksrc` | the directory they unpack to, if not `name-version` |
 | `style` | `configure` (the default), `cmake`, `meson`, `cargo` (Rust's), `make` or `none` |
 | `configure_args`, `configure_env` | for `./configure` |

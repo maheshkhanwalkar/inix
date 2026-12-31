@@ -151,7 +151,14 @@ load() {
 done_() { [ -f "$wrkdir/.$1_done" ]; }
 mark() { touch "$wrkdir/.$1_done"; }
 
-distfile_name() { basename "${1%%\?*}"; }
+# A distfile's name: its URL's last part, or what follows a '#' (which
+# is not sent): for sites that name an archive by its version alone.
+distfile_name() {
+	case $1 in
+	*#*) echo "${1##*#}" ;;
+	*)   basename "${1%%\?*}" ;;
+	esac
+}
 
 # Each distfile, from $MASTER_SITE_OVERRIDE (a mirror of distfiles, by
 # their names) if set, else from its URL.
@@ -161,7 +168,7 @@ phase_fetch() {
 		f=$(distfile_name "$url")
 		[ -f "$DISTDIR/$f" ] && continue
 		msg "fetching $f"
-		for u in ${MASTER_SITE_OVERRIDE:+"${MASTER_SITE_OVERRIDE%/}/$f"} "$url"; do
+		for u in ${MASTER_SITE_OVERRIDE:+"${MASTER_SITE_OVERRIDE%/}/$f"} "${url%%#*}"; do
 			fetch_url "$u" "$DISTDIR/$f.part" && mv "$DISTDIR/$f.part" "$DISTDIR/$f" &&
 				break
 		done
