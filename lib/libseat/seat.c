@@ -13,20 +13,26 @@
  *
  * While its terminal is on the screen the session has the seat: its
  * graphics cards' files are their master, and its input devices' files
- * read events.  When another terminal is shown (Ctrl-Alt-Fn), the seat
- * is taken from it: libseat drops the cards' master, so that the
- * console draws, and revokes the input files (EVIOCREVOKE), as Linux's
- * logind does, before telling the compositor (disable_seat).  When its
- * terminal is shown again, the cards' master is set again and the
- * compositor told (enable_seat), which opens its input devices again.
+ * read events.  When another terminal is shown (Ctrl-Alt-Fn), the
+ * compositor is told (disable_seat), and when it says it is done with
+ * them (libseat_disable_seat, as seatd has it), the seat is taken from
+ * it: libseat drops the cards' master, so that the console draws, and
+ * revokes the input files (EVIOCREVOKE), as Linux's logind does.  (So
+ * the compositor never draws without the master, thinking it has the
+ * seat; and the console waits for its word.)  When its terminal is
+ * shown again, the cards' master is set again and the compositor told
+ * (enable_seat), which opens its input devices again.
  *
  * The seat notifies an endpoint; a thread of ours waits there and makes
  * an eventfd readable, which is libseat_get_fd's, for the compositor's
  * event loop: libseat_dispatch then fetches what the seat said.
  *
  * Making sessions is root's (SEAT_SESSION), and so is opening evdev's
- * files: a compositor that uses libseat runs as root, for now.
+ * files: a compositor run as a user has its seat from logind instead,
+ * through a backend (<libseat_backend.h>) loaded for it, whose seats
+ * the calls below pass on to it.
  */
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -46,6 +52,7 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 #include "libseat.h"
+#include "libseat_backend.h"
 
 /* (<linux/input.h>'s, whose struct input_event is not the seat's.) */
 #define EVIOCREVOKE     _IOW('E', 0x91, int)
@@ -64,6 +71,7 @@ struct device {
 };
 
 struct libseat {
+	const struct libseat_backend *backend;  /* NULL: ours (a backend's seat: its) */
 	const struct libseat_seat_listener *listener;
 	void *userdata;
 	int session;                    /* our session of the seat */
@@ -73,6 +81,7 @@ struct libseat {
 	pthread_t thread;
 	int terminal;
 	bool active;                    /* we have the seat */
+	bool disabling;                 /* told it goes: until the compositor's word */
 	struct device devices[MAX_DEVICES];
 };
 
@@ -125,6 +134,26 @@ static void *waiter(void *arg)
 	}
 }
 
+/*
+ * Whose seat: logind's, through its backend, for a user in a session of
+ * its (or whoever asks for it); NULL for ours.  -1 (and a word said) if
+ * the backend asked for is not to be had.
+ */
+static const struct libseat_backend *backend(void)
+{
+	const char *want = getenv("LIBSEAT_BACKEND");
+	if (want ? strcmp(want, "logind") != 0 : getuid() == 0 || !getenv("XDG_SESSION_ID"))
+		return NULL;
+	void *lib = dlopen(LIBSEAT_LOGIND_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+	const struct libseat_backend *b = lib ? dlsym(lib, LIBSEAT_LOGIND_BACKEND) : NULL;
+	if (!b || b->version != LIBSEAT_BACKEND_VERSION) {
+		say(LIBSEAT_LOG_LEVEL_ERROR, "no backend for logind's seat: %s",
+		    lib ? "not the version known" : dlerror());
+		return (const struct libseat_backend *)-1;
+	}
+	return b;       /* (and the library stays, for the seats it opens) */
+}
+
 /* Make a quiet session of the seat on a free terminal: its handle, or -errno. */
 static int make_session(int *terminal)
 {
@@ -156,6 +185,14 @@ static int make_session(int *terminal)
 struct libseat *libseat_open_seat(const struct libseat_seat_listener *listener,
 	void *userdata)
 {
+	const struct libseat_backend *b = backend();
+	if (b == (const struct libseat_backend *)-1) {
+		errno = ENOSYS;
+		return NULL;
+	}
+	if (b)
+		return b->open_seat(listener, userdata, say);
+
 	struct libseat *seat = calloc(1, sizeof(*seat));
 	long r;
 
@@ -220,6 +257,8 @@ int libseat_close_seat(struct libseat *seat)
 		errno = EINVAL;
 		return -1;
 	}
+	if (seat->backend)
+		return seat->backend->close_seat(seat);
 	ipc_notify(seat->stop, BIT_STOP);
 	pthread_join(seat->thread, NULL);
 	sys_handle_close(seat->session);
@@ -243,27 +282,43 @@ static void masters(struct libseat *seat, bool on)
 static void enable(struct libseat *seat)
 {
 	seat->active = true;
+	seat->disabling = false;        /* (back before it said: it has it all still) */
 	masters(seat, true);
 	say(LIBSEAT_LOG_LEVEL_DEBUG, "the seat is ours");
 	seat->listener->enable_seat(seat, seat->userdata);
 }
 
-/* The seat is taken from us: the console draws, and our input reads nothing more. */
+/* Another terminal is shown: the compositor is told, and says when it is done. */
 static void disable(struct libseat *seat)
 {
 	seat->active = false;
+	seat->disabling = true;
+	say(LIBSEAT_LOG_LEVEL_DEBUG, "the seat goes");
+	seat->listener->disable_seat(seat, seat->userdata);
+}
+
+/*
+ * The compositor's word that it is done with the seat's devices: the
+ * seat is taken from us, the console draws, and our input reads nothing
+ * more.
+ */
+int libseat_disable_seat(struct libseat *seat)
+{
+	if (seat && seat->backend)
+		return seat->backend->disable_seat(seat);
+	if (!seat) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (!seat->disabling)
+		return 0;
+	seat->disabling = false;
 	masters(seat, false);
 	for (int i = 0; i < MAX_DEVICES; i++)
 		if (seat->devices[i].kind == INPUT)
 			ioctl(seat->devices[i].fd, EVIOCREVOKE, 0);
 	say(LIBSEAT_LOG_LEVEL_DEBUG, "the seat is taken");
-	seat->listener->disable_seat(seat, seat->userdata);
-}
-
-/* (The seat was taken already: there is nothing to wait for.) */
-int libseat_disable_seat(struct libseat *seat)
-{
-	return seat ? 0 : (errno = EINVAL, -1);
+	return 0;
 }
 
 /*
@@ -282,6 +337,8 @@ int libseat_dispatch(struct libseat *seat, int timeout)
 		errno = EINVAL;
 		return -1;
 	}
+	if (seat->backend)
+		return seat->backend->dispatch(seat, timeout);
 	if (timeout != 0 && poll(&p, 1, timeout) < 0)
 		return -1;
 	read(seat->efd, &n, sizeof(n));         /* (what it said is fetched now) */
@@ -305,6 +362,8 @@ int libseat_dispatch(struct libseat *seat, int timeout)
 
 int libseat_get_fd(struct libseat *seat)
 {
+	if (seat && seat->backend)
+		return seat->backend->get_fd(seat);
 	return seat ? seat->efd : (errno = EINVAL, -1);
 }
 
@@ -316,6 +375,8 @@ const char *libseat_seat_name(struct libseat *seat)
 /* Show terminal 'session' (a compositor's Ctrl-Alt-Fn, which the seat takes first). */
 int libseat_switch_session(struct libseat *seat, int session)
 {
+	if (seat && seat->backend)
+		return seat->backend->switch_session(seat, session);
 	struct ipc_msg m = { .tag = SEAT_ACTIVATE, .w = { session } };
 	long r = seat ? ipc_rpc(seat->session, &m) : -EINVAL;
 	return r < 0 ? (errno = -r, -1) : 0;
@@ -334,6 +395,8 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd)
 		errno = EINVAL;
 		return -1;
 	}
+	if (seat->backend)
+		return seat->backend->open_device(seat, path, fd);
 	if (!seat->active) {
 		errno = EPERM;
 		return -1;
@@ -361,6 +424,8 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd)
 
 int libseat_close_device(struct libseat *seat, int device_id)
 {
+	if (seat && seat->backend)
+		return seat->backend->close_device(seat, device_id);
 	if (!seat || device_id < 0 || device_id >= MAX_DEVICES ||
 	    seat->devices[device_id].kind == FREE) {
 		errno = EINVAL;
