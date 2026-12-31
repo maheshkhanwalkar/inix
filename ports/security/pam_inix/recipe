@@ -1,0 +1,12 @@
+# pam_inix: Inix's passwords, for programs that authenticate through
+# PAM (Cinnamon's screen locker, greetd): authd checks and changes them
+# (auth_check, auth_passwd), as for login and passwd.  Inix's own: its
+# source is files/.
+name=pam_inix
+version=1
+comment="Inix's passwords, for PAM"
+license=MIT
+www=https://github.com/maheshkhanwalkar/inix
+style=meson
+depends="security/openpam"
+run_depends="security/openpam"

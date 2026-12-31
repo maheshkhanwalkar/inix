@@ -1,0 +1,47 @@
+.Dd December 31, 2026
+.Dt PAM_INIX 8
+.Os Inix
+.Sh NAME
+.Nm pam_inix
+.Nd Inix's passwords, for PAM
+.Sh SYNOPSIS
+.Op Ar service
+.Ar module-type
+.Ar control-flag
+.Pa pam_inix.so
+.Sh DESCRIPTION
+The
+.Nm
+module checks and changes passwords for programs that authenticate
+through PAM (a screen locker, a login screen), as
+.Xr authd 8
+does for
+.Xr login 1
+and
+.Xr passwd 1 .
+.Bl -tag -width password
+.It Li auth
+The password given is the user's.
+Root may ask for anyone's, a user for their own only.
+A wrong one is answered after a second, and further guesses from the
+same user for it are refused meanwhile.
+.It Li account
+The user exists.
+.It Li password
+Changes the user's password: root's without the old one.
+.It Li session
+Nothing:
+.Xr pam_logind 8
+makes sessions.
+.El
+.Sh EXAMPLES
+A login screen's policy,
+.Pa /local/etc/pam.d/greetd :
+.Bd -literal -offset indent
+auth     required  pam_inix.so
+account  required  pam_inix.so
+session  required  pam_logind.so
+.Ed
+.Sh SEE ALSO
+.Xr authd 8 ,
+.Xr pam_logind 8

@@ -110,7 +110,8 @@ it never becomes part of the base tree.
 | `security/gcr3` | certificates, keys and system prompts (gcr-base 3), for Cinnamon's keyring prompt |
 | `security/libgcrypt` | GnuPG's cryptography, for gcr |
 | `security/libgpg-error` | GnuPG's error codes and run-time library, for libgcrypt |
-| `security/openpam` | PAM (OpenPAM), for programs that authenticate through it; with `pam_permit` and `pam_deny` only |
+| `security/openpam` | PAM (OpenPAM), for programs that authenticate through it, with their policies in `/local/etc/pam.d`; `pam_permit` and `pam_deny` |
+| `security/pam_inix` | PAM's module for Inix's passwords, which authd checks and changes (Inix's own) |
 | `security/openssh` | ssh, scp, sftp, ssh-keygen, ssh-agent, and sshd |
 | `security/p11-kit` | PKCS#11 modules loaded as configured, for gcr |
 | `security/polkit` | polkit's libraries (authorization, authentication agents), for Cinnamon's agent; not yet `polkitd` |
