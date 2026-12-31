@@ -37,6 +37,9 @@ The host's GLib tools (`glib-compile-resources`, `glib-compile-schemas`,
 `glib-mkenums`, ...) are built from `devel/glib`'s distfile, as the ports
 above GLib run them while they build; Meson finds that GLib for the
 build machine (`PKG_CONFIG_PATH_FOR_BUILD`), and the SDK's for Inix.
+The host's `msgfmt` translates the XML that the depends have rules for
+(polkit's actions, GSettings' schemas): `port.sh` points it at the
+SDK's (`GETTEXTDATADIRS`).
 
 The disk image installs the ports that `CONFIG_IMAGE_PORTS` names
 (`category/name`, separated by spaces) into `/local`.  Their tests

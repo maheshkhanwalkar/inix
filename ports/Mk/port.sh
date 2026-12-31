@@ -83,6 +83,9 @@ if [ -n "${SDK:-}" ]; then
 	HOST_CC=${HOST_CC:-cc}		# (for programs run while building)
 	HOST_CXX=${HOST_CXX:-c++}
 	BUILD_TRIPLE=$($HOST_CC -dumpmachine)
+	# (The host's msgfmt finds the ITS rules the depends installed, for
+	# translating their kinds of XML: polkit's policies, GSettings'.)
+	export GETTEXTDATADIRS="$LOCALBASE/share/gettext${GETTEXTDATADIRS:+:$GETTEXTDATADIRS}"
 else
 	MODE=native
 	[ "$(uname -s)" = Inix ] || die "set SDK to build on another system (make sdk)"
