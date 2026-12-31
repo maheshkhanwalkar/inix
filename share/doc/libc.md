@@ -260,6 +260,9 @@ pthreads are musl's, on `clone` (with the TLS pointer and the
 clear-and-wake word), futexes and `set_tid_address`, all as on Linux.
 `<inix/thread.h>`'s `thread_create` is a detached pthread, so the C
 library knows its threads: each has its own `errno`, TLS and locks.
+A thread's name is the kernel's (`thread_name`): `pthread_setname_np`,
+`pthread_getname_np` and `prctl`'s `PR_SET_NAME` and `PR_GET_NAME` set
+and read it, where on Linux musl's use `/proc/self/task`.
 
 Cancelling a thread blocked in a call needs care.  On Linux, musl moves
 a thread interrupted at the system call instruction to its cancel path.

@@ -315,6 +315,10 @@ static inline long sys_set_tid_address(volatile uint32_t *addr)
 static inline long sys_set_tls(void *base)
 { return __inix_syscall1(SYS_set_tls, (long)base); }
 
+/* Name a thread of ours (tid 0: this one; at most 15 characters), or get its name (16 bytes). */
+static inline long sys_thread_name(uint32_t tid, char *name, int set)
+{ return __inix_syscall3(SYS_thread_name, tid, (long)name, set); }
+
 static inline long sys_proc_watch(int proc, int ep, uint64_t bits)
 { return __inix_syscall3(SYS_proc_watch, proc, ep, bits); }
 

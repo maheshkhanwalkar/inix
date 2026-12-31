@@ -102,7 +102,8 @@
 #define SYS_sig_watch       91   /* (set, setsize, endpoint, bits): pending, or notify when one is */
 #define SYS_vm_remap        92   /* (addr, oldsize, newsize) -> addr: longer or shorter */
 #define SYS_vm_discard      93   /* (addr, size): its pages freed, zero when touched */
-#define SYS_MAXSYSCALL      94
+#define SYS_thread_name     94   /* (tid or 0, char name[16], set): one of ours named, or its name */
+#define SYS_MAXSYSCALL      95
 
 /* vm_alloc protection bits (same values as the kernel's VM_PROT_*). */
 #ifndef PROT_READ                       /* (<sys/mman.h> has them too) */

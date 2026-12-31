@@ -26,6 +26,7 @@
 #include <sys/file.h>
 #include <sys/syscall.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -329,6 +330,41 @@ static void scheduling(void)
 	check("priority-inheriting mutexes", pi);
 	check("priority-protected ones are not",
 	      pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_PROTECT) == ENOTSUP);
+}
+
+/* Waits on the pipe arg[0], named or not, until it is closed. */
+static void *named(void *arg)
+{
+	char c;
+	read(*(int *)arg, &c, 1);
+	return NULL;
+}
+
+/* Threads' names: this one's, and another's. */
+static void names(void)
+{
+	char name[16] = "", other[16] = "";
+	int p[2];
+	pthread_t t;
+
+	check("pthread_setname_np: this thread", pthread_setname_np(pthread_self(), "main-thread") == 0 &&
+	      prctl(PR_GET_NAME, (unsigned long)name) == 0 && strcmp(name, "main-thread") == 0);
+	check("prctl PR_SET_NAME: cut to 15 characters",
+	      prctl(PR_SET_NAME, (unsigned long)"a-name-longer-than-fifteen") == 0 &&
+	      pthread_getname_np(pthread_self(), name, sizeof(name)) == 0 &&
+	      strcmp(name, "a-name-longer-t") == 0);
+	check("pthread_setname_np: too long", pthread_setname_np(pthread_self(),
+	      "a-name-longer-than-fifteen") == ERANGE);
+	pipe(p);
+	pthread_create(&t, NULL, named, &p[0]);
+	check("pthread_setname_np: another thread", pthread_setname_np(t, "worker") == 0 &&
+	      pthread_getname_np(t, other, sizeof(other)) == 0 && strcmp(other, "worker") == 0 &&
+	      pthread_getname_np(pthread_self(), name, sizeof(name)) == 0 &&
+	      strcmp(name, "a-name-longer-t") == 0);
+	close(p[1]);
+	pthread_join(t, NULL);
+	close(p[0]);
+	pthread_setname_np(pthread_self(), "musltest");
 }
 
 /* Blocks reading the pipe arg[0]; with arg[1] set, cancellation disabled. */
@@ -1055,6 +1091,7 @@ int main(int argc, char **argv)
 	threads();
 	scheduling();
 	guard();
+	names();
 	cancellation();
 	processes();
 	timing();

@@ -187,13 +187,32 @@ long lx_setpgid(int pid, int pgid)
 }
 
 /*
- * prctl: what is so here already.  Nothing can trace a process or dump
- * its core (it is never "dumpable"), and no program gains privileges by
- * exec (there are no set-user-id programs).  The rest: EINVAL.
+ * Threads' names, the kernel's (thread_name), by tid: for musl's
+ * pthread_setname_np and pthread_getname_np, which on Linux write and
+ * read /proc/self/task/<tid>/comm.  0 or an errno, as they return.
+ */
+int __inix_thread_name(int tid, char *name, bool set)
+{
+	return -sys_thread_name(tid, name, set);
+}
+
+/*
+ * prctl: this thread's name (PR_SET_NAME cuts it to 15 characters, as
+ * Linux does), and what is so here already.  Nothing can trace a
+ * process or dump its core (it is never "dumpable"), and no program
+ * gains privileges by exec (there are no set-user-id programs).  The
+ * rest: EINVAL.
  */
 long lx_prctl(int option, unsigned long arg)
 {
+	char name[16];
+
 	switch (option) {
+	case PR_SET_NAME:
+		strlcpy(name, (const char *)arg, sizeof(name));
+		return sys_thread_name(0, name, true);
+	case PR_GET_NAME:
+		return sys_thread_name(0, (char *)arg, false);
 	case PR_SET_DUMPABLE:
 		return arg <= 1 ? 0 : -EINVAL;
 	case PR_GET_DUMPABLE:

@@ -266,6 +266,31 @@ long sys_clone(struct trap_frame *f)
 	return tid;
 }
 
+/*
+ * thread_name(tid, name, set): a thread of our own process (tid 0: this
+ * one) named, by a string of at most 15 characters (-ENAMETOOLONG), or
+ * its name copied out, 16 bytes with its NUL.  For pthread_setname_np
+ * and prctl's PR_SET_NAME, as on Linux; a new thread is "thread" until
+ * it is named.  (The process's name, ps's, stays its program's.)
+ */
+long sys_thread_name(struct trap_frame *f)
+{
+	uint32_t tid = frame_arg(f, 0);
+	struct thread *td = tid ? thread_lookup(tid) : curthread;
+	void *name = (void *)frame_arg(f, 1);
+	char buf[sizeof(td->td_name)];
+
+	if (!td || td->td_proc != curproc || td->td_state == TDS_ZOMBIE)
+		return -ESRCH;
+	if (!frame_arg(f, 2))
+		return copyout(td->td_name, name, sizeof(td->td_name));
+	int err = copyinstr(name, buf, sizeof(buf));
+	if (err)
+		return err;
+	strlcpy(td->td_name, buf, sizeof(td->td_name));
+	return 0;
+}
+
 long sys_thread_exit(struct trap_frame *f)
 {
 	thread_exit();

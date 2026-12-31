@@ -468,7 +468,7 @@ smaller device resources.  Chapter 12 shows how servers use badges.
 
 ## 11.9. System calls
 
-There are 92 system calls (`sys/sys/syscall.h`).  Each handler lives
+There are 95 system calls (`sys/sys/syscall.h`).  Each handler lives
 with what it works on, and `sys/sys/sysproto.h` says where.  Handlers
 get the trap frame, fetch their arguments with `frame_arg`, and copy
 user memory with `copyin` and `copyout`.  The return value is a result
@@ -477,7 +477,7 @@ or a negative errno.
 | Group | Calls |
 |---|---|
 | processes | `spawn` (and exec), `fork` (and vfork), `exit`, `wait`, `waitpid`, `proc_kill`, `proc_watch`, `proc_info`, `proc_info_in`, `getpid`, `getpgid`, `setpgid`, `getsid`, `setsid` |
-| threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `yield`, `sleep` |
+| threads | `thread_create`, `thread_exit`, `clone`, `set_tls`, `set_tid_address`, `thread_name`, `yield`, `sleep` |
 | memory | `vm_alloc`, `vm_free`, `vm_protect`, `vm_remap`, `vm_discard`, `vm_map_phys`, `vm_alloc_dma`, `memobj_create`, `memobj_size`, `memobj_resize`, `vm_map_obj`, `vm_map_copy`, `memobj_read`, `memobj_write`, `memobj_pages` |
 | handles | `handle_close`, `handle_dup`, `badge_released`, `handle_badge`, `proc_setns`, `proc_ns` |
 | IPC | `endpoint_create`, `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `ipc_notify`, `ipc_watch`, `ipc_cred`, `ipc_setcred` |
