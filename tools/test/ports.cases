@@ -618,7 +618,9 @@ $ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x c
 ! mouse_button 1
 ! mouse_button 0
 $ sleep 3
-@ gpu 400,500=242428 300,700=39393c
+# (The menu's body; its search entry; the lock button's icon, an xsi
+# one: x11-themes/xapp-symbolic-icons.)
+@ gpu 600,560=242428 300,700=39393c 42,693=ffffff
 # Ctrl-Alt-F1: the console's terminal, which draws; Ctrl-Alt-F5:
 # Cinnamon's again, which finds its input devices again (libinput's,
 # which Muffin looks into, through the one libudev), and draws.

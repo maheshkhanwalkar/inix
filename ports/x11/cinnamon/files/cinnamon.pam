@@ -1,0 +1,6 @@
+# cinnamon: the screen locker's (Cinnamon's internal screensaver), which
+# checks the password of the user it runs as (pam_inix(8)).
+auth      required  pam_inix.so
+account   required  pam_inix.so
+password  required  pam_inix.so
+session   required  pam_permit.so
