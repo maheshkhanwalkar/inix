@@ -3,6 +3,7 @@
 # screen locker), with its policies in /etc/pam.d.
 name=openpam
 version=20230627
+revision=2
 comment="Pluggable authentication modules (OpenPAM)"
 license=BSD-3-Clause
 www=https://www.openpam.org/
@@ -16,3 +17,23 @@ libraries=shared
 configure_env="ac_cv_func_fpurge=no"
 configure_args="--with-modules-dir=$PREFIX/lib/security --without-pam-unix --without-pamtest \
 	--without-su"
+
+# The policies of the ports' programs are in $PREFIX/etc/pam.d, not
+# /usr/local's (after the base system's, /etc/pam.d).  Modules are
+# looked for in the modules directory configured, which configure
+# defines as OPENPAM_MODULES_DIR but the list of places looks for as
+# OPENPAM_MODULES_DIRECTORY (else it is /usr/lib and /usr/local/lib).
+post_patch() {
+	sed -i -e "s|\"/usr/local/etc/|\"$PREFIX/etc/|" \
+		-e "s|OPENPAM_MODULES_DIRECTORY|OPENPAM_MODULES_DIR|" lib/libpam/openpam_constants.c
+	grep -q "\"$PREFIX/etc/pam.d/\"" lib/libpam/openpam_constants.c
+	! grep -q OPENPAM_MODULES_DIRECTORY lib/libpam/openpam_constants.c
+}
+
+# The policy "other" (files/other), as FreeBSD's: OpenPAM takes what a
+# service's policy leaves out (a facility without lines) from it, and
+# fails without it.  It refuses all.
+post_install() {
+	install -d "$stagedir$PREFIX/etc/pam.d"
+	install -m 644 "$portdir/files/other" "$stagedir$PREFIX/etc/pam.d/other"
+}
