@@ -292,16 +292,34 @@ static long vm_destroy(struct drm_req *r)
 	return 0;
 }
 
+/* A new context: its id, or -errno. */
+static long context_add(struct drm_req *r, uint32_t *ctx_id)
+{
+	long id = context_new(client_of(r));
+	if (id < 0)
+		return id;
+	*ctx_id = id;
+	return 0;
+}
+
+/*
+ * CONTEXT_CREATE's struct is CREATE_EXT's first half: nothing of the
+ * rest is there to look at.
+ */
 static long context_create(struct drm_req *r)
+{
+	struct drm_i915_gem_context_create *c = r->arg;
+	if (c->pad)
+		return -EINVAL;
+	return context_add(r, &c->ctx_id);
+}
+
+static long context_create_ext(struct drm_req *r)
 {
 	struct drm_i915_gem_context_create_ext *c = r->arg;
 	if (c->flags || c->extensions)
 		return -EINVAL;         /* (iris sets each with SETPARAM instead) */
-	long id = context_new(client_of(r));
-	if (id < 0)
-		return id;
-	c->ctx_id = id;
-	return 0;
+	return context_add(r, &c->ctx_id);
 }
 
 static long context_destroy(struct drm_req *r)
@@ -724,7 +742,7 @@ const struct drm_driver_ioctl i915_exec_ioctls[] = {
 	{ DRM_IOCTL_I915_GEM_VM_CREATE, vm_create, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_VM_DESTROY, vm_destroy, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_CONTEXT_CREATE, context_create, DRM_REQ_RENDER },
-	{ DRM_IOCTL_I915_GEM_CONTEXT_CREATE_EXT, context_create, DRM_REQ_RENDER },
+	{ DRM_IOCTL_I915_GEM_CONTEXT_CREATE_EXT, context_create_ext, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_CONTEXT_DESTROY, context_destroy, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_CONTEXT_GETPARAM, context_getparam, DRM_REQ_RENDER },
 	{ DRM_IOCTL_I915_GEM_CONTEXT_SETPARAM, context_setparam, DRM_REQ_RENDER },
