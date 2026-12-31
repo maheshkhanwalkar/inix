@@ -53,9 +53,9 @@ static uint64_t now_ns(void)
 static int checks(void)
 {
 	struct stat st;
-	check("the keyboard is Linux's input device 13:64, root's",
+	check("the keyboard is Linux's input device 13:64, root's (anyone's to describe)",
 	      stat(KBD, &st) == 0 && S_ISCHR(st.st_mode) && major(st.st_rdev) == 13 &&
-	      minor(st.st_rdev) == 64 && (st.st_mode & 0777) == 0600);
+	      minor(st.st_rdev) == 64 && (st.st_mode & 0777) == 0644);
 	int kbd = open(KBD, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	int mouse = open(MOUSE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	check("open both", kbd >= 0 && mouse >= 0);
@@ -207,9 +207,38 @@ static int watch(void)
 	return 0;
 }
 
+/*
+ * As a user: a device's file says what it is (as libudev asks, to tell
+ * libinput), and nothing of what it does, which is root's opens' alone.
+ */
+static int describe(void)
+{
+	unsigned long types[1] = { 0 }, keys[KEY_CNT / (8 * sizeof(long)) + 1] = { 0 };
+	struct input_event ev;
+	char name[64] = "";
+
+	int kbd = open(KBD, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	check("a user opens the keyboard's file, read-only", kbd >= 0);
+	check("but not to write", open(KBD, O_RDWR | O_CLOEXEC) < 0 && errno == EACCES);
+	if (kbd < 0)
+		return 1;
+	check("its name", ioctl(kbd, EVIOCGNAME(sizeof(name)), name) > 0 &&
+	      strcmp(name, "Inix keyboard") == 0);
+	check("what it has: keys", ioctl(kbd, EVIOCGBIT(0, sizeof(types)), types) >= 0 &&
+	      has(types, EV_KEY));
+	check("no events", read(kbd, &ev, sizeof(ev)) < 0 && errno == EACCES);
+	check("no keys down", ioctl(kbd, EVIOCGKEY(sizeof(keys)), keys) < 0 && errno == EACCES);
+	check("no grab", ioctl(kbd, EVIOCGRAB, 1) < 0 && errno == EACCES);
+	close(kbd);
+	printf("evdevtest: %d failed\n", failures);
+	return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "watch") == 0)
 		return watch();
+	if (argc > 1 && strcmp(argv[1], "describe") == 0)
+		return describe();
 	return checks();
 }

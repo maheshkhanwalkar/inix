@@ -33,9 +33,8 @@
  * links: an enumeration's match on an attribute finds nothing.  Nor is
  * there a hardware database (udev_hwdb).
  *
- * The input properties need the device open, which evdev lets root do
- * (its files are 0600): to anyone else an input device has ID_INPUT
- * alone.
+ * The input properties need the device open, which evdev lets anyone
+ * do to ask what it is (not to read its events).
  */
 #include <dirent.h>
 #include <errno.h>

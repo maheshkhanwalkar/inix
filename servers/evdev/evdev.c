@@ -22,7 +22,10 @@
  * it (EVIOCREVOKE) when the session's terminal goes from the screen, as
  * logind does.  A revoked file reads and polls as a device gone.
  *
- * The files are root's (0600): a session gets its from root's servers.
+ * The files are root's: a session gets its from root's servers.  Anyone
+ * may open one to see what the device is (its name, ids, and what it
+ * has: what Linux's /sys tells everyone, and libudev wants for it), but
+ * reads its events, or which keys are down, only from root's opens.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -78,6 +81,7 @@ struct client {
 	size_t reader_max;
 	clockid_t clock;                /* of the events' times */
 	bool revoked;
+	bool describes;                 /* not root's: what the device is, alone */
 	struct watchers watchers;
 };
 
@@ -212,7 +216,7 @@ static void push(struct client *c, uint64_t ns, uint16_t type, uint16_t code, in
 static void send(struct device *dev, uint64_t ns, uint16_t type, uint16_t code, int32_t value)
 {
 	for (struct client *c = clients; c; c = c->next) {
-		if (c->dev != dev || c->revoked || (dev->grab && dev->grab != c))
+		if (c->dev != dev || c->revoked || c->describes || (dev->grab && dev->grab != c))
 			continue;
 		push(c, ns, type, code, value);
 		if (type == EV_SYN) {
@@ -328,6 +332,18 @@ static void revoke(struct client *c)
 	server_wake(&c->watchers, ready(c));
 }
 
+/* Does request r say what the device is, and nothing of what it is doing? */
+static bool describing(uint32_t r)
+{
+	unsigned nr = _IOC_NR(r);
+	if (_IOC_DIR(r) == _IOC_READ &&
+	    (nr == _IOC_NR(EVIOCGNAME(0)) || nr == _IOC_NR(EVIOCGPHYS(0)) ||
+	     nr == _IOC_NR(EVIOCGUNIQ(0)) || nr == _IOC_NR(EVIOCGPROP(0)) ||
+	     (nr >= _IOC_NR(EVIOCGBIT(0, 0)) && nr < _IOC_NR(EVIOCGBIT(EV_CNT, 0)))))
+		return true;
+	return r == EVIOCGVERSION || r == EVIOCGID || r == EVIOCGREP || r == EVIOCGEFFECTS;
+}
+
 static long do_ioctl(struct client *c, struct ipc_msg *req, const void *buf,
 		     struct ipc_msg *reply)
 {
@@ -341,6 +357,8 @@ static long do_ioctl(struct client *c, struct ipc_msg *req, const void *buf,
 		return -ENOTTY;
 	if (c->revoked)
 		return -ENODEV;
+	if (c->describes && !describing(r))
+		return -EACCES;
 	if (size > sizeof(out) || ((_IOC_DIR(r) & _IOC_WRITE) && req->rlen < size))
 		return -EINVAL;
 	/* (The two given their int itself: the C library sends them as _IO('E', nr).) */
@@ -452,7 +470,7 @@ static long e_request(void *state, struct ipc_msg *req, void *buf, struct ipc_ms
 	case FILE_IOCTL:
 		return do_ioctl(c, req, buf, reply);
 	case FILE_READ:
-		return do_read(c, req, reply);
+		return c->describes ? -EACCES : do_read(c, req, reply);
 	case FILE_WRITE:
 		/* (Events written to a device: its LEDs, say.  Taken, and dropped.) */
 		if (c->revoked)
@@ -486,7 +504,7 @@ static int e_stat(struct fs_node *n, struct stat *st)
 	bool dir = n->index < 0;
 	*st = (struct stat){
 		.st_ino = n->ino,
-		.st_mode = dir ? S_IFDIR | 0755 : S_IFCHR | 0600,
+		.st_mode = dir ? S_IFDIR | 0755 : S_IFCHR | 0644,     /* (see the top) */
 		.st_nlink = dir ? 2 : 1,
 		.st_rdev = dir ? 0 : makedev(13, 64 + n->index),      /* (Linux's numbers) */
 	};
@@ -518,6 +536,7 @@ static int e_open(struct fs_node *n, int flags, const struct cred *cr, void **st
 		return -ENOMEM;
 	c->dev = &devices[n->index];
 	c->clock = CLOCK_REALTIME;      /* (Linux's, until EVIOCSCLOCKID) */
+	c->describes = !cred_is_root(cr);
 	c->next = clients;
 	clients = c;
 	*state = c;

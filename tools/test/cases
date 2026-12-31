@@ -92,6 +92,9 @@ $ ls /dev/input
 ^event0 +event1$
 $ /tests/evdevtest
 ^evdevtest: 0 failed$
+# To a user, a device's file says what the device is, and no more.
+$ sudo -u user /tests/evdevtest describe
+^evdevtest: 0 failed$
 
 == typing and the mouse (i8042), read from /dev/input (evdevtest watch) [amd64]
 # Keys by Linux's codes: e c h o, space, a b c, Enter (which ends it).

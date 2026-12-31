@@ -20,7 +20,11 @@ SYN_DROPPED: the program asks for the state again.
 Every file sees every event, whichever terminal is on the screen, as
 on Linux: giving a session's input to it alone, and revoking its files
 when its terminal goes from the screen, is for the program that opened
-them for it.  So the files are root's alone.
+them for it.  So the files are root's: anyone may open one, read-only,
+to ask what the device is and has (EVIOCGNAME, EVIOCGID, EVIOCGBIT,
+EVIOCGPROP, EVIOCGREP), as Linux's /sys tells anyone, but only a
+file root opened reads events, or says which keys are down
+(EACCES).
 The seat does not say which device an event came from: there is one
 file for all the keyboards and one for all the mice, and none for
 devices that give absolute positions (touchscreens, tablets).
