@@ -1,0 +1,12 @@
+# xapp-symbolic-icons (XSI): Linux Mint's symbolic icons, the xsi-*
+# names Cinnamon and XApp draw (the menu's lock and switch-user
+# buttons, the on-screen keyboard's, the applets'), which Adwaita does
+# not have; in hicolor, which every theme falls back on.
+name=xapp-symbolic-icons
+version=1.1.2
+comment="Symbolic icons for XApp and Cinnamon (xsi-*)"
+license=LGPL-3.0-only
+www=https://github.com/xapp-project/xapp-symbolic-icons
+distfiles="https://github.com/xapp-project/xapp-symbolic-icons/archive/refs/tags/$version.tar.gz#xapp-symbolic-icons-$version.tar.gz"
+style=meson
+run_depends="x11-themes/hicolor-icon-theme"

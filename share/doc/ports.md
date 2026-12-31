@@ -136,6 +136,7 @@ it never becomes part of the base tree.
 | `x11-themes/adwaita-icon-theme` | GNOME's icons and cursors (Adwaita), which GTK falls back on |
 | `x11-themes/gnome-backgrounds` | GNOME's wallpapers, Adwaita's (Cinnamon's background, and the login screen's) among them |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
+| `x11-themes/xapp-symbolic-icons` | Linux Mint's symbolic icons (`xsi-*`), which Cinnamon's menu, applets and lock screen draw |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |
 | `x11-toolkits/gtk4-layer-shell` | GTK 4 windows as Wayland layer surfaces, for Cinnamon's background daemon |
