@@ -312,12 +312,16 @@ static void add_dir(const char *path)
 		names[n++] = strdup(e->d_name);
 	}
 	closedir(d);
+	size_t len = strlen(path);
 	for (size_t i = 0; i < n; i++) {
-		char sub[PATH_MAX];
-		size_t len = strlen(path);
-		snprintf(sub, sizeof(sub), "%s%s%s", path, len && path[len - 1] == '/' ? "" : "/",
+		size_t size = len + strlen(names[i]) + 2;
+		char *sub = malloc(size);
+		if (!sub)
+			die(path, strerror(errno));
+		snprintf(sub, size, "%s%s%s", path, len && path[len - 1] == '/' ? "" : "/",
 			 names[i]);
 		add(sub);
+		free(sub);
 		free(names[i]);
 	}
 	free(names);
@@ -342,16 +346,21 @@ static void set_id(const char *opt, const char *s, bool is_group)
 		owner.set = true, owner.id = id;
 }
 
-static void add(const char *path)
+/*
+ * Write one file's header and data; true if it is a directory, to add
+ * what is in it.  Not inlined in add: its buffers (about 10 KiB) are not
+ * to stay on the stack while add recurses, for each directory deep.
+ */
+static __attribute__((noinline)) bool add_one(const char *path)
 {
 	struct stat st;
 	if (lstat(path, &st) < 0) {
 		warn_(path, strerror(errno));
-		return;
+		return false;
 	}
 	if (st.st_dev == arc_dev && st.st_ino == arc_ino && arc_ino) {
 		warn_(path, "is the archive; not dumped");
-		return;
+		return false;
 	}
 	/* The name as stored: no leading /, directories ending in /. */
 	const char *name = path;
@@ -383,7 +392,7 @@ static void add(const char *path)
 		ssize_t n = readlink(path, target, sizeof(target) - 1);
 		if (n < 0) {
 			warn_(path, strerror(errno));
-			return;
+			return false;
 		}
 		target[n] = '\0';
 	} else if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode)) {
@@ -394,13 +403,13 @@ static void add(const char *path)
 		h.typeflag = '6';
 	} else {
 		warn_(path, "a socket or such; not dumped");
-		return;
+		return false;
 	}
 
 	FILE *in = NULL;
 	if (h.typeflag == '0' && !(in = fopen(path, "rb"))) {
 		warn_(path, strerror(errno));
-		return;
+		return false;
 	}
 	bool long_name = !split_name(&h, stored), long_link = strlen(target) > 100;
 	if (long_name || long_link) {
@@ -457,7 +466,12 @@ static void add(const char *path)
 		if (in)
 			fclose(in);
 	}
-	if (S_ISDIR(st.st_mode))
+	return S_ISDIR(st.st_mode);
+}
+
+static void add(const char *path)
+{
+	if (add_one(path))
 		add_dir(path);
 }
 
