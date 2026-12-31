@@ -5,6 +5,7 @@
 # (libinput list-devices, libinput debug-events, as root).
 name=libinput
 version=1.33.1
+revision=2
 comment="Input device handling for Wayland compositors"
 license=MIT
 www=https://www.freedesktop.org/wiki/Software/libinput/

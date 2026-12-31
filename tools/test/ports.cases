@@ -571,9 +571,9 @@ $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 # its panel in JavaScript (cjs), which joins the session over XSMP; then
 # the settings daemons (x11/cinnamon-settings-daemon), UPower's client
 # among them.  The panel lies along the screen's foot; a click on the
-# menu's button, in its corner, opens the menu.  Logging out (what
-# cinnamon-session-quit asks for, without asking) ends them, and
-# logind's session.
+# menu's button, in its corner, opens the menu; it goes on across a
+# change of terminal (below).  Logging out (what cinnamon-session-quit
+# asks for, without asking) ends them, and logind's session.
 $ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind & /local/libexec/upowerd &
 $ sleep 2; logind-run dbus-run-session sh -c 'echo $DBUS_SESSION_BUS_ADDRESS > /tmp/cin.bus; exec cinnamon-session-cinnamon --wayland' > /tmp/cin.log 2>&1 &
 $ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x csd-$d > /dev/null && echo csd-$d; done; grep -e CRITICAL -e 'Error importing' /tmp/cin.log
@@ -590,6 +590,16 @@ $ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x c
 ! mouse_button 0
 $ sleep 3
 @ gpu 400,500=242428 300,700=39393c
+# Ctrl-Alt-F1: the console's terminal, which draws; Ctrl-Alt-F5:
+# Cinnamon's again, which finds its input devices again (libinput's,
+# which Muffin looks into, through the one libudev), and draws.
+! sendkey ctrl-alt-f1
+$ sleep 2; printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+! sendkey ctrl-alt-f5
+$ sleep 5; pgrep -x cinnamon > /dev/null && echo running
+^running$
+@ gpu 500,750=1a1a1f
 $ DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/cin.bus) gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager --method org.gnome.SessionManager.Logout 1; wait %3; sleep 2; ls /var/run/systemd/sessions | wc -l; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x cinnamon > /dev/null || pgrep -x csd-power > /dev/null || break; sleep 1; done; pgrep -x cinnamon || pgrep -x csd-power || echo gone
 ^\s*0\s*$
 ^gone$

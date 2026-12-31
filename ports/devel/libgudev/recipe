@@ -3,6 +3,7 @@
 # input devices with it, over Inix's libudev.
 name=libgudev
 version=238
+revision=1
 comment="GObject bindings for libudev"
 license=LGPL-2.1-or-later
 www=https://gitlab.gnome.org/GNOME/libgudev

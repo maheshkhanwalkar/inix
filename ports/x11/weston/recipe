@@ -5,6 +5,7 @@
 # terminal: weston (see weston(1), weston-drm(7)).
 name=weston
 version=16.0.2
+revision=1
 comment="Wayland's reference compositor"
 license=MIT
 www=https://wayland.pages.freedesktop.org/weston/
