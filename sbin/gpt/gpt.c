@@ -15,8 +15,9 @@
  * Types are efi, linux, msdata (FAT and NTFS) and swap, or a GUID.
  * Sizes and starts are sectors, or bytes with K, M or G.
  *
- * Disk drivers read the partitions when they find the disk, so a new
- * table is seen the next time the system starts.
+ * After a change the disk reads its partitions again (BLK_RESCAN), and
+ * they are there as blk/<disk>p1, ...; unless something on it is in use
+ * (mounted), when that waits for the next start.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -28,8 +29,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/random.h>
 #include <sys/stat.h>
+#include <inix/server.h>
+#include <sys/random.h>
 
 #define NENTRIES   128
 #define ENTRY_SIZE 128
@@ -173,6 +175,23 @@ static void write_at(uint64_t lba, const void *buf, size_t n)
 	if (pwrite(fd, buf, n, lba * ss) != (ssize_t)n)
 		die("%s: writing sector %llu: %s", device, (unsigned long long)lba,
 		    errno ? strerror(errno) : "short write");
+}
+
+/*
+ * After a change: the disk reads its partitions again, if nothing on it
+ * is in use (else it does when it is next found, at a restart).
+ */
+static void rescan(void)
+{
+	struct stat st;
+	if (fstat(fd, &st) < 0 || !S_ISBLK(st.st_mode))
+		return;
+	int r = blk_rescan_fd(fd);
+	if (r == -EBUSY)
+		fprintf(stderr, "gpt: %s is in use: its partitions change at the next restart\n",
+			device);
+	else if (r < 0 && r != -ENOTTY)
+		fprintf(stderr, "gpt: %s: reading its partitions again: %s\n", device, strerror(-r));
 }
 
 static void open_device(bool write)
@@ -455,5 +474,7 @@ int main(int argc, char **argv)
 	} else {
 		usage();
 	}
+	if (strcmp(cmd, "show"))
+		rescan();
 	return 0;
 }

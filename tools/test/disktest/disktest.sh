@@ -247,7 +247,24 @@ mount -r -t msdosfs blk/${disk}p1 /mnt && {
 check 'FAT mount -u: clean after' "$part: clean|0" "$(last fsck.fat -p $part)"
 check 'mount -u: not a mount' 1 "$(status mount -u /mnt)"
 
-# ext4 (last: the test disk is left with it, for e2fsck on the host):
+# gpt on the disk itself: it reads its partitions again at once, new
+# ones named, one gone failing (and left out by lsblk).
+parts() {
+	lsblk | grep "^${disk}p" | tr -s ' ' | cut -d' ' -f1,2 | tr '\n' '|'
+}
+gpt create -f /srv/blk/$disk
+gpt add -t efi -s 8M /srv/blk/$disk > /dev/null
+gpt add /srv/blk/$disk > /dev/null
+check 'gpt: partitions read again' "${disk}p1 8|${disk}p2 25|" "$(parts)"
+check 'gpt: a new partition' 0 "$(status mkfs.ext2 -q -F /srv/blk/${disk}p2)"
+gpt remove -i 2 /srv/blk/$disk
+check 'gpt: a partition gone' "${disk}p1 8|" "$(parts)"
+check 'gpt: its name fails' 1 "$(status dd if=/srv/blk/${disk}p2 of=/dev/null count=1)"
+gpt create -f /srv/blk/$disk
+gpt add /srv/blk/$disk > /dev/null
+check 'gpt: one again' "${disk}p1 33|" "$(parts)"
+
+# ext4:
 # made, used, and checked; files in extents; then a crash, after which
 # what was synced is kept.
 mkfs.ext2 -q -F -t ext4 $part

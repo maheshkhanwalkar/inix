@@ -6,9 +6,9 @@
 .args show|create|add|remove file
 gpt works on the partition table of a disk (/srv/blk/sd0, see
 lsblk(1)) or a disk image file.  Each change writes both copies of the
-table, and a protective MBR.  Disk drivers read the partitions when
-they find a disk, so changes to a disk in use are seen after a
-restart.
+table, and a protective MBR; then the disk reads its partitions again,
+and they are there (lsblk) to make file systems on.  On a disk in use
+(something on it mounted), the change is seen after a restart.
 .opt show
 List the partitions: index, start, end and size in sectors, type and
 label.

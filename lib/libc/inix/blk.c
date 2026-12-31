@@ -24,6 +24,16 @@ int blk_claim(int handle)
 	return m.tag & IPC_TAG_HANDLE ? (int)m.w[3] : -EIO;
 }
 
+int blk_rescan_fd(int fd)
+{
+	int h = fd_handle(fd);
+	if (h < 0)
+		return -ENOTTY;
+	struct ipc_msg m = { .tag = BLK_RESCAN };
+	long r = ipc_rpc(h, &m);
+	return r == -EINVAL || r == -ENOSYS || r == -EBADF ? -ENOTTY : r;
+}
+
 int blk_claim_fd(int fd)
 {
 	int h = fd_handle(fd), flags = fcntl(fd, F_GETFL);

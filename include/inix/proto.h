@@ -480,6 +480,8 @@ struct io_dirent {
 				   claimed already.  Until the handle's last copy is
 				   closed, other claims of it or of what overlaps it
 				   fail, and so do writes through other handles */
+#define BLK_RESCAN      0x0405  /* a whole disk's: read its partition table again
+				   (root's; -EBUSY while anything on it is claimed) */
 
 /* Pipes (the pipe server). */
 #define PIPE_CREATE     0x0600  /* -> w3: read end handle, w1: pipe id */

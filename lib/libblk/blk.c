@@ -22,6 +22,15 @@
  * claimed again, nor written through any other handle: so a file
  * system is never mounted twice, and never written under a server's
  * feet.  Reading is always allowed.
+ *
+ * A disk's partition table is read when the driver adds it, and again
+ * when asked (BLK_RESCAN, as gpt does after changing it), so long as
+ * nothing on the disk is claimed: a partition still there keeps its
+ * name, and takes its new place and size; a new one gets a name (and
+ * its blk/boot one); one gone is left with no sectors, and its name
+ * fails every request (the name service keeps names while their server
+ * lives), so lsblk leaves it out.  A read-only mount does not claim its
+ * device, so it is not stopped: its partition moves under it.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -40,7 +49,7 @@
 
 struct blkdev {
 	struct blk_disk *disk;
-	uint64_t start, count;          /* sectors */
+	uint64_t start, count;          /* sectors (count 0: a partition gone) */
 	char name[20];
 	char alias[20];                 /* (the boot disk's) */
 	char desc[64];
@@ -51,22 +60,47 @@ static int ndevices;
 
 /* Claims: the device each is of (-1: free). */
 static int claims[MAX_CLAIMS];
-static int blk_ep;
 
 /* A write's data, while the disk's buffer is read into for a partial sector. */
 static uint8_t write_data[BLK_BUF_SIZE];
 
-static void add_device(struct blk_disk *d, uint64_t start, uint64_t count, const char *name,
-		       const char *desc)
+static int blk_ep = -1;
+
+/* Its names in the name service, once we serve (blk_serve registers the first ones). */
+static void register_device(int i)
+{
+	const char *names[] = { devices[i].name, devices[i].alias };
+	for (int j = 0; j < 2 && names[j][0]; j++) {
+		char name[32];
+		snprintf(name, sizeof(name), "blk/%s", names[j]);
+		int h = sys_handle_dup(blk_ep, i + 2);
+		if (h >= 0) {
+			ns_register(name, h);
+			sys_handle_close(h);
+		}
+	}
+}
+
+static struct blkdev *add_device(struct blk_disk *d, uint64_t start, uint64_t count,
+				 const char *name, const char *desc)
 {
 	if (ndevices == MAX_DEVICES)
-		return;
+		return NULL;
 	struct blkdev *b = &devices[ndevices++];
 	b->disk = d;
 	b->start = start;
 	b->count = count;
 	snprintf(b->name, sizeof(b->name), "%s", name);
 	snprintf(b->desc, sizeof(b->desc), "%s", desc);
+	return b;
+}
+
+static struct blkdev *find_device(struct blk_disk *d, const char *name)
+{
+	for (int i = 0; i < ndevices; i++)
+		if (devices[i].disk == d && !strcmp(devices[i].name, name))
+			return &devices[i];
+	return NULL;
 }
 
 /* The boot partition's GUID, from the kernel, or zero. */
@@ -91,29 +125,62 @@ static int read_sector(void *ctx, uint64_t lba, void *buf)
 	return 0;
 }
 
-int blk_add_disk(struct blk_disk *d, const char *name)
+/*
+ * Read disk b's partition table into the devices: those of its
+ * partitions there already updated, new ones added (named, once we
+ * serve), those gone left with no sectors.  Returns how many there
+ * are, and whether the one the loader came from is among them.
+ */
+static int scan_parts(struct blkdev *disk, bool *boot)
 {
+	static const uint8_t zero[16];
+	struct blk_disk *d = disk->disk;
 	struct partition parts[MAX_PARTS];
+	bool seen[MAX_DEVICES] = { false };
 	char pname[24];
 
+	*boot = false;
+	int n = part_scan(read_sector, d, d->sector_size, parts, MAX_PARTS);
+	for (int i = 0; i < n; i++) {
+		if (parts[i].start + parts[i].count > d->sectors)
+			continue;                       /* beyond the disk */
+		snprintf(pname, sizeof(pname), "%sp%d", disk->name, i + 1);
+		struct blkdev *b = find_device(d, pname);
+		if (b) {
+			b->start = parts[i].start;
+			b->count = parts[i].count;
+			snprintf(b->desc, sizeof(b->desc), "%s", parts[i].type);
+		} else if ((b = add_device(d, parts[i].start, parts[i].count, pname,
+					   parts[i].type))) {
+			if (disk->alias[0])
+				snprintf(b->alias, sizeof(b->alias), "%sp%d", disk->alias, i + 1);
+			if (blk_ep >= 0)
+				register_device(b - devices);
+		}
+		if (b)
+			seen[b - devices] = true;
+		if (memcmp(boot_part(), zero, 16) && !memcmp(parts[i].guid, boot_part(), 16))
+			*boot = true;
+	}
+	for (int i = 0; i < ndevices; i++)
+		if (devices[i].disk == d && &devices[i] != disk && !seen[i])
+			devices[i].count = 0;
+	return n;
+}
+
+int blk_add_disk(struct blk_disk *d, const char *name)
+{
 	if (d->sector_size < 512 || d->sector_size > BLK_BUF_SIZE)
 		return -EINVAL;
 	if (!d->max_sectors || d->max_sectors > BLK_BUF_SIZE / d->sector_size)
 		d->max_sectors = BLK_BUF_SIZE / d->sector_size;
 	int first = ndevices;
-	add_device(d, 0, d->sectors, name, d->desc);
+	struct blkdev *disk = add_device(d, 0, d->sectors, name, d->desc);
+	if (!disk)
+		return -ENOSPC;
 
-	static const uint8_t zero[16];
-	bool boot = false;
-	int n = part_scan(read_sector, d, d->sector_size, parts, MAX_PARTS);
-	for (int i = 0; i < n; i++) {
-		if (parts[i].start + parts[i].count > d->sectors)
-			continue;                       /* beyond the disk */
-		snprintf(pname, sizeof(pname), "%sp%d", name, i + 1);
-		add_device(d, parts[i].start, parts[i].count, pname, parts[i].type);
-		if (memcmp(boot_part(), zero, 16) && !memcmp(parts[i].guid, boot_part(), 16))
-			boot = true;
-	}
+	bool boot;
+	int n = scan_parts(disk, &boot);
 	/* The first boot disk found keeps the names. */
 	static bool have_boot;
 	if (boot && !have_boot) {
@@ -263,6 +330,8 @@ static long blk_request(struct blkdev *b, int mine, const struct ipc_msg *req, c
 	uint64_t lba = req->w[0], count = req->w[1];
 	unsigned label = IPC_LABEL(req->tag);
 
+	if (b->count == 0 && label != FILE_CLOSE)
+		return -ENXIO;                  /* (a partition gone) */
 	if ((label == BLK_WRITE || label == FILE_WRITE) && claimed(b - devices, mine))
 		return -EBUSY;
 	switch (label) {
@@ -301,6 +370,15 @@ static long blk_request(struct blkdev *b, int mine, const struct ipc_msg *req, c
 		return file_stat(b, m);
 	case BLK_CLAIM:
 		return claim(b - devices, m);
+	case BLK_RESCAN: {
+		bool boot;
+		if (b->start != 0 || b->count != d->sectors)
+			return -EINVAL;         /* (a partition) */
+		if (claimed(b - devices, -1))
+			return -EBUSY;
+		int n = scan_parts(b, &boot);
+		return n < 0 ? n : 0;
+	}
 	case FILE_CLOSE:
 		return 0;
 	case FILE_IOCTL:
@@ -345,18 +423,8 @@ int blk_serve(int ep, void *rbuf)
 	blk_ep = ep;
 	for (int c = 0; c < MAX_CLAIMS; c++)
 		claims[c] = -1;
-	for (int i = 0; i < ndevices; i++) {
-		const char *names[] = { devices[i].name, devices[i].alias };
-		for (int j = 0; j < 2 && names[j][0]; j++) {
-			char name[32];
-			snprintf(name, sizeof(name), "blk/%s", names[j]);
-			int h = sys_handle_dup(ep, i + 2);
-			if (h >= 0) {
-				ns_register(name, h);
-				sys_handle_close(h);
-			}
-		}
-	}
+	for (int i = 0; i < ndevices; i++)
+		register_device(i);
 	if (server_announce(ep) < 0)
 		return -EIO;
 	server_run(ep, rbuf, BLK_BUF_SIZE, request);

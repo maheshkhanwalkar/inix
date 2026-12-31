@@ -47,6 +47,13 @@ int blk_claim(int handle);
 int blk_claim_fd(int fd);
 
 /*
+ * Have the disk open as fd read its partition table again (BLK_RESCAN),
+ * as after changing it: 0, -EBUSY while anything on it is claimed, or
+ * -ENOTTY if fd is not a whole disk's.
+ */
+int blk_rescan_fd(int fd);
+
+/*
  * The file system on a block device ("blk/sd0p1", or "/srv/blk/sd0p1"),
  * from its superblock: its type, as mount and fsck name it (ext2fs,
  * msdosfs), its label and its id (UUID: ext2's 8-4-4-4-12, FAT's
