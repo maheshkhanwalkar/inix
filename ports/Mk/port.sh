@@ -559,7 +559,29 @@ phase_stage() {
 			fi
 		done
 	done
+	own_copies
 	mark stage
+}
+
+# The base system's shared libraries (/lib: libudev, libseat) are one
+# copy on the machine, which every program and library uses, and whose
+# structures only it lays out.  A port with a copy of its own (from a
+# static archive, or vendored: a bundled libudev) would hand them to
+# another copy, or interpose its own on the rest: a stop, then.  (But
+# devel/sysroot's are those very libraries, for building on Inix: they
+# are linked with, but what runs is /lib's, where the dynamic linker
+# looks.)
+own_copies() {
+	[ "$origin" = devel/sysroot ] && return 0
+	command -v "$NM" > /dev/null 2>&1 || return 0
+	find "$stagedir$PREFIX" -type f \( -name '*.so*' -o -path '*/bin/*' -o -path '*/sbin/*' \
+	    -o -path '*/libexec/*' \) | while read -r f; do
+		[ "$(dd if="$f" bs=1 skip=1 count=3 2>/dev/null)" = ELF ] || continue
+		if $NM "$f" 2>/dev/null | grep -q ' [TtDd] \(udev_new\|libseat_open_seat\)$'; then
+			die "$origin: ${f#"$stagedir"} has a libudev or libseat of its own" \
+			    "(link the base system's: -ludev, -lseat)"
+		fi
+	done || exit 1
 }
 
 # Something in the port's directory newer than the file?
