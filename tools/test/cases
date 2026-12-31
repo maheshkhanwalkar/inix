@@ -1217,19 +1217,21 @@ $ crontab -l; echo '* * * * * echo $(whoami) too; exit 3' | crontab -; crontab -
 $ exit
 # The clock an hour forward until cron has run a minute there (the next
 # minute: within 75 s), then back: jobs that run every minute go on.
-$ ntpdate -b 10.0.2.2:12301 > /dev/null; for i in $(seq 15); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
+# (Counted from here: root's may have run once already, if a minute
+# began since it was installed.)
+$ n=$(grep -c 'ran as' /var/log/cron); ntpdate -b 10.0.2.2:12301 > /dev/null; for i in $(seq 15); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
 ^waited$
 $ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
 ^waited$
 $ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; echo waited
 ^waited$
-$ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; ntpdate -b 10.0.2.2:12300 > /dev/null; sleep 2; grep -c 'ran as' /var/log/cron
+$ for i in $(seq 25); do grep -q 'too$' /var/log/cron && break; sleep 1; done; ntpdate -b 10.0.2.2:12300 > /dev/null; sleep 2; echo $(($(grep -c 'ran as' /var/log/cron) - n))
 ^1$
-$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; echo waited
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge $((n + 2)) ] && break; sleep 1; done; echo waited
 ^waited$
-$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; echo waited
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge $((n + 2)) ] && break; sleep 1; done; echo waited
 ^waited$
-$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge 2 ] && break; sleep 1; done; sleep 2; grep -o '(root).*' /var/log/cron
+$ for i in $(seq 25); do [ $(grep -c 'ran as' /var/log/cron) -ge $((n + 2)) ] && break; sleep 1; done; sleep 2; grep -o '(root).*' /var/log/cron
 ^\(root\) CMD \(echo \$MSG
 ^\(root\) ran as root in /root$
 ^\(root\) to stderr$
