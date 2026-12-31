@@ -10,6 +10,7 @@
 .Nm logind-run
 .Op Fl t Ar type
 .Op Fl d Ar desktop
+.Op Fl u Ar user
 .Ar program
 .Op Ar argument ...
 .Sh DESCRIPTION
@@ -37,11 +38,26 @@ free from 5, which is shown.
 The program is given the session's environment
 .Pq Ev XDG_SESSION_ID , XDG_SESSION_TYPE , XDG_SEAT , XDG_VTNR , XDG_RUNTIME_DIR ;
 the session ends when it, and everything it started, have exited.
+With
+.Fl u
+the session is
+.Ar user Ns 's ,
+and the program runs as them, as
+.Xr login 1
+starts a shell, in their home directory.
 .Pp
 A session's compositor takes control of it, and is given its devices:
 the graphics cards, of which it is the master, and the input devices.
 When another terminal is shown they are taken from it, and given back
 when its terminal is shown again, as Linux's logind does.
+A compositor run as the session's user, which the seat makes no
+session for, has them through logind:
+.Pa libseat-logind.so.1
+is libseat's backend for it, loaded for a user with
+.Ev XDG_SESSION_ID .
+.Pp
+.Xr pam_logind 8
+makes a login's session, for a login screen.
 .Pp
 What sd-login (the port's
 .Lb libsystemd )
@@ -61,4 +77,5 @@ The users' runtime directories are in
 .Ed
 .Sh SEE ALSO
 .Xr dbus-daemon 1 ,
+.Xr pam_logind 8 ,
 .Xr seat 8

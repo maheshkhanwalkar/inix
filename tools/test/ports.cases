@@ -566,6 +566,31 @@ $ kill %1; pkill -x dbus-daemon; wait; while pgrep -x dbus-daemon > /dev/null; d
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
+== Weston as a user, in a session of logind's (sysutils/logind) (180 s) [gl]
+# logind-run -u makes the session the user's, and runs Weston as them.
+# The seat makes sessions for root alone, so libseat has the session's
+# from logind (libseat-logind.so.1): the GPU's and the input's files,
+# opened by logind for it.  A client of the session draws; Ctrl-Alt-F1
+# and F5 go to the console and back, the client still drawing.  When
+# Weston goes, so does the session, and the console is shown again.
+$ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind &
+$ sleep 2; logind-run -u user sh -c 'id -un; weston --backend=drm --shell=kiosk & sleep 10; exec env WAYLAND_DISPLAY=wayland-1 weston-simple-shm' > /tmp/wu.log 2>&1 &
+$ sleep 14; grep -e '^user$' -e "logind's session" /tmp/wu.log
+^user$
+^.*logind's session /org/freedesktop/login1/session/c1$
+@ gpu 10,10=ffffff
+! sendkey ctrl-alt-f1
+$ sleep 1; printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+! sendkey ctrl-alt-f5
+$ sleep 2
+@ gpu 10,10=ffffff
+$ pkill -x weston; wait %2; sleep 2; ls /var/run/systemd/sessions | wc -l
+^\s*0\s*$
+$ kill %1; pkill -x dbus-daemon; wait; while pgrep -x dbus-daemon > /dev/null; do sleep 1; done; rm -f /var/run/dbus/pid /tmp/wu.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
 == Cinnamon (x11/cinnamon): its session, panel and menu (300 s) [gl]
 # cinnamon-session (x11/cinnamon-session) starts Cinnamon, Muffin with
 # its panel in JavaScript (cjs), which joins the session over XSMP; then

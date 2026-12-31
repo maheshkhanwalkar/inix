@@ -16,8 +16,15 @@
  * descriptors.  When another terminal is shown, libseat takes the seat
  * (the cards' master dropped, the input files revoked) and the
  * controller is told as Linux's logind tells it: PauseDevice for each
- * device, and the session's Active false.  When its terminal comes
- * back: ResumeDevice (the input devices opened again) and Active.
+ * device ("force"), and the session's Active false.  When its terminal
+ * comes back: ResumeDevice (the input devices opened again) and Active.
+ *
+ * A controller that answers a pause, as libseat's compositors do (our
+ * org.inix.login1.Session's AnswerPauses), is told of the cards first
+ * ("pause"), and the seat goes when it has answered them all
+ * (PauseDeviceComplete), or a second has gone by: so it never draws
+ * without the master, thinking the seat is its.  (Linux's logind takes
+ * the master first; Muffin, which never answers, copes.)
  *
  * What sd-login (the port's libsystemd) reads is kept in files, as
  * systemd keeps them, in /var/run/systemd: sessions/<id>, users/<uid>
@@ -51,6 +58,7 @@
 #define MAX_DEVICES     32
 #define FIRST_TERMINAL  5               /* (the console has 1 to 4) */
 #define LAST_TERMINAL   12
+#define PAUSE_MS        1000            /* the longest a controller's answer is waited for */
 
 static const char introspection[] =
 	"<node>"
@@ -120,6 +128,9 @@ static const char introspection[] =
 	"  <property name='State' type='s' access='read'/>"
 	"  <property name='IdleHint' type='b' access='read'/>"
 	" </interface>"
+	" <interface name='org.inix.login1.Session'>"
+	"  <method name='AnswerPauses'><arg type='b' direction='in'/></method>"
+	" </interface>"
 	"</node>";
 
 /* A device a session's controller took. */
@@ -129,6 +140,7 @@ struct device {
 	char path[64];
 	int id;                         /* libseat's, -1: not open (while the seat is away) */
 	int fd;                         /* ours: the controller has a copy */
+	bool pausing;                   /* told "pause": its answer awaited */
 };
 
 struct session {
@@ -142,13 +154,16 @@ struct session {
 	int vtnr;                       /* 0: none (not graphical) */
 	int fifo;                       /* our end of the pipe: its hangup ends the session */
 	guint fifo_watch;
-	guint object;                   /* its registration */
+	guint object, inix_object;      /* its registrations: logind's interface, ours */
 	bool idle;
 	struct libseat *seat;           /* (graphical sessions') */
 	guint seat_watch;
 	bool active;                    /* its terminal is shown: it has the seat */
 	char *controller;               /* the unique bus name of its controller, or NULL */
 	guint controller_watch;
+	bool answers;                   /* it answers a pause (AnswerPauses) */
+	bool cards_paused;              /* the seat going: its cards were "pause"d */
+	guint pause_timer;              /* waiting for its answers */
 	struct device devices[MAX_DEVICES];
 };
 
@@ -347,6 +362,11 @@ static void enable_seat(struct libseat *seat, void *data)
 {
 	struct session *s = data;
 	(void)seat;
+	if (s->pause_timer) {
+		/* (Back before the seat went: the cards were paused, and resume.) */
+		g_source_remove(s->pause_timer);
+		s->pause_timer = 0;
+	}
 	for (int i = 0; i < MAX_DEVICES; i++) {
 		struct device *d = &s->devices[i];
 		if (!d->used)
@@ -378,25 +398,64 @@ static void enable_seat(struct libseat *seat, void *data)
 	set_active(s, true);
 }
 
-/* Another terminal is shown: libseat has taken the cards' master and revoked the input. */
-static void disable_seat(struct libseat *seat, void *data)
+/*
+ * The seat goes, the controller having answered for the cards (or not
+ * in time, or not asked): libseat takes the cards' master and revokes
+ * the input, and the controller is told of the rest.
+ */
+static void seat_gone(struct session *s)
 {
-	struct session *s = data;
+	if (s->pause_timer)
+		g_source_remove(s->pause_timer);
+	s->pause_timer = 0;
+	libseat_disable_seat(s->seat);
 	for (int i = 0; i < MAX_DEVICES; i++) {
 		struct device *d = &s->devices[i];
 		if (!d->used)
 			continue;
+		d->pausing = false;
 		if (d->major != 226 && d->id >= 0) {
 			/* (Revoked: its file reads nothing more.  A new one on the way back.) */
 			libseat_close_device(s->seat, d->id);
 			d->id = -1;
 		}
-		if (s->controller)
+		if (s->controller && !(d->major == 226 && s->cards_paused))
 			emit(s->path, "org.freedesktop.login1.Session", "PauseDevice",
 			     g_variant_new("(uus)", d->major, d->minor, "force"));
 	}
-	libseat_disable_seat(seat);
 	set_active(s, false);
+}
+
+static gboolean pause_late(void *data)
+{
+	struct session *s = data;
+	s->pause_timer = 0;
+	g_message("session %s: its controller did not answer the pause in time", s->id);
+	seat_gone(s);
+	return G_SOURCE_REMOVE;
+}
+
+/*
+ * Another terminal is shown: the seat goes, once a controller that
+ * answers pauses is done with the cards.
+ */
+static void disable_seat(struct libseat *seat, void *data)
+{
+	struct session *s = data;
+	(void)seat;
+	s->cards_paused = false;
+	for (int i = 0; i < MAX_DEVICES && s->controller && s->answers; i++) {
+		struct device *d = &s->devices[i];
+		if (d->used && d->major == 226 && d->id >= 0) {
+			emit(s->path, "org.freedesktop.login1.Session", "PauseDevice",
+			     g_variant_new("(uus)", d->major, d->minor, "pause"));
+			d->pausing = s->cards_paused = true;
+		}
+	}
+	if (s->cards_paused)
+		s->pause_timer = g_timeout_add(PAUSE_MS, pause_late, s);
+	else
+		seat_gone(s);
 }
 
 static const struct libseat_seat_listener seat_listener = { enable_seat, disable_seat };
@@ -441,6 +500,9 @@ static int seat_open(struct session *s, int want)
 
 static void release_control(struct session *s)
 {
+	if (s->pause_timer)
+		seat_gone(s);           /* (no answer is coming) */
+	s->answers = false;
 	for (int i = 0; i < MAX_DEVICES; i++)
 		if (s->devices[i].used)
 			device_close(s, &s->devices[i]);
@@ -534,6 +596,13 @@ static void session_method(GDBusConnection *c, const char *sender, const char *p
 		g_dbus_method_invocation_return_value(inv, NULL);
 		return;
 	}
+	if (strcmp(method, "AnswerPauses") == 0) {
+		gboolean answers;
+		g_variant_get(args, "(b)", &answers);
+		s->answers = answers;
+		g_dbus_method_invocation_return_value(inv, NULL);
+		return;
+	}
 	guint32 major, minor;
 	g_variant_get(args, "(uu)", &major, &minor);
 	struct device *d = NULL, *free_one = NULL;
@@ -585,9 +654,17 @@ static void session_method(GDBusConnection *c, const char *sender, const char *p
 				"device %u:%u not taken", major, minor);
 			return;
 		}
+		g_dbus_method_invocation_return_value(inv, NULL);
 		if (method[0] == 'R')
 			device_close(s, d);
-		g_dbus_method_invocation_return_value(inv, NULL);
+		else
+			d->pausing = false;
+		/* (The seat goes when every card paused has been answered for, or let go.) */
+		bool more = false;
+		for (int i = 0; i < MAX_DEVICES; i++)
+			more |= s->devices[i].used && s->devices[i].pausing;
+		if (!more && s->pause_timer)
+			seat_gone(s);
 		return;
 	}
 	g_dbus_method_invocation_return_error(inv, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
@@ -664,6 +741,8 @@ static void session_end(struct session *s)
 		libseat_close_seat(s->seat);
 	if (s->object)
 		g_dbus_connection_unregister_object(bus, s->object);
+	if (s->inix_object)
+		g_dbus_connection_unregister_object(bus, s->inix_object);
 	snprintf(path, sizeof(path), STATE_DIR "/sessions/%s", s->id);
 	unlink(path);
 	emit(ROOT_PATH, "org.freedesktop.login1.Manager", "SessionRemoved",
@@ -755,6 +834,9 @@ static void create_session(const char *sender, GVariant *args, GDBusMethodInvoca
 	s->fifo_watch = g_unix_fd_add(p[0], G_IO_HUP | G_IO_ERR, session_hangup, s);
 	s->object = g_dbus_connection_register_object(bus, s->path,
 		g_dbus_node_info_lookup_interface(info, "org.freedesktop.login1.Session"),
+		&session_vtable, s, NULL, NULL);
+	s->inix_object = g_dbus_connection_register_object(bus, s->path,
+		g_dbus_node_info_lookup_interface(info, "org.inix.login1.Session"),
 		&session_vtable, s, NULL, NULL);
 
 	char run[64];

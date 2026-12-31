@@ -1,0 +1,45 @@
+.Dd December 31, 2026
+.Dt PAM_LOGIND 8
+.Os Inix
+.Sh NAME
+.Nm pam_logind
+.Nd a login's session of logind's, for PAM
+.Sh SYNOPSIS
+.Op Ar service
+.Li session
+.Ar control-flag
+.Pa pam_logind.so
+.Op Cm type Ns = Ns Ar type
+.Sh DESCRIPTION
+The
+.Nm
+module makes a login's session, as Linux's pam_systemd does: when a
+program that logs users in through PAM (a login screen) opens one,
+.Xr logind 8
+makes it, the user's, led by the program.
+Its type, class and desktop are what the program put in PAM's
+environment
+.Pq Ev XDG_SESSION_TYPE , XDG_SESSION_CLASS , XDG_SESSION_DESKTOP ,
+or else the type is the module's
+.Cm type
+(or
+.Li tty ) ;
+it is on the seat and terminal the program said
+.Pq Ev XDG_SEAT , XDG_VTNR ,
+or the first free terminal from 5 for a graphical one.
+.Pp
+What logind says goes into PAM's environment, for the program to give
+the session:
+.Ev XDG_SESSION_ID ,
+.Ev XDG_RUNTIME_DIR ,
+.Ev XDG_SESSION_TYPE ,
+and
+.Ev XDG_SEAT
+and
+.Ev XDG_VTNR
+for a session of the seat.
+The session lasts until the program, and the session's programs, have
+all exited.
+.Sh SEE ALSO
+.Xr logind 8 ,
+.Xr pam_inix 8

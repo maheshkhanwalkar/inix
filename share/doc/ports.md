@@ -118,7 +118,7 @@ it never becomes part of the base tree.
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/accountsservice` | the users' accounts over D-Bus (`accounts-daemon`, libaccountsservice), for Cinnamon's user applet and screen lock |
 | `sysutils/less` | less |
-| `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |
+| `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, libseat's backend for a compositor run as a user, PAM's `pam_logind`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `sysutils/upower` | power sources over D-Bus (`upowerd`, libupower-glib), with its dummy backend for now |
 | `textproc/expat` | the Expat XML parser (a library) |
