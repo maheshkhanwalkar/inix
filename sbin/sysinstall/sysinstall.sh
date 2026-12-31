@@ -85,10 +85,12 @@ trap 'st=$?; umount $root /mnt/boot /mnt 2> /dev/null; exit $st' EXIT
 
 msg "copying the system"
 mount -b / $root
-# (Each of its names, not ".": /mnt, a mount point, is not to be changed.)
+# (Each of its names, not ".": /mnt, a mount point, is not to be changed;
+# and not tmp, whose files are not kept.)
 # shellcheck disable=SC2046
-tar -C $root -cf - $(ls -A $root) | tar -C /mnt -xpf -
+tar -C $root -cf - $(ls -A $root | grep -v '^tmp$') | tar -C /mnt -xpf -
 umount $root
+mkdir -p /mnt/tmp
 chmod 1777 /mnt/tmp
 rm -rf /mnt/var/run/* /mnt/var/sysupgrade
 
