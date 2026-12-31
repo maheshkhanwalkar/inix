@@ -505,6 +505,17 @@ class Console:
         if not echo:
             return None
         m = self.wait(PROMPT.pattern, echo.end() - 1, timeout)
+        # (A line as wide as the terminal wraps as its last character is
+        # typed, and the shell draws it again below, prompt and all: that
+        # newline was not the one entering it, and "what it printed" is
+        # nothing.  Only a long line can; the line drawn again follows.)
+        line = command.split('\r')[0]
+        while m and not keyboard and len(line) > 60 and m.start() <= echo.end():
+            again = self.wait(re.escape(line) + r'[^\n]*\n', m.end(), 1)
+            if not again or again.start() != m.end():
+                break
+            echo = again
+            m = self.wait(PROMPT.pattern, echo.end() - 1, timeout)
         if not m:
             return None
         return self.text[echo.end():m.start()].split('\n')
@@ -572,8 +583,10 @@ def parse(path):
         if not line.strip() or line.startswith('#'):
             continue
         if line.startswith('== '):
-            m = re.match(r'(.*?)\s*(?:\[([\w ]+)\])?\s*(?:\((\d+) s\))?$', line[3:].strip())
-            tags = m.group(2).split() if m.group(2) else None
+            # (The tags and the time, in either order: "[gl] (60 s)", "(60 s) [gl]".)
+            m = re.match(r'(.*?)\s*(?:\[([\w ]+)\])?\s*(?:\((\d+) s\))?\s*(?:\[([\w ]+)\])?$',
+                         line[3:].strip())
+            tags = (m.group(2) or m.group(4) or '').split() or None
             timeout = int(m.group(3)) if m.group(3) else TIMEOUT
             cases.append((m.group(1), tags, timeout, []))
         elif not cases:
