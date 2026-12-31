@@ -1,0 +1,22 @@
+# AccountsService: the system's users over D-Bus (accounts-daemon, and
+# libaccountsservice for its clients): names, pictures, languages, for
+# Cinnamon's menu, its screen locker and polkit agent.
+name=accountsservice
+version=26.27.3
+comment="Users' accounts over D-Bus: accounts-daemon and its library"
+license="GPL-3.0-or-later AND LGPL-2.1-or-later"
+www=https://www.freedesktop.org/wiki/Software/AccountsService/
+distfiles="https://gitlab.freedesktop.org/accountsservice/accountsservice/-/archive/$version/accountsservice-$version.tar.bz2"
+style=meson
+depends="devel/dbus devel/glib devel/glib-gir devel/gobject-introspection devel/json-c security/polkit sysutils/logind"
+run_depends="devel/dbus devel/glib security/polkit sysutils/logind"
+
+# Shared, with its introspection data (AccountsService); sessions by
+# logind's sd-login; users from 1000 up, as adduser numbers them, wheel
+# their administrators; logins from /var/log/wtmp.  No systemd unit,
+# Vala bindings, documents or tests.
+libraries=shared
+vm=yes
+meson_args="-Dsystemdsystemunitdir=no -Dwtmpfile=/var/log/wtmp -Dadmin_group=wheel \
+	-Dminimum_uid=1000 -Dintrospection=true -Dvapi=false -Ddocbook=false -Dgtk_doc=false \
+	-Dtests=false"

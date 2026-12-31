@@ -66,6 +66,7 @@ it never becomes part of the base tree.
 | `devel/gobject-introspection` | GObject introspection: the libraries' types for other languages (typelibs, libgirepository) |
 | `devel/gperf` | GNU gperf, the perfect hash function generator |
 | `devel/gsettings-desktop-schemas` | the desktop's shared settings (GSettings schemas) |
+| `devel/json-c` | JSON in C, for AccountsService |
 | `devel/json-glib` | JSON with GLib's types, for Clutter (Muffin) |
 | `devel/libcxx` | LLVM's C++ library (libc++, libc++abi, libunwind) |
 | `devel/libedit` | line editing and history (editline) |
@@ -114,19 +115,23 @@ it never becomes part of the base tree.
 | `security/p11-kit` | PKCS#11 modules loaded as configured, for gcr |
 | `security/polkit` | polkit's libraries (authorization, authentication agents), for Cinnamon's agent; not yet `polkitd` |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
+| `sysutils/accountsservice` | the users' accounts over D-Bus (`accounts-daemon`, libaccountsservice), for Cinnamon's user applet and screen lock |
 | `sysutils/less` | less |
 | `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
 | `sysutils/upower` | power sources over D-Bus (`upowerd`, libupower-glib), with its dummy backend for now |
 | `textproc/expat` | the Expat XML parser (a library) |
+| `textproc/ibus` | IBus, the input methods' daemon and library, for Cinnamon's keyboard layouts |
 | `textproc/iso-codes` | ISO's lists of countries, languages and currencies |
 | `textproc/libxml2` | the XML library, and `xmllint` |
 | `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
+| `textproc/sassc` | `sassc`, compiling Sass to CSS (for Cinnamon's themes, the host's own) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
 | `x11-fonts/libfontenc` | font encodings, for libXfont2 |
 | `x11-fonts/libXfont2` | the X server's font library |
 | `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (drawn with OpenGL: glamor), with GLX |
+| `x11-themes/adwaita-icon-theme` | GNOME's icons and cursors (Adwaita), which GTK falls back on |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |

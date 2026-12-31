@@ -1,0 +1,11 @@
+# adwaita-icon-theme: GNOME's icons and cursors, the theme GTK falls
+# back on for the icons it names (the symbolic ones applets and dialogs
+# draw), and the desktop's cursors.
+name=adwaita-icon-theme
+version=51.0
+comment="GNOME's icon and cursor theme (Adwaita)"
+license="LGPL-3.0-or-later OR CC-BY-SA-3.0"
+www=https://gitlab.gnome.org/GNOME/adwaita-icon-theme
+distfiles="https://download.gnome.org/sources/adwaita-icon-theme/${version%%.*}/adwaita-icon-theme-$version.tar.xz"
+style=meson
+run_depends="x11-themes/hicolor-icon-theme"

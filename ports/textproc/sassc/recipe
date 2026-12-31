@@ -1,0 +1,27 @@
+# sassc: Sass style sheets compiled to CSS, by LibSass (built in), as
+# themes are made (Cinnamon's); also the host tool Cinnamon's build runs.
+name=sassc
+version=3.6.2
+libsass_version=3.6.6
+comment="The Sass compiler (sassc, on LibSass)"
+license=MIT
+www=https://github.com/sass/sassc
+distfiles="https://github.com/sass/libsass/archive/$libsass_version/libsass-$libsass_version.tar.gz https://github.com/sass/sassc/archive/$version/sassc-$version.tar.gz"
+style=make
+depends="devel/libcxx"
+run_depends="devel/libcxx"
+
+# LibSass's static library, from its own distfile, then sassc on it,
+# linked by the C++ compiler (for its C++ library: its makefile names
+# libstdc++).
+do_build() {
+	$MAKE -j$JOBS SASS_LIBSASS_PATH="$wrkdir/libsass-$libsass_version" \
+		LIBSASS_VERSION=$libsass_version SASSC_VERSION=$version BUILD=static \
+		libsass sassc.o
+	$CXX ${LDFLAGS:-} -o sassc sassc.o "$wrkdir/libsass-$libsass_version/lib/libsass.a" -lm
+}
+
+do_install() {
+	install -d "$stagedir$PREFIX/bin"
+	install -m 755 sassc "$stagedir$PREFIX/bin/sassc"
+}

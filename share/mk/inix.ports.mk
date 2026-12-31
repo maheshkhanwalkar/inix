@@ -44,6 +44,7 @@ HOST_CVT      := build/host-tools/bin/cvt
 HOST_GI       := build/host-tools/bin/g-ir-scanner
 HOST_RUST     := build/host-tools/rust/.installed
 HOST_CBINDGEN := build/host-tools/bin/cbindgen
+HOST_SASSC    := build/host-tools/bin/sassc
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -114,6 +115,7 @@ port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_C
 		 $(if $(filter x11-fonts/fontconfig,$(1)),$(HOST_GPERF)) \
 		 $(if $(filter x11-wm/muffin,$(1)),$(HOST_CVT)) \
 		 $(if $(filter lang/spidermonkey,$(1)),$(HOST_CBINDGEN)) \
+		 $(if $(filter x11/cinnamon,$(1)),$(HOST_SASSC)) \
 		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST)) \
 		 $(if $(shell grep -l '^vm=yes' ports/$(1)/recipe),$(RUNNER_IMAGE))
 define port-rule
@@ -139,7 +141,7 @@ port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
 host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_CVT) $(HOST_GI) \
-	$(HOST_RUST) $(HOST_CBINDGEN)
+	$(HOST_RUST) $(HOST_CBINDGEN) $(HOST_SASSC)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -226,6 +228,25 @@ $(HOST_CVT): ports/x11/libxcvt/recipe ports/x11/libxcvt/distinfo | $(HOST_MESON)
 	$(Q)PATH="$(CURDIR)/build/host-tools/bin:$$PATH" \
 		meson install --quiet -C build/host-tools/libxcvt/_build > /dev/null
 	$(Q)touch $@
+
+# sassc (Sass to CSS), which Cinnamon's build compiles its theme with,
+# from textproc/sassc's distfiles (LibSass's and its own).
+HOST_SASSC_VERSION = $(shell sed -n 's/^version=//p' ports/textproc/sassc/recipe)
+HOST_LIBSASS_VERSION = $(shell sed -n 's/^libsass_version=//p' ports/textproc/sassc/recipe)
+$(HOST_SASSC): ports/textproc/sassc/recipe ports/textproc/sassc/distinfo
+	@echo "  GEN     build/host-tools (sassc)"
+	$(Q)$(PORT_SH) fetch textproc/sassc && $(PORT_SH) checksum textproc/sassc
+	$(Q)rm -rf build/host-tools/sassc && mkdir -p build/host-tools/sassc
+	$(Q)tar -xzf $(PORTS_DISTDIR)/libsass-$(HOST_LIBSASS_VERSION).tar.gz -C build/host-tools/sassc
+	$(Q)tar -xzf $(PORTS_DISTDIR)/sassc-$(HOST_SASSC_VERSION).tar.gz -C build/host-tools/sassc
+	$(Q)cd build/host-tools/sassc/sassc-$(HOST_SASSC_VERSION) && env MAKEFLAGS= MFLAGS= make -s \
+		SASS_LIBSASS_PATH=$(CURDIR)/build/host-tools/sassc/libsass-$(HOST_LIBSASS_VERSION) \
+		LIBSASS_VERSION=$(HOST_LIBSASS_VERSION) SASSC_VERSION=$(HOST_SASSC_VERSION) BUILD=static \
+		EXTRA_CXXFLAGS=-w \
+		> /dev/null
+	$(Q)mkdir -p build/host-tools/bin && \
+		cp build/host-tools/sassc/sassc-$(HOST_SASSC_VERSION)/bin/sassc $@
+	$(Q)rm -rf build/host-tools/sassc
 
 # cbindgen (C headers for Rust's functions), which SpiderMonkey's build
 # runs, built by Cargo from crates.io: this version, with the crates its

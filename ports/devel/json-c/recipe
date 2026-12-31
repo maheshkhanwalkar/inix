@@ -1,0 +1,12 @@
+# json-c: JSON objects in C, read and written, for AccountsService.
+name=json-c
+version=0.19
+comment="JSON objects in C"
+license=MIT
+www=https://github.com/json-c/json-c
+distfiles="https://s3.amazonaws.com/json-c_releases/releases/json-c-$version.tar.gz"
+style=cmake
+
+# The static library, position independent; no programs or tests.
+cmake_args="-DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DDISABLE_WERROR=ON -DCMAKE_INSTALL_LIBDIR=lib"

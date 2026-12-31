@@ -1,0 +1,26 @@
+The ibus command opens the X display (ibus display) without XIM too:
+it links Xlib always.
+
+--- a/tools/Makefile.am
++++ b/tools/Makefile.am
+@@ -140,8 +140,8 @@
+     --pkg=x11 \
+     $(NULL)
+ AM_CFLAGS += @X11_CFLAGS@
+-AM_LDADD += @X11_LIBS@
+ endif
++AM_LDADD += $(X11_LIBS)
+ 
+ if ENABLE_WAYLAND
+ AM_VALAFLAGS += \
+--- a/tools/Makefile.in
++++ b/tools/Makefile.in
+@@ -126,7 +126,7 @@
+ @ENABLE_XIM_TRUE@    $(NULL)
+ 
+ @ENABLE_XIM_TRUE@am__append_3 = @X11_CFLAGS@
+-@ENABLE_XIM_TRUE@am__append_4 = @X11_LIBS@
++am__append_4 = $(X11_LIBS)
+ @ENABLE_WAYLAND_TRUE@am__append_5 = \
+ @ENABLE_WAYLAND_TRUE@    --define=ENABLE_WAYLAND \
+ @ENABLE_WAYLAND_TRUE@    --pkg=wayland-client \

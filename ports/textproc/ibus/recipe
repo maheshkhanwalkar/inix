@@ -1,0 +1,44 @@
+# IBus: the input method framework (typing in scripts a keyboard has no
+# keys for), libibus and ibus-daemon, as Cinnamon's keyboard layouts
+# and input sources are kept through it.
+name=ibus
+version=1.5.35
+comment="Intelligent Input Bus: the input method framework"
+license=LGPL-2.1-or-later
+www=https://github.com/ibus/ibus
+distfiles="https://github.com/ibus/ibus/releases/download/$version/ibus-$version.tar.gz"
+depends="devel/glib devel/glib-gir devel/gobject-introspection textproc/iso-codes x11/libX11 x11/xkeyboard-config"
+run_depends="devel/dbus devel/glib textproc/iso-codes x11/libX11 x11/xkeyboard-config"
+
+# Shared, with its introspection data (IBus: Cinnamon's JavaScript).
+# configure takes the SDK's introspection and GLib tools from
+# pkg-config, programs for Inix: make is given the host's (the scanner
+# ours, running what it builds in the runner: vm=yes).  The daemon with
+# its settings in memory (no dconf).  Not yet its GTK input method
+# modules, XIM server, panel and simple engine (Vala), setup (Python),
+# or the Unicode and emoji dictionaries.  Its compose table is made by a
+# program built for the host, with the host tools' GLib (static, on the
+# host's libffi and zlib); its scripts are run by the host's Python.
+# (The ibus command opens the X display without XIM too: patches/, and
+# Xlib named to make, as configure finds it only for XIM.)
+libraries=shared
+vm=yes
+configure_args="--enable-introspection=yes --enable-vala=no --enable-memconf --disable-dconf \
+	--disable-gtk2 --disable-gtk3 --disable-xim --disable-ui --disable-engine --disable-setup \
+	--disable-dbus-python-check --disable-emoji-dict --disable-unicode-dict --disable-tests \
+	--disable-systemd-services --disable-schemas-compile --disable-appindicator \
+	--disable-libnotify --disable-gtk-doc --disable-nls --with-python=python3"
+make_args="INTROSPECTION_SCANNER=g-ir-scanner INTROSPECTION_COMPILER=g-ir-compiler \
+	GLIB_COMPILE_RESOURCES=glib-compile-resources GLIB_GENMARSHAL=glib-genmarshal \
+	GLIB_MKENUMS=glib-mkenums GDBUS_CODEGEN=gdbus-codegen X11_LIBS=-lX11"
+
+do_configure() {
+	ht=$(dirname "$(dirname "$(command -v glib-compile-resources)")")
+	cat > "$wrkdir/pkg-config-build" <<-EOF2
+	#!/bin/sh
+	PKG_CONFIG_PATH=$ht/lib/pkgconfig exec pkg-config --static "\$@"
+	EOF2
+	chmod +x "$wrkdir/pkg-config-build"
+	export PKG_CONFIG_FOR_BUILD="$wrkdir/pkg-config-build" CC_FOR_BUILD="$HOST_CC"
+	default_configure
+}
