@@ -1,0 +1,11 @@
+# greetd's configuration (greetd(5)): the login screen.  The greeter is
+# gtkgreet, in Weston's kiosk (which ends when it does), run as greeter
+# in a session of the seat's (PAM's greetd-greeter: pam_logind).
+
+[terminal]
+# (logind gives each session a terminal of its own: pam_logind.)
+vt = "none"
+
+[default_session]
+command = "weston --shell=kiosk -- env NO_AT_BRIDGE=1 gtkgreet -s %%PREFIX%%/etc/greetd/gtkgreet.css"
+user = "greeter"

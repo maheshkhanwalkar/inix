@@ -1,0 +1,5 @@
+# greetd: a user's login, from the greeter (pam_inix(8), pam_logind(8)).
+auth     required  pam_inix.so
+account  required  pam_inix.so
+password required  pam_inix.so
+session  required  pam_logind.so  type=wayland

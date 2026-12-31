@@ -1,0 +1,6 @@
+# greetd-greeter: the greeter's own session, without a password: a
+# session of the seat for its compositor (pam_logind(8)).
+auth     required  pam_permit.so
+account  required  pam_permit.so
+password required  pam_deny.so
+session  required  pam_logind.so  type=wayland

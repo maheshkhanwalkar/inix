@@ -1,0 +1,80 @@
+diff -ruN a/greetd/src/server.rs b/greetd/src/server.rs
+--- a/greetd/src/server.rs	2026-12-31 16:16:05.131866417 -0500
++++ b/greetd/src/server.rs	2026-12-31 16:16:05.137860989 -0500
+@@ -179,8 +179,15 @@
+         let _ = std::fs::remove_file(&path);
+         let listener =
+             UnixListener::bind(&path).map_err(|e| format!("unable to open listener: {}", e))?;
+-        chown(path.as_str(), Some(uid), Some(gid))
+-            .map_err(|e| format!("unable to chown greetd socket at {}: {}", path, e))?;
++        // Inix's local sockets have no owner to change (the local server
++        // keeps their names, not the file system): any user may connect,
++        // as any may to the system bus.
++        match chown(path.as_str(), Some(uid), Some(gid)) {
++            Ok(()) | Err(nix::errno::Errno::ENOENT) => (),
++            Err(e) => {
++                return Err(format!("unable to chown greetd socket at {}: {}", path, e).into())
++            }
++        }
+         Ok((path, Listener(listener)))
+     }
+ }
+diff -ruN a/greetd/src/session/prctl.rs b/greetd/src/session/prctl.rs
+--- a/greetd/src/session/prctl.rs	2026-12-31 15:35:55.836101346 -0500
++++ b/greetd/src/session/prctl.rs	2026-12-31 15:35:55.844381032 -0500
+@@ -8,10 +8,14 @@
+ }
+ 
+ pub fn prctl(option: PrctlOption) -> Result<()> {
+-    Errno::result(match option {
++    match Errno::result(match option {
+         PrctlOption::SET_PDEATHSIG(sig) => unsafe {
+             libc::prctl(PRCTL_SET_PDEATHSIG, sig, 0, 0, 0)
+         },
+-    })
+-    .map(drop)
++    }) {
++        // Inix has no parent-death signal: a session outlives a greetd
++        // killed, as it would one that exited without ending it.
++        Err(Errno::EINVAL) => Ok(()),
++        r => r.map(drop),
++    }
+ }
+diff -ruN a/greetd/src/session/worker.rs b/greetd/src/session/worker.rs
+--- a/greetd/src/session/worker.rs	2026-12-31 15:35:55.838613690 -0500
++++ b/greetd/src/session/worker.rs	2026-12-31 15:36:01.388517208 -0500
+@@ -2,8 +2,15 @@
+ 
+ use nix::{
+     sys::wait::waitpid,
+-    unistd::{execve, fork, initgroups, setgid, setsid, setuid, ForkResult},
++    unistd::{execve, fork, setsid, ForkResult},
+ };
++
++// Inix's: a process becomes a user through authd, as login does, in a
++// namespace of their own, then starts a session there (<inix/auth.h>).
++extern "C" {
++    fn auth_become(user: *const libc::c_char, password: *const libc::c_char) -> libc::c_int;
++    fn auth_session();
++}
+ use pam_sys::{PamFlag, PamItemType};
+ use serde::{Deserialize, Serialize};
+ 
+@@ -249,10 +256,13 @@
+             // accidentally using '?'. The process *must* exit from within
+             // this match arm.
+ 
+-            // Drop privileges to target user
+-            initgroups(&cusername, user.gid).expect("unable to init groups");
+-            setgid(user.gid).expect("unable to set GID");
+-            setuid(user.uid).expect("unable to set UID");
++            // Become the target user, as login does: their ids and groups, a
++            // namespace of their own, and their session in it (their /tmp,
++            // their limits).
++            if unsafe { auth_become(cusername.as_ptr(), std::ptr::null()) } < 0 {
++                panic!("unable to become {:?}: {}", cusername, std::io::Error::last_os_error());
++            }
++            unsafe { auth_session() };
+ 
+             // Set our parent death signal. setuid/setgid above resets the
+             // death signal, which is why we do this here.

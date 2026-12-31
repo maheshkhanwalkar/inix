@@ -17,9 +17,11 @@ $ ls /local/var/db/pkg | cat
 ^glib$
 ^glib-gir$
 ^gobject-introspection$
+^greetd$
 ^gsettings-desktop-schemas$
 ^gtk3$
 ^gtk4$
+^gtkgreet$
 ^kmscube$
 ^less$
 ^libcxx$
@@ -37,6 +39,7 @@ $ ls /local/var/db/pkg | cat
 ^ncurses$
 ^onetrue-awk$
 ^openssh$
+^pam_inix$
 ^pango$
 ^pipewire$
 ^pkgconf$
@@ -630,6 +633,46 @@ $ DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/cin.bus) gdbus call --session --dest org.g
 ^\s*0\s*$
 ^gone$
 $ kill %1 %2; pkill -x dbus-daemon; wait; while pgrep -x dbus-daemon > /dev/null; do sleep 1; done; rm -f /var/run/dbus/pid /tmp/cin.log /tmp/cin.bus
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
+== The login screen: greetd and gtkgreet, then Cinnamon as a user (sysutils/greetd, x11/gtkgreet) (400 s) [gl]
+# The desktop's services, which /etc/svc.conf has commented out: the
+# system bus, logind, UPower, and greetd, whose greeter is gtkgreet in
+# Weston's kiosk (x11/gtkgreet's configuration), run as greeter in a
+# session of the seat's, on terminal 5, over Adwaita's background.  The
+# name and the password typed in it, PAM checks them (pam_inix), and
+# greetd starts Cinnamon as the user, in a session of logind's
+# (pam_logind).  When that ends, the greeter is back.
+$ sed -i -E 's/^#(dbus|logind|upowerd|greetd) /\1 /' /etc/svc.conf; svc reload; for i in $(seq 1 60); do pgrep -u greeter -x gtkgreet > /dev/null && break; sleep 1; done; sleep 5; pgrep -u greeter -x gtkgreet > /dev/null && echo greeter
+^greeter$
+# (Adwaita's background; the name's entry; the Log in button.)
+@ gpu 20,20=0cacb9 500,374=ffffff 690,452=2b7ee3
+! sendkey u
+! sendkey s
+! sendkey e
+! sendkey r
+! sendkey ret
+$ sleep 2
+! sendkey u
+! sendkey s
+! sendkey e
+! sendkey r
+! sendkey ret
+$ for i in $(seq 1 60); do pgrep -u user -x cinnamon > /dev/null && break; sleep 1; done; sleep 20; pgrep -u user -x cinnamon > /dev/null && echo cinnamon; grep -h -e '^USER=' -e '^TYPE=' -e '^ACTIVE=' /var/run/systemd/sessions/*
+^cinnamon$
+^USER=user$
+^ACTIVE=1$
+^TYPE=wayland$
+@ gpu 500,750=1a1a1f 400,500=0978ad
+# Its session manager ended (as Log Out would; a process's name is
+# kept to 15 characters), greetd starts the greeter again.
+$ pkill -u user -x cinnamon-sessio; for i in $(seq 1 60); do pgrep -u greeter -x gtkgreet > /dev/null && break; sleep 1; done; pgrep -u greeter -x gtkgreet > /dev/null && echo greeter
+^greeter$
+# The services stopped, and what the sessions left (the accessibility
+# bus, IBus: nothing ends a user's processes at logout).
+$ sed -i -E 's/^(dbus|logind|upowerd|greetd) /#\1 /' /etc/svc.conf; svc reload; pkill -u user; pkill -u greeter; for i in $(seq 1 30); do pgrep -x dbus-daemon > /dev/null || break; sleep 1; done; pgrep -x greetd || pgrep -x dbus-daemon || echo gone
+^gone$
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 

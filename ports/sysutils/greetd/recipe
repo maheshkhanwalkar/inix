@@ -1,0 +1,55 @@
+# greetd: the login manager.  It runs a greeter (x11/gtkgreet, whose
+# package has the login screen's configuration) in a session of the
+# seat's, which asks for a name and a password; PAM checks them
+# (pam_inix), and greetd starts the session chosen, as the user, in a
+# session of logind's (pam_logind).  With agreety, a greeter for a
+# terminal.  Its configuration: $PREFIX/etc/greetd/config.toml (upstream's
+# is config.toml.sample).
+#
+# Inix's (patches/inix.patch): the user is become as login becomes one
+# (auth_become, auth_session: their namespace and /tmp), and a session
+# outlives a greetd that dies (no parent-death signal).  The terminals
+# are logind's (vt = "none"); its files are in /var/run, $PREFIX/etc/greetd
+# and $PREFIX/etc/pam.d.
+name=greetd
+version=0.10.3
+comment="Minimal, flexible login manager daemon"
+license=GPL-3.0-only
+www=https://sr.ht/~kennylevinsen/greetd/
+distfiles="https://git.sr.ht/~kennylevinsen/greetd/archive/$version.tar.gz#greetd-$version.tar.gz"
+style=cargo
+depends="security/openpam"
+run_depends="security/openpam security/pam_inix sysutils/logind"
+
+post_patch() {
+	sed -i "s|\"/run/|\"/var/run/|" greetd/src/config/mod.rs greetd/src/server.rs
+	sed -i "s|\"/etc/greetd/|\"$PREFIX/etc/greetd/|" greetd/src/config/mod.rs
+	# (Its PAM services: OpenPAM's other place for them is ours.)
+	sed -i "s|\"/usr/lib/pam.d/|\"$PREFIX/etc/pam.d/|" greetd/src/server.rs
+	! grep -q '"/run/\|"/etc/greetd\|"/usr/lib/pam.d' greetd/src/config/mod.rs greetd/src/server.rs
+	# Its session worker is itself again, found where it is installed
+	# (Inix has no /proc/self/exe).
+	sed -i "s|std::env::current_exe()?|std::path::PathBuf::from(\"$PREFIX/bin/greetd\")|" \
+		greetd/src/session/interface.rs
+	grep -q "\"$PREFIX/bin/greetd\"" greetd/src/session/interface.rs
+}
+
+# pam-sys links libpam, which is in LOCALBASE, and Linux-PAM's
+# libpam_misc, for which greetd's one call has a stand-in of ours
+# (files/pam_misc.c), linked into it.
+do_build() {
+	mkdir -p "$builddir/pam_misc"
+	$CC $CFLAGS -c -o "$builddir/pam_misc/pam_misc.o" "$portdir/files/pam_misc.c"
+	$AR rcs "$builddir/pam_misc/libpam_misc.a" "$builddir/pam_misc/pam_misc.o"
+	RUSTFLAGS="$RUSTFLAGS -L native=$LOCALBASE/lib -L native=$builddir/pam_misc" \
+		cargo build --release --locked -p greetd -p agreety
+}
+
+do_install() {
+	install -d "$stagedir$PREFIX/bin" "$stagedir$PREFIX/etc/greetd" "$stagedir$PREFIX/etc/pam.d"
+	install -m 755 "$builddir/$CARGO_BUILD_TARGET/release/greetd" \
+		"$builddir/$CARGO_BUILD_TARGET/release/agreety" "$stagedir$PREFIX/bin/"
+	install -m 644 config.toml "$stagedir$PREFIX/etc/greetd/config.toml.sample"
+	install -m 644 "$portdir/files/greetd.pam" "$stagedir$PREFIX/etc/pam.d/greetd"
+	install -m 644 "$portdir/files/greetd-greeter.pam" "$stagedir$PREFIX/etc/pam.d/greetd-greeter"
+}

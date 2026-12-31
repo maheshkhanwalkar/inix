@@ -1,0 +1,28 @@
+# gtkgreet: greetd's greeter, in GTK: a form for the name and password,
+# and the session to start ($PREFIX/etc/greetd/environments).  Its
+# package is the login screen: greetd's configuration, whose greeter is
+# gtkgreet in Weston's kiosk, over Adwaita's background (gtkgreet.css).
+# Without gtk-layer-shell: its window is the kiosk's, the whole screen.
+name=gtkgreet
+version=0.8
+comment="GTK based greeter for greetd"
+license=GPL-3.0-only
+www=https://sr.ht/~kennylevinsen/gtkgreet/
+distfiles="https://git.sr.ht/~kennylevinsen/gtkgreet/archive/$version.tar.gz#gtkgreet-$version.tar.gz"
+style=meson
+depends="devel/json-c x11-toolkits/gtk3"
+run_depends="devel/json-c sysutils/greetd x11-themes/gnome-backgrounds x11-toolkits/gtk3 x11/weston"
+meson_args="-Dlayershell=disabled -Dman-pages=disabled -Dwerror=false"
+
+post_patch() {
+	sed -i "s|\"/etc/greetd/environments\"|\"$PREFIX/etc/greetd/environments\"|" gtkgreet/config.c
+	grep -q "\"$PREFIX/etc/greetd/environments\"" gtkgreet/config.c
+}
+
+post_install() {
+	d=$stagedir$PREFIX/etc/greetd
+	mkdir -p "$d"
+	for f in config.toml environments gtkgreet.css; do
+		sed "s|%%PREFIX%%|$PREFIX|g" "$portdir/files/$f" > "$d/$f"
+	done
+}

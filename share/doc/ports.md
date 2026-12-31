@@ -117,6 +117,7 @@ it never becomes part of the base tree.
 | `security/polkit` | polkit's libraries (authorization, authentication agents), for Cinnamon's agent; not yet `polkitd` |
 | `shells/bash` | GNU bash (no process substitution: no named pipes or /dev/fd) |
 | `sysutils/accountsservice` | the users' accounts over D-Bus (`accounts-daemon`, libaccountsservice), for Cinnamon's user applet and screen lock |
+| `sysutils/greetd` | greetd, the login manager, and `agreety`, its greeter for a terminal |
 | `sysutils/less` | less |
 | `sysutils/logind` | sessions and the seat as systemd's logind keeps them, `logind-run`, libseat's backend for a compositor run as a user, PAM's `pam_logind`, and sd-login as libsystemd (Inix's own) |
 | `sysutils/tmux` | tmux, the terminal multiplexer |
@@ -133,6 +134,7 @@ it never becomes part of the base tree.
 | `x11-fonts/libXfont2` | the X server's font library |
 | `x11-servers/xwayland` | Xwayland: X11 programs on a Wayland compositor (drawn with OpenGL: glamor), with GLX |
 | `x11-themes/adwaita-icon-theme` | GNOME's icons and cursors (Adwaita), which GTK falls back on |
+| `x11-themes/gnome-backgrounds` | GNOME's wallpapers, Adwaita's (Cinnamon's background, and the login screen's) among them |
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
 | `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |
@@ -144,6 +146,7 @@ it never becomes part of the base tree.
 | `x11/cinnamon-menus` | the applications menu from the installed .desktop files, for Cinnamon's menu |
 | `x11/cinnamon-session` | Cinnamon's session manager: starts the desktop and its daemons, and logs out |
 | `x11/cinnamon-settings-daemon` | Cinnamon's settings daemons (`csd-*`): power, keyboard, media keys, XSettings, ... |
+| `x11/gtkgreet` | greetd's greeter in GTK, and the login screen: greetd's configuration, with gtkgreet in Weston's kiosk |
 | `x11/libgnomekbd` | GNOME's keyboard layout library, for xapp |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |
 | `x11/libinput` | input devices for Wayland compositors, and the `libinput` command |
@@ -230,6 +233,18 @@ Its clients find it as `wayland-0`, in the session's runtime directory
 (`XDG_RUNTIME_DIR=/var/run/user/0`), and X programs as `DISPLAY=:0`, the
 Xwayland it starts.  It draws with desktop OpenGL (Mesa); until
 Cinnamon runs on it, windows are shown on black.
+
+**The login screen** (`x11/gtkgreet`, with `sysutils/greetd`) starts
+Cinnamon at boot, as the user who logs in.  Its services are in
+/etc/svc.conf, commented out: uncommented, svcd(8) starts the system
+bus, logind, UPower and greetd, whose greeter is gtkgreet in Weston's
+kiosk, run as the `greeter` account.  The name and password typed there
+are checked by authd (PAM's `pam_inix`), and the session chosen
+(/local/etc/greetd/environments: Cinnamon's) runs as that user, in a
+session of logind's (`pam_logind`).  When it ends, the greeter is back:
+
+    # sed -i -E 's/^#(dbus|logind|upowerd|greetd) /\1 /' /etc/svc.conf
+    # svc reload
 
 Sound: with `audio/alsa-utils` alone, programs play to the card itself
 (`aplay -D plughw:0`), one at a time.  PipeWire mixes them; it,
