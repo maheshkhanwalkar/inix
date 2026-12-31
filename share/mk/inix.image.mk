@@ -15,7 +15,7 @@ endif
 # programs that reach the root: inix.user.mk).  The root partition gets
 # the whole system (DESTDIR: the initrd's programs too, for upgrading
 # them in place), a copy of the source tree in /src, a home for each
-# user in etc/passwd from uid 1000 up (nobody aside), var/log for
+# user in etc/passwd but root (and nobody, whose home is /), var/log for
 # syslogd, var/cron for cron, var/crash for cores (coredumpd), var/run
 # for programs' sockets
 # (wpa_supplicant's), and in /local the packages of CONFIG_IMAGE_PORTS.
@@ -48,7 +48,7 @@ $(IMAGE): $(EFIBOOT_EFI) $(KERNEL_ELF) $(INITRD) tools/mkimage.sh $(CONFIG) \
 	$(Q)chmod 700 $(ROOT_DIR)/root
 	$(Q)chmod 1777 $(ROOT_DIR)/tmp
 	$(Q)chmod 700 $(ROOT_DIR)/var/cron/tabs
-	$(Q)awk -F: '$$3 >= 1000 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/root.owners
+	$(Q)awk -F: '$$3 > 0 && $$3 < 65534 { print $$6, $$3 ":" $$4 }' etc/passwd > $(O)/root.owners
 	$(Q)while read home owner; do mkdir -p $(ROOT_DIR)$$home; done < $(O)/root.owners
 ifneq ($(IMAGE_PORTS),)
 	$(Q)mkdir -p $(ROOT_DIR)/local/bin

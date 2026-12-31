@@ -9,5 +9,7 @@ name:hash followed by seven fields for password ageing, which Inix
 leaves empty:
 	root:$pbkdf2-sha256$...:::::::
 The hashes are PBKDF2-SHA256 with a salt.  An account without one (*)
-is locked.
+is locked.  The system's own accounts are locked, and below 1000:
+greeter, whose programs draw the login screen (greetd's greeter, with
+a compositor of its own), and nobody, who owns nothing.
 .see passwd(1) adduser(8) group(5)
