@@ -25,8 +25,9 @@ mount -u / || echo "/ stays read-only."
 # The rest of /etc/fstab: /boot, the ports' commands in /bin, ...
 mount -a
 
-# What the last boot's svcd left running is not ours (svcd(8)).
-rm -f /var/run/svcd.pids
+# What the last boot's programs left in /var/run (svcd's list of what
+# runs, pid files, sockets) is not this one's; its directories stay.
+find /var/run ! -type d -exec rm -f {} +
 
 # What checking the disks said (above), to the system's log once svcd
 # has started syslogd, after we are done.
