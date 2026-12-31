@@ -6,7 +6,7 @@
 # as a user (Weston); PAM's module for a login's session (greetd's).
 # With sd-login, as libsystemd.  Inix's own: its source is files/.
 name=logind
-version=2
+version=3
 comment="Sessions and the seat, as systemd's logind keeps them"
 license=MIT
 www=https://github.com/maheshkhanwalkar/inix

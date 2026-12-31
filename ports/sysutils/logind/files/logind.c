@@ -26,6 +26,11 @@
  * without the master, thinking the seat is its.  (Linux's logind takes
  * the master first; Muffin, which never answers, copes.)
  *
+ * A session that ends shown keeps its terminal a little longer
+ * (parting): one made meanwhile is shown in its place, as greetd makes
+ * the user's when its greeter's ends, and the console, which the seat
+ * would show again between them, is not.
+ *
  * What sd-login (the port's libsystemd) reads is kept in files, as
  * systemd keeps them, in /var/run/systemd: sessions/<id>, users/<uid>
  * and seats/seat0.
@@ -59,6 +64,7 @@
 #define FIRST_TERMINAL  5               /* (the console has 1 to 4) */
 #define LAST_TERMINAL   12
 #define PAUSE_MS        1000            /* the longest a controller's answer is waited for */
+#define PART_MS         3000            /* how long an ended session's terminal is kept */
 
 static const char introspection[] =
 	"<node>"
@@ -171,6 +177,10 @@ static GDBusConnection *bus;
 static GDBusNodeInfo *info;
 static struct session sessions[MAX_SESSIONS];
 static unsigned next_session = 1;
+
+/* The seat of a session that ended shown, kept until the next is (parting). */
+static struct libseat *parting;
+static guint parting_watch, parting_timer;
 
 static void session_end(struct session *s);
 
@@ -361,7 +371,8 @@ static void set_active(struct session *s, bool on)
 static void enable_seat(struct libseat *seat, void *data)
 {
 	struct session *s = data;
-	(void)seat;
+	if (seat != s->seat)
+		return;         /* (parting: its session has gone) */
 	if (s->pause_timer) {
 		/* (Back before the seat went: the cards were paused, and resume.) */
 		g_source_remove(s->pause_timer);
@@ -442,7 +453,10 @@ static gboolean pause_late(void *data)
 static void disable_seat(struct libseat *seat, void *data)
 {
 	struct session *s = data;
-	(void)seat;
+	if (seat != s->seat) {
+		libseat_disable_seat(seat);     /* (parting: nothing to pause) */
+		return;
+	}
 	s->cards_paused = false;
 	for (int i = 0; i < MAX_DEVICES && s->controller && s->answers; i++) {
 		struct device *d = &s->devices[i];
@@ -470,9 +484,49 @@ static gboolean seat_ready(int fd, GIOCondition cond, void *data)
 	return G_SOURCE_CONTINUE;
 }
 
+/* The parting seat closed: the seat shows what it shows, or (if it was
+ * still shown) the terminal shown before it. */
+static void parting_close(void)
+{
+	if (!parting)
+		return;
+	g_source_remove(parting_watch);
+	if (parting_timer)
+		g_source_remove(parting_timer);
+	libseat_close_seat(parting);
+	parting = NULL;
+	parting_watch = parting_timer = 0;
+}
+
+static gboolean parting_ready(int fd, GIOCondition cond, void *data)
+{
+	(void)fd;
+	(void)cond;
+	(void)data;
+	libseat_dispatch(parting, 0);
+	return G_SOURCE_CONTINUE;
+}
+
+static gboolean parting_late(void *data)
+{
+	(void)data;
+	parting_timer = 0;
+	parting_close();
+	return G_SOURCE_REMOVE;
+}
+
+/* A shown session's seat, its session gone, kept for the next (PART_MS). */
+static void part(struct libseat *seat)
+{
+	parting_close();
+	parting = seat;
+	parting_watch = g_unix_fd_add(libseat_get_fd(seat), G_IO_IN, parting_ready, NULL);
+	parting_timer = g_timeout_add(PART_MS, parting_late, NULL);
+}
+
 /*
  * A session of the seat for s, on the first terminal free from 5 (or
- * the one asked for): 0, or an errno.
+ * the one asked for), shown in place of a parting one: 0, or an errno.
  */
 static int seat_open(struct session *s, int want)
 {
@@ -493,6 +547,7 @@ static int seat_open(struct session *s, int want)
 		return errno ? errno : EBUSY;
 	s->seat_watch = g_unix_fd_add(libseat_get_fd(s->seat), G_IO_IN, seat_ready, s);
 	libseat_dispatch(s->seat, 0);   /* (shown: it has the seat) */
+	parting_close();
 	return 0;
 }
 
@@ -737,7 +792,9 @@ static void session_end(struct session *s)
 		close(s->fifo);
 	if (s->seat_watch)
 		g_source_remove(s->seat_watch);
-	if (s->seat)
+	if (s->seat && s->active)
+		part(s->seat);
+	else if (s->seat)
 		libseat_close_seat(s->seat);
 	if (s->object)
 		g_dbus_connection_unregister_object(bus, s->object);
