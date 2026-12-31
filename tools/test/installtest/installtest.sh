@@ -28,9 +28,12 @@ check 'not by its own name' 1 "$(status sysinstall -y $bootdisk)"
 check 'not a partition' 1 "$(status sysinstall -y ${disk}p1)"
 check 'the system still runs' yes "$([ -x /sbin/init ] && echo yes)"
 
+# A union on /bin, as fstab mounts /local/bin's commands there.
+mkdir -p /root/ub && echo unioned > /root/ub/unioned && mount -a /root/ub /bin
 sysinstall -y $disk > /tmp/install.out 2>&1 < /dev/null
+st=$?
 said="===> installed on $disk: remove the USB stick (or choose $disk in the firmware's"
-check 'install' "0|$said boot menu) and restart" "$?|$(tail -n 1 /tmp/install.out)"
+check 'install' "0|$said boot menu) and restart" "$st|$(tail -n 1 /tmp/install.out)"
 check 'its partitions' "${disk}p1 efi|${disk}p2 linux|" \
 	"$(lsblk | grep "^${disk}p" | tr -s ' ' | cut -d' ' -f1,4 | tr '\n' '|')"
 check 'ext4, clean' 0 "$(status fsck.ext2 /srv/blk/${disk}p2)"
@@ -38,7 +41,8 @@ check 'ext4, clean' 0 "$(status fsck.ext2 /srv/blk/${disk}p2)"
 mount -r -t ext2fs blk/${disk}p2 /mnt && {
 	check 'the system' same "$(cmp -s /sbin/init /mnt/sbin/init && echo same)"
 	check 'its settings' same "$(cmp -s /etc/fstab /mnt/etc/fstab && echo same)"
-	check '/bin as on the disk' "$(ls /bin | wc -l)" "$(ls /mnt/bin | wc -l)"
+	check '/bin as on the disk' 'yes|no' \
+		"$([ -x /mnt/bin/sh ] && echo yes)|$([ -e /mnt/bin/unioned ] && echo yes || echo no)"
 	home=$(ls -d /home/* | head -n 1)
 	check 'a home, its owner' "$(owner $home)" "$(owner /mnt$home)"
 	check 'root, its own' "$(owner /root)" "$(owner /mnt/root)"
@@ -58,4 +62,5 @@ mount -r -t msdosfs blk/${disk}p1 /mnt && {
 	umount /mnt
 }
 
+umount /bin
 echo "installtest: $failed failed"

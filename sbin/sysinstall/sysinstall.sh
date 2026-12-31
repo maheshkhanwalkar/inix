@@ -13,11 +13,13 @@
 # own).  So the disk boots the same system, with its users, settings
 # and keys; its /etc/fstab already names the disk booted from (blk/boot).
 #
-# Not copied: what is made up as it runs (/dev, /proc, /srv), what is
-# mounted elsewhere (/mnt, and /boot, which comes from the ESP, below),
-# /tmp's files and /var/run's.  The copy is made in a namespace of our
-# own, without the unions mounted on the root's directories (/bin's of
-# /local/bin), so that each directory is copied as it is on the disk.
+# The root is copied as it is on its disk, without what is mounted on
+# it: not /dev, /proc and /srv, made up as the system runs, nor /tmp's
+# files, nor the unions on its directories (/bin's of /local/bin's
+# commands); and /boot is copied from the ESP.  For that the root is
+# bound at /tmp, in a namespace of our own (ns(1)): there its /bin is
+# the disk's, and /tmp, /dev, ... the empty directories they are on it.
+# /var/run's files are left behind too.
 #
 # -y: do not ask, before making the disk over.  Root's.
 #
@@ -28,7 +30,6 @@ msg() { echo "===> $*"; }
 usage() { echo "usage: sysinstall [-y] disk" >&2; exit 2; }
 
 ESP_SIZE=256M
-SKIP="boot dev mnt proc srv tmp lost+found"     # (made empty on the new root)
 
 yes=no
 while getopts y c; do
@@ -44,8 +45,7 @@ disk=${disk#blk/}
 dev=/srv/blk/$disk
 [ "$(id -u)" = 0 ] || die "only root may install the system"
 
-# In a namespace of our own (once): our mounts, and the unions we take
-# away, are ours alone.
+# In a namespace of our own (once): our mounts are ours alone.
 if [ -z "${SYSINSTALL_NS:-}" ]; then
 	export SYSINSTALL_NS=1
 	if [ "$yes" = yes ]; then exec ns "$0" -y "$disk"; else exec ns "$0" "$disk"; fi
@@ -79,31 +79,21 @@ msg "making the file systems"
 mkfs.fat -q -I -F 32 -n INIX-ESP "${dev}p1"
 mkfs.ext2 -q -F -t ext4 -L inix-root "${dev}p2"
 
-# Our view of the root as it is on the disk: no unions over it.
-mount | tr -s ' ' | grep '^[^ ]* union ' | cut -d' ' -f1 | while read -r d; do
-	umount "$d"
-done
+root=/tmp        # the root as it is on its disk (bound below)
 mount -t ext2fs "blk/${disk}p2" /mnt
-trap 'umount /mnt/boot 2> /dev/null; umount /mnt 2> /dev/null' EXIT
-mkdir /mnt/boot
-mount -t msdosfs "blk/${disk}p1" /mnt/boot
+trap 'st=$?; umount $root /mnt/boot /mnt 2> /dev/null; exit $st' EXIT
 
 msg "copying the system"
-copy=
-for f in /* /.[!.]*; do
-	[ -e "$f" ] || [ -L "$f" ] || continue
-	case " $SKIP " in *" ${f#/} "*) continue ;; esac
-	copy="$copy ${f#/}"
-done
-# shellcheck disable=SC2086
-tar -C / -cf - $copy | tar -C /mnt -xpf -
-for d in $SKIP; do
-	[ "$d" = lost+found ] || [ "$d" = boot ] || mkdir -p "/mnt/$d"
-done
+mount -b / $root
+# (Each of its names, not ".": /mnt, a mount point, is not to be changed.)
+# shellcheck disable=SC2046
+tar -C $root -cf - $(ls -A $root) | tar -C /mnt -xpf -
+umount $root
 chmod 1777 /mnt/tmp
 rm -rf /mnt/var/run/* /mnt/var/sysupgrade
 
 msg "copying the loader and kernel"
+mount -t msdosfs "blk/${disk}p1" /mnt/boot
 cp -r /boot/* /mnt/boot/       # (FAT: no owners to keep)
 
 umount /mnt/boot
