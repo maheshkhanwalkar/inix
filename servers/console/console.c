@@ -36,7 +36,11 @@
  * where (DIRTYFB).  We are the card's console client: we draw while no
  * program is the master, and leave the screen to one that is (a
  * graphics program run from a terminal), drawing it all again when it
- * goes, as Linux's console does.  When the display changes size (the
+ * goes, as Linux's console does.  While another session's terminal is
+ * shown (a compositor's), the screen stays its even with no master, as
+ * when one compositor's session hands over to the next (a login
+ * manager's greeter to the user's desktop): we draw again when one of
+ * ours is shown.  When the display changes size (the
  * host's window, for a virtual machine's) we take the new size, and the
  * terminals' programs are told (SIGWINCH).
  */
@@ -423,7 +427,7 @@ static void display_setup(void)
 		memcpy(card.out, out, sizeof(out));
 		card.nout = nout;
 		card.mode = mode;
-		if (!card.paused)
+		if (!card.paused && shown >= 0)
 			screen_restore();
 		return;
 	}
@@ -474,7 +478,7 @@ static void display_setup(void)
 	vt_size(&cols, &rows);
 	for (int i = 0; i < NTERMS; i++)
 		ldisc_resize(&terms[i].ld, cols, rows);
-	if (!card.paused)
+	if (!card.paused && shown >= 0)
 		screen_restore();
 	buffer_free(old_fb, old_handle, old_base, old_size);    /* (not shown now) */
 }
@@ -508,7 +512,7 @@ static void card_events(void)
 					break;
 				if (e->type == DRM_INIX_EVENT_MASTER) {
 					card.paused = ((const struct drm_inix_event_master *)e)->master;
-					if (!card.paused && card.fb)
+					if (!card.paused && card.fb && shown >= 0)
 						screen_restore();
 				} else if (e->type == DRM_INIX_EVENT_HOTPLUG) {
 					hotplug = true;
@@ -573,10 +577,18 @@ static bool from_root(const struct ipc_msg *req)
 	return req->token && sys_ipc_cred(req->token, &cr) >= 0 && cred_is_root(&cr);
 }
 
-/* Show terminal n (or none of ours: the seat shows another session's). */
+/*
+ * Show terminal n (or none of ours: the seat shows another session's).
+ * Ours again with no master, the screen is ours again: the mode set.
+ */
 static void show(int n)
 {
+	bool back = shown < 0 && n >= 0;
 	shown = n;
+	if (back && !card.paused && card.fb) {
+		screen_restore();
+		return;
+	}
 	vt_show(n >= 0 ? terms[n].vt : NULL);
 	screen_flush();
 }
