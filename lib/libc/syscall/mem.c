@@ -187,14 +187,19 @@ long lx_munmap(void *addr, size_t len)
 /*
  * mremap: shorter, or longer by moving (MREMAP_MAYMOVE), which only a
  * shared mapping of a memfd may (Wayland's pools); anything else fails
- * to grow (ENOMEM), and the caller copies (musl's realloc does).
+ * to grow (ENOMEM), and the caller copies (musl's realloc does).  Where
+ * nothing is mapped it fails with EFAULT, as on Linux, growing in place
+ * too: musl's pthread_getattr_np finds the bottom of the main thread's
+ * stack so, a page at a time, until it does (SpiderMonkey asks).
  */
 long lx_mremap(void *old, size_t oldlen, size_t newlen, int flags, void *new)
 {
 	if (flags & ~MREMAP_MAYMOVE)
 		return -EINVAL;         /* (MREMAP_FIXED, MREMAP_DONTUNMAP: not) */
-	if (newlen > oldlen && !(flags & MREMAP_MAYMOVE))
-		return -ENOMEM;         /* (in place: not) */
+	if (newlen > oldlen && !(flags & MREMAP_MAYMOVE)) {
+		long r = sys_vm_remap(old, oldlen, oldlen);     /* (mapped?) */
+		return r < 0 ? r : -ENOMEM;                     /* (in place: not) */
+	}
 	return sys_vm_remap(old, oldlen, newlen);
 }
 

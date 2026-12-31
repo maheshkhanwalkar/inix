@@ -142,6 +142,10 @@ static void protection(void)
 	check("munmap: part of a mapping", munmap(m + 4096, 4096) == 0 &&
 	      mprotect(m, 4096, PROT_READ) == 0 && !faults(m, false));
 	check("munmap: the rest", munmap(m, 4 * 4096) == 0);
+	check("mremap in place: ENOMEM where mapped, EFAULT where not",
+	      (m = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) != MAP_FAILED &&
+	      mremap(m, 4096, 8192, 0) == MAP_FAILED && errno == ENOMEM && munmap(m, 4096) == 0 &&
+	      mremap(m, 4096, 8192, 0) == MAP_FAILED && errno == EFAULT);
 
 	sa.sa_handler = SIG_DFL;
 	sa.sa_flags = 0;
@@ -159,11 +163,24 @@ static void *stack_bottom(void *arg)
 	return NULL;
 }
 
-/* A thread's stack has a guard page below it. */
+/*
+ * A thread's stack has a guard page below it.  And the main thread's
+ * is found (by mremap, a page at a time), holding what it has on it.
+ */
 static void guard(void)
 {
-	char *base = NULL;
+	char *base = NULL, here;
 	pthread_t t;
+
+	stack_bottom(&base);
+	pthread_attr_t a;
+	void *b;
+	size_t size = 0;
+	pthread_getattr_np(pthread_self(), &a);
+	pthread_attr_getstack(&a, &b, &size);
+	check("the main thread's stack", base == b && size >= 64 * 1024 &&
+	      base < &here && &here < base + size);
+
 	struct sigaction sa = { .sa_sigaction = on_fault, .sa_flags = SA_SIGINFO };
 
 	pthread_create(&t, NULL, stack_bottom, &base);
