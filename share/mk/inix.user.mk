@@ -134,6 +134,28 @@ $(DESTDIR)/etc/ld-musl-$(MACHINE_ARCH).path: share/mk/inix.user.mk
 INSTALLED += $(DESTDIR)/lib/libc.so $(DESTDIR)/lib/$(LDSO_NAME) \
 	     $(DESTDIR)/etc/ld-musl-$(MACHINE_ARCH).path
 
+# Shared libraries of the base system, in /lib beside libc.so: libudev
+# and libseat, which the ports link (through the SDK).  Each is one copy
+# on the machine, so that a library and the program using it, or two
+# libraries, never hold structures laid out by two versions of it (as
+# when each port had its own static copy).  What each gives is in its
+# version script (lib/NAME/NAME.map): its calls, nothing else.  Base
+# programs, which are static, link the archives.
+SHARED_LIBRARIES := libudev libseat
+SHLIB_LDFLAGS := -shared -nostdlib -z noexecstack -z max-page-size=4096 --hash-style=both
+define user-shlib
+$(O)/lib/$(1).so.1: $(O)/lib/$(1).a lib/$(1)/$(1).map $(LIBC_SO) $(USER_LIBGCC)
+	@echo "  LD      $$@"
+	$(Q)$(LD) $(SHLIB_LDFLAGS) -soname $(1).so.1 --version-script lib/$(1)/$(1).map -o $$@ \
+		--whole-archive $(O)/lib/$(1).a --no-whole-archive -L$(O)/lib -lc $(USER_LIBGCC)
+$(DESTDIR)/lib/$(1).so.1: $(O)/lib/$(1).so.1
+	@mkdir -p $$(dir $$@)
+	@echo "  INSTALL lib/$(1).so.1"
+	$(Q)$(OBJCOPY) --strip-debug $$< $$@
+INSTALLED += $(DESTDIR)/lib/$(1).so.1
+endef
+$(foreach l,$(SHARED_LIBRARIES),$(eval $(call user-shlib,$(l))))
+
 # Configuration files and directories of the root file system.
 ETC_FILES := $(shell find etc -type f 2>/dev/null)
 # (/etc/shadow, with the password hashes, is root's alone; so is the

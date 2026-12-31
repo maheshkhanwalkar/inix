@@ -107,16 +107,19 @@ $(SDK_SYSROOT)/usr/include/.stamp: $(LIBC_HEADERS) share/mk/inix.sdk.mk \
 # crtn.o, as the C library runs the constructors, musl's empty archives,
 # so that -lm, -lpthread, ... link, and the base system's LibreSSL
 # (-ltls -lssl -lcrypto; static, but position independent), and our own
-# libudev and libseat, for the ports (the same; with their pkg-config
-# files, in usr/lib/pkgconfig, which port.sh's pkg-config searches, and
-# udev's, which says where udev's rules would go).
+# libudev and libseat, for the ports: shared only, the base system's in
+# /lib, so that no port has a copy of its own (share/mk/inix.user.mk);
+# with their pkg-config files, in usr/lib/pkgconfig, which port.sh's
+# pkg-config searches, and udev's, which says where udev's rules would go.
 SDK_EMPTY_LIBS := m pthread rt dl util xnet crypt resolv
-SDK_BASE_LIBS := crypto ssl tls udev seat
+SDK_BASE_LIBS := crypto ssl tls
+SDK_SHARED_LIBS := udev seat
 SDK_PC := udev seat
 SDK_LIBS := $(SDK_SYSROOT)/usr/lib/libc.a $(SDK_SYSROOT)/usr/lib/libc.so \
 	$(SDK_SYSROOT)/usr/lib/crt1.o $(SDK_SYSROOT)/usr/lib/Scrt1.o \
 	$(SDK_SYSROOT)/usr/lib/crti.o $(SDK_SYSROOT)/usr/lib/crtn.o \
 	$(foreach l,$(SDK_EMPTY_LIBS) $(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a) \
+	$(foreach l,$(SDK_SHARED_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).so.1 $(SDK_SYSROOT)/usr/lib/lib$(l).so) \
 	$(foreach l,$(SDK_PC),$(SDK_SYSROOT)/usr/lib/pkgconfig/lib$(l).pc) \
 	$(SDK_SYSROOT)/usr/lib/pkgconfig/udev.pc
 $(SDK_SYSROOT)/usr/lib/libc.a: $(LIBC_A)
@@ -128,6 +131,11 @@ $(SDK_SYSROOT)/usr/lib/libc.so: $(LIBC_SO)
 $(foreach l,$(SDK_BASE_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).a): $(SDK_SYSROOT)/usr/lib/%.a: $(O)/lib/%.a
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
+$(foreach l,$(SDK_SHARED_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).so.1): $(SDK_SYSROOT)/usr/lib/%: $(O)/lib/%
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+$(foreach l,$(SDK_SHARED_LIBS),$(SDK_SYSROOT)/usr/lib/lib$(l).so): %.so: | %.so.1
+	$(Q)ln -sfn $(notdir $|) $@
 $(SDK_SYSROOT)/usr/lib/pkgconfig/libudev.pc: lib/libudev/libudev.pc
 $(SDK_SYSROOT)/usr/lib/pkgconfig/libseat.pc: lib/libseat/libseat.pc
 $(SDK_SYSROOT)/usr/lib/pkgconfig/udev.pc: lib/libudev/udev.pc

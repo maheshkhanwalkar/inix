@@ -1,0 +1,5 @@
+/* libudev.so.1: what it gives the programs that link it, udev's calls; the rest is its own. */
+{
+	global: udev_*;
+	local: *;
+};

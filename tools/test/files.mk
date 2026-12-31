@@ -28,7 +28,7 @@ $(DESTDIR)/tests/damaged.img.gz: tools/test/fsck/mkdamaged.sh
 
 # Dynamic linking (dyntest): a position independent program, run by the
 # dynamic linker (libc.so), with a library it needs and one it opens,
-# all in /tests.  (Built here, not as the base system's programs are,
+# all in /tests, and the base system's libudev (/lib/libudev.so.1).  (Built here, not as the base system's programs are,
 # which are static.)
 DYN_CFLAGS := $(filter-out -fno-pic -fno-pie,$(USER_CFLAGS)) -fPIC
 DYN_LDFLAGS := -nostdlib -z noexecstack -z max-page-size=4096 --hash-style=both
@@ -42,10 +42,12 @@ $(DYN_O)/lib%.so: $(DYN_O)/lib%.pic.o $(LIBC_SO) $(USER_LIBGCC)
 	@echo "  LD      $@"
 	$(Q)$(LD) -shared $(DYN_LDFLAGS) -soname $(notdir $@) -o $@ $< \
 		-L$(O)/lib -lc $(USER_LIBGCC)
-$(DYN_O)/dyntest: $(DYN_O)/dyntest.pic.o $(CRT0) $(DYN_O)/libdyntest.so $(LIBC_SO) $(USER_LIBGCC)
+$(DYN_O)/dyntest.pic.o: DYN_CFLAGS += -Ilib/libudev
+$(DYN_O)/dyntest: $(DYN_O)/dyntest.pic.o $(CRT0) $(DYN_O)/libdyntest.so $(O)/lib/libudev.so.1 \
+		$(LIBC_SO) $(USER_LIBGCC)
 	@echo "  LD      $@"
 	$(Q)$(LD) -pie $(DYN_LDFLAGS) --dynamic-linker /lib/$(LDSO_NAME) -rpath /tests -o $@ \
-		$(CRT0) $< -L$(DYN_O) -ldyntest -L$(O)/lib -lc $(USER_LIBGCC)
+		$(CRT0) $< -L$(DYN_O) -ldyntest -L$(O)/lib -l:libudev.so.1 -lc $(USER_LIBGCC)
 $(DESTDIR)/tests/%: $(DYN_O)/%
 	@mkdir -p $(dir $@)
 	@echo "  INSTALL tests/$*"

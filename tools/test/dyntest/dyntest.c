@@ -1,6 +1,7 @@
 /*
  * Dynamic linking: a program the dynamic linker (libc.so) starts, with
- * a library it needs (libdyntest.so) and one it opens (libdynplug.so).
+ * a library it needs (libdyntest.so) and one it opens (libdynplug.so),
+ * and the base system's shared libraries (libudev.so.1, libseat.so.1).
  *
  *   dyntest           all the checks, then itself again by fork and exec
  *   dyntest child X   what the exec'd copy does: its arguments and environment
@@ -8,6 +9,7 @@
  * Prints "dyntest: ok" when all pass, and the first failure otherwise.
  */
 #include <dlfcn.h>
+#include <libudev.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +96,17 @@ int main(int argc, char **argv)
 	CHECK(pthread_join(t, &ok) == 0 && ok);
 	CHECK(dyn_tls == 8 && own_tls == 4);    /* (ours, untouched) */
 	CHECK(plug(0) == 102);
+
+	/*
+	 * The base system's libudev, which we need, from /lib: one copy,
+	 * ours and dlopen's alike.  libseat's, opened.
+	 */
+	struct udev *u = udev_new();
+	CHECK(u != NULL && udev_unref(u) == NULL);
+	void *uh = dlopen("libudev.so.1", RTLD_NOW);
+	CHECK(uh != NULL && dlsym(uh, "udev_new") == (void *)udev_new);
+	void *sh = dlopen("libseat.so.1", RTLD_NOW);
+	CHECK(sh != NULL && dlsym(sh, "libseat_open_seat") != NULL);
 
 	/* Ourselves again, by fork and exec. */
 	fflush(stdout);
