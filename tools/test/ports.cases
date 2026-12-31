@@ -570,10 +570,11 @@ $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 # cinnamon-session (x11/cinnamon-session) starts Cinnamon, Muffin with
 # its panel in JavaScript (cjs), which joins the session over XSMP; then
 # the settings daemons (x11/cinnamon-settings-daemon), UPower's client
-# among them.  The panel lies along the screen's foot; a click on the
-# menu's button, in its corner, opens the menu; it goes on across a
-# change of terminal (below).  Logging out (what cinnamon-session-quit
-# asks for, without asking) ends them, and logind's session.
+# among them.  The panel lies along the screen's foot, over Adwaita's
+# background (x11-themes/gnome-backgrounds); a click on the menu's
+# button, in its corner, opens the menu; it goes on across a change of
+# terminal (below).  Logging out (what cinnamon-session-quit asks for,
+# without asking) ends them, and logind's session.
 $ mkdir -p /var/run/dbus; dbus-daemon --system --fork; /local/sbin/logind & /local/libexec/upowerd &
 $ sleep 2; logind-run dbus-run-session sh -c 'echo $DBUS_SESSION_BUS_ADDRESS > /tmp/cin.bus; exec cinnamon-session-cinnamon --wayland' > /tmp/cin.log 2>&1 &
 $ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x csd-$d > /dev/null && echo csd-$d; done; grep -e CRITICAL -e 'Error importing' /tmp/cin.log
@@ -582,7 +583,7 @@ $ sleep 40; jobs %3; for d in power keyboard media-keys xsettings; do pgrep -x c
 ^csd-keyboard$
 ^csd-media-keys$
 ^csd-xsettings$
-@ gpu 500,750=1a1a1f 400,500=000000
+@ gpu 500,750=1a1a1f 400,500=0978ad
 ! mouse_move -2000 2000
 ! mouse_move -2000 2000
 ! mouse_move 9 -9

@@ -1,0 +1,11 @@
+# gnome-backgrounds: GNOME's wallpapers, Adwaita's among them (morning,
+# day and night), whose day is Cinnamon's on Inix (x11/cinnamon).  The
+# 41 release's: its images are PNG, which gdk-pixbuf reads itself
+# (later ones are JPEG XL).
+name=gnome-backgrounds
+version=41.0
+comment="GNOME's desktop backgrounds (Adwaita's and others)"
+license="CC-BY-SA-3.0 CC-BY-SA-2.0 CC-BY-2.0"
+www=https://gitlab.gnome.org/GNOME/gnome-backgrounds
+distfiles="https://download.gnome.org/sources/gnome-backgrounds/${version%%.*}/gnome-backgrounds-$version.tar.xz"
+style=meson
