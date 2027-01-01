@@ -23,9 +23,11 @@
  * left as they are: ours are above the aperture's 256 MiB.  A plane's
  * registers count from the next vertical blank after its surface's is
  * written (PLANE_SURF), and the pipe interrupts at each (by MSI), for
- * the flips' events.  Shown nothing (no master, or it went), the
- * plane shows the firmware's framebuffer again, which is the console's
- * screen until init gives it the card; so too when we are told to end.
+ * the flips' events.  Shown nothing (a master went, its framebuffer
+ * with it), the panel's plane is off: black, until the next is shown
+ * (a desktop after its login screen), not the console's old screen in
+ * the firmware's framebuffer.  That is shown again when we are told to
+ * end, for the console that draws there then.
  *
  * Registers: i915reg.h, from Intel's public manuals.
  */
@@ -376,6 +378,13 @@ static void plane_firmware(void)
 	wr(PLANE_SURF(n, 1), fw.surf);
 }
 
+/* The panel's plane off: the pipe's black, the panel still lit. */
+static void plane_dark(void)
+{
+	wr(PLANE_CTL(panel->n, 1), 0);
+	wr(PLANE_SURF(panel->n, 1), 0);         /* (last: it counts) */
+}
+
 /* ------------------------------------------------------- the planes */
 
 /* Show fb from (x, y) through p's primary plane, in the mode its CRTC has. */
@@ -514,7 +523,7 @@ static int crtc_set(struct pipe *p, struct drm_crtc *c, struct drm_fb *fb, uint3
 	p->flip = NULL;                 /* (a flip put off is not shown) */
 	if (!fb) {
 		if (p->panel)
-			plane_firmware();
+			plane_dark();
 		else
 			pipe_dark(p);
 		return 0;
