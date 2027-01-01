@@ -1,0 +1,17 @@
+# libadwaita: GNOME's widgets and style for GTK 4 (headers, tabs, toasts,
+# preferences windows), which Ghostty's windows are made of.
+name=libadwaita
+version=1.10.0
+comment="Building blocks for GNOME's applications (GTK 4)"
+license=LGPL-2.1-or-later
+www=https://gnome.pages.gitlab.gnome.org/libadwaita/
+distfiles="https://download.gnome.org/sources/libadwaita/${version%.*}/libadwaita-$version.tar.xz"
+style=meson
+depends="devel/fribidi devel/glib x11-toolkits/gtk4"
+run_depends="devel/fribidi devel/glib x11-toolkits/gtk4"
+
+# Shared; its stylesheet as the release has it compiled (no sassc).
+# Without introspection data (Ghostty is Zig, over its C headers), Vala
+# bindings, documents, tests or examples.
+libraries=shared
+meson_args="-Dintrospection=disabled -Dvapi=false -Ddocumentation=false -Dtests=false -Dexamples=false"

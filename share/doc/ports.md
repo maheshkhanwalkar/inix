@@ -148,6 +148,7 @@ it never becomes part of the base tree.
 | `x11-toolkits/gtk-layer-shell` | GTK 3 windows as Wayland layer surfaces, for Nemo's desktop |
 | `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |
 | `x11-toolkits/gtk4-layer-shell` | GTK 4 windows as Wayland layer surfaces, for Cinnamon's background daemon |
+| `x11-toolkits/libadwaita` | libadwaita: GNOME's widgets and style for GTK 4, for Ghostty |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
 | `x11-wm/muffin` | Muffin, Cinnamon's window manager and compositor (Wayland, with Xwayland) |
 | `x11/cinnamon` | Cinnamon: the desktop's shell on Muffin, its panel, applets and menu (JavaScript, cjs) |
