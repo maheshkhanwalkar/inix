@@ -179,14 +179,17 @@ $(MUSL_O)/pic/%.o: % $(filter-out $(LIBC_INC)/inix/sys,$(LIBC_HEADERS)) \
 # Linked as musl links it: its entry the dynamic linker's, and the
 # compiler's routines it uses kept its own (USER_LIBGCC, added by
 # inix.user.mk).  It may have no thread-local data, which the dynamic
-# linker cannot give itself (share/doc/libc.md).
+# linker cannot give itself (share/doc/libc.md).  Its soname is
+# libc.so, so that a program linked with its path (as Zig links) needs
+# it by that name, as one linked with -lc does, not by the path.
 $(LIBC_SO): $(LIBC_PIC_OBJS)
 	@mkdir -p $(dir $@)
 	@echo "  LD      $@"
 	$(file >$(MUSL_O)/libc.so.objs,$(LIBC_PIC_OBJS))
-	$(Q)$(LD) -shared -nostdlib -e _dlstart_inix -z noexecstack -z max-page-size=4096 \
-		--gc-sections --hash-style=both --no-undefined --exclude-libs=ALL \
-		--dynamic-list=$(MUSL)/dynamic.list -o $@.new @$(MUSL_O)/libc.so.objs $(USER_LIBGCC)
+	$(Q)$(LD) -shared -nostdlib -soname libc.so -e _dlstart_inix -z noexecstack \
+		-z max-page-size=4096 --gc-sections --hash-style=both --no-undefined \
+		--exclude-libs=ALL --dynamic-list=$(MUSL)/dynamic.list \
+		-o $@.new @$(MUSL_O)/libc.so.objs $(USER_LIBGCC)
 	$(Q)if $(READELF) -lW $@.new | grep -q '^ *TLS '; then \
 		echo "$@: has thread-local data (__thread)" >&2; exit 1; fi
 	$(Q)mv $@.new $@
