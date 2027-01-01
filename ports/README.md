@@ -200,6 +200,18 @@ raises it, and `port sync` refuses the tree on an older system.
   come from crates.io when the port is configured, by `Cargo.lock`
   (`--locked`), and are kept with the distfiles (`cargo/`).  Rust
   programs build with the SDK only: there is no Rust on Inix.
+- Zig is the host's too (`make host-tools`: Zig's own release, of the
+  version in `Mk/zig.sums`), patched for Inix (`Mk/zig-inix.patch`): a
+  program linking musl makes Linux's system calls through the C
+  library, which Inix's take, not by the `syscall` instruction; and
+  `zig build --libc` (the SDK's sysroot) is for what is built for Inix,
+  not for the programs a build makes for the host to run.  A recipe
+  says `style=zig`; its `zig_deps` are the packages `build.zig.zon`
+  names (an archive of a git commit is that commit's package: Zig knows
+  a package by what is in it), fetched and checked as distfiles, and
+  unpacked for the build, which is offline (`--system`), each in a
+  directory of its hash.  `zig_args` are the build's options.  Zig programs build with the SDK
+  only: there is no Zig on Inix.
 - A build that runs what it builds says `vm=yes`: Meson then has an exe
   wrapper (`Mk/vm-exec.sh`), which runs the program in a virtual
   machine of the port's own, the runner (`make runner`: the base

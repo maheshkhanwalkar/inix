@@ -133,7 +133,7 @@ load() {
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
 	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
-	meson_properties= rust= cargo_args= vm= python=
+	meson_properties= rust= cargo_args= vm= python= zig_deps= zig_args=
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -164,7 +164,7 @@ distfile_name() {
 # their names) if set, else from its URL.
 phase_fetch() {
 	mkdir -p "$DISTDIR"
-	for url in $distfiles; do
+	for url in $distfiles $zig_deps; do
 		f=$(distfile_name "$url")
 		[ -f "$DISTDIR/$f" ] && continue
 		msg "fetching $f"
@@ -180,7 +180,7 @@ phase_checksum() {
 	phase_fetch
 	[ -z "$distfiles" ] || [ -f "$portdir/distinfo" ] ||
 		die "$origin: no distinfo (port.sh makesum $origin)"
-	for url in $distfiles; do
+	for url in $distfiles $zig_deps; do
 		f=$(distfile_name "$url")
 		want=$(sed -n "s/^SHA256 ($f) = //p" "$portdir/distinfo")
 		[ -n "$want" ] || die "$f: not in distinfo"
@@ -192,7 +192,7 @@ phase_checksum() {
 phase_makesum() {
 	phase_fetch
 	: > "$portdir/distinfo"
-	for url in $distfiles; do
+	for url in $distfiles $zig_deps; do
 		f=$(distfile_name "$url")
 		echo "SHA256 ($f) = $(sha256 "$DISTDIR/$f")" >> "$portdir/distinfo"
 		echo "SIZE ($f) = $(wc -c < "$DISTDIR/$f" | tr -d ' ')" >> "$portdir/distinfo"
@@ -329,6 +329,58 @@ pkg_config_wrapper() {
 # distfiles.  For style=cargo, and a recipe's rust=yes (Meson running
 # Cargo, say).
 uses_rust() { [ "$style" = cargo ] || [ "$rust" = yes ]; }
+
+# Zig (style=zig), the host's (make host-tools: patched for Inix), built
+# across alone.  The recipe's zig_deps are the packages its build.zig.zon
+# names (by their URLs: Zig knows a package by what is in it, so an
+# archive of a git commit is that commit's package), fetched and checked
+# as the distfiles are.  The build is offline (--system), and finds each
+# package unpacked in a directory of its name, its hash, which zig fetch
+# tells (zig_unpack).  Zig's libc file names the SDK's sysroot, for what
+# is built for Inix (the host's C library is still what the build's own
+# programs link: the patch), with LLVM's crtbegin.o and crtend.o for the
+# ones it wants, under both names (S: for a shared library or a PIE); the
+# libraries the ports installed are found in the SDK (--search-prefix),
+# and through its pkg-config.
+uses_zig() { [ "$style" = zig ]; }
+
+# Unpack the package $1 (its hash) from Zig's cache into zig-pkg.  Zig
+# keeps the archive as it came, under a directory of the hash, and uses
+# what is inside a single top directory when there is one.
+zig_unpack() {
+	t=$ZIG_GLOBAL_CACHE_DIR/p/$1.tar.gz strip=1
+	tops=$(tar tzf "$t" | cut -d/ -f2 | sort -u | wc -l)
+	[ "$tops" = 1 ] && tar tzf "$t" | grep -q '^[^/]*/[^/]*/.' && strip=2
+	rm -rf "$wrkdir/zig-pkg/$1" && mkdir -p "$wrkdir/zig-pkg/$1"
+	tar xzf "$t" -C "$wrkdir/zig-pkg/$1" --strip-components=$strip ||
+		die "$origin: cannot unpack the Zig package $1"
+}
+
+zig_env() {
+	[ $MODE = cross ] || die "$origin: Zig ports are built with the SDK"
+	command -v zig > /dev/null || die "$origin: no Zig (make host-tools)"
+	pkg_config_wrapper
+	export ZIG_GLOBAL_CACHE_DIR=$wrkdir/zig-cache ZIG_LOCAL_CACHE_DIR=$wrkdir/zig-cache/local
+	export PKG_CONFIG=$wrkdir/pkg-config
+	rt=$(ls -d "$SDK"/lib/clang/*/lib/"$TRIPLE" | head -n 1)
+	mkdir -p "$wrkdir/zig-crt"
+	for s in "" S; do
+		ln -sf "$rt/clang_rt.crtbegin.o" "$wrkdir/zig-crt/crtbegin$s.o"
+		ln -sf "$rt/clang_rt.crtend.o" "$wrkdir/zig-crt/crtend$s.o"
+	done
+	cat > "$wrkdir/zig-libc.txt" <<-EOF
+	include_dir=$SDK/sysroot/usr/include
+	sys_include_dir=$SDK/sysroot/usr/include
+	crt_dir=$SDK/sysroot/usr/lib
+	gcc_dir=$wrkdir/zig-crt
+	msvc_lib_dir=
+	kernel32_lib_dir=
+	darwin_sdk_dir=
+	EOF
+	zig_flags="--prefix $PREFIX --system $wrkdir/zig-pkg --libc $wrkdir/zig-libc.txt \
+		--search-prefix $LOCALBASE -Dtarget=$ARCH-linux-musl -Dcpu=baseline \
+		-Doptimize=ReleaseFast -j$JOBS"
+}
 
 # A port whose build runs what it builds (vm=yes): Inix's programs run
 # in a virtual machine of the port's own, booted from the runner's image
@@ -491,6 +543,15 @@ default_configure() {
 	cargo)
 		[ $MODE = cross ] || die "$origin: Rust ports are built with the SDK"
 		(cd "$wrksrc" && cargo fetch --locked) ;;
+	zig)
+		# zig fetch leaves its unpacking behind in tmp (it cannot remove a
+		# directory it has just filled, it says), where it is not wanted.
+		for url in $zig_deps; do
+			h=$(zig fetch "$DISTDIR/$(distfile_name "$url")" 2> /dev/null) ||
+				die "$origin: zig fetch $(distfile_name "$url")"
+			zig_unpack "$h"
+		done
+		rm -rf "$ZIG_GLOBAL_CACHE_DIR/tmp" ;;
 	make|none) ;;
 	*) die "$origin: no such style: $style" ;;
 	esac
@@ -502,6 +563,10 @@ default_build() {
 	cmake) cmake --build "$builddir" -j "$JOBS" ${make_target:+--target $make_target} ;;
 	meson) ninja -C "$builddir" -j "$JOBS" $make_target ;;
 	cargo) (cd "$wrksrc" && cargo build --release --locked $cargo_args) ;;
+	# Zig asks $CC where the host's C library is, for the programs the
+	# build runs; what is built for Inix has its libc file.
+	zig) (cd "$wrksrc" && CC=$HOST_CC CXX=$HOST_CXX DESTDIR=$wrkdir/zig-stage \
+		zig build $zig_flags $zig_args) ;;
 	none) ;;
 	esac
 }
@@ -516,6 +581,7 @@ default_install() {
 		# (Cargo's record of what it installed is not the package's.)
 		(cd "$wrksrc" && cargo install --path . --locked --no-track \
 			--root "$stagedir$PREFIX" $cargo_args) ;;
+	zig) cp -R "$wrkdir/zig-stage$PREFIX/." "$stagedir$PREFIX/" ;;
 	none) ;;
 	esac
 }
@@ -526,6 +592,7 @@ phase_configure() {
 	phase_depends
 	msg "configuring $pkgname"
 	uses_rust && rust_env
+	uses_zig && zig_env
 	vm_env
 	if command -v pre_configure >/dev/null 2>&1; then (cd "$wrksrc" && pre_configure); fi
 	if command -v do_configure >/dev/null 2>&1; then do_configure; else default_configure; fi
@@ -538,6 +605,7 @@ phase_build() {
 	phase_configure
 	msg "building $pkgname"
 	uses_rust && rust_env
+	uses_zig && zig_env
 	vm_env
 	if command -v do_build >/dev/null 2>&1; then (cd "$wrksrc" && do_build); else default_build; fi
 	mark build
@@ -549,6 +617,7 @@ phase_stage() {
 	phase_build
 	msg "staging $pkgname"
 	uses_rust && rust_env
+	uses_zig && zig_env
 	vm_env
 	rm -rf "$stagedir" && mkdir -p "$stagedir$PREFIX"
 	if command -v do_install >/dev/null 2>&1; then (cd "$wrksrc" && do_install); else default_install; fi
