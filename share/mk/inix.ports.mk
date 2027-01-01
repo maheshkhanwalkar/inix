@@ -14,8 +14,9 @@
 #                               for the ports built on GLib), GObject
 #                               introspection's (g-ir-scanner, ...),
 #                               gperf (for fontconfig), cvt (Muffin's
-#                               list of modes), and Rust (rustc
-#                               and Cargo, for the ports in Rust), in
+#                               list of modes), Rust (rustc and
+#                               Cargo, for the ports in Rust), and Zig
+#                               (for the ports in Zig), in
 #                               build/host-tools (made when such a port is
 #                               built, if not there)
 #
@@ -45,6 +46,7 @@ HOST_GI       := build/host-tools/bin/g-ir-scanner
 HOST_RUST     := build/host-tools/rust/.installed
 HOST_CBINDGEN := build/host-tools/bin/cbindgen
 HOST_SASSC    := build/host-tools/bin/sassc
+HOST_ZIG      := build/host-tools/zig/.installed
 # What building ports on Inix wants (CONFIG_IMAGE_PORTS_BUILD): the
 # compiler and the C library, make, and awk, which configure scripts use.
 PORTS_TOOLCHAIN := devel/sysroot devel/llvm devel/bmake lang/onetrue-awk
@@ -117,6 +119,7 @@ port-cmake     = $(if $(shell grep -l '^style=cmake' ports/$(1)/recipe),$(HOST_C
 		 $(if $(filter lang/spidermonkey,$(1)),$(HOST_CBINDGEN)) \
 		 $(if $(filter x11/cinnamon,$(1)),$(HOST_SASSC)) \
 		 $(if $(shell grep -l -e '^style=cargo' -e '^rust=yes' ports/$(1)/recipe),$(HOST_RUST)) \
+		 $(if $(shell grep -l '^style=zig' ports/$(1)/recipe),$(HOST_ZIG)) \
 		 $(if $(shell grep -l '^vm=yes' ports/$(1)/recipe),$(RUNNER_IMAGE))
 define port-rule
 $(call port-stamp,$(1)): $$(shell find ports/$(1) -type f) ports/Mk/port.sh \
@@ -141,7 +144,7 @@ port: $(if $(P),$(call port-stamp,$(P)))
 	$(if $(P),,$(error which port? make port P=category/name))
 
 host-tools: $(HOST_CMAKE) $(HOST_MESON) $(HOST_MAKO) $(HOST_GLIB) $(HOST_GPERF) $(HOST_CVT) $(HOST_GI) \
-	$(HOST_RUST) $(HOST_CBINDGEN) $(HOST_SASSC)
+	$(HOST_RUST) $(HOST_CBINDGEN) $(HOST_SASSC) $(HOST_ZIG)
 $(HOST_CMAKE):
 	@echo "  GEN     build/host-tools (CMake and Ninja)"
 	$(Q)python3 -m venv build/host-tools
@@ -298,4 +301,28 @@ $(HOST_RUST): ports/Mk/rust.sums
 	$(Q)rm -rf build/host-tools/rust-src
 	$(Q)mkdir -p build/host-tools/bin
 	$(Q)cd build/host-tools/bin && for p in ../rust/bin/*; do ln -sf $$p .; done
+	$(Q)touch $@
+
+# Zig, for the host (the ports in Zig, built across: there is no Zig on
+# Inix), its standard library patched for Inix (ports/Mk/zig-inix.patch:
+# a program linking musl makes Linux's system calls through the C
+# library): the download of ports/Mk/zig.sums, checked, in
+# build/host-tools/zig.
+$(HOST_ZIG): ports/Mk/zig.sums ports/Mk/zig-inix.patch
+	@echo "  GEN     build/host-tools (Zig)"
+	$(Q)mkdir -p $(PORTS_DISTDIR)
+	$(Q)grep -v '^#' ports/Mk/zig.sums | while read sum url; do \
+		f=$${url##*/}; \
+		if [ ! -f $(PORTS_DISTDIR)/$$f ]; then \
+			curl -fsSL --retry 2 -o $(PORTS_DISTDIR)/$$f.part "$$url" && \
+			mv $(PORTS_DISTDIR)/$$f.part $(PORTS_DISTDIR)/$$f || exit 1; \
+		fi; \
+		echo "$$sum  $(PORTS_DISTDIR)/$$f" | sha256sum --quiet -c || exit 1; \
+		rm -rf build/host-tools/zig && mkdir -p build/host-tools/zig && \
+		tar -xf $(PORTS_DISTDIR)/$$f --strip-components=1 -C build/host-tools/zig || \
+			exit 1; \
+	done
+	$(Q)patch -s -p1 -d build/host-tools/zig < ports/Mk/zig-inix.patch
+	$(Q)mkdir -p build/host-tools/bin
+	$(Q)ln -sf ../zig/zig build/host-tools/bin/zig
 	$(Q)touch $@

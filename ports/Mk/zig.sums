@@ -1,0 +1,4 @@
+# The host's Zig (make host-tools), for the ports in Zig: a checksum and
+# a URL, kept in the distfiles by the URL's last part.  Zig's own build
+# for x86_64 Linux hosts; ports/Mk/zig-inix.patch is applied to it.
+3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz

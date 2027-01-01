@@ -1,0 +1,284 @@
+Zig for Inix.
+
+Its standard library (lib/std/os/linux): in a program linking musl
+(Inix's C library), a Linux system call is the C library's to make,
+through its __syscall_dispatch, as musl's own calls are: Inix does not
+take the syscall instruction as Linux's.  Zig's own functions stay,
+renamed, for programs without the C library (the builds' own, for the
+host).
+
+Its build runner (lib/compiler/Maker): zig build --libc names the
+target's C library, building across (Inix's sysroot), so it is given
+to what is built for the target alone, not to the configurer nor to
+the programs a build makes for the host to run as it builds.
+
+--- a/lib/compiler/Maker/Step/Compile.zig
++++ b/lib/compiler/Maker/Step/Compile.zig
+@@ -1,6 +1,7 @@
+ const Compile = @This();
+ 
+ const std = @import("std");
++const builtin = @import("builtin");
+ const Allocator = std.mem.Allocator;
+ const mem = std.mem;
+ const Configuration = std.Build.Configuration;
+@@ -659,8 +660,17 @@
+         zig_args.appendAssumeCapacity("--libc");
+         zig_args.appendAssumeCapacity(try maker.resolveLazyPathIndexAbs(arena, libc_file, compile_index));
+     } else if (graph.libc_file) |libc_file| {
+-        zig_args.appendAssumeCapacity("--libc");
+-        zig_args.appendAssumeCapacity(libc_file);
++        // Inix: --libc names the target's C library (building across):
++        // not for what the build makes for the host itself, to run as
++        // it builds (the host's own C library, as Zig finds it).
++        const t = root_module_target.flags;
++        const host = mem.eql(u8, @tagName(t.cpu_arch), @tagName(builtin.cpu.arch)) and
++            mem.eql(u8, @tagName(t.os_tag), @tagName(builtin.os.tag)) and
++            mem.eql(u8, @tagName(t.abi), @tagName(builtin.abi));
++        if (!host) {
++            zig_args.appendAssumeCapacity("--libc");
++            zig_args.appendAssumeCapacity(libc_file);
++        }
+     }
+ 
+     (try zig_args.addManyAsArray(gpa, 6)).* = .{
+--- a/lib/compiler/Maker.zig
++++ b/lib/compiler/Maker.zig
+@@ -1184,9 +1184,11 @@
+         break :t triple;
+     } else null;
+ 
+-    if (graph.libc_file) |libc_file| {
++    // Inix: --libc names the target's C library (building across), not
++    // the host's, which the configurer is built for.
++    if (graph.libc_file) |libc_file| if (target_arch_os_abi != null) {
+         try build_configurer_argv.appendSlice(gpa, &.{ "--libc", libc_file });
+-    }
++    };
+     if (graph.reference_trace) |n| {
+         try build_configurer_argv.append(gpa, try arena.print("-freference-trace={d}", .{n}));
+     }
+--- a/lib/std/os/linux/aarch64.zig
++++ b/lib/std/os/linux/aarch64.zig
+@@ -58,7 +58,7 @@
+     .z31 = true,
+ } else .{ .memory = true };
+ 
+-pub fn syscall0(
++fn linux_syscall0(
+     number: SYS,
+ ) u64 {
+     return asm volatile ("svc #0"
+@@ -67,7 +67,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall1(
++fn linux_syscall1(
+     number: SYS,
+     arg1: syscall_arg_t,
+ ) u64 {
+@@ -78,7 +78,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall2(
++fn linux_syscall2(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -91,7 +91,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall3(
++fn linux_syscall3(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -106,7 +106,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall4(
++fn linux_syscall4(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -123,7 +123,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall5(
++fn linux_syscall5(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -142,7 +142,7 @@
+         : clobbers);
+ }
+ 
+-pub fn syscall6(
++fn linux_syscall6(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -220,3 +220,46 @@
+ };
+ 
+ pub const time_t = i64;
++
++// Inix: a Linux system call is the C library's to make, in a program
++// linking musl (Inix's C library: its __syscall_dispatch, as musl's own
++// calls are), which answers it over Inix's interface; the instruction
++// itself is not Linux's there.  Without the C library (the build's own
++// programs, for the host), the instruction, as above.
++const inix = builtin.link_libc and builtin.abi.isMusl();
++
++const inix_libc = struct {
++    extern "c" fn __syscall_dispatch(n: c_long, a: c_long, b: c_long, c: c_long, d: c_long, e: c_long, f: c_long) c_long;
++};
++
++inline fn inix_syscall(number: SYS, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) u64 {
++    return @bitCast(inix_libc.__syscall_dispatch(@intCast(@backingInt(number)), @bitCast(a), @bitCast(b), @bitCast(c), @bitCast(d), @bitCast(e), @bitCast(f)));
++}
++
++pub fn syscall0(number: SYS) u64 {
++    return if (inix) inix_syscall(number, 0, 0, 0, 0, 0, 0) else linux_syscall0(number);
++}
++
++pub fn syscall1(number: SYS, arg1: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, 0, 0, 0, 0, 0) else linux_syscall1(number, arg1);
++}
++
++pub fn syscall2(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, 0, 0, 0, 0) else linux_syscall2(number, arg1, arg2);
++}
++
++pub fn syscall3(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, 0, 0, 0) else linux_syscall3(number, arg1, arg2, arg3);
++}
++
++pub fn syscall4(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, 0, 0) else linux_syscall4(number, arg1, arg2, arg3, arg4);
++}
++
++pub fn syscall5(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t, arg5: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, arg5, 0) else linux_syscall5(number, arg1, arg2, arg3, arg4, arg5);
++}
++
++pub fn syscall6(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t, arg5: syscall_arg_t, arg6: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, arg5, arg6) else linux_syscall6(number, arg1, arg2, arg3, arg4, arg5, arg6);
++}
+--- a/lib/std/os/linux/x86_64.zig
++++ b/lib/std/os/linux/x86_64.zig
+@@ -4,7 +4,7 @@
+ 
+ pub const syscall_arg_t = u64;
+ 
+-pub fn syscall0(
++fn linux_syscall0(
+     number: SYS,
+ ) u64 {
+     return asm volatile ("syscall"
+@@ -13,7 +13,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall1(
++fn linux_syscall1(
+     number: SYS,
+     arg1: syscall_arg_t,
+ ) u64 {
+@@ -24,7 +24,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall2(
++fn linux_syscall2(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -37,7 +37,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall3(
++fn linux_syscall3(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -52,7 +52,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall4(
++fn linux_syscall4(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -69,7 +69,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall5(
++fn linux_syscall5(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -88,7 +88,7 @@
+         : .{ .rcx = true, .r11 = true, .memory = true });
+ }
+ 
+-pub fn syscall6(
++fn linux_syscall6(
+     number: SYS,
+     arg1: syscall_arg_t,
+     arg2: syscall_arg_t,
+@@ -169,3 +169,46 @@
+     pub const GET_FS = 0x1003;
+     pub const GET_GS = 0x1004;
+ };
++
++// Inix: a Linux system call is the C library's to make, in a program
++// linking musl (Inix's C library: its __syscall_dispatch, as musl's own
++// calls are), which answers it over Inix's interface; the instruction
++// itself is not Linux's there.  Without the C library (the build's own
++// programs, for the host), the instruction, as above.
++const inix = builtin.link_libc and builtin.abi.isMusl();
++
++const inix_libc = struct {
++    extern "c" fn __syscall_dispatch(n: c_long, a: c_long, b: c_long, c: c_long, d: c_long, e: c_long, f: c_long) c_long;
++};
++
++inline fn inix_syscall(number: SYS, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) u64 {
++    return @bitCast(inix_libc.__syscall_dispatch(@intCast(@backingInt(number)), @bitCast(a), @bitCast(b), @bitCast(c), @bitCast(d), @bitCast(e), @bitCast(f)));
++}
++
++pub fn syscall0(number: SYS) u64 {
++    return if (inix) inix_syscall(number, 0, 0, 0, 0, 0, 0) else linux_syscall0(number);
++}
++
++pub fn syscall1(number: SYS, arg1: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, 0, 0, 0, 0, 0) else linux_syscall1(number, arg1);
++}
++
++pub fn syscall2(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, 0, 0, 0, 0) else linux_syscall2(number, arg1, arg2);
++}
++
++pub fn syscall3(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, 0, 0, 0) else linux_syscall3(number, arg1, arg2, arg3);
++}
++
++pub fn syscall4(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, 0, 0) else linux_syscall4(number, arg1, arg2, arg3, arg4);
++}
++
++pub fn syscall5(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t, arg5: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, arg5, 0) else linux_syscall5(number, arg1, arg2, arg3, arg4, arg5);
++}
++
++pub fn syscall6(number: SYS, arg1: syscall_arg_t, arg2: syscall_arg_t, arg3: syscall_arg_t, arg4: syscall_arg_t, arg5: syscall_arg_t, arg6: syscall_arg_t) u64 {
++    return if (inix) inix_syscall(number, arg1, arg2, arg3, arg4, arg5, arg6) else linux_syscall6(number, arg1, arg2, arg3, arg4, arg5, arg6);
++}
