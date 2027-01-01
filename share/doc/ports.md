@@ -104,6 +104,7 @@ it never becomes part of the base tree.
 | `lang/cjs` | cjs, Cinnamon's GJS: JavaScript for GObject libraries, on SpiderMonkey |
 | `lang/lua` | Lua (and `liblua`, for WirePlumber) |
 | `lang/onetrue-awk` | the One True AWK |
+| `lang/python` | Python 3, its standard library's modules built in (ssl on LibreSSL, sqlite3, ctypes, readline on libedit), and pip (`python3 -m ensurepip`, or a venv) |
 | `lang/spidermonkey` | SpiderMonkey, Firefox's JavaScript engine, as a library (`libmozjs-140`, for cjs), and its shell, `js140` |
 | `net/iwm-firmware` | firmware for Intel's Wireless 3165 |
 | `net/wpa_supplicant` | wpa_supplicant, wpa_cli and wpa_passphrase |

@@ -1,0 +1,62 @@
+# Python: the interpreter (python3) and its standard library, with the
+# modules of the libraries ported: ssl (the base system's LibreSSL),
+# sqlite3, ctypes (libffi), readline (libedit), curses, zlib, bz2, lzma
+# and pyexpat.  hashlib's hashes are CPython's own (LibreSSL has not
+# the APIs _hashlib wants).
+name=python
+version=3.15.1
+comment="The Python programming language"
+license=PSF-2.0
+www=https://www.python.org/
+distfiles="https://www.python.org/ftp/python/$version/Python-$version.tar.xz"
+wrksrc=Python-$version
+depends="archivers/bzip2 archivers/xz archivers/zlib databases/sqlite devel/libedit devel/libffi devel/ncurses textproc/expat"
+run_depends="devel/ncurses"
+
+# The standard library's extension modules built into the interpreter
+# (MODULE_BUILDTYPE=static), with the libraries they use, static as the
+# ports' are; others' (PyGObject's, say) load as shared objects, which
+# the interpreter's symbols are exported for.  pip is not installed
+# with it (it comes with: python3 -m ensurepip, or a venv).  No test
+# modules.  The bundled libmpdec (_decimal) and expat of ours.  No
+# /dev/ptmx: os.openpty is openpty's.
+configure_args="MODULE_BUILDTYPE=static OPT=-DNDEBUG \
+	--with-readline=editline --with-system-expat --without-system-libmpdec \
+	--with-ensurepip=no --disable-test-modules --enable-ipv6 \
+	ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no ac_cv_buggy_getaddrinfo=no"
+
+# Cross, a Python of the same version for the host runs the build's own
+# steps (CPython's way): built first, from the same source, beside.
+# Built once: built again, the source holding the target's objects (as
+# after a build), it would not be (CPython's builds beside the source
+# want it clean).
+pre_configure() {
+	[ "$MODE" = cross ] || return 0
+	[ -x "$wrkdir/host/python" ] && return 0
+	mkdir -p "$wrkdir/host" && cd "$wrkdir/host" &&
+	env CC="$HOST_CC" CXX="$HOST_CXX" CFLAGS= CXXFLAGS= CPPFLAGS= LDFLAGS= \
+	    PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR= CONFIG_SITE= \
+	    "$wrksrc/configure" --disable-test-modules --with-ensurepip=no > configure.log 2>&1 &&
+	make -j"$JOBS" > build.log 2>&1 || die "the host's Python did not build ($wrkdir/host)"
+}
+
+# LibreSSL, the base system's, is the sysroot's (which configure looks
+# for in /usr, the host's, when cross).
+do_configure() {
+	configure_args="$configure_args --with-openssl=$LOCALBASE/sysroot/usr"
+	[ "$MODE" = cross ] && configure_args="$configure_args --with-build-python=$wrkdir/host/python"
+	default_configure
+}
+
+# Without debugging information (configure's OPT has -g; the ports'
+# CFLAGS have the optimisation); one static library, the one in its
+# config directory (python3-config's) a link to it; bytecode compiled
+# for the plain level alone (-O's and -OO's made when first imported).
+post_install() {
+	v=${version%.*}
+	lib=$stagedir$PREFIX/lib
+	for a in "$lib"/python$v/config-*/libpython$v.a; do
+		ln -sf ../../libpython$v.a "$a"
+	done
+	find "$lib/python$v" -name '*.opt-[12].pyc' -exec rm -f {} +
+}

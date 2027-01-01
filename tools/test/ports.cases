@@ -74,6 +74,40 @@ $ lua -e 'print(os.execute("true")); print(io.popen("echo spawned"):read("l"))'
 $ lua -e 'print(package.path)'
 ^/local/share/lua/5\.4/\?\.lua;
 
+== Python (lang/python) (120 s)
+# The interpreter, its standard library's modules built in (those of
+# the ports' libraries among them), threads, programs spawned, ctypes
+# (libffi), HTTPS (ssl: LibreSSL's, the certificates checked), a
+# script reading standard input, and a virtual environment with pip.
+$ python3 -c 'import sys, platform; print(sys.version.split()[0], platform.system(), sys.platform)'
+^3\.15\.1 Inix linux$
+$ python3 -c 'import json, re, math, hashlib; print(json.dumps({"a": [1, 2]}), re.sub(r"\d", "#", "a1b22"), math.factorial(20), hashlib.sha256(b"abc").hexdigest()[:16])'
+^\{"a": \[1, 2\]\} a#b## 2432902008176640000 ba7816bf8f01cfea$
+$ python3 -c 'import sqlite3; c = sqlite3.connect(":memory:"); c.execute("create table t(x)"); c.executemany("insert into t values(?)", [(i,) for i in range(10)]); print(c.execute("select sum(x) from t").fetchone()[0])'
+^45$
+$ python3 -c 'import zlib, bz2, lzma, decimal; d = b"x" * 1000; print(len(zlib.compress(d)) < 100, bz2.decompress(bz2.compress(d)) == d, lzma.decompress(lzma.compress(d)) == d, decimal.Decimal(1) / decimal.Decimal(7))'
+^True True True 0\.1428571428571428571428571429$
+$ python3 -c 'import threading, queue; q = queue.Queue(); ts = [threading.Thread(target=lambda i=i: q.put(i * i)) for i in range(8)]; [t.start() for t in ts]; [t.join() for t in ts]; print(sum(q.get() for _ in ts))'
+^140$
+$ python3 -c 'import subprocess, os; print(subprocess.run(["echo", "spawned"], capture_output=True, text=True).stdout.strip(), os.getcwd())'
+^spawned /root$
+$ python3 -c 'import ctypes, ctypes.util; libc = ctypes.CDLL(None); print(libc.abs(-5), ctypes.sizeof(ctypes.c_long))'
+^5 8$
+$ python3 -c 'import xml.etree.ElementTree as E, curses, readline, ssl; print(E.fromstring("<a><b>x</b></a>").find("b").text, ssl.OPENSSL_VERSION.split()[0])'
+^x LibreSSL$
+$ curl -s -o /tmp/ca.pem http://10.0.2.2:8880/ca.pem; python3 -c 'import urllib.request, ssl; print(urllib.request.urlopen("http://10.0.2.2:8880/hello").read().decode().strip()); c = ssl.create_default_context(cafile="/tmp/ca.pem"); print(urllib.request.urlopen("https://10.0.2.2:8443/hello", context=c).read().decode().strip())'
+^hello$
+^hello over TLS$
+$ python3 -c 'import urllib.request; urllib.request.urlopen("https://10.0.2.2:8443/hello")' 2>&1 | tail -n 1; rm /tmp/ca.pem
+^urllib\.error\.URLError: .*CERTIFICATE_VERIFY_FAILED
+$ printf 'import sys\nfor line in sys.stdin:\n    print(line.strip()[::-1])\n' > /tmp/r.py; printf 'abc\nxyz\n' | python3 /tmp/r.py; rm /tmp/r.py
+^cba$
+^zyx$
+# A virtual environment, with pip (ensurepip's, offline).
+$ python3 -m venv /tmp/venv && /tmp/venv/bin/pip --version | cut -d' ' -f1,2; /tmp/venv/bin/python -c 'import sys; print(sys.prefix)'; rm -rf /tmp/venv
+^pip 26\.
+^/tmp/venv$
+
 == SpiderMonkey (lang/spidermonkey): its JIT, garbage collector, Intl, WebAssembly (120 s)
 # (inIon: whether the code calling it runs compiled by the optimising JIT.)
 $ js140 -e 'function g(n){let r=false, s=0; for(let i=0;i<n;i++){ s=(s+i*i)%1000003; if(inIon()) r=true; } return [s, r]} print("ion", g(2000000).join(" "))'
