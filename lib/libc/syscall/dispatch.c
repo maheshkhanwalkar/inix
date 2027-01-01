@@ -372,6 +372,26 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_setsockopt:    return lx_setsockopt(a, b, c, P(d), e);
 	case SYS_getsockopt:    return lx_getsockopt(a, b, c, P(d), P(e));
 
+	/*
+	 * Extended attributes: no file system keeps any, so each call says
+	 * so as a Linux file system without them does (EOPNOTSUPP), which
+	 * programs copying a file's attributes (cp -a, shutil) pass over,
+	 * where ENOSYS is an error to them.
+	 */
+	case SYS_setxattr:
+	case SYS_lsetxattr:
+	case SYS_fsetxattr:
+	case SYS_getxattr:
+	case SYS_lgetxattr:
+	case SYS_fgetxattr:
+	case SYS_listxattr:
+	case SYS_llistxattr:
+	case SYS_flistxattr:
+	case SYS_removexattr:
+	case SYS_lremovexattr:
+	case SYS_fremovexattr:
+		return -EOPNOTSUPP;
+
 	default:
 		return -ENOSYS;
 	}

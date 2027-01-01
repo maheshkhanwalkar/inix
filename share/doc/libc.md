@@ -458,3 +458,6 @@ is no frequency to discipline.
   `SO_PEERCRED` gives them);
 - `mount(2)`, `chroot(2)` and Linux namespaces: use `vfs_mount`, and
   Inix's own namespaces (`ns_new` does more than `chroot`).
+- extended attributes: no file system keeps any, and the `*xattr` calls
+  fail with `EOPNOTSUPP` (as on a Linux file system without them), for
+  any file, one that does not exist included.

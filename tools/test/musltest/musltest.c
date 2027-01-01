@@ -34,6 +34,7 @@
 #include <sys/un.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -230,6 +231,14 @@ static void files(void)
 	ts[1].tv_nsec = UTIME_NOW;
 	check("futimens: now, and unchanged", futimens(fd, ts) == 0 && fstat(fd, &st) == 0 &&
 	      st.st_atime == 1000000 && st.st_mtime > time(NULL) - 60);
+	/* (No extended attributes, said as a file system without them says.) */
+	char names[64];
+	errno = 0;
+	check("listxattr: EOPNOTSUPP", listxattr(file, names, sizeof(names)) < 0 &&
+	      errno == EOPNOTSUPP);
+	errno = 0;
+	check("fsetxattr: EOPNOTSUPP", fsetxattr(fd, "user.x", "1", 1, 0) < 0 &&
+	      errno == EOPNOTSUPP);
 	close(fd);
 
 	char cwd[PATH_MAX];
