@@ -14,12 +14,23 @@
 #include "ext2fs.h"
 
 /*
- * The inodes in use, each with a count of its users.  Lookups may run in
- * several threads at once (<inix/fs.h>), so the list and the counts are
- * under nodes_lock; a node's inode is only changed by requests that run
- * alone.
+ * The inodes in use, each with a count of its users, in a hash table by
+ * number.  One whose last user goes is kept, unused, on the idle list
+ * (the least recently used first), so that a path looked up again does
+ * not read and check its directories' inodes again; past IDLE_MAX the
+ * oldest goes.  A node is the inode: every change is made to it, and
+ * written from it, so one kept is never stale.  An inode with no links
+ * left is not kept: its last user frees it (e_put).  Lookups may run in
+ * several threads at once (<inix/fs.h>), so the table, the idle list and
+ * the counts are under nodes_lock; a node's inode is only changed by
+ * requests that run alone.
  */
-static struct fs_node *nodes;
+#define NODE_BUCKETS    1024            /* (a power of two) */
+#define IDLE_MAX        1024
+
+static struct fs_node *buckets[NODE_BUCKETS];
+static struct fs_node *idle_first, *idle_last;
+static unsigned nidle;
 static pthread_mutex_t nodes_lock = PTHREAD_MUTEX_INITIALIZER;
 
 uint64_t isize(const struct ext2_inode *in)
@@ -63,10 +74,24 @@ static struct fs_node *node_alloc(uint32_t ino)
 	return n;
 }
 
+static struct fs_node **bucket(uint32_t ino)
+{
+	return &buckets[ino & (NODE_BUCKETS - 1)];
+}
+
 static void node_list(struct fs_node *n)
 {
-	n->next = nodes;
-	nodes = n;
+	struct fs_node **b = bucket(n->ino);
+	n->next = *b;
+	*b = n;
+}
+
+static void idle_remove(struct fs_node *n)
+{
+	*(n->idle_prev ? &n->idle_prev->idle_next : &idle_first) = n->idle_next;
+	*(n->idle_next ? &n->idle_next->idle_prev : &idle_last) = n->idle_prev;
+	n->idle_prev = n->idle_next = NULL;
+	nidle--;
 }
 
 /* A node for a new inode: zeroed, and in use. */
@@ -83,11 +108,27 @@ struct fs_node *node_new(uint32_t ino)
 
 static void unlist_locked(struct fs_node *n)
 {
-	for (struct fs_node **p = &nodes; *p; p = &(*p)->next) {
+	if (n == idle_first || n->idle_prev)    /* (on the idle list) */
+		idle_remove(n);
+	for (struct fs_node **p = bucket(n->ino); *p; p = &(*p)->next) {
 		if (*p == n) {
 			*p = n->next;
 			return;
 		}
+	}
+}
+
+/* An unused node kept, the most recently used; the oldest goes if too many are. */
+static void idle_add(struct fs_node *n)
+{
+	n->idle_prev = idle_last;
+	n->idle_next = NULL;
+	*(idle_last ? &idle_last->idle_next : &idle_first) = n;
+	idle_last = n;
+	if (++nidle > IDLE_MAX) {
+		struct fs_node *old = idle_first;
+		unlist_locked(old);
+		free(old);
 	}
 }
 
@@ -103,21 +144,26 @@ static struct fs_node *node_find(uint32_t ino)
 {
 	struct fs_node *n;
 	pthread_mutex_lock(&nodes_lock);
-	for (n = nodes; n && n->ino != ino; n = n->next)
+	for (n = *bucket(ino); n && n->ino != ino; n = n->next)
 		;
-	if (n)
-		n->refs++;
+	if (n && n->refs++ == 0)
+		idle_remove(n);
 	pthread_mutex_unlock(&nodes_lock);
 	return n;
 }
 
-/* One user fewer: true for the last, whose node is then unlisted. */
+/*
+ * One user fewer.  The last: a node whose inode has links is kept
+ * (false); one with none is unlisted, for the caller to free (true).
+ */
 bool node_put(struct fs_node *n)
 {
 	pthread_mutex_lock(&nodes_lock);
-	bool last = --n->refs == 0;
+	bool last = --n->refs == 0 && n->in.links_count == 0;
 	if (last)
 		unlist_locked(n);
+	else if (n->refs == 0)
+		idle_add(n);
 	pthread_mutex_unlock(&nodes_lock);
 	return last;
 }
@@ -150,11 +196,11 @@ struct fs_node *node_get(uint32_t ino, int *err)
 		return NULL;
 	}
 	pthread_mutex_lock(&nodes_lock);
-	for (other = nodes; other && other->ino != ino; other = other->next)
+	for (other = *bucket(ino); other && other->ino != ino; other = other->next)
 		;
-	if (other)
-		other->refs++;
-	else
+	if (other && other->refs++ == 0)
+		idle_remove(other);
+	if (!other)
 		node_list(n);
 	pthread_mutex_unlock(&nodes_lock);
 	if (other)

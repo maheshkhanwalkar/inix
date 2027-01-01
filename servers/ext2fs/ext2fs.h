@@ -165,9 +165,13 @@ struct ext4_extent_idx {
 	uint16_t leaf_hi, unused;
 };
 
-/* An inode in use: its first 128 bytes, then the rest of a large inode. */
+/*
+ * An inode in use, or kept unused (inode.c): its first 128 bytes, then
+ * the rest of a large inode.
+ */
 struct fs_node {
-	struct fs_node *next;
+	struct fs_node *next;           /* in its hash chain */
+	struct fs_node *idle_prev, *idle_next;  /* unused: on the idle list */
 	int refs;
 	uint32_t ino;
 	struct ext2_inode in;
