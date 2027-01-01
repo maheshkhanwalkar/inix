@@ -16,14 +16,6 @@
 #include <inix/server.h>
 #include <inix/sys.h>
 
-/* Close a served file's handle we have not made a descriptor of. */
-static void drop(int h)
-{
-	struct ipc_msg m = { .tag = FILE_CLOSE };
-	ipc_call(h, &m);
-	sys_handle_close(h);
-}
-
 int openpty(int *pm, int *ps, char *name, const struct termios *tio, const struct winsize *ws)
 {
 	static int server;
@@ -48,19 +40,19 @@ int openpty(int *pm, int *ps, char *name, const struct termios *tio, const struc
 	int mh = m.w[3];
 	m = (struct ipc_msg){ .tag = PTY_SLAVE };
 	if ((r = ipc_rpc(mh, &m)) < 0) {
-		drop(mh);
+		sys_handle_close(mh);
 		errno = -r;
 		return -1;
 	}
 	int sh = m.w[3];
 	if ((*pm = handle_open(mh, O_RDWR)) < 0) {
-		drop(mh);
-		drop(sh);
+		sys_handle_close(mh);
+		sys_handle_close(sh);
 		return -1;
 	}
 	if ((*ps = handle_open(sh, O_RDWR)) < 0) {
 		close(*pm);
-		drop(sh);
+		sys_handle_close(sh);
 		return -1;
 	}
 	if (name)

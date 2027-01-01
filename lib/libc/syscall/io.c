@@ -30,10 +30,23 @@
 #include "lx.h"
 #include "lock.h"
 
+/*
+ * Have we set a POSIX record lock (fcntl's F_SETLK, F_SETLKW; lockf)?
+ * Those are the process's: closing any descriptor of the file lets go of
+ * them, which FILE_CLOSE tells its server (a round trip).  A process that
+ * has set none (nearly every one) closes the handle alone: the server
+ * hears from the kernel when the last handle of a file goes, which lets
+ * go of flock's and the F_OFD_ locks, the open file's.  (Not kept across
+ * exec: a lock set before it is let go at exit, or by unlocking it.)
+ */
+static bool posix_locks;
+
 long file_close(int handle)
 {
-	struct ipc_msg m = { .tag = FILE_CLOSE };
-	ipc_call(handle, &m);
+	if (__atomic_load_n(&posix_locks, __ATOMIC_RELAXED)) {
+		struct ipc_msg m = { .tag = FILE_CLOSE };
+		ipc_call(handle, &m);
+	}
 	return sys_handle_close(handle);
 }
 
@@ -525,6 +538,8 @@ long lx_fcntl_lock(int fd, int cmd, struct flock *fl)
 	}
 	if (r == 0 && (start < 0 || (ofd && fl->l_pid != 0)))
 		r = -EINVAL;
+	if (r == 0 && !ofd && op != IO_LOCK_GET)
+		__atomic_store_n(&posix_locks, true, __ATOMIC_RELAXED);
 	if (r == 0)
 		r = file_lock(of, op | (ofd ? IO_LOCK_FILE : 0), fl->l_type, start, len, &m);
 	if (r >= 0 && op == IO_LOCK_GET) {

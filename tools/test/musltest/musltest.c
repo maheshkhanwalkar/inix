@@ -512,7 +512,8 @@ static int lock_fd(void)
 
 /*
  * The child's side (musltest lock how): "try", a write lock where the
- * parent holds one; "wait" for it; "hold" one and die holding it.
+ * parent holds one; "wait" for it; "hold" one and die holding it; "take"
+ * one, which must be free.
  */
 static int lock_child(const char *how)
 {
@@ -531,6 +532,8 @@ static int lock_child(const char *how)
 		return fcntl(fd, F_SETLKW, &fl) == 0 ? 0 : 1;
 	if (!strcmp(how, "hold"))
 		_exit(fcntl(fd, F_SETLK, &fl) == 0 ? 0 : 1);
+	if (!strcmp(how, "take"))
+		return fcntl(fd, F_SETLK, &fl) == 0 ? 0 : 1;
 	return 2;
 }
 
@@ -574,6 +577,10 @@ static void locks(const char *self)
 			usleep(50000);
 	}
 	check("locks: ... and it is freed", freed);
+	/* A process's locks go when it closes any descriptor of the file (FILE_CLOSE). */
+	close(lock_fd());
+	check("locks: closing another descriptor lets them go",
+	      child_status(start_child(self, "take")) == 0);
 	close(fd);
 	unlink(LOCKFILE);
 }

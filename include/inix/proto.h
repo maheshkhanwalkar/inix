@@ -50,7 +50,8 @@
  * (<sys/ipc.h>), and the kernel tells them when the last handle goes,
  * closed or with its holder killed.  FILE_CLOSE only says that the
  * caller closes a descriptor of the file, which lets go of its POSIX
- * locks on it; it closes nothing.
+ * locks on it; it closes nothing, and libc sends it only from a process
+ * that has set such locks.
  */
 #define FILE_READ       0x0200  /* w0: offset, w1: length, w2: IO_NOWAIT -> bulk */
 #define FILE_WRITE      0x0201  /* w0: offset (-1: append), w2: IO_NOWAIT, bulk
