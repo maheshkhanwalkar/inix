@@ -74,6 +74,8 @@
 #define FILE_MAP        0x020c  /* w0: offset, w1: length, w2: PROT_READ | PROT_WRITE
 				   (| FILE_MAP_COPY) -> w3: a memory object, w1: where
 				   offset is in it */
+#define FILE_WATCH      0x020d  /* w0: NOTIFY_* events wanted -> w3: a watch of the
+				   file (below); on a watch, its events changed */
 
 /*
  * IO_NOWAIT (O_NONBLOCK): a read or write that would wait fails with
@@ -183,6 +185,46 @@ struct io_dirent {
 	unsigned char type;         /* DT_* (<dirent.h>) */
 	unsigned char namelen;
 	char name[];                /* not terminated */
+};
+
+/*
+ * Watches (FILE_WATCH): a file's changes, or a directory's and its
+ * entries', as they happen, for inotify (libc).  A watch is a handle of
+ * its own, as long as it is held: FILE_READ of it gives the events that
+ * have come, whole records as many as fit (EAGAIN if none: it never
+ * waits; EINVAL if the first does not fit), and FILE_POLL says when
+ * there are some.  The events
+ * are inotify's (Linux's IN_* values, <sys/inotify.h>), and a record is
+ * struct inotify_event's: wd (0 here: the reader's to fill), mask, cookie
+ * (pairing a rename's MOVED_FROM and MOVED_TO) and the name's length,
+ * then the name, of an entry of a directory watched, terminated and
+ * padded to 4 bytes.  When the watched file goes (deleted, or its file
+ * system unmounted) the last event is NOTIFY_IGNORED.  Events that do
+ * not fit in what is kept unread are lost, NOTIFY_Q_OVERFLOW in their
+ * place.  A file system that does not keep watches answers
+ * FILE_WATCH with ENOSYS.  (Not reported: IN_ACCESS, IN_OPEN and
+ * IN_CLOSE_NOWRITE.)
+ */
+#define NOTIFY_MODIFY       0x00000002  /* written, or truncated */
+#define NOTIFY_ATTRIB       0x00000004  /* mode, owner or times changed */
+#define NOTIFY_CLOSE_WRITE  0x00000008  /* opened for writing, now closed */
+#define NOTIFY_MOVED_FROM   0x00000040  /* an entry renamed: its old name */
+#define NOTIFY_MOVED_TO     0x00000080  /* ... and its new (the same cookie) */
+#define NOTIFY_CREATE       0x00000100  /* an entry made */
+#define NOTIFY_DELETE       0x00000200  /* an entry removed */
+#define NOTIFY_DELETE_SELF  0x00000400  /* the file watched, deleted */
+#define NOTIFY_MOVE_SELF    0x00000800  /* the file watched, renamed */
+#define NOTIFY_UNMOUNT      0x00002000  /* its file system is going */
+#define NOTIFY_Q_OVERFLOW   0x00004000  /* events were lost */
+#define NOTIFY_IGNORED      0x00008000  /* the watch is over */
+#define NOTIFY_ONESHOT      0x80000000  /* (wanted) only the first event */
+#define NOTIFY_ISDIR        0x40000000  /* (in an event) the entry is a directory */
+#define NOTIFY_EVENTS       0x00000fff  /* the events a watch may want */
+
+struct io_notify {
+	int wd;
+	unsigned mask, cookie, len; /* len: of name, padded */
+	char name[];
 };
 
 /*

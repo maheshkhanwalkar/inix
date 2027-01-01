@@ -170,6 +170,17 @@ It then calls `fs_serve(&ops)`, and libfs does the rest:
   served one request at a time.
 - **`O_CREAT` cleanup.**  An open with `O_CREAT` that fails after
   creating the file removes it again.
+- **Watches** (`FILE_WATCH`, `lib/libfs/watch.c`), for inotify (libc,
+  Section 19.7.2).  A watch of a file is an open file of its own, which
+  keeps the events not yet read: the file's (written, truncated, its
+  attributes changed, closed after writing, renamed, deleted) and, for
+  a directory, its entries' (made, removed, renamed, written).  The
+  requests that change things make them, running alone; reads and
+  polls of a watch take its lock.  A watch names its inode by number
+  and holds no node: an inode deleted ends its watches, so one made
+  later with the number again is not reported to them.  Events cost
+  nothing while nothing is watched; then, finding the directory an
+  event is for costs a lookup.
 - **Locks** (`FILE_LOCK`, `lib/libfs/lock.c`): POSIX record locks,
   owned by a process, and whole-file locks owned by an open file
   (`flock`, and Linux's open file description locks), which do not see

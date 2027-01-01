@@ -9,7 +9,9 @@
  * badge is watched (<sys/ipc.h>): the file is open while anyone holds a
  * handle to it, and the kernel tells us when the last goes, closed or
  * with its holder killed.  (FILE_CLOSE only says that a process closes
- * a descriptor of it, which lets go of the process's locks on it.)
+ * a descriptor of it, which lets go of the process's locks on it.)  A
+ * watch of a file (FILE_WATCH, watch.c) is an open file too; the
+ * requests that change things give its events.
  * Permissions are checked here, on path requests, with the credentials
  * the VFS sends along; an open file then allows what it was opened for,
  * as in Unix.
@@ -60,6 +62,7 @@
 #include <inix/thread.h>
 #include "filemap.h"
 #include "lock.h"
+#include "watch.h"
 
 #define FIRST_BADGE 2           /* + index, + generation << 32 */
 #define MAX_WORKERS 8           /* threads serving requests (ops->concurrent) */
@@ -71,13 +74,22 @@ struct position {
 };
 
 struct open_file {
-	struct fs_node *node;       /* NULL: free slot */
+	struct fs_node *node;       /* NULL: free slot, or a watch */
 	int flags;
 	uint32_t gen;               /* of the slot: one more for each file */
 	struct position *pos;
 	bool device;                /* opened by ops->open, with ... */
 	void *state;                /* ... its state */
+	struct fs_watch *watch;     /* a watch (no node) */
+	uint64_t ino;               /* the node's, for its watches */
+	uint64_t dir_ino;           /* the directory it was opened in, and its name */
+	char *name;                 /* there, if anything was watched then; or NULL */
 };
+
+static bool slot_used(const struct open_file *f)
+{
+	return f->node || f->watch;
+}
 
 static const struct fs_ops *ops;
 static int endpoint;
@@ -280,15 +292,15 @@ static void put(struct fs_node *n)
 		ops->put(n);
 }
 
-/* A new open file (with a device's state): its badge, or -errno. */
-static int64_t file_new(struct fs_node *n, int flags, bool device, void *state)
+/* A new open file like *init (a node's, or a watch): its badge, or -errno. */
+static int64_t file_new(const struct open_file *init)
 {
 	size_t i;
 	int64_t r;
 
 	pthread_mutex_lock(&files_lock);
 	for (i = 0; i < nfiles; i++)
-		if (!files[i].node)
+		if (!slot_used(&files[i]))
 			break;
 	if (i == nfiles) {
 		size_t nn = nfiles ? nfiles * 2 : 64;
@@ -309,7 +321,10 @@ static int64_t file_new(struct fs_node *n, int flags, bool device, void *state)
 		goto out;
 	}
 	pos->offset = 0;
-	files[i] = (struct open_file){ n, flags, files[i].gen + 1, pos, device, state };
+	uint32_t gen = files[i].gen + 1;
+	files[i] = *init;
+	files[i].gen = gen;
+	files[i].pos = pos;
 	r = FIRST_BADGE + i + ((uint64_t)files[i].gen << 32);
 out:
 	pthread_mutex_unlock(&files_lock);
@@ -321,7 +336,7 @@ static size_t open_files(void)
 	size_t n = 0;
 	pthread_mutex_lock(&files_lock);
 	for (size_t i = 0; i < nfiles; i++)
-		n += files[i].node != NULL;
+		n += files[i].node != NULL;     /* (not watches: an unmount ends them) */
 	pthread_mutex_unlock(&files_lock);
 	return n;
 }
@@ -336,12 +351,14 @@ static bool file_get(uint64_t badge, struct open_file *f, bool close)
 	bool found = false;
 
 	pthread_mutex_lock(&files_lock);
-	if ((uint32_t)badge >= FIRST_BADGE && i < nfiles && files[i].node &&
+	if ((uint32_t)badge >= FIRST_BADGE && i < nfiles && slot_used(&files[i]) &&
 	    files[i].gen == badge >> 32) {
 		*f = files[i];
 		found = true;
-		if (close)
+		if (close) {
 			files[i].node = NULL;
+			files[i].watch = NULL;
+		}
 	}
 	pthread_mutex_unlock(&files_lock);
 	return found;
@@ -349,7 +366,10 @@ static bool file_get(uint64_t badge, struct open_file *f, bool close)
 
 int fs_device_file(struct fs_node *n, int flags, void *state)
 {
-	int64_t badge = file_new(n, flags, true, state);
+	struct stat st;
+	struct open_file init = { .node = n, .flags = flags, .device = true, .state = state,
+				  .ino = ops->stat(n, &st) == 0 ? st.st_ino : 0 };
+	int64_t badge = file_new(&init);
 	if (badge < 0)
 		return badge;
 	int h = sys_handle_dup_watched(endpoint, badge);
@@ -529,6 +549,89 @@ static int may_unlink(const char *path, const struct cred *cr)
 	return err ? err : may_remove(path, &dir, cr);
 }
 
+/* --------------------------------------------------------------- events */
+
+/* The last component of path (not ""), and its length. */
+static const char *base(const char *path, size_t *len)
+{
+	const char *slash = strrchr(path, '/');
+	const char *name = slash ? slash + 1 : path;
+	*len = strlen(name);
+	return name;
+}
+
+/* An event of the entry at path, for its directory's watches. */
+static void entry_event(const char *path, unsigned mask, uint32_t cookie)
+{
+	struct stat dir;
+	size_t len;
+	if (*path && watching() && stat_parent(path, &dir) == 0) {
+		const char *name = base(path, &len);
+		watch_event(dir.st_ino, mask, cookie, name, len);
+	}
+}
+
+/* An event of an open file, for its watches and its directory's. */
+static void file_event(const struct open_file *f, unsigned mask)
+{
+	if (watching()) {
+		watch_event(f->ino, mask, 0, NULL, 0);
+		if (f->name)
+			watch_event(f->dir_ino, mask, 0, f->name, strlen(f->name));
+	}
+}
+
+/* What the events of a node removed or renamed say, looked at before. */
+struct node_info {
+	bool found;
+	uint64_t ino;
+	unsigned isdir;                 /* NOTIFY_ISDIR or 0 */
+	bool last;                      /* its last name: removing it deletes it */
+};
+
+static struct node_info node_info(const char *path)
+{
+	struct node_info i = { 0 };
+	struct fs_node *n;
+	struct stat st;
+	if (watching() && lookup_stat(path, &n, &st) == 0) {
+		put(n);
+		i = (struct node_info){ true, st.st_ino, S_ISDIR(st.st_mode) ? NOTIFY_ISDIR : 0,
+					S_ISDIR(st.st_mode) || st.st_nlink <= 1 };
+	}
+	return i;
+}
+
+/* The entry at path is removed (unlink, rmdir); i was its node. */
+static void removed(const char *path, const struct node_info *i)
+{
+	if (!i->found)
+		return;
+	entry_event(path, NOTIFY_DELETE | i->isdir, 0);
+	if (i->last)
+		watch_event(i->ino, NOTIFY_DELETE_SELF | i->isdir, 0, NULL, 0);
+}
+
+/* A watch of the open file f, for the events in mask: its handle, in the reply. */
+static long watch_file(const struct open_file *f, unsigned mask, struct ipc_msg *reply)
+{
+	struct open_file init = { .flags = O_RDONLY, .ino = f->ino };
+	if (!(init.watch = watch_new(f->ino, mask & (NOTIFY_EVENTS | NOTIFY_ONESHOT))))
+		return -ENOMEM;
+	int64_t badge = file_new(&init);
+	int h = badge < 0 ? badge : sys_handle_dup_watched(endpoint, badge);
+	if (h < 0) {
+		struct open_file dead;
+		if (badge >= 0)
+			file_get(badge, &dead, true);
+		watch_free(init.watch);
+		return h;
+	}
+	reply->tag = IPC_TAG_HANDLE;
+	reply->w[3] = h;
+	return 0;
+}
+
 /* ------------------------------------------------------- path requests */
 
 static long do_open(const char *path, int flags, mode_t mode, const struct cred *cr,
@@ -583,8 +686,18 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 	if (device && (err = ops->open(n, flags, cr, &state)))
 		goto fail;
 
-	int64_t badge = file_new(n, flags, device, state);
+	/* Where it is, for its directory's watches (its writes, its close). */
+	struct open_file init = { .node = n, .flags = flags, .device = device, .state = state,
+				  .ino = st.st_ino };
+	if (*path && watching() && stat_parent(path, &dir) == 0) {
+		size_t len;
+		const char *name = base(path, &len);
+		init.dir_ino = dir.st_ino;
+		init.name = strndup(name, len);
+	}
+	int64_t badge = file_new(&init);
 	if (badge < 0) {
+		free(init.name);
 		err = badge;
 		goto fail_device;
 	}
@@ -592,9 +705,14 @@ static long do_open(const char *path, int flags, mode_t mode, const struct cred 
 	if (h < 0) {
 		struct open_file f;
 		file_get(badge, &f, true);
+		free(f.name);
 		err = h;
 		goto fail_device;
 	}
+	if (created)
+		entry_event(path, NOTIFY_CREATE, 0);
+	else if ((flags & O_TRUNC) && acc != O_RDONLY)
+		file_event(&init, NOTIFY_MODIFY);
 	reply->tag = IPC_TAG_HANDLE;
 	reply->w[3] = h;
 	return 0;
@@ -617,7 +735,9 @@ static long do_mkdir(const char *path, mode_t mode, const struct cred *cr)
 		return -EROFS;
 	if ((err = may_change_dir(path, cr, &dir)))
 		return err;
-	return ops->mkdir(path, mode, cr->uid, dir.st_gid);
+	if ((err = ops->mkdir(path, mode, cr->uid, dir.st_gid)) == 0)
+		entry_event(path, NOTIFY_CREATE | NOTIFY_ISDIR, 0);
+	return err;
 }
 
 static long do_symlink(const char *path, const char *target, const struct cred *cr)
@@ -631,7 +751,9 @@ static long do_symlink(const char *path, const char *target, const struct cred *
 		return -ENOENT;
 	if ((err = may_change_dir(path, cr, &dir)))
 		return err;
-	return ops->symlink(path, target, cr->uid, dir.st_gid);
+	if ((err = ops->symlink(path, target, cr->uid, dir.st_gid)) == 0)
+		entry_event(path, NOTIFY_CREATE, 0);
+	return err;
 }
 
 static long do_link(const char *from, const char *to, const struct cred *cr)
@@ -647,7 +769,11 @@ static long do_link(const char *from, const char *to, const struct cred *cr)
 	put(n);
 	if (S_ISDIR(st.st_mode))
 		return -EPERM;
-	return ops->link(from, to);
+	if ((err = ops->link(from, to)) == 0) {
+		watch_event(st.st_ino, NOTIFY_ATTRIB, 0, NULL, 0);     /* (its link count) */
+		entry_event(to, NOTIFY_CREATE, 0);
+	}
+	return err;
 }
 
 static long do_rename(const char *from, const char *to, const struct cred *cr)
@@ -657,7 +783,17 @@ static long do_rename(const char *from, const char *to, const struct cred *cr)
 		return -EROFS;
 	if ((err = may_unlink(from, cr)) || (err = may_unlink(to, cr)))
 		return err;
-	return ops->rename(from, to);
+	struct node_info old = node_info(from), replaced = node_info(to);
+	if ((err = ops->rename(from, to)) || !old.found)
+		return err;
+	static uint32_t cookies;        /* (alone) */
+	uint32_t cookie = ++cookies ? cookies : ++cookies;
+	entry_event(from, NOTIFY_MOVED_FROM | old.isdir, cookie);
+	entry_event(to, NOTIFY_MOVED_TO | old.isdir, cookie);
+	watch_event(old.ino, NOTIFY_MOVE_SELF | old.isdir, 0, NULL, 0);
+	if (replaced.found && replaced.ino != old.ino && replaced.last)
+		watch_event(replaced.ino, NOTIFY_DELETE_SELF | replaced.isdir, 0, NULL, 0);
+	return 0;
 }
 
 /* stat, readlink, chmod, chown and utimes: of the node at path. */
@@ -732,6 +868,12 @@ static long do_attr(const struct ipc_msg *req, const char *path, const struct cr
 	}
 	}
 	put(n);
+	if (err == 0 && watching() && (IPC_LABEL(req->tag) == VFS_CHMOD ||
+	    IPC_LABEL(req->tag) == VFS_CHOWN || IPC_LABEL(req->tag) == VFS_UTIMES)) {
+		unsigned isdir = S_ISDIR(st.st_mode) ? NOTIFY_ISDIR : 0;
+		watch_event(st.st_ino, NOTIFY_ATTRIB | isdir, 0, NULL, 0);
+		entry_event(path, NOTIFY_ATTRIB | isdir, 0);
+	}
 	return err;
 }
 
@@ -801,9 +943,14 @@ static long path_op(const struct ipc_msg *req, char *buf, const struct cred *cr,
 		int err = may_unlink(path, cr);
 		if (err)
 			return err;
+		struct node_info i = node_info(path);
 		if (IPC_LABEL(req->tag) == VFS_UNLINK)
-			return ops->unlink ? ops->unlink(path) : -EROFS;
-		return ops->rmdir ? ops->rmdir(path) : -EROFS;
+			err = ops->unlink ? ops->unlink(path) : -EROFS;
+		else
+			err = ops->rmdir ? ops->rmdir(path) : -EROFS;
+		if (err == 0)
+			removed(path, &i);
+		return err;
 	}
 	case VFS_RENAME:
 		return do_rename(path, path2, cr);
@@ -859,6 +1006,8 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 	struct stat st;
 	long r;
 
+	if (f->watch)
+		return watch_request(f->watch, req, buf, reply);
 	if (f->device && (r = ops->request(f->state, req, buf, reply)) != FS_UNHANDLED)
 		return r;
 	if (req->tag & IPC_TAG_HANDLE)
@@ -898,8 +1047,10 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 			off = st.st_size;
 		}
 		r = ops->write(f->node, off, buf, req->rlen);
-		if (r > 0)
+		if (r > 0) {
 			fs_map_retire(ops, f->node);
+			file_event(f, NOTIFY_MODIFY);
+		}
 		if (at_pos)
 			position_done(f->pos, r > 0 ? off + r : f->pos->offset, reply);
 		return r;
@@ -951,7 +1102,9 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 		if (!ops->truncate)
 			return -EROFS;
 		fs_map_retire(ops, f->node);
-		return ops->truncate(f->node, req->w[0]);
+		if ((r = ops->truncate(f->node, req->w[0])) == 0)
+			file_event(f, NOTIFY_MODIFY);
+		return r;
 	case FILE_MAP:
 		/* Only to copy (programs, libraries): a shared, writable mapping is not. */
 		if (!(req->w[2] & FILE_MAP_COPY))
@@ -984,6 +1137,8 @@ static long file_request(const struct open_file *f, struct ipc_msg *req, char *b
 			lock_drop(st.st_ino, pid);
 		return 0;
 	}
+	case FILE_WATCH:
+		return watch_file(f, req->w[0], reply);
 	case FILE_IOCTL:
 		return -ENOTTY;
 	case FILE_POLL:
@@ -1002,6 +1157,13 @@ static void released(void)
 		struct open_file f;
 		if (!file_get(badge, &f, true))
 			continue;               /* (a failed open's) */
+		if (f.watch) {
+			watch_free(f.watch);
+			continue;
+		}
+		if ((f.flags & O_ACCMODE) != O_RDONLY)
+			file_event(&f, NOTIFY_CLOSE_WRITE);
+		free(f.name);
 		if (ops->stat(f.node, &st) == 0)
 			lock_drop(st.st_ino, LOCK_FILE_OWNER | badge);
 		if (f.device && ops->release)
@@ -1045,8 +1207,8 @@ static long do_unmount(const struct ipc_msg *req, struct ipc_msg *reply)
  * Must the request run alone?  Those that modify; notifications (which
  * close files and reap locks); and those using tables kept here or in
  * the file system that looking requests do not lock: the locks
- * (FILE_LOCK, FILE_CLOSE), statfs (which may count and remember), sync
- * and unmount.  Everything, if the file system cannot do better.
+ * (FILE_LOCK, FILE_CLOSE), the watches (FILE_WATCH), statfs (which may
+ * count and remember), sync and unmount.  Everything, if the file system cannot do better.
  */
 static bool runs_alone(const struct ipc_msg *req)
 {
@@ -1054,12 +1216,19 @@ static bool runs_alone(const struct ipc_msg *req)
 		return true;
 	switch (IPC_LABEL(req->tag)) {
 	case IPC_LABEL_NOTIFY:
-	case FILE_LOCK: case FILE_CLOSE: case FILE_SYNC:
+	case FILE_LOCK: case FILE_CLOSE: case FILE_SYNC: case FILE_WATCH:
 	case VFS_STATFS: case VFS_UNMOUNT: case VFS_REMOUNT:
 		return true;
 	default:
 		return false;
 	}
+}
+
+/* Does the badge reach a watch? */
+static bool is_watch(uint64_t badge)
+{
+	struct open_file f;
+	return badge != BADGE_SERVICE && file_get(badge, &f, false) && f.watch;
 }
 
 static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
@@ -1076,8 +1245,9 @@ static long serve(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 			lock_reap();    /* a process holding (or waiting for) a lock died */
 		return 0;
 	}
-	if ((req->tag & IPC_TAG_HANDLE) && (req->badge == BADGE_SERVICE || !ops->request))
-		return -EINVAL;                 /* (only a device takes handles) */
+	if ((req->tag & IPC_TAG_HANDLE) &&
+	    (req->badge == BADGE_SERVICE || (!ops->request && !is_watch(req->badge))))
+		return -EINVAL;                 /* (only a device takes handles, and a watch's poll) */
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_UNMOUNT)
 		return do_unmount(req, reply);
 	if (req->badge == BADGE_SERVICE && IPC_LABEL(req->tag) == VFS_REMOUNT)
@@ -1128,7 +1298,8 @@ static bool is_sync(const struct ipc_msg *req)
 
 static long request(struct ipc_msg *req, void *buf, struct ipc_msg *reply)
 {
-	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE && !ops->request)
+	if (IPC_LABEL(req->tag) == FILE_POLL && req->badge != BADGE_SERVICE && !ops->request &&
+	    !is_watch(req->badge))
 		return req->w[0] & (EPOLLIN | EPOLLOUT);  /* files never wait (no watch kept) */
 	if (ops->concurrent && __atomic_sub_fetch(&idle, 1, __ATOMIC_SEQ_CST) == 0)
 		add_worker();
