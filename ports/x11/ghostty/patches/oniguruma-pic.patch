@@ -1,0 +1,13 @@
+Oniguruma (bundled: no port) goes into a program position independent
+(-Dpie=true), so it must be, as Highway already is.
+
+--- a/pkg/oniguruma/build.zig
++++ b/pkg/oniguruma/build.zig
+@@ -58,6 +58,7 @@
+             .target = target,
+             .optimize = optimize,
+             .link_libc = true,
++            .pic = true,
+         }),
+         .linkage = .static,
+     });

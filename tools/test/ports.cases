@@ -442,6 +442,40 @@ $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/ft /tmp/foot.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
+== Ghostty (x11/ghostty): Zig's, on Weston (180 s) [gl]
+# Ghostty in Weston's kiosk, in GTK 4 and libadwaita, drawing with
+# OpenGL 4.3 (virgl's).  Its shell runs on, watched through a pidfd;
+# the shell has Ghostty's terminfo entry, found beside it (no
+# /proc/self/exe: the patch); its main thread's stack is the default.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=kiosk --log=/tmp/weston.log &
+$ sleep 4; WAYLAND_DISPLAY=wayland-1 ghostty --background=203040 --gtk-single-instance=false -e sh > /tmp/ghostty.log 2>&1 &
+$ sleep 15
+@ gpu 512,700=203040
+! sendkey e
+! sendkey n
+! sendkey v
+! sendkey spc
+! sendkey shift-dot
+! sendkey spc
+! sendkey slash
+! sendkey t
+! sendkey m
+! sendkey p
+! sendkey slash
+! sendkey g
+! sendkey t
+! sendkey ret
+$ sleep 1; grep -e '^TERM=' -e '^TERMINFO=' /tmp/gt | sort
+^TERM=xterm-ghostty$
+^TERMINFO=/local/share/terminfo$
+$ TERMINFO=/local/share/terminfo tput -T xterm-ghostty colors; jobs %2
+^256$
+^\[2\].*Running
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gt /tmp/ghostty.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
 == ripgrep (textproc/ripgrep): Rust's, searching the source tree (60 s)
 # A Rust program (built by the host's Rust, for Inix as Linux with
 # musl): threads walking /src, with jemalloc, which finds that

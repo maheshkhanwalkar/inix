@@ -157,6 +157,7 @@ it never becomes part of the base tree.
 | `x11/cinnamon-session` | Cinnamon's session manager: starts the desktop and its daemons, and logs out |
 | `x11/cinnamon-settings-daemon` | Cinnamon's settings daemons (`csd-*`): power, keyboard, media keys, XSettings, ... |
 | `x11/foot` | foot, a Wayland terminal emulator: the desktop's terminal (Ctrl-Alt-T in Cinnamon), with its terminfo entry |
+| `x11/ghostty` | Ghostty, a terminal drawn with OpenGL, in GTK 4 and libadwaita windows (tabs, splits); Zig's |
 | `x11/gtkgreet` | greetd's greeter in GTK, and the login screen: greetd's configuration, with gtkgreet in Weston's kiosk |
 | `x11/libgnomekbd` | GNOME's keyboard layout library, for xapp |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |

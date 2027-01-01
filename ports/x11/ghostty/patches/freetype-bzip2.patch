@@ -1,0 +1,13 @@
+A system freetype brings what it needs (its pkg-config file says: the
+ports' has no bzip2), where Ghostty linked bzip2 beside it always.
+
+--- a/src/build/SharedDeps.zig
++++ b/src/build/SharedDeps.zig
+@@ -242,7 +242,6 @@
+         );
+ 
+         if (b.systemIntegrationOption("freetype", .{})) {
+-            step.root_module.linkSystemLibrary("bzip2", dynamic_link_opts);
+             step.root_module.linkSystemLibrary("freetype2", dynamic_link_opts);
+         } else {
+             step.root_module.linkLibrary(freetype_dep.artifact("freetype"));

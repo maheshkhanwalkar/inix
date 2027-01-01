@@ -1,0 +1,24 @@
+The environment Ghostty keeps is a view of libc's environ, re-taken
+after its own setenv calls; a library's later setenv (musl's moves
+environ, freeing the old array) left it reading freed memory, and the
+shell started with none (error getting env map: OutOfMemory).  So it
+is taken afresh whenever it is asked for.
+
+--- a/src/global.zig
++++ b/src/global.zig
+@@ -274,6 +274,7 @@
+ pub fn environ() std.process.Environ {
+     if (builtin.is_test) return std.testing.environ;
+ 
++    if (builtin.link_libc and builtin.target.os.tag != .windows) syncEnviron();
+     return state.?.environ;
+ }
+ 
+@@ -284,6 +285,7 @@
+ pub fn environMap() !std.process.Environ.Map {
+     if (builtin.is_test) return std.testing.environ.createMap(std.testing.allocator);
+ 
++    if (builtin.link_libc and builtin.target.os.tag != .windows) syncEnviron();
+     return state.?.environ.createMap(state.?.alloc);
+ }
+ 
