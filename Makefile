@@ -94,11 +94,15 @@ endif
 
 CC_IS_CLANG := $(if $(findstring clang,$(CC)),y)
 
-# <machine/...> resolves to sys/arch/$(MACHINE)/include, as in BSD.
+# <machine/...> resolves to sys/arch/$(MACHINE)/include, as in BSD.  (Made
+# again if it points elsewhere: an O= built from another tree before.)
 MACHINE_LINK := $(O)/include/machine
 $(MACHINE_LINK):
 	@mkdir -p $(dir $@)
 	$(Q)ln -sfn $(CURDIR)/sys/arch/$(MACHINE)/include $@
+ifneq ($(shell readlink $(MACHINE_LINK) 2>/dev/null),$(CURDIR)/sys/arch/$(MACHINE)/include)
+.PHONY: $(MACHINE_LINK)
+endif
 
 # Flags shared by every piece of code we build.
 BASE_CFLAGS := -std=gnu11 -ffreestanding -fno-stack-protector -fno-common \
