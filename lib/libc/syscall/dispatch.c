@@ -258,6 +258,7 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 	case SYS_exit_group:    lx_exit_group(a);
 	case SYS_wait4:         return lx_wait4(a, P(b), c, P(d));
 	case SYS_waitid:        return lx_waitid(a, b, P(c), d);
+	case SYS_pidfd_open:    return lx_pidfd_open(a, b);
 	case SYS_getuid:
 	case SYS_geteuid:       return lx_getuid();
 	case SYS_getgid:

@@ -102,6 +102,7 @@ long lx_memfd_create(const char *name, unsigned flags);
 /* proc.c */
 long lx_wait4(int pid, int *status, int options, struct rusage *ru);
 long lx_waitid(idtype_t type, id_t id, siginfo_t *info, int options);
+long lx_pidfd_open(int pid, unsigned flags);
 long lx_getppid(void);
 long lx_getpgid(int pid);
 long lx_getsid(int pid);

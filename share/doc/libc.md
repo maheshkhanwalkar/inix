@@ -77,7 +77,7 @@ An open file is one of eight kinds:
 | `OF_KLOG` | the kernel's message buffer, write-only, through a log handle (Section 11.17): each line a record, the daemon facility's, at `err` from standard error and `info` otherwise.  A line written in parts is kept until its end. |
 | `OF_EPOLL` | an epoll instance; its handle is the instance's endpoint |
 | `OF_MEMOBJ` | a `memfd_create` file: a memory object, made at the first `ftruncate` |
-| `OF_PROC` | a process descriptor (`proc_fd`): readable once the process exits |
+| `OF_PROC` | a process descriptor (`proc_fd`, `pidfd_open`): readable once the process exits |
 | `OF_TIMER` | a `timerfd`: a kernel timer that counts its expirations |
 | `OF_SIGNAL` | a `signalfd`: a set of signals, taken with `sigtimedwait` |
 
@@ -151,6 +151,12 @@ environment, descriptors 0 to 2, named handles and working directory.
   started by the dynamic linker instead: Section 19.5.3.)
 - **Waiting** goes through a handle to the child.  Children are kept
   with their handles until `waitpid` reports them (`proc.c`).
+  `pidfd_open` gives a process descriptor (`OF_PROC`, with a copy of
+  that handle) for a child of ours, where Linux's is for any process:
+  another's is `ESRCH`, as is a child already waited for.  epoll finds
+  it readable once the child has exited, and `waitid` with `P_PIDFD`
+  waits for that child (not at all, if the descriptor is non-blocking:
+  `EAGAIN`).  libxev (Ghostty's) watches children so.
 
 ### 19.5.2. fork, vfork and exec
 

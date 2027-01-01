@@ -477,6 +477,8 @@ static void poll_twice(void)
 	close(fds[1]);
 }
 
+static void pidfds(void);
+
 static void processes(void)
 {
 	struct sigaction sa = { .sa_handler = handler };
@@ -508,6 +510,34 @@ static void processes(void)
 	close(fds[1]);
 	poll_twice();
 	nonblocking();
+	pidfds();
+}
+
+/* A child watched as libxev does: a non-blocking pidfd, polled, then waitid. */
+static void pidfds(void)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		usleep(200000);
+		_exit(5);
+	}
+	int fd = syscall(SYS_pidfd_open, pid, O_NONBLOCK);
+	check("pidfd_open", fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
+	siginfo_t si = { 0 };
+	errno = 0;
+	check("waitid P_PIDFD: EAGAIN before the exit",
+	      waitid(P_PIDFD, fd, &si, WEXITED) < 0 && errno == EAGAIN);
+	struct pollfd pf = { .fd = fd, .events = POLLIN };
+	check("pidfd: readable once exited", poll(&pf, 1, 5000) == 1 && (pf.revents & POLLIN));
+	check("waitid P_PIDFD: its status", waitid(P_PIDFD, fd, &si, WEXITED) == 0 &&
+	      si.si_pid == pid && si.si_code == CLD_EXITED && si.si_status == 5);
+	close(fd);
+	errno = 0;
+	check("pidfd_open: a child waited for is ESRCH",
+	      syscall(SYS_pidfd_open, pid, 0) < 0 && errno == ESRCH);
+	errno = 0;
+	check("pidfd_open: not a child is ESRCH",
+	      syscall(SYS_pidfd_open, getppid(), 0) < 0 && errno == ESRCH);
 }
 
 /* ---------------------------------------------------------- locks */

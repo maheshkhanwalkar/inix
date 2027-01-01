@@ -123,19 +123,37 @@ long lx_wait4(int pid, int *status, int options, struct rusage *ru)
 	return r;
 }
 
+/*
+ * P_PIDFD waits for a pidfd's process as P_PID would for its pid; with
+ * the pidfd non-blocking, not at all (EAGAIN if it has not exited), as
+ * Linux's.
+ */
 long lx_waitid(idtype_t type, id_t id, siginfo_t *info, int options)
 {
 	int st, pid = type == P_PID ? (int)id : type == P_PGID ? -(int)id : -1;
+	bool again = false;
 
-	if (type != P_PID && type != P_PGID && type != P_ALL)
+	if (type == P_PIDFD) {
+		struct ofile *of = fd_get((int)id);
+		if (!of)
+			return -EBADF;
+		pid = of->type == OF_PROC ? of->pid : 0;
+		again = (of_flags(of) & O_NONBLOCK) && !(options & WNOHANG);
+		of_put(of);
+		if (!pid)
+			return -EINVAL;
+	} else if (type != P_PID && type != P_PGID && type != P_ALL) {
 		return -EINVAL;
+	}
 	if (!(options & (WEXITED | WSTOPPED | WCONTINUED)) ||
 	    (options & ~(WEXITED | WSTOPPED | WCONTINUED | WNOHANG)))
 		return -EINVAL;     /* (WNOWAIT is not kept to) */
-	long r = lx_wait4(pid, &st, (options & WNOHANG) | (options & WSTOPPED ? WUNTRACED : 0) |
-			  (options & WCONTINUED), NULL);
+	long r = lx_wait4(pid, &st, (options & WNOHANG) | (again ? WNOHANG : 0) |
+			  (options & WSTOPPED ? WUNTRACED : 0) | (options & WCONTINUED), NULL);
 	if (r < 0)
 		return r;
+	if (r == 0 && again)
+		return -EAGAIN;
 	if (info) {
 		memset(info, 0, sizeof(*info));
 		if (r > 0) {
@@ -148,6 +166,37 @@ long lx_waitid(idtype_t type, id_t id, siginfo_t *info, int options)
 		}
 	}
 	return 0;
+}
+
+/*
+ * pidfd_open: a process descriptor (proc_fd's), with its own handle, for
+ * a child of ours, where Linux's is for any process.  Inix gives a
+ * process's handle to its parent, so another's is ESRCH, as is a child
+ * already waited for.  It is always close-on-exec, as Linux's is.
+ */
+long lx_pidfd_open(int pid, unsigned flags)
+{
+	long h = -ESRCH;
+
+	if (flags & ~O_NONBLOCK)        /* (PIDFD_NONBLOCK) */
+		return -EINVAL;
+	LOCK(children_lock);
+	for (struct child *c = children; c; c = c->next) {
+		if (c->pid == pid) {
+			h = sys_handle_dup(c->handle, 0);
+			break;
+		}
+	}
+	UNLOCK(children_lock);
+	if (h < 0)
+		return h;
+	struct ofile *of = of_new(OF_PROC, h, O_RDONLY | (flags & O_NONBLOCK));
+	if (!of) {
+		sys_handle_close(h);
+		return -ENOMEM;
+	}
+	of->pid = pid;
+	return fd_install(of, 0, true);
 }
 
 /* A process descriptor (proc_fd): reading waits for its exit, and gives the status. */

@@ -45,6 +45,7 @@ struct notify;
 struct ofile {
 	enum of_type type;
 	int handle;
+	int pid;                /* OF_PROC: the process, if a pidfd (proc.c); else 0 */
 	unsigned flags;         /* O_ACCMODE and the status flags (O_APPEND, O_NONBLOCK) */
 	off_t offset;
 	volatile int lock[1];   /* for offset (OF_KLOG: for line) */
