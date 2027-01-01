@@ -1,0 +1,16 @@
+# gtk-layer-shell: GTK 3 windows as Wayland layer surfaces, as Nemo
+# draws the desktop (its icons) under the other windows on Wayland.
+name=gtk-layer-shell
+version=0.10.1
+comment="GTK 3 windows as Wayland layer shell surfaces"
+license=MIT
+www=https://github.com/wmww/gtk-layer-shell
+distfiles="https://github.com/wmww/gtk-layer-shell/archive/v$version/gtk-layer-shell-$version.tar.gz"
+style=meson
+depends="devel/glib graphics/wayland graphics/wayland-protocols x11-toolkits/gtk3"
+run_depends="devel/glib graphics/wayland x11-toolkits/gtk3"
+
+# Shared, without introspection data (Nemo is C), Vala bindings,
+# examples, documents or tests.
+libraries=shared
+meson_args="-Dintrospection=false -Dvapi=false -Dexamples=false -Ddocs=false -Dtests=false"

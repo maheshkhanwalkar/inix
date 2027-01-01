@@ -1,0 +1,15 @@
+# libgsf: structured files (OLE2, ZIP, XML) read and written with
+# GLib's types, for Nemo's search helpers (the text of Office files).
+name=libgsf
+version=1.14.59
+comment="The GNOME structured file library"
+license=LGPL-2.1-only
+www=https://gitlab.gnome.org/GNOME/libgsf
+distfiles="https://download.gnome.org/sources/libgsf/${version%.*}/libgsf-$version.tar.xz"
+depends="archivers/zlib devel/glib textproc/libxml2"
+run_depends="archivers/zlib devel/glib textproc/libxml2"
+
+# Shared; no introspection, thumbnailer (gdk-pixbuf), bzip2 or documents.
+libraries=shared
+configure_args="--disable-introspection --without-gdk-pixbuf --without-bz2 --disable-nls \
+	--disable-gtk-doc"

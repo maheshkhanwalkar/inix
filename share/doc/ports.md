@@ -73,6 +73,7 @@ it never becomes part of the base tree.
 | `devel/libevdev` | a library for input devices' events (evdev), for libinput |
 | `devel/libevent` | event notification (epoll, timers, signals) |
 | `devel/libffi` | calls to functions known only when running, for Wayland |
+| `devel/libgsf` | structured files (OLE2, ZIP), for Nemo's search helpers |
 | `devel/libgudev` | GObject's view of the devices (libudev), for Muffin |
 | `devel/libltdl` | libtool's module loading, for libcanberra |
 | `devel/libnotify` | desktop notifications over D-Bus, and `notify-send` |
@@ -140,6 +141,7 @@ it never becomes part of the base tree.
 | `x11-themes/hicolor-icon-theme` | the icon theme every other falls back on |
 | `x11-themes/xapp-symbolic-icons` | Linux Mint's symbolic icons (`xsi-*`), which Cinnamon's menu, applets and lock screen draw |
 | `x11-toolkits/gtk3` | GTK 3 (Wayland and X11), with `gtk3-widget-factory` and `gtk3-demo` |
+| `x11-toolkits/gtk-layer-shell` | GTK 3 windows as Wayland layer surfaces, for Nemo's desktop |
 | `x11-toolkits/gtk4` | GTK 4 (Wayland and X11, drawn with OpenGL), with `gtk4-widget-factory` and `gtk4-demo` |
 | `x11-toolkits/gtk4-layer-shell` | GTK 4 windows as Wayland layer surfaces, for Cinnamon's background daemon |
 | `x11-toolkits/pango` | Pango: text layout, with `pango-view` |
