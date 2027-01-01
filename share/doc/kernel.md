@@ -622,8 +622,8 @@ root.  The kernel enforces:
   `SIGXCPU` at the soft limit and each second after, `SIGKILL` at the
   hard one;
 - `RLIMIT_AS`: the memory a process maps;
-- `RLIMIT_STACK`: the main thread's stack, set up at spawn (256 KiB to
-  256 MiB);
+- `RLIMIT_STACK`: the main thread's stack, set up at spawn (1 MiB
+  unless set, `USER_STACK_KB`; at most 256 MiB);
 - `RLIMIT_NPROC`: threads of the process's user, counted per user
   (`struct uidinfo`).  As on Linux it counts threads, so it stops
   thread bombs too.  The machine's root is not held to it.

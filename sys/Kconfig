@@ -34,7 +34,12 @@ config MAX_THREADS
 config USER_STACK_KB
 	int "Stack size of a process's main thread (KiB)"
 	range 16 16384
-	default 256
+	default 1024
+	help
+	  What a program's main thread has, unless RLIMIT_STACK says
+	  otherwise.  It is charged as it is mapped (to RLIMIT_AS, and a
+	  jail's memory), though its pages are had only as they are used.
+	  Ghostty needs more than 256 KiB.
 
 config IOMMU
 	bool "Confine devices' DMA with the IOMMU (VT-d, AMD-Vi)"
