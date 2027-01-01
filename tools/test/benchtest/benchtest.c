@@ -164,7 +164,10 @@ int main(int argc, char **argv)
 	close(p[0]);
 	close(p[1]);
 	struct stat st;
+	TIME("stat /dev/null (VFS, devfs)", 20000, stat("/dev/null", &st));
 	TIME("stat /bin/sh (VFS, ext2fs)", 20000, stat("/bin/sh", &st));
+	TIME("stat /share/man/man1/ls.1 (4 deep)", 20000, stat("/share/man/man1/ls.1", &st));
+	TIME("stat /bin/no-such-name", 20000, stat("/bin/no-such-name", &st));
 	TIME("open + close /bin/sh", 20000, close(open("/bin/sh", O_RDONLY)));
 	static int fds[500];
 	TIME("open /bin/sh", 500, fds[i_] = open("/bin/sh", O_RDONLY));
