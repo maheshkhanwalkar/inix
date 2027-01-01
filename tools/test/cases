@@ -364,6 +364,21 @@ $ mv /tmp/t/a /tmp/t/b && cp /tmp/t/b /tmp/t/c && ls /tmp/t
 ^b +c$
 $ rm /tmp/t/b /tmp/t/c && rmdir /tmp/t && ls /tmp/t
 No such file
+# Names as ext2fs's entry cache keeps them: one missing, then made; one
+# moved away; a directory moved, what is below it with it; a directory
+# removed and another made (likely with its inode), which has nothing.
+$ cat /tmp/n; echo x > /tmp/n && cat /tmp/n && mv /tmp/n /tmp/n2 && cat /tmp/n2 /tmp/n; rm /tmp/n2
+No such file
+^x$
+^x$
+No such file
+$ mkdir -p /tmp/m/s && echo deep > /tmp/m/s/f && cat /tmp/m/s/f && mv /tmp/m /tmp/m2 && cat /tmp/m2/s/f /tmp/m/s/f
+^deep$
+^deep$
+No such file
+$ rm -r /tmp/m2; mkdir /tmp/d1 && echo in > /tmp/d1/f && cat /tmp/d1/f && rm /tmp/d1/f && rmdir /tmp/d1 && mkdir /tmp/d2 && cat /tmp/d2/f; rmdir /tmp/d2
+^in$
+No such file
 
 == ext4 worked hard: big and sparse files, a deep extent tree, renames (fstest)
 $ /tests/fstest /tmp
