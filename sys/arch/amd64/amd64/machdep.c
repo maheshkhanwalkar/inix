@@ -24,6 +24,7 @@ static void detect_features(void)
 	uint32_t r[4];
 
 	cpuid(1, 0, r);
+	cpu_features.pcid = r[2] & (1u << 17);
 	cpu_features.x2apic = r[2] & (1u << 21);
 	cpu_features.tsc_deadline = r[2] & (1u << 24);
 	cpu_features.xsave = r[2] & (1u << 26);
@@ -57,6 +58,11 @@ void arch_cpu_setup(void)
 	if (cpu_features.smap)
 		cr4 |= CR4_SMAP;
 	write_cr4(cr4);
+	/* (PCIDE wants CR3's low 12 bits clear: PCID 0, the kernel's.) */
+	if (cpu_features.pcid) {
+		write_cr3(read_cr3() & ~0xffful);
+		write_cr4(cr4 | CR4_PCIDE);
+	}
 
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE | EFER_SCE);
 	wrmsr(MSR_PAT, 0x0007010600070106ull);

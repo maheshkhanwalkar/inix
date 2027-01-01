@@ -25,6 +25,11 @@ struct pmap {
 	paddr_t pm_root;            /* physical address of the PML4 */
 	/* CPUs that currently have this pmap loaded (for TLB shootdowns). */
 	volatile uint64_t pm_active[PMAP_CPU_WORDS];
+	/* With PCID: its id on each CPU, good while the CPU's generation is gen. */
+	struct {
+		uint32_t gen;               /* 0: none */
+		uint16_t pcid;
+	} pm_pcid[MAX_CPUS];
 };
 
 void pmap_tlb_poll(void);

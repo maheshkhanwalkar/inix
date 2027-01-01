@@ -23,6 +23,7 @@
 #define CR4_PGE   (1ul << 7)
 #define CR4_OSFXSR (1ul << 9)
 #define CR4_OSXMMEXCPT (1ul << 10)
+#define CR4_PCIDE (1ul << 17)
 #define CR4_SMEP  (1ul << 20)
 #define CR4_SMAP  (1ul << 21)
 
@@ -94,7 +95,7 @@ static inline uint64_t read_rflags(void)
 
 /* CPU feature flags discovered at boot (amd64/machdep.c). */
 struct cpu_features {
-	bool smep, smap, pdpe1gb, x2apic, invariant_tsc, tsc_deadline, xsave;
+	bool smep, smap, pdpe1gb, x2apic, invariant_tsc, tsc_deadline, xsave, pcid;
 };
 extern struct cpu_features cpu_features;
 

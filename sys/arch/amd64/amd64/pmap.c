@@ -5,6 +5,20 @@
  * tricks are needed.  The upper (kernel) half of every PML4 points at the
  * same 256 PDPT pages, which are allocated once in pmap_bootstrap(); later
  * kernel mappings therefore show up in all address spaces automatically.
+ * The kernel's pages are global (PG_G): a switch of address spaces keeps
+ * them in the TLB, and invlpg takes them out of it whatever the PCID.
+ *
+ * PCID (when the CPU has it) tags the TLB's entries with an address
+ * space's id, so that a switch keeps the rest of them too.  Each CPU
+ * gives out its own ids, 1 to 4095 (the kernel's is 0), one to each
+ * address space the first time it runs there; the space keeps it while
+ * the CPU's generation lasts.  Out of ids, the CPU flushes its whole TLB
+ * and starts a new generation.  So an id is never given out again
+ * while entries tagged with it may be in the TLB, and an address space
+ * can be let go without a flush.  When a space's mappings change, the
+ * CPUs running it are shot down as without PCID (pmap_update), and the
+ * others forget its id: they give it a fresh one the next time it runs
+ * there, and what they have tagged with the old one is never used.
  */
 #include <sys/boot.h>
 #include <sys/errno.h>
@@ -193,13 +207,42 @@ static void free_tables(paddr_t pa, int level)
 void pmap_destroy(struct pmap *pm)
 {
 	KASSERT(pm != &kernel_pmap);
-	KASSERT(read_cr3() != pm->pm_root);
+	KASSERT((read_cr3() & PG_FRAME) != pm->pm_root);
 	free_tables(pm->pm_root, 3);
 	kmem_free(pm, sizeof(*pm));
 }
 
 /* The pmap loaded on each CPU, to maintain pm_active. */
 static struct pmap *cur_pmap[MAX_CPUS];
+
+#define MAX_PCID        4095
+#define CR3_NOFLUSH     (1ul << 63)     /* (with PCID) keep the id's entries */
+
+/* With PCID: each CPU's generation (0 until its first) and the next id it gives out. */
+static struct {
+	uint32_t gen;
+	uint16_t next;
+} pcids[MAX_CPUS];
+
+/* The CR3 for pm on CPU id: with its PCID, taking a new one if it has none here. */
+static uint64_t pcid_cr3(struct pmap *pm, unsigned id)
+{
+	if (pm == &kernel_pmap)
+		return pm->pm_root | CR3_NOFLUSH;               /* (id 0: global pages only) */
+	if (pcids[id].gen && __atomic_load_n(&pm->pm_pcid[id].gen, __ATOMIC_SEQ_CST) == pcids[id].gen)
+		return pm->pm_root | pm->pm_pcid[id].pcid | CR3_NOFLUSH;
+	if (!pcids[id].gen || pcids[id].next > MAX_PCID) {
+		/* A new generation: no entry of the old one's ids may be left. */
+		uint64_t cr4 = read_cr4();
+		write_cr4(cr4 & ~CR4_PGE);              /* (flushes all, every id) */
+		write_cr4(cr4);
+		pcids[id].gen++;
+		pcids[id].next = 1;
+	}
+	pm->pm_pcid[id].pcid = pcids[id].next++;
+	__atomic_store_n(&pm->pm_pcid[id].gen, pcids[id].gen, __ATOMIC_SEQ_CST);
+	return pm->pm_root | pm->pm_pcid[id].pcid;      /* (a fresh id: flush it anyway) */
+}
 
 void pmap_activate(struct pmap *pm)
 {
@@ -210,9 +253,14 @@ void pmap_activate(struct pmap *pm)
 		return;
 	if (old)
 		__atomic_and_fetch(&old->pm_active[id / 64], ~(1ul << (id % 64)), __ATOMIC_SEQ_CST);
+	/*
+	 * Active first, then the id: pmap_update forgets ids first, then
+	 * looks at who is active, so either we see the id forgotten or it
+	 * sees us and shoots us down.
+	 */
 	__atomic_or_fetch(&pm->pm_active[id / 64], 1ul << (id % 64), __ATOMIC_SEQ_CST);
 	cur_pmap[id] = pm;
-	write_cr3(pm->pm_root);
+	write_cr3(cpu_features.pcid ? pcid_cr3(pm, id) : pm->pm_root);
 }
 
 /*
@@ -230,6 +278,11 @@ void pmap_update(struct pmap *pm)
 	bool any = false;
 
 	KDASSERT(kernel_locked());
+	/* With PCID: the CPUs not running it forget its id (and we do, if not). */
+	if (cpu_features.pcid && pm != &kernel_pmap)
+		for (unsigned i = 0; i < cpu_count; i++)
+			if (i != self || cur_pmap[self] != pm)
+				__atomic_store_n(&pm->pm_pcid[i].gen, 0, __ATOMIC_SEQ_CST);
 	tlb_root = pm->pm_root;
 	for (int w = 0; w < PMAP_CPU_WORDS; w++) {
 		uint64_t mask = pm->pm_active[w];
@@ -265,8 +318,9 @@ void pmap_tlb_poll(void)
 
 	if (!(__atomic_load_n(&tlb_pending[id / 64], __ATOMIC_ACQUIRE) & bit))
 		return;
-	if (read_cr3() == tlb_root)
-		write_cr3(tlb_root);        /* flush all non-global entries */
+	uint64_t cr3 = read_cr3();
+	if ((cr3 & PG_FRAME) == tlb_root)
+		write_cr3(cr3);             /* flush its non-global entries (its PCID's) */
 	__atomic_and_fetch(&tlb_pending[id / 64], ~bit, __ATOMIC_SEQ_CST);
 }
 
@@ -327,4 +381,6 @@ void pmap_bootstrap(void)
 	map_kernel_range(__rodata_end, __kernel_end, VM_PROT_READ | VM_PROT_WRITE);
 
 	write_cr3(kernel_pmap.pm_root);
+	if (cpu_features.pcid)
+		printf("pmap: PCID: address space switches keep the TLB\n");
 }
