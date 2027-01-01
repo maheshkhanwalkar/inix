@@ -1,0 +1,21 @@
+# Nemo: Cinnamon's file manager, and its desktop (nemo-desktop: the
+# icons, drawn under the windows with gtk-layer-shell on Wayland).
+# It sees changes to the folders shown as they happen (GLib's file
+# monitors, on inotify).
+name=nemo
+version=6.8.7
+comment="Cinnamon's file manager"
+license=GPL-2.0-or-later
+www=https://github.com/linuxmint/nemo
+distfiles="https://github.com/linuxmint/nemo/archive/$version/nemo-$version.tar.gz"
+style=meson
+depends="devel/glib devel/glib-gir devel/gobject-introspection devel/json-glib devel/libgsf x11-toolkits/gtk3 x11-toolkits/gtk-layer-shell x11-toolkits/pango x11/cinnamon-desktop x11/libX11 x11/xapp graphics/wayland"
+run_depends="devel/glib devel/json-glib devel/libgsf x11-themes/adwaita-icon-theme x11-toolkits/gtk3 x11-toolkits/gtk-layer-shell x11-toolkits/pango x11/cinnamon-desktop x11/libX11 x11/xapp graphics/wayland"
+
+# Its extension library shared, with its introspection data; the
+# desktop on Wayland.  Not EXIF or XMP data, video thumbnails
+# (GStreamer), Tracker's search or SELinux.
+libraries=shared
+vm=yes
+meson_args="-Dexif=false -Dxmp=false -Dvideo_preview=false -Dtracker=false -Dselinux=false \
+	-Dgtk_layer_shell=true -Dgtk_doc=false"

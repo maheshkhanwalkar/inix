@@ -493,6 +493,25 @@ $ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/gtk.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
+== Nemo (x11-fm/nemo): the file manager, seeing a folder change (300 s) [gl]
+# A folder shown in Weston's kiosk: a directory and a file, as icons.
+# Made and removed from the shell, entries come and go in the window as
+# it happens (GIO's file monitors, on inotify): a directory and a file
+# more, in name order (newdir first, two.txt last), then one.txt gone.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg; mkdir /tmp/folder; echo hi > /tmp/folder/one.txt; mkdir /tmp/folder/sub
+$ weston --backend=drm --shell=kiosk --log=/tmp/weston.log > /dev/null 2>&1 &
+$ sleep 4; WAYLAND_DISPLAY=wayland-1 dbus-run-session nemo /tmp/folder > /tmp/nemo.log 2>&1 &
+$ sleep 15; jobs %2
+^\[2\].*Running
+@ gpu 246,160=a4caee 387,160=deddda 670,150=ffffff
+$ echo two > /tmp/folder/two.txt; mkdir /tmp/folder/newdir; sleep 4
+@ gpu 246,160=a4caee 387,160=a4caee 670,150=f6f5f4
+$ rm /tmp/folder/one.txt; sleep 4
+@ gpu 529,150=f6f5f4 670,150=ffffff
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/folder /tmp/nemo.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
 == cjs (lang/cjs): JavaScript on GLib and GTK, through GObject introspection (240 s) [gl]
 $ cjs -c 'const GLib = imports.gi.GLib; print(GLib.uri_escape_string("a b/c", null, false), GLib.get_home_dir())'
 ^a%20b%2Fc /root$
@@ -683,7 +702,9 @@ $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 # session of the seat's, on terminal 5, over Adwaita's background.  The
 # name and the password typed in it, PAM checks them (pam_inix), and
 # greetd starts Cinnamon as the user, in a session of logind's
-# (pam_logind).  When that ends, the greeter is back.
+# (pam_logind), with Nemo's desktop (x11-fm/nemo): a file put in the
+# user's Desktop folder shows there, as an icon, when it is made.  When
+# the session ends, the greeter is back.
 $ sed -i -E 's/^#(dbus|logind|upowerd|greetd) /\1 /' /etc/svc.conf; svc reload; for i in $(seq 1 60); do pgrep -u greeter -x gtkgreet > /dev/null && break; sleep 1; done; sleep 5; pgrep -u greeter -x gtkgreet > /dev/null && echo greeter
 ^greeter$
 # (Adwaita's background; the name's entry; the Log in button.)
@@ -699,12 +720,15 @@ $ sleep 2
 ! sendkey e
 ! sendkey r
 ! sendkey ret
-$ for i in $(seq 1 60); do pgrep -u user -x cinnamon > /dev/null && break; sleep 1; done; sleep 20; pgrep -u user -x cinnamon > /dev/null && echo cinnamon; grep -h -e '^USER=' -e '^TYPE=' -e '^ACTIVE=' /var/run/systemd/sessions/*
+$ for i in $(seq 1 60); do pgrep -u user -x cinnamon > /dev/null && break; sleep 1; done; sleep 20; pgrep -u user -x cinnamon > /dev/null && echo cinnamon; pgrep -u user -x nemo-desktop > /dev/null && echo nemo-desktop; grep -h -e '^USER=' -e '^TYPE=' -e '^ACTIVE=' /var/run/systemd/sessions/*
 ^cinnamon$
+^nemo-desktop$
 ^USER=user$
 ^ACTIVE=1$
 ^TYPE=wayland$
-@ gpu 500,750=1a1a1f 400,500=0978ad
+@ gpu 500,750=1a1a1f 400,500=0978ad 122,45=089a9d
+$ echo hello > /home/user/Desktop/notes.txt; chown user /home/user/Desktop/notes.txt; sleep 5
+@ gpu 122,45=f6f5f4
 # Its session manager ended (as Log Out would; a process's name is
 # kept to 15 characters), greetd starts the greeter again.
 $ pkill -u user -x cinnamon-sessio; for i in $(seq 1 60); do pgrep -u greeter -x gtkgreet > /dev/null && break; sleep 1; done; pgrep -u greeter -x gtkgreet > /dev/null && echo greeter

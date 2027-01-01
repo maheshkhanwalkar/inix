@@ -4,14 +4,14 @@
 # daemon (GTK 4); with cinnamon-session and its settings daemon.
 name=cinnamon
 version=6.8.7
-revision=3
+revision=4
 comment="The Cinnamon desktop's shell"
 license=GPL-2.0-or-later
 www=https://github.com/linuxmint/cinnamon
 distfiles="https://github.com/linuxmint/cinnamon/archive/$version/cinnamon-$version.tar.gz"
 style=meson
 depends="accessibility/at-spi2-core devel/dbus devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-menus x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool"
-run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-introspection devel/libnotify textproc/ibus security/pam_inix sysutils/accountsservice x11-themes/adwaita-icon-theme x11-themes/gnome-backgrounds x11-themes/xapp-symbolic-icons graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit sysutils/upower x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-desktop x11/cinnamon-menus x11/cinnamon-session x11/cinnamon-settings-daemon x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool x11/foot"
+run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-introspection devel/libnotify textproc/ibus security/pam_inix sysutils/accountsservice x11-themes/adwaita-icon-theme x11-themes/gnome-backgrounds x11-themes/xapp-symbolic-icons graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit sysutils/upower x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-desktop x11/cinnamon-menus x11/cinnamon-session x11/cinnamon-settings-daemon x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool x11/foot x11-fm/nemo"
 
 # Its libraries shared (St, libcinnamon), their introspection data
 # made in the runner (vm=yes), for its JavaScript.  Wayland's session
@@ -20,8 +20,8 @@ run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-intr
 # sassc (make host-tools).  Its settings (cinnamon-settings) and a few
 # helpers are Python, which Inix has not got yet: installed, they do not
 # run.  patches/: its files (applets, the menu's layout) under the
-# prefix; Muffin's libraries found in /local/lib/muffin, not the SDK;
-# the session without Nemo, the file manager, until it has a port.
+# prefix; Muffin's libraries found in /local/lib/muffin, not the SDK.
+# Nemo (x11-fm/nemo) is its file manager, and draws its desktop's icons.
 libraries=shared
 vm=yes
 meson_args="-Dnm_agent=disabled -Dbuild_recorder=false -Dwayland=true -Ddocs=false"

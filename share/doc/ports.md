@@ -130,6 +130,7 @@ it never becomes part of the base tree.
 | `textproc/libxml2` | the XML library, and `xmllint` |
 | `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
 | `textproc/sassc` | `sassc`, compiling Sass to CSS (for Cinnamon's themes, the host's own) |
+| `x11-fm/nemo` | Nemo, Cinnamon's file manager, and its desktop's icons; folders shown change as their files do (inotify) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
 | `x11-fonts/fcft` | fonts for programs that draw their own text: fontconfig, FreeType and HarfBuzz into pixman images, for foot |
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
