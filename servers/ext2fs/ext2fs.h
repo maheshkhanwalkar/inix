@@ -253,6 +253,12 @@ void extent_init(struct fs_node *n);
 int extent_bmap(struct fs_node *n, uint64_t lblk, bool alloc, uint64_t *pblk, bool *fresh);
 int extent_truncate(struct fs_node *n, uint64_t keep);
 
+/* dcache.c */
+int dcache_find(uint32_t dir, const char *name, size_t len, uint32_t *ino);
+void dcache_enter(uint32_t dir, const char *name, size_t len, uint32_t ino);
+void dcache_drop(uint32_t dir, const char *name, size_t len);
+void dcache_purge(uint32_t dir);
+
 /* dir.c */
 struct entry {                          /* a directory entry as found by dir_next */
 	uint32_t ino;

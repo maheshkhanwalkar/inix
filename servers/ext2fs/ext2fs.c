@@ -38,8 +38,9 @@
  * runs of contiguous blocks, through libfs's file data cache.
  *
  * Lookups and reads run in several threads at once, and the rest alone
- * (<inix/fs.h>): the list of inodes in use is locked (inode.c), and
- * nothing else the looking operations reach changes.
+ * (<inix/fs.h>): the table of inodes in use is locked (inode.c), and so
+ * is the directory entry cache (dcache.c); nothing else the looking
+ * operations reach changes.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -124,10 +125,10 @@ static int make_room(void)
 
 /* ------------------------------------------------------------- paths */
 
-/* Find the inode of a path. */
+/* Find the inode of a path: each name from the entry cache, else its directory. */
 static int resolve(const char *path, uint32_t *ino)
 {
-	uint32_t cur = ROOT_INO;
+	uint32_t cur = ROOT_INO, next;
 	struct entry e;
 	int r;
 
@@ -137,14 +138,20 @@ static int resolve(const char *path, uint32_t *ino)
 			path++;
 			continue;
 		}
-		struct fs_node *dir = node_get(cur, &r);
-		if (!dir)
-			return r;
-		r = dir_find(dir, path, len, &e);
-		e_put(dir);
-		if (r < 0)
-			return r;
-		cur = e.ino;
+		if (!dcache_find(cur, path, len, &next)) {
+			struct fs_node *dir = node_get(cur, &r);
+			if (!dir)
+				return r;
+			r = dir_find(dir, path, len, &e);
+			e_put(dir);
+			if (r < 0 && r != -ENOENT)
+				return r;
+			next = r < 0 ? 0 : e.ino;
+			dcache_enter(cur, path, len, next);
+		}
+		if (!next)
+			return -ENOENT;
+		cur = next;
 		path += len;
 	}
 	*ino = cur;

@@ -52,7 +52,8 @@ servers/msdosfs_DEST := sbin/msdosfs
 servers/msdosfs_LIBS := libfs
 
 servers/ext2fs_SRCS := servers/ext2fs/ext2fs.c servers/ext2fs/csum.c servers/ext2fs/group.c \
-	servers/ext2fs/inode.c servers/ext2fs/extent.c servers/ext2fs/dir.c servers/ext2fs/journal.c
+	servers/ext2fs/inode.c servers/ext2fs/extent.c servers/ext2fs/dir.c servers/ext2fs/journal.c \
+	servers/ext2fs/dcache.c
 servers/ext2fs_DEST := sbin/ext2fs
 servers/ext2fs_LIBS := libfs
 

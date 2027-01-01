@@ -255,6 +255,7 @@ int dir_add(struct fs_node *dir, const char *name, size_t len, uint32_t ino, uin
 	uint64_t size = isize(&dir->in);
 	int r;
 
+	dcache_drop(dir->ino, name, len);       /* (it was not there) */
 	if ((r = unindex(dir)) < 0)
 		return r;
 	/* Room in an existing entry's slack, or in a free one. */
@@ -338,6 +339,7 @@ int dir_remove(struct fs_node *dir, uint64_t pos)
 			       (unsigned long long)pos);
 	}
 	struct ext2_dirent *d = (void *)((char *)b->data + target);
+	dcache_drop(dir->ino, d->name, d->name_len);
 	if (has_prev)
 		((struct ext2_dirent *)((char *)b->data + prev))->rec_len += d->rec_len;
 	else

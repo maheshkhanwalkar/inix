@@ -521,6 +521,8 @@ int inode_release(struct fs_node *n)
 		r = free_blocks_from(n, 0);
 	if (r == 0)
 		r = xattr_release(n);
+	if (is_dir)
+		dcache_purge(n->ino);
 	set_isize(&n->in, 0);
 	n->in.dtime = now();
 	if (r == 0 && (r = inode_write(n)) == 0)
