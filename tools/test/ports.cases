@@ -711,7 +711,7 @@ $ pkill -u user -x cinnamon-sessio; for i in $(seq 1 60); do pgrep -u greeter -x
 ^greeter$
 # The services stopped, and what the sessions left (the accessibility
 # bus, IBus: nothing ends a user's processes at logout).
-$ sed -i -E 's/^(dbus|logind|upowerd|greetd) /#\1 /' /etc/svc.conf; svc reload; pkill -u user; pkill -u greeter; for i in $(seq 1 30); do pgrep -x dbus-daemon > /dev/null || break; sleep 1; done; pgrep -x greetd || pgrep -x dbus-daemon || echo gone
+$ sed -i -E 's/^(dbus|logind|upowerd|greetd) /#\1 /' /etc/svc.conf; svc reload; pkill -u user; pkill -u greeter; for i in $(seq 1 30); do pgrep -x dbus-daemon > /dev/null || pgrep -x greetd > /dev/null || break; sleep 1; done; pgrep -x greetd || pgrep -x dbus-daemon || echo gone
 ^gone$
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
