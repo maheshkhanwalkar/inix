@@ -341,6 +341,12 @@ long __syscall_dispatch(long n, long a, long b, long c, long d, long e, long f)
 #endif
 	case SYS_eventfd2:      return lx_eventfd2(a, b);
 	case SYS_timerfd_create: return lx_timerfd_create(a, b);
+#ifdef SYS_inotify_init
+	case SYS_inotify_init:  return lx_inotify_init();
+#endif
+	case SYS_inotify_init1: return lx_inotify_init1(a);
+	case SYS_inotify_add_watch: return lx_inotify_add_watch(a, P(b), c);
+	case SYS_inotify_rm_watch: return lx_inotify_rm_watch(a, b);
 	case SYS_timerfd_settime: return lx_timerfd_settime(a, b, P(c), P(d));
 	case SYS_timerfd_gettime: return lx_timerfd_gettime(a, P(b));
 #ifdef SYS_signalfd

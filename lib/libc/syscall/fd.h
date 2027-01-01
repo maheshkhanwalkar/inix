@@ -35,10 +35,12 @@ enum of_type {
 	OF_PROC = 5,            /* a process (proc.c); handle: the process */
 	OF_TIMER = 7,           /* timerfd (fdobj.c); handle: 0; obj: its kernel timer */
 	OF_SIGNAL = 8,          /* signalfd (fdobj.c); handle: 0; obj: its signals */
+	OF_INOTIFY = 9,         /* an inotify instance (notify.c); handle: 0 */
 };
 
 struct epoll;
 struct fdobj;
+struct notify;
 
 struct ofile {
 	enum of_type type;
@@ -55,6 +57,7 @@ struct ofile {
 	size_t ioc_unit;        /* OF_FILE: a device's unit (an audio frame's bytes; ioctl.c) */
 	struct epoll *epoll;    /* OF_EPOLL */
 	struct fdobj *obj;      /* OF_TIMER, OF_SIGNAL */
+	struct notify *notify;  /* OF_INOTIFY */
 	int pri;                /* OF_KLOG: the lines' LOG_* facility and level */
 	char *line;             /* ... a line begun, not yet written (NULL: none yet) */
 	size_t line_len;
@@ -100,6 +103,7 @@ struct fd_vfork *vfork_fds(void);       /* (vfork.c) the child's, if we are one 
 /* path.c */
 int vfs_handle(void);
 long abspath(int dirfd, const char *path, char *out);  /* out: PATH_MAX bytes */
+int path_open_handle(const char *path, int flags);     /* a file's handle, or -errno */
 extern char __cwd[];
 
 /* io.c */
@@ -124,6 +128,13 @@ extern int __log_handle;                /* (syslog.c) */
 void epoll_free(struct epoll *e);
 void epoll_atfork(struct ofile *of);    /* fork's child: of's set, or (NULL) poll's */
 int poll_endpoint(void);                /* the thread's endpoint for waiting, or -errno */
+long wait_readable(struct ofile *of);   /* until of is readable (or a signal: -EINTR) */
+
+/* notify.c: inotify */
+long notify_read(struct ofile *of, void *buf, size_t n);
+unsigned notify_poll(struct ofile *of, unsigned events, uint64_t bits, uint64_t id, int ep);
+void notify_free(struct ofile *of);
+void notify_atfork(struct ofile *of);   /* fork's child: its lock, no pollers */
 
 /* fdobj.c: timerfd, signalfd */
 long fdobj_read(struct ofile *of, void *buf, size_t n);

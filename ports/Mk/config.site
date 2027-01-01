@@ -7,13 +7,6 @@ ac_cv_func_fork_works=yes
 ac_cv_func_vfork=yes
 ac_cv_func_vfork_works=yes
 
-# musl has Linux's inotify, which Inix has not (it fails, ENOSYS):
-# programs are to do without.  Some look only for the header.  (eventfd,
-# signalfd and timerfd work, in libc.)
-ac_cv_header_sys_inotify_h=no
-ac_cv_func_inotify_init=no
-ac_cv_func_inotify_init1=no
-
 # libc has BSD's sys_signame, but declares it in <inix/signame.h>, not
 # <signal.h> where BSD programs look: a link test finds it, and the
 # compile then fails.

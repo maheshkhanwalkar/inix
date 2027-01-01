@@ -381,9 +381,9 @@ scripts work with `--host`.  What to watch for:
   `org.freedesktop.login1` on the system bus, over the seat, with
   sd-login as `libsystemd`.  `logind-run` runs a program in a session
   of its own (logind(8)).
-- **Missing Linux interfaces.**  `inotify` is absent; `epoll`,
-  `eventfd`, `signalfd` and `timerfd` work.  `ports/Mk/config.site`
-  tells configure scripts so.
+- **Linux interfaces.**  `epoll`, `eventfd`, `signalfd`, `timerfd` and
+  `inotify` work (`inotify` on disk file systems: libc, Section
+  19.7.2).
 - **No shared, writable file mappings.**  `mmap` of a file with
   `MAP_SHARED` and write access fails with `ENODEV`.
 - **The terminal** type is `inix` (`devel/ncurses` has its terminfo

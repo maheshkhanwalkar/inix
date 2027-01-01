@@ -348,6 +348,35 @@ Each is the process's own, where Linux's is shared: a forked child's
 copy of a timerfd fails (`EINVAL`), since timers are not inherited.
 Neither is passed to a spawned program or over a socket.
 
+### 19.7.2. inotify
+
+An **inotify** instance (`notify.c`) is a file of the C library's, as
+an epoll set is: a list of watches, each a handle to a watch kept by
+the file system of the file watched (`FILE_WATCH`, Chapter 15).  The
+file system queues the file's events there, as records shaped as
+`struct inotify_event`'s.
+
+- `inotify_add_watch` opens the file for reading (which takes
+  permission to read it), asks its server for a watch, and closes it
+  again.  A file already watched in the instance (the same device and
+  inode) keeps its watch descriptor; its events are changed.
+- `read` takes the events from each watch in turn, without waiting,
+  and fills in their watch descriptors.  With none, it waits as `poll`
+  does.
+- Polled, or in an epoll set, the instance asks each watch on the
+  poller's behalf, as a set asks its members.  It remembers its last
+  few pollers, so that a watch added while one waits is asked for it
+  too.
+- A watch ends with `IN_IGNORED`, from its file system (the file
+  deleted, a one-shot watch's event come) or from the library
+  (`inotify_rm_watch`, or the file system gone).
+
+Only file systems built on libfs keep watches (ext2fs, msdosfs, tarfs,
+devfs, procfs); on others `inotify_add_watch` fails (`EOPNOTSUPP`), and
+GLib's file monitors then look every few seconds instead.  Only
+changes made by requests to the file system are reported: not a device
+appearing in `/dev`, or a process in `/proc`.
+
 ## 19.8. Sockets, time and memory
 
 **Terminals.**  There is no controlling terminal in the kernel.
@@ -427,6 +456,5 @@ is no frequency to discipline.
 - set-user-id programs: authd and cron do what they are for;
 - passing credentials over local sockets (`SCM_CREDENTIALS`;
   `SO_PEERCRED` gives them);
-- `inotify`;
 - `mount(2)`, `chroot(2)` and Linux namespaces: use `vfs_mount`, and
   Inix's own namespaces (`ns_new` does more than `chroot`).

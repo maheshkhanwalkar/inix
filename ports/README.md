@@ -227,11 +227,11 @@ raises it, and `port sync` refuses the tree on an older system.
   when the host has a render node, `/dev/dri/renderD128`).  An ioctl's
   arguments are at most 64 KiB on Inix, so virgl's command buffers are
   smaller than Linux's (`graphics/mesa/patches/virgl-cmdbuf-size.patch`).
-- musl has Linux's `inotify`, which Inix has not (`Mk/config.site` says
-  so to configure scripts; GIO's file monitors find no backend, and
-  warn); `epoll`, `eventfd`, `signalfd` and `timerfd`
-  work, but each of the last three is the process's own: a forked child
-  has a copy of an eventfd's count, and a timerfd that fails.
+- `epoll`, `eventfd`, `signalfd`, `timerfd` and `inotify` work (GIO's
+  file monitors are inotify's), but each of the middle three is the
+  process's own: a forked child has a copy of an eventfd's count, and a
+  timerfd that fails.  `inotify` watches files on disk file systems,
+  not `/dev` or `/proc` (libc.md, Section 19.7.2).
 - The console's terminal type is `inix` (`devel/ncurses` has its
   terminfo entry): cursor movement, erasing, bold, reverse and eight
   colours, but no scrolling regions or insertion.

@@ -114,6 +114,8 @@ static unsigned ask(struct ofile *of, unsigned events, uint64_t bits, uint64_t i
 		return fdobj_poll(of, events, bits, ep);
 	if (of->type == OF_EPOLL)
 		return epoll_peek(of->epoll, events, bits, ep);
+	if (of->type == OF_INOTIFY)
+		return notify_poll(of, events, bits, id, ep);
 	if (of->type != OF_FILE)
 		return events & WANT;           /* the kernel log, a memfd */
 	struct ipc_msg m = { .tag = FILE_POLL, .w = { events, bits, id, ep } };
@@ -525,6 +527,24 @@ int poll_endpoint(void)
 {
 	struct poller *p = poller();
 	return p ? p->ep : -ENOMEM;
+}
+
+/*
+ * Wait until of is readable, as poll would (a read that would wait:
+ * an inotify instance's).  Its watcher id is the thread's, with a
+ * descriptor number no descriptor has.
+ */
+long wait_readable(struct ofile *of)
+{
+	struct poller *p = poller();
+	if (!p)
+		return -ENOMEM;
+	while (!ask(of, EPOLLIN, 1, watcher(p->owner, FD_MAX), p->ep)) {
+		long r = await(p->ep, 0);
+		if (r < 0)
+			return r;
+	}
+	return 0;
 }
 
 /* Is a descriptor in fds more than once? */

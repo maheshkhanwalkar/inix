@@ -5,6 +5,7 @@ libc-syscall-y := \
 	lib/libc/syscall/ioctl.c \
 	lib/libc/syscall/epoll.c \
 	lib/libc/syscall/fdobj.c \
+	lib/libc/syscall/notify.c \
 	lib/libc/syscall/fd.c \
 	lib/libc/syscall/fork.c \
 	lib/libc/syscall/io.c \

@@ -195,6 +195,14 @@ long lx_openat(int dirfd, const char *path, int flags, mode_t mode)
 	return fd_install(of, 0, flags & O_CLOEXEC);
 }
 
+/* A handle to the file at path (flags: O_RDONLY, O_DIRECTORY, O_NOFOLLOW), for libc's own use. */
+int path_open_handle(const char *path, int flags)
+{
+	struct ipc_msg m;
+	long r = vfs_call(VFS_OPEN, AT_FDCWD, path, flags & OPEN_FLAGS, 0, NULL, 0, &m, 0);
+	return r < 0 ? r : (int)m.w[3];
+}
+
 long lx_open(const char *path, int flags, mode_t mode)
 {
 	return lx_openat(AT_FDCWD, path, flags, mode);

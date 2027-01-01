@@ -132,6 +132,8 @@ static long of_read_at(struct ofile *of, void *buf, size_t n, off_t off, off_t *
 	case OF_TIMER:
 	case OF_SIGNAL:
 		return fdobj_read(of, buf, n);
+	case OF_INOTIFY:
+		return notify_read(of, buf, n);
 	case OF_MEMOBJ:
 		if (pos)
 			*pos = -1;

@@ -172,6 +172,12 @@ long lx_timerfd_gettime(int fd, struct itimerspec *value);
 long lx_signalfd(int fd, const sigset_t *mask, size_t size);
 long lx_signalfd4(int fd, const sigset_t *mask, size_t size, int flags);
 
+/* notify.c */
+long lx_inotify_init(void);
+long lx_inotify_init1(int flags);
+long lx_inotify_add_watch(int fd, const char *path, unsigned mask);
+long lx_inotify_rm_watch(int fd, int wd);
+
 /* epoll.c */
 long lx_epoll_create(int size);
 long lx_epoll_create1(int flags);

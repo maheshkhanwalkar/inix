@@ -425,6 +425,13 @@ $ kill %1; wait; unset DBUS_SESSION_BUS_ADDRESS; rm /tmp/bus
 # The settings schemas installed are compiled (port.sh, as packages come).
 $ gsettings list-schemas | grep -c org.gtk
 ^[1-9][0-9]*$
+# GIO's file monitors, on inotify (libc's, over ext4's watches): a file
+# made, changed and deleted in a directory watched.
+$ mkdir /tmp/gm; gio monitor /tmp/gm > /tmp/gm.log 2>&1 &
+$ sleep 1; echo x > /tmp/gm/f; sleep 1; rm /tmp/gm/f; sleep 2; kill %1; wait; grep -o -e 'f: created' -e 'f: changed' -e 'f: deleted' /tmp/gm.log | sort -u; rm -r /tmp/gm /tmp/gm.log
+^f: changed$
+^f: created$
+^f: deleted$
 
 == fonts and text: fontconfig, Pango, cairo (x11-toolkits/pango) (120 s)
 $ fc-list | grep -c DejaVu

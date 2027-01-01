@@ -598,6 +598,10 @@ $ wifi join 2>&1; echo "exit $?"
 $ /tests/epolltest
 ^epolltest: 0 failed$
 
+== inotify, over the file systems' watches (notifytest)
+$ /tests/notifytest
+^notifytest: 0 failed$
+
 == eventfd, timerfd, signalfd
 $ /tests/fdtest
 ^fdtest: 0 failed$

@@ -79,6 +79,9 @@ static void of_release(struct ofile *of)
 	case OF_SIGNAL:
 		fdobj_free(of);
 		break;
+	case OF_INOTIFY:
+		notify_free(of);
+		break;
 	case OF_KLOG:
 		klog_flush(of);         /* (a last line without its newline) */
 		free(of->line);
@@ -121,6 +124,8 @@ void fd_atfork(int who)
 			of->lock[0] = 0;
 			if (of->type == OF_EPOLL && first(t, fd))
 				epoll_atfork(of);
+			if (of->type == OF_INOTIFY && first(t, fd))
+				notify_atfork(of);
 		}
 		epoll_atfork(NULL);
 	}
