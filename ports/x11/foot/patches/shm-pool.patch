@@ -1,0 +1,16 @@
+Scrolling by moving a buffer's offset in a 512 MB pool (Linux's memfds
+have their pages when touched) would take 512 MB on Inix, whose memory
+objects have all theirs when made (and at most 256 MB): none by default
+(tweak.max-shm-pool-size-mb=0), each buffer a pool of its own size.
+--- a/config.c
++++ b/config.c
+@@ -3664,7 +3664,8 @@
+             .grapheme_width_method = GRAPHEME_WIDTH_DOUBLE,
+             .delayed_render_lower_ns = 500000,         /* 0.5ms */
+             .delayed_render_upper_ns = 16666666 / 2,   /* half a frame period (60Hz) */
+-            .max_shm_pool_size = 512 * 1024 * 1024,
++            /* Inix: a memory object has its pages from the start. */
++            .max_shm_pool_size = 0,
+             .render_timer = RENDER_TIMER_NONE,
+             .damage_whole_window = false,
+             .box_drawing_base_thickness = 0.04,

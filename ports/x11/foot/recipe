@@ -1,0 +1,19 @@
+# foot: a Wayland terminal emulator, small and fast, the desktop's
+# terminal (Cinnamon's, and Weston's).  Its terminfo entry (foot,
+# foot-direct) is compiled with the host's tic, into the database the
+# ncurses port reads, /local/share/terminfo.
+name=foot
+version=1.29.0
+comment="A fast, lightweight Wayland terminal emulator"
+license=MIT
+www=https://codeberg.org/dnkl/foot
+distfiles="https://codeberg.org/dnkl/foot/archive/$version.tar.gz#foot-$version.tar.gz"
+wrksrc=foot
+style=meson
+depends="devel/tllist graphics/pixman graphics/wayland graphics/wayland-protocols x11/libxkbcommon x11-fonts/fcft x11-fonts/fontconfig"
+run_depends="devel/ncurses x11-fonts/dejavu x11-fonts/fontconfig"
+
+# No man pages (scdoc), tests, utmp records (no utempter) or grapheme
+# clustering (utf8proc).
+meson_args="-Ddocs=disabled -Dtests=false -Dutmp-backend=none \
+	-Dgrapheme-clustering=disabled"

@@ -1,0 +1,140 @@
+A pty of Inix's has no name (no /dev/pts): openpty() opens both ends, and
+the child takes the slave, where Linux's opens ptsname()'s path.
+--- a/slave.h
++++ b/slave.h
+@@ -7,7 +7,7 @@
+ #include "user-notification.h"
+ 
+ pid_t slave_spawn(
+-    int ptmx, int argc, const char *cwd, char *const *argv, const char *const *envp,
++    int ptmx, int pts, int argc, const char *cwd, char *const *argv, const char *const *envp,
+     const env_var_list_t *extra_env_vars, const char *term_env,
+     const char *conf_shell, bool login_shell,
+     const user_notifications_t *notifications);
+--- a/slave.c
++++ b/slave.c
+@@ -211,21 +211,10 @@
+ }
+ 
+ static noreturn void
+-slave_exec(int ptmx, char *argv[], char *const envp[], int err_fd,
++slave_exec(int ptmx, int pts, char *argv[], char *const envp[], int err_fd,
+            bool login_shell, const user_notifications_t *notifications)
+ {
+-    int pts = -1;
+-    const char *pts_name = ptsname(ptmx);
+-
+-    if (grantpt(ptmx) == -1) {
+-        LOG_ERRNO("failed to grantpt()");
+-        goto err;
+-    }
+-    if (unlockpt(ptmx) == -1) {
+-        LOG_ERRNO("failed to unlockpt()");
+-        goto err;
+-    }
+-
++    /* Inix: a pty's slave has no name; openpty() opened both ends. */
+     close(ptmx);
+     ptmx = -1;
+ 
+@@ -234,12 +223,6 @@
+         goto err;
+     }
+ 
+-    pts = open(pts_name, O_RDWR);
+-    if (pts == -1) {
+-        LOG_ERRNO("failed to open pseudo terminal slave device");
+-        goto err;
+-    }
+-
+     if (ioctl(pts, TIOCSCTTY, 0) < 0) {
+         LOG_ERRNO("failed to configure controlling terminal");
+         goto err;
+@@ -371,7 +354,7 @@
+ }
+ 
+ pid_t
+-slave_spawn(int ptmx, int argc, const char *cwd, char *const *argv,
++slave_spawn(int ptmx, int pts, int argc, const char *cwd, char *const *argv,
+             const char *const *envp, const env_var_list_t *extra_env_vars,
+             const char *term_env, const char *conf_shell, bool login_shell,
+             const user_notifications_t *notifications)
+@@ -523,7 +506,7 @@
+         if (is_valid_shell(shell_argv[0]))
+             add_to_env(&custom_env, "SHELL", shell_argv[0]);
+ 
+-        slave_exec(ptmx, shell_argv,
++        slave_exec(ptmx, pts, shell_argv,
+                    custom_env.envp != NULL ? custom_env.envp : environ,
+                    fork_pipe[1], login_shell, notifications);
+         BUG("Unexpected return from slave_exec()");
+--- a/terminal.c
++++ b/terminal.c
+@@ -16,6 +16,7 @@
+ #include <sys/eventfd.h>
+ #include <sys/timerfd.h>
+ #include <fcntl.h>
++#include <pty.h>
+ #include <linux/input-event-codes.h>
+ #include <xdg-shell.h>
+ 
+@@ -1177,6 +1178,7 @@
+           void (*shutdown_cb)(void *data, int exit_code), void *shutdown_data)
+ {
+     int ptmx = -1;
++    int pts = -1;
+     int flash_fd = -1;
+     int delay_lower_fd = -1;
+     int delay_upper_fd = -1;
+@@ -1191,7 +1193,13 @@
+         return NULL;
+     }
+ 
+-    ptmx = pty_path ? open(pty_path, PTY_OPEN_FLAGS) : posix_openpt(PTY_OPEN_FLAGS);
++    /* Inix: openpty() for both ends; a pty's slave has no name. */
++    if (pty_path)
++        ptmx = open(pty_path, PTY_OPEN_FLAGS);
++    else if (openpty(&ptmx, &pts, NULL, NULL, NULL) < 0)
++        ptmx = -1;
++    else
++        fcntl(pts, F_SETFD, FD_CLOEXEC);
+     if (ptmx < 0) {
+         LOG_ERRNO("failed to open PTY");
+         goto close_fds;
+@@ -1442,13 +1450,14 @@
+ 
+     if (!pty_path) {
+         /* Start the slave/client */
+-        if ((term->slave = slave_spawn(
+-                 term->ptmx, slave_argc, term->cwd, slave_argv, slave_envp,
++        term->slave = slave_spawn(
++                 term->ptmx, pts, slave_argc, term->cwd, slave_argv, slave_envp,
+                  &conf->env_vars, conf->term, conf->shell, conf->login_shell,
+-                 &conf->notifications)) == -1)
+-        {
++                 &conf->notifications);
++        close(pts);
++        pts = -1;
++        if (term->slave == -1)
+             goto err;
+-        }
+ 
+         reaper_add(term->reaper, term->slave, &fdm_client_terminated, term);
+     }
+@@ -1492,12 +1501,16 @@
+     return term;
+ 
+ err:
++    if (pts >= 0)
++        close(pts);
+     term->shutdown.in_progress = true;
+     term_destroy(term);
+     return NULL;
+ 
+ close_fds:
+     close(ptmx);
++    if (pts >= 0)
++        close(pts);
+     fdm_del(fdm, flash_fd);
+     fdm_del(fdm, delay_lower_fd);
+     fdm_del(fdm, delay_upper_fd);

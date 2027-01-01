@@ -82,6 +82,7 @@ it never becomes part of the base tree.
 | `devel/pcre2` | Perl-compatible regular expressions |
 | `devel/pkgconf` | pkg-config |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
+| `devel/tllist` | a typed linked list in one C header, for fcft and foot |
 | `ftp/curl` | curl and libcurl, with HTTPS |
 | `graphics/cairo` | 2D drawing to images, PNG files and X11 windows, with text (FreeType and fontconfig) |
 | `graphics/gdk-pixbuf` | image loading for GTK (PNG, GIF, BMP, ICO, ...; SVG with `graphics/librsvg`) |
@@ -129,6 +130,7 @@ it never becomes part of the base tree.
 | `textproc/ripgrep` | ripgrep: `rg`, searching directories (Rust) |
 | `textproc/sassc` | `sassc`, compiling Sass to CSS (for Cinnamon's themes, the host's own) |
 | `x11-fonts/dejavu` | the DejaVu fonts |
+| `x11-fonts/fcft` | fonts for programs that draw their own text: fontconfig, FreeType and HarfBuzz into pixman images, for foot |
 | `x11-fonts/fontconfig` | Fontconfig: the fonts installed, and choosing among them (`fc-list`, `fc-match`) |
 | `x11-fonts/libfontenc` | font encodings, for libXfont2 |
 | `x11-fonts/libXfont2` | the X server's font library |
@@ -147,6 +149,7 @@ it never becomes part of the base tree.
 | `x11/cinnamon-menus` | the applications menu from the installed .desktop files, for Cinnamon's menu |
 | `x11/cinnamon-session` | Cinnamon's session manager: starts the desktop and its daemons, and logs out |
 | `x11/cinnamon-settings-daemon` | Cinnamon's settings daemons (`csd-*`): power, keyboard, media keys, XSettings, ... |
+| `x11/foot` | foot, a Wayland terminal emulator: the desktop's terminal (Ctrl-Alt-T in Cinnamon), with its terminfo entry |
 | `x11/gtkgreet` | greetd's greeter in GTK, and the login screen: greetd's configuration, with gtkgreet in Weston's kiosk |
 | `x11/libgnomekbd` | GNOME's keyboard layout library, for xapp |
 | `x11/libICE` | the Inter-Client Exchange protocol, for session management |

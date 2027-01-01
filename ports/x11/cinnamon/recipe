@@ -4,14 +4,14 @@
 # daemon (GTK 4); with cinnamon-session and its settings daemon.
 name=cinnamon
 version=6.8.7
-revision=2
+revision=3
 comment="The Cinnamon desktop's shell"
 license=GPL-2.0-or-later
 www=https://github.com/linuxmint/cinnamon
 distfiles="https://github.com/linuxmint/cinnamon/archive/$version/cinnamon-$version.tar.gz"
 style=meson
 depends="accessibility/at-spi2-core devel/dbus devel/glib devel/glib-gir devel/gobject-introspection graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-menus x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool"
-run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-introspection devel/libnotify textproc/ibus security/pam_inix sysutils/accountsservice x11-themes/adwaita-icon-theme x11-themes/gnome-backgrounds x11-themes/xapp-symbolic-icons graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit sysutils/upower x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-desktop x11/cinnamon-menus x11/cinnamon-session x11/cinnamon-settings-daemon x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool"
+run_depends="accessibility/at-spi2-core devel/dbus devel/glib devel/gobject-introspection devel/libnotify textproc/ibus security/pam_inix sysutils/accountsservice x11-themes/adwaita-icon-theme x11-themes/gnome-backgrounds x11-themes/xapp-symbolic-icons graphics/cairo graphics/mesa lang/cjs security/gcr3 security/openpam security/polkit sysutils/upower x11-toolkits/gtk3 x11-toolkits/gtk4 x11-toolkits/gtk4-layer-shell x11-wm/muffin x11/cinnamon-desktop x11/cinnamon-menus x11/cinnamon-session x11/cinnamon-settings-daemon x11/libX11 x11/libXcomposite x11/libXext x11/xapp x11/xdotool x11/foot"
 
 # Its libraries shared (St, libcinnamon), their introspection data
 # made in the runner (vm=yes), for its JavaScript.  Wayland's session
@@ -34,7 +34,8 @@ meson_args="-Dnm_agent=disabled -Dbuild_recorder=false -Dwayland=true -Ddocs=fal
 # image, as the background daemon reads no GNOME timed slideshow), where
 # the schema's defaults name a file GNOME's themes no longer have:
 # picture-uri-list's, each monitor's (what the daemon shows), and
-# picture-uri's, the old key.
+# picture-uri's, the old key.  Its terminal (Ctrl-Alt-T, and programs
+# run in one): foot (x11/foot), where the schema names Mint's.
 post_install() {
 	install -m 644 "$portdir/files/cinnamon.pam" "$stagedir$PREFIX/etc/pam.d/cinnamon"
 	d=$stagedir$PREFIX/share/glib-2.0/schemas
@@ -44,5 +45,8 @@ post_install() {
 	[org.cinnamon.desktop.background]
 	picture-uri='$uri'
 	picture-uri-list=[{'picture-uri': <'$uri'>, 'picture-options': <'zoom'>, 'color-shading-type': <'solid'>, 'primary-color': <'#000000'>, 'secondary-color': <'#000000'>}]
+
+	[org.cinnamon.desktop.default-applications.terminal]
+	exec='foot'
 	OVERRIDE
 }

@@ -355,6 +355,37 @@ $ kill %3 %1; wait; rm -rf /tmp/xdg /tmp/egl.log /tmp/weston.log
 $ printf '\033[2J\033[H\033[47m        \033[0m\n'
 @ gpu 4,4=aaaaaa 1000,700=000000
 
+== foot (x11/foot): the desktop's terminal, on Weston (180 s) [gl]
+# foot in Weston's kiosk (the whole screen), its shell on a terminal of
+# its own (a pty), drawing with fcft (DejaVu, by fontconfig).  What is
+# typed reaches the shell; the shell has foot's terminfo entry.
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=kiosk --log=/tmp/weston.log &
+$ sleep 4; WAYLAND_DISPLAY=wayland-1 foot -o colors-dark.background=203040 sh > /tmp/foot.log 2>&1 &
+$ sleep 3
+@ gpu 512,700=203040
+! sendkey e
+! sendkey n
+! sendkey v
+! sendkey spc
+! sendkey shift-dot
+! sendkey spc
+! sendkey slash
+! sendkey t
+! sendkey m
+! sendkey p
+! sendkey slash
+! sendkey f
+! sendkey t
+! sendkey ret
+$ sleep 1; grep -e '^TERM=' -e '^COLORTERM=' /tmp/ft | sort; tput -T foot colors
+^COLORTERM=truecolor$
+^TERM=foot$
+^256$
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/ft /tmp/foot.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
 == ripgrep (textproc/ripgrep): Rust's, searching the source tree (60 s)
 # A Rust program (built by the host's Rust, for Inix as Linux with
 # musl): threads walking /src, with jemalloc, which finds that
