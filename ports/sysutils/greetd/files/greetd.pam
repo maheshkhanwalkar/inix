@@ -2,4 +2,5 @@
 auth     required  pam_inix.so
 account  required  pam_inix.so
 password required  pam_inix.so
+session  required  pam_inix.so
 session  required  pam_logind.so  type=wayland

@@ -13,6 +13,7 @@
 # and $PREFIX/etc/pam.d.
 name=greetd
 version=0.10.3
+revision=1
 comment="Minimal, flexible login manager daemon"
 license=GPL-3.0-only
 www=https://sr.ht/~kennylevinsen/greetd/

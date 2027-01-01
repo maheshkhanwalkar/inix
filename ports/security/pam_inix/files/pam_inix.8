@@ -30,9 +30,19 @@ The user exists.
 .It Li password
 Changes the user's password: root's without the old one.
 .It Li session
-Nothing:
+Sets the session's
+.Ev PATH
+to
+.Pa /bin:/sbin ,
+as
+.Xr login 1
+does
+.Pf ( Pa /local/bin
+is in
+.Pa /bin Ns 's
+union), unless a module before it has set one;
 .Xr pam_logind 8
-makes sessions.
+makes the sessions themselves.
 .El
 .Sh EXAMPLES
 A login screen's policy,
@@ -40,6 +50,7 @@ A login screen's policy,
 .Bd -literal -offset indent
 auth     required  pam_inix.so
 account  required  pam_inix.so
+session  required  pam_inix.so
 session  required  pam_logind.so
 .Ed
 .Sh SEE ALSO

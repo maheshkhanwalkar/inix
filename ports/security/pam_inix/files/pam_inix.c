@@ -8,8 +8,8 @@
  *             after a second, and bars guesses for it, as authd does)
  *   account   the user exists
  *   password  a new password (auth_passwd: the old one too, but from root)
- *
- * Nothing of a session: the sessions are logind's (pam_logind).
+ *   session   the command path, PATH, as login sets it (the sessions
+ *             themselves are logind's: pam_logind)
  */
 #include <errno.h>
 #include <pwd.h>
@@ -87,14 +87,22 @@ pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char *argv[])
 	return errno == EPERM ? PAM_PERM_DENIED : PAM_AUTHTOK_ERR;
 }
 
+/*
+ * A session's programs have /bin (with the ports' /local/bin in its
+ * union) and /sbin, as login gives a shell: a program that starts a
+ * session with PAM's environment alone (greetd's) gives them no PATH
+ * otherwise, and what they start then finds nothing.  (One set before,
+ * by another module, is kept.)
+ */
 PAM_EXTERN int
 pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char *argv[])
 {
-	(void)pamh;
 	(void)flags;
 	(void)argc;
 	(void)argv;
-	return PAM_SUCCESS;
+	if (pam_getenv(pamh, "PATH"))
+		return PAM_SUCCESS;
+	return pam_putenv(pamh, "PATH=/bin:/sbin");
 }
 
 PAM_EXTERN int
