@@ -1,0 +1,27 @@
+# fcft: fonts for programs that draw their own text (foot): fontconfig
+# finds them, FreeType renders the glyphs into pixman images, and
+# HarfBuzz shapes a grapheme's (combining marks, emoji sequences).
+name=fcft
+version=3.4.1
+comment="A simple font loading and glyph rasterization library"
+license=MIT
+www=https://codeberg.org/dnkl/fcft
+distfiles="https://codeberg.org/dnkl/fcft/archive/$version.tar.gz#fcft-$version.tar.gz"
+wrksrc=fcft
+style=meson
+depends="devel/tllist graphics/pixman print/freetype print/harfbuzz x11-fonts/fontconfig"
+run_depends="x11-fonts/fontconfig x11-fonts/dejavu"
+
+# SVG glyphs by the bundled nanosvg (resvg is Rust); no whole-run shaping,
+# which wants utf8proc; no man pages (scdoc).
+meson_args="-Dsvg-backend=nanosvg -Dgrapheme-shaping=enabled -Drun-shaping=disabled \
+	-Ddocs=disabled"
+
+# foot generates the same sRGB and gamma tables under the same names:
+# linked statically together, fcft's are fcft_'s.
+post_patch() {
+	files=$(grep -rl -e srgb_decode_ -e gamma22_decode_ .)
+	sed -i -e 's/\([^_[:alnum:]]\)srgb_decode_/\1fcft_srgb_decode_/g' \
+	    -e 's/\([^_[:alnum:]]\)gamma22_decode_/\1fcft_gamma22_decode_/g' $files
+	! grep -rn -e '[^_]srgb_decode_' -e '[^_]gamma22_decode_' . || exit 1
+}
