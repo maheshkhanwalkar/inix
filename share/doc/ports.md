@@ -82,6 +82,7 @@ it never becomes part of the base tree.
 | `devel/ncurses` | curses, terminfo, and the terminal database |
 | `devel/pcre2` | Perl-compatible regular expressions |
 | `devel/pkgconf` | pkg-config |
+| `devel/py-gobject` | PyGObject: GObject's libraries (GTK, GLib, Gio) for Python, through their introspection data |
 | `devel/sysroot` | Inix's C library and headers, for building on Inix |
 | `devel/tllist` | a typed linked list in one C header, for fcft and foot |
 | `ftp/curl` | curl and libcurl, with HTTPS |
@@ -98,6 +99,7 @@ it never becomes part of the base tree.
 | `graphics/mesa` | Mesa: OpenGL, OpenGL ES 1, 2 and 3, EGL on GBM, Wayland and X, and GLX, drawn by the host's GPU (virgl) or Intel's (iris) |
 | `graphics/pixman` | pixel manipulation, for cairo and Weston |
 | `graphics/png` | libpng |
+| `graphics/py-cairo` | pycairo: cairo for Python |
 | `graphics/tiff` | TIFF images (libtiff), for GTK 4 |
 | `graphics/wayland` | Wayland's libraries and wayland-scanner |
 | `graphics/wayland-protocols` | Wayland's protocols beyond the core one |

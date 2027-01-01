@@ -1,0 +1,19 @@
+# pycairo: cairo for Python (import cairo), which PyGObject's cairo
+# types and Cinnamon's settings draw with.
+name=py-cairo
+version=1.29.2
+comment="Python bindings for cairo"
+license=LGPL-2.1-only
+www=https://github.com/pygobject/pycairo
+distfiles="https://github.com/pygobject/pycairo/releases/download/v$version/pycairo-$version.tar.gz"
+wrksrc=pycairo-$version
+style=meson
+depends="graphics/cairo lang/python"
+run_depends="graphics/cairo lang/python"
+
+# A Python module: Meson learns where it goes, and what it is called,
+# from the target's Python, run in the runner (python=yes, vm=yes).
+# Without its tests.
+vm=yes
+python=yes
+meson_args="-Dtests=false"

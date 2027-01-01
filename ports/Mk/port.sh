@@ -133,7 +133,7 @@ load() {
 	[ -f "$portdir/recipe" ] || die "$origin: no such port"
 	name= version= revision=0 comment= license= www= distfiles= wrksrc=
 	depends= run_depends= style=configure configure_args= cmake_args= meson_args= libraries=static
-	meson_properties= rust= cargo_args= vm=
+	meson_properties= rust= cargo_args= vm= python=
 	make_args= make_target= install_target=install configure_env= extract_only=
 	unset -f post_patch pre_configure do_configure post_configure do_build \
 		do_install post_install 2>/dev/null || true
@@ -420,6 +420,12 @@ meson_cross() {
 		[ -x "$wrkdir/gi-bin/g-ir-scanner" ] && wrapper="$wrapper
 g-ir-scanner = '$wrkdir/gi-bin/g-ir-scanner'
 g-ir-compiler = '$wrkdir/gi-bin/g-ir-compiler'"
+		# (A Python module's, python=yes: the Python that Meson's
+		# python module learns of (find_installation), the target's,
+		# lang/python's; the host's still runs its build's scripts.  One
+		# program, not a command: Meson keeps only a list's first word.)
+		[ "$python" = yes ] && wrapper="$wrapper
+python = '$PORTSDIR/Mk/vm-python.sh'"
 	fi
 	cat > "$wrkdir/cross.ini" <<-EOF
 	[binaries]
@@ -474,9 +480,14 @@ default_configure() {
 		# recipe says libraries=shared: programs link libc.so alone.)
 		[ $MODE = cross ] || die "$origin: Meson ports are built with the SDK"
 		meson_cross
+		# (A Python module's bytecode is not made as it installs: that
+		# is the target's Python's to do, and the machine is gone by
+		# then.  It is made as the module is first imported.)
+		py=
+		[ "$python" = yes ] && py=-Dpython.bytecompile=-1
 		env CFLAGS="$CFLAGS" CXXFLAGS="$CXXFLAGS" meson setup "$builddir" "$wrksrc" \
 			--cross-file "$wrkdir/cross.ini" --prefix=$PREFIX --buildtype=release \
-			--default-library=$libraries $meson_args ;;
+			--default-library=$libraries $py $meson_args ;;
 	cargo)
 		[ $MODE = cross ] || die "$origin: Rust ports are built with the SDK"
 		(cd "$wrksrc" && cargo fetch --locked) ;;

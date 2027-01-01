@@ -108,6 +108,28 @@ $ python3 -m venv /tmp/venv && /tmp/venv/bin/pip --version | cut -d' ' -f1,2; /t
 ^pip 26\.
 ^/tmp/venv$
 
+== PyGObject (devel/py-gobject), pycairo (graphics/py-cairo) (240 s) [gl]
+# GObject's libraries from Python, through their introspection data: a
+# class of Python's with a property and a signal, GLib's main loop, Gio;
+# cairo drawing into an image, and a PNG file; then a GTK 3 window on
+# Weston's kiosk, drawn by Python with cairo (gi's cairo types).
+$ printf '%s\n' 'import gi' 'from gi.repository import GLib, GObject, Gio' 'class Counter(GObject.Object):' '    count = GObject.Property(type=int, default=0)' '    __gsignals__ = {"bumped": (GObject.SignalFlags.RUN_FIRST, None, (int,))}' '    def bump(self):' '        self.count += 1' '        self.emit("bumped", self.count)' 'c = Counter(); seen = []' 'c.connect("bumped", lambda o, n: seen.append(n))' 'c.bump(); c.bump()' 'print("signals", seen, c.props.count)' 'loop = GLib.MainLoop()' 'GLib.timeout_add(50, lambda: (print("timeout"), loop.quit()))' 'loop.run()' 'f = Gio.File.new_for_path("/etc/passwd")' 'print("gio", f.query_info("standard::size", 0, None).get_size() > 0, f.get_basename())' 'print("gi", gi.__version__)' > /tmp/g.py; python3 /tmp/g.py; rm /tmp/g.py
+^signals \[1, 2\] 2$
+^timeout$
+^gio True passwd$
+^gi 3\.56\.3$
+$ python3 -c 'import cairo; s = cairo.ImageSurface(cairo.FORMAT_RGB24, 20, 20); c = cairo.Context(s); c.set_source_rgb(1, 0, 0); c.paint(); s.write_to_png("/tmp/r.png"); print(cairo.version, s.get_data()[:3].hex(), open("/tmp/r.png", "rb").read(4)[1:])'; rm /tmp/r.png
+^1\.29\.2 0000ff b'PNG'$
+$ mkdir -p -m 700 /tmp/xdg; export XDG_RUNTIME_DIR=/tmp/xdg
+$ weston --backend=drm --shell=kiosk --log=/tmp/weston.log > /dev/null 2>&1 &
+$ printf '%s\n' 'import gi' 'gi.require_version("Gtk", "3.0")' 'from gi.repository import Gtk' 'def draw(w, cr):' '    cr.set_source_rgb(0.2, 0.6, 0.2)' '    cr.paint()' 'w = Gtk.Window(title="pygobject")' 'a = Gtk.DrawingArea(); a.connect("draw", draw); w.add(a)' 'w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()' > /tmp/w.py; sleep 4; WAYLAND_DISPLAY=wayland-1 python3 /tmp/w.py > /tmp/w.log 2>&1 &
+$ sleep 10; jobs %2; cat /tmp/w.log
+^\[2\].*Running
+@ gpu 500,400=339933
+$ kill %2 %1; wait; rm -rf /tmp/xdg /tmp/w.py /tmp/w.log /tmp/weston.log
+$ printf '\033[2J\033[H\033[47m        \033[0m\n'
+@ gpu 4,4=aaaaaa 1000,700=000000
+
 == SpiderMonkey (lang/spidermonkey): its JIT, garbage collector, Intl, WebAssembly (120 s)
 # (inIon: whether the code calling it runs compiled by the optimising JIT.)
 $ js140 -e 'function g(n){let r=false, s=0; for(let i=0;i<n;i++){ s=(s+i*i)%1000003; if(inIon()) r=true; } return [s, r]} print("ion", g(2000000).join(" "))'

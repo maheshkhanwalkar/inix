@@ -1,0 +1,19 @@
+# PyGObject: GObject's libraries for Python, through their introspection
+# data (from gi.repository import Gtk), with cairo's types (pycairo).
+name=py-gobject
+version=3.56.3
+comment="Python bindings for GObject's libraries (gi)"
+license=LGPL-2.1-or-later
+www=https://pygobject.gnome.org/
+distfiles="https://download.gnome.org/sources/pygobject/${version%.*}/pygobject-$version.tar.gz"
+wrksrc=pygobject-$version
+style=meson
+depends="devel/glib devel/gobject-introspection devel/libffi graphics/cairo graphics/py-cairo lang/python"
+run_depends="devel/glib devel/gobject-introspection graphics/cairo graphics/py-cairo lang/python"
+
+# A Python module: Meson learns where it goes, and what it is called,
+# from the target's Python, run in the runner (python=yes, vm=yes), as
+# it finds pycairo's headers.  Without its tests.
+vm=yes
+python=yes
+meson_args="-Dtests=false -Dpycairo=enabled"

@@ -215,6 +215,12 @@ raises it, and `port sync` refuses the tree on an older system.
   the machine, and the `.gir` files of the depends are found in the
   SDK.  A port with introspection data depends on
   `devel/gobject-introspection` and, for GLib's, `devel/glib-gir`.
+- A Python module built by Meson (`devel/py-gobject`) says `vm=yes` and
+  `python=yes`: Meson's python module then learns of the target's
+  Python (`lang/python`, a depend), run in the machine
+  (`Mk/vm-python.sh`), for its version, its modules' suffix and where
+  they go.  Its bytecode is made as a module is first imported, not as
+  the port installs.  The host's Python still runs the build's scripts.
 - GLib's programs find their data in `/local/share` and then `/share`,
   and their configuration in `/local/etc/xdg` and then `/etc/xdg`, when
   `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` are not set
