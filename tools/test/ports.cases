@@ -242,7 +242,7 @@ $ bash -c 'for i in 1 2 3; do echo $i; done | while read n; do echo "n=$n"; done
 $ bash -c 'declare -A m=([k]=v); arr=(x y z); echo ${m[k]} ${#arr[@]} ${arr[-1]}'
 ^v 3 z$
 # (interactive, on a terminal, a tmux pane: in its foreground, with job control)
-$ tmux -S /tmp/bt new -d -s b -x 80 -y 24 bash --norc; sleep 1; tmux -S /tmp/bt send-keys -t b 'sleep 30 &' Enter 'jobs' Enter 'kill %1; wait; echo PS=$PS1 done' Enter; sleep 2; tmux -S /tmp/bt capture-pane -p -t b | grep -cE '^\[1\]\+? +Running +sleep 30 &|PS=.* done$'
+$ tmux -S /tmp/bt new -d -s b -x 80 -y 24 bash --norc; sleep 1; tmux -S /tmp/bt send-keys -t b 'sleep 30 &' Enter 'jobs' Enter 'kill %1; wait; echo PS=$PS1 done' Enter; sleep 2; tmux -S /tmp/bt capture-pane -p -t b | grep -cE '^\[1\]\+? +Running +sleep 30 &|^PS=.* done$'
 ^2$
 $ tmux -S /tmp/bt kill-server
 

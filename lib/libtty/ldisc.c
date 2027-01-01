@@ -19,6 +19,7 @@ void ldisc_init(struct ldisc *t, void (*echo)(struct ldisc *t, const char *s, si
 	t->dev = dev;
 	t->cols = cols;
 	t->rows = rows;
+	t->onlcr = true;
 }
 
 /* ----------------------------------------------------------------- input */
@@ -238,9 +239,13 @@ long ldisc_request(struct ldisc *t, struct ipc_msg *req, struct ipc_msg *reply)
 		case IOCTL_TTY_SIZE:
 			reply->w[1] = t->cols;
 			reply->w[2] = t->rows;
+			reply->w[3] = t->onlcr ? 0 : TTY_NO_ONLCR;
 			return 0;
 		case IOCTL_TTY_RAW:
 			t->raw = req->w[1] != 0;
+			return 0;
+		case IOCTL_TTY_ONLCR:
+			t->onlcr = req->w[1] != 0;
 			return 0;
 		case IOCTL_TTY_SETPGRP: {
 			struct cred cr;

@@ -106,7 +106,11 @@ int main(int argc, char **argv)
 	ssize_t n = read(slave, buf, sizeof(buf));
 	check("what the master types is read, edited, a line", n == 3 && memcmp(buf, "ac\n", 3) == 0);
 	n = drain(master, buf, sizeof(buf));
-	check("and echoed", strcmp(buf, "ab\b \bc\n") == 0);
+	check("and echoed, the newline as \\r\\n", strcmp(buf, "ab\b \bc\r\n") == 0);
+
+	write(slave, "a\nb\n", 4);
+	n = drain(master, buf, sizeof(buf));
+	check("the slave's newlines are \\r\\n (ONLCR)", strcmp(buf, "a\r\nb\r\n") == 0);
 
 	struct termios cooked, raw;
 	tcgetattr(slave, &cooked);
@@ -118,6 +122,17 @@ int main(int argc, char **argv)
 	check("raw: bytes as they come, no echo",
 	      n == 4 && memcmp(buf, "x\033[A", 4) == 0 && !readable(master, 50));
 	tcsetattr(slave, TCSANOW, &cooked);
+
+	struct termios t;
+	raw = cooked;
+	cfmakeraw(&raw);
+	tcsetattr(slave, TCSANOW, &raw);
+	write(slave, "a\nb", 3);
+	n = drain(master, buf, sizeof(buf));
+	check("cfmakeraw: newlines left alone",
+	      strcmp(buf, "a\nb") == 0 && tcgetattr(slave, &t) == 0 && !(t.c_oflag & ONLCR));
+	tcsetattr(slave, TCSANOW, &cooked);
+	check("and \\r\\n again", tcgetattr(slave, &t) == 0 && (t.c_oflag & ONLCR));
 
 	struct winsize ws = { 0 };
 	ioctl(master, TIOCSWINSZ, &(struct winsize){ .ws_col = 100, .ws_row = 30 });
@@ -132,7 +147,7 @@ int main(int argc, char **argv)
 	const char *cmd = "echo x\"y\"\n";
 	write(master, cmd, strlen(cmd));
 	drain(master, buf, sizeof(buf));
-	check("runs what is typed", strstr(buf, "\nxy\n") != NULL);
+	check("runs what is typed", strstr(buf, "\r\nxy\r\n") != NULL);
 
 	cmd = "sleep 20\n";
 	write(master, cmd, strlen(cmd));

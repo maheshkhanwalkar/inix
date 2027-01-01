@@ -658,7 +658,9 @@ static long tty_ioctl(struct ofile *of, uint64_t req, uint64_t a, uint64_t b, st
 /*
  * A terminal is cooked (line editing, echo, ^C) or raw; struct termios
  * says so with ICANON and ECHO, cooked with both.  What was last set
- * is told back.
+ * is told back.  Its output's newlines are \r\n (OPOST and ONLCR) but
+ * for a program that turned that off (cfmakeraw, curses' nonl), which
+ * the terminal keeps.
  */
 static long tc_get(struct ofile *of, struct termios *t)
 {
@@ -673,6 +675,8 @@ static long tc_get(struct ofile *of, struct termios *t)
 			  [VMIN] = 1, [VSUSP] = 26, [VWERASE] = 23 },
 		.__c_ispeed = B38400, .__c_ospeed = B38400,
 	};
+	if (m.w[3] & TTY_NO_ONLCR)
+		t->c_oflag = 0;
 	if (of_flags(of) & O_TTY_RAW) {
 		t->c_iflag &= ~(ICRNL | IXON);
 		t->c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ISIG | IEXTEN);
@@ -687,6 +691,10 @@ static long tc_set(struct ofile *of, const struct termios *t)
 	long r = tty_ioctl(of, IOCTL_TTY_RAW, raw, 0, &m);
 	if (r == 0)
 		of_change_flags(of, O_TTY_RAW, raw ? O_TTY_RAW : 0);
+	/* (A server from before IOCTL_TTY_ONLCR: always \r\n.) */
+	if (r == 0)
+		tty_ioctl(of, IOCTL_TTY_ONLCR, (t->c_oflag & (OPOST | ONLCR)) == (OPOST | ONLCR),
+			  0, &m);
 	return r;
 }
 

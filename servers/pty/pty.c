@@ -16,8 +16,11 @@
  *
  * When the master goes, the pty hangs up: the slave's foreground gets
  * SIGHUP, waiting reads end, and the pty is gone (its slave handles
- * answer EBADF from then on).  A slave writer waits while the master has
- * 64 KiB unread, so a busy program goes at the terminal's pace.  The
+ * answer EBADF from then on).  What the slave writes reaches the master
+ * with its newlines made \r\n, unless a program turned that off (ONLCR,
+ * <inix/ldisc.h>): a terminal emulator takes \n as only a line down.  A
+ * slave writer waits while what it writes does not fit in what the
+ * master has unread, so a busy program goes at the terminal's pace.  The
  * master reads an end of file once every slave handle is closed.  (A
  * slave shown at /dev/tty keeps nothing open: the VFS's handle is weak.)
  */
@@ -34,7 +37,7 @@
 #include <inix/sys.h>
 
 #define MAX_PTYS        128
-#define OUT_SIZE        IPC_MAX_BULK    /* holds any one write */
+#define OUT_SIZE        (2 * IPC_MAX_BULK)      /* any one write, its \n made \r\n */
 
 struct waiting {
 	struct waiting *next;
@@ -73,11 +76,32 @@ static unsigned master_ready(const struct pty *p)
 	return EPOLLOUT | (used(p) && !p->rq ? EPOLLIN : 0) | (eof ? EPOLLHUP : 0);
 }
 
-/* For the slave's output (and echo): as much as there is room for. */
-static void put(struct pty *p, const char *s, size_t len)
+/* How much of the ring len bytes of the slave's output take. */
+static size_t out_len(const struct pty *p, const char *s, size_t len)
 {
-	for (size_t i = 0; i < len && used(p) < OUT_SIZE; i++)
+	size_t n = len;
+	if (p->ld.onlcr)
+		for (size_t i = 0; i < len; i++)
+			n += s[i] == '\n';
+	return n;
+}
+
+/*
+ * For the slave's output (and echo): as much as there is room for, each
+ * \n as \r\n if so set.  The bytes of s taken.
+ */
+static size_t put(struct pty *p, const char *s, size_t len)
+{
+	size_t i;
+	for (i = 0; i < len; i++) {
+		bool crlf = s[i] == '\n' && p->ld.onlcr;
+		if (OUT_SIZE - used(p) < 1u + crlf)
+			break;
+		if (crlf)
+			p->out[p->head++ % OUT_SIZE] = '\r';
 		p->out[p->head++ % OUT_SIZE] = s[i];
+	}
+	return i;
 }
 
 static void echo(struct ldisc *ld, const char *s, size_t len)
@@ -107,7 +131,7 @@ static void free_pty(struct pty *p)
 /* Answer whatever waiting requests can be answered now. */
 static void progress(struct pty *p)
 {
-	static char buf[OUT_SIZE];
+	static char buf[IPC_MAX_BULK];
 	bool moved;
 
 	if (!objs_used(&objs, p - ptys))
@@ -128,7 +152,7 @@ static void progress(struct pty *p)
 			free(w);
 		}
 		/* Slave writers: whole writes, as room is made. */
-		while (p->wq && OUT_SIZE - used(p) >= p->wq->len) {
+		while (p->wq && OUT_SIZE - used(p) >= out_len(p, p->wq->data, p->wq->len)) {
 			struct waiting *w = p->wq;
 			if (server_waiting(w->token)) {
 				put(p, w->data, w->len);
@@ -194,7 +218,7 @@ static void released(int slot, unsigned end)
 static long master_request(struct pty *p, int id, struct ipc_msg *req, const char *data,
 			   struct ipc_msg *m)
 {
-	static struct io_stat st = { .mode = S_IFCHR | 0600, .blksize = OUT_SIZE };
+	static struct io_stat st = { .mode = S_IFCHR | 0600, .blksize = IPC_MAX_BULK };
 	struct waiting *w;
 	int h;
 
@@ -206,7 +230,7 @@ static long master_request(struct pty *p, int id, struct ipc_msg *req, const cha
 		if (!(w = malloc(sizeof(*w))))
 			return -ENOMEM;
 		w->token = req->token;
-		w->len = req->w[1] < OUT_SIZE ? req->w[1] : OUT_SIZE;
+		w->len = req->w[1] < IPC_MAX_BULK ? req->w[1] : IPC_MAX_BULK;
 		SERVER_ENQUEUE(&p->rq, w);
 		return SERVER_DEFER;
 	case FILE_WRITE:
@@ -245,19 +269,18 @@ static long slave_request(struct pty *p, struct ipc_msg *req, const char *data,
 			  struct ipc_msg *m)
 {
 	struct waiting *w;
-	size_t room = OUT_SIZE - used(p);
+	size_t room = OUT_SIZE - used(p), n;
 
 	switch (IPC_LABEL(req->tag)) {
 	case FILE_WRITE:
-		if (room >= req->rlen && !p->wq) {
+		if (room >= out_len(p, data, req->rlen) && !p->wq) {
 			put(p, data, req->rlen);
 			return req->rlen;
 		}
 		if (req->w[2] & IO_NOWAIT) {
-			if (p->wq || room == 0)
+			if (p->wq || (n = put(p, data, req->rlen)) == 0)   /* what fits */
 				return -EAGAIN;
-			put(p, data, room);     /* what fits */
-			return room;
+			return n;
 		}
 		if (!(w = malloc(sizeof(*w) + req->rlen)))
 			return -ENOMEM;

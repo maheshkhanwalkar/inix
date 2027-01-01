@@ -15,7 +15,11 @@
  *
  * The server owns writing (where output goes, and whether a writer
  * waits) and counting opens; the line discipline does the rest of the
- * file protocol.
+ * file protocol.  It keeps whether output's newlines are to be \r\n
+ * (termios's OPOST and ONLCR, on unless a program turns them off), for
+ * a server whose output goes to a terminal emulator (pty), which then
+ * does it, echo too; the console's screen takes a newline as \r\n
+ * anyway.
  */
 #ifndef _INIX_LDISC_H_
 #define _INIX_LDISC_H_
@@ -53,6 +57,7 @@ struct ldisc {
 	char line[LDISC_LINE];
 	size_t line_len;
 	bool raw;
+	bool onlcr;                     /* output's \n is \r\n (the server does it) */
 	int esc_state;                  /* swallowing an escape sequence */
 	int fg_pgrp;                    /* foreground process group, 0: none */
 	int sid;                        /* the session of whoever set it */

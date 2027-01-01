@@ -142,11 +142,13 @@
 #define FILE_MAP_COPY   0x100
 
 /* FILE_IOCTL requests. */
-#define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows */
+#define IOCTL_TTY_SIZE  1       /* -> w1: columns, w2: rows, w3: TTY_NO_ONLCR or 0 */
 #define IOCTL_TTY_RAW   2       /* w1: 1 raw, 0 cooked (line editing, echo) */
 #define IOCTL_TTY_SETPGRP 3     /* w1: the foreground process group (gets ^C) */
 #define IOCTL_TTY_GETPGRP 4     /* -> w1: the foreground process group */
 #define IOCTL_TTY_SETSIZE 5     /* w1: columns, w2: rows (a pty's master) */
+#define IOCTL_TTY_ONLCR 6       /* w1: 1 output's newlines are \r\n (the default), 0 not */
+#define TTY_NO_ONLCR    1       /* (IOCTL_TTY_SIZE's w3: newlines are left alone) */
 
 /*
  * A file's status as FILE_STAT, VFS_STAT and VFS_LSTAT return it, and
